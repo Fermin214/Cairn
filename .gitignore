@@ -1,0 +1,21 @@
+# Local workspace, plans, and private artifacts
+.local/
+
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+site/dist/
+site/.astro/
+studio/dist/
+
+# Environment & credentials
+.env
+.env.*
+!.env.example
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log

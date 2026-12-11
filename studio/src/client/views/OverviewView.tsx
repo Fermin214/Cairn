@@ -1,0 +1,128 @@
+import { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
+import type { Kind, PendingChange, Pulse } from '../../contracts.ts';
+import { api, mediaUrl } from '../api.ts';
+import { useStudio } from '../context.ts';
+import { Publication } from '../components/EntryControls.tsx';
+import { Button, Header } from '../components/ui.tsx';
+import { usePublication } from '../components/PublishDialog.tsx';
+import { WorkspaceDialog } from '../components/WorkspaceDialog.tsx';
+
+const kinds: Record<PendingChange['kind'], string> = {
+  articles: '文章', gallery: '影集', games: '游戏', notes: '动态', projects: '项目', media: '媒体', now: '近况', about: '关于', site: '站点', file: '文件',
+};
+const counts = ['articles', 'games', 'gallery', 'notes'] as const;
+const destinations = { now: 'home', site: 'settings', about: 'about', projects: 'projects' } as const;
+const shortDate = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' });
+
+function editHref(kind: Kind, key: string) {
+  if (kind === 'now' || kind === 'site' || kind === 'about' || kind === 'projects') return `#${destinations[kind]}`;
+  return `#${kind}/${encodeURIComponent(key)}`;
+}
+
+export function OverviewView() {
+  const { overview, refresh, notify, revision } = useStudio();
+  const publication = usePublication();
+  const [pushing, setPushing] = useState(false);
+  const [setup, setSetup] = useState(false);
+  const [showSetup, setShowSetup] = useState(() => sessionStorage.getItem('cairn-hide-example-setup') !== '1');
+  const pending = overview?.pending ?? [];
+  const works = pending.filter(item => item.kind !== 'media');
+  const media = pending.filter(item => item.kind === 'media');
+  const retry = !pending.length && overview?.git.unpushed;
+  const services = overview?.services;
+  const issues = overview?.issues ?? [];
+  const [pulse, setPulse] = useState<Pulse>();
+  useEffect(() => {
+    if (!services?.artalkUrl && !services?.umamiUrl) return;
+    let active = true;
+    setPulse(undefined);
+    void api<Pulse>('/overview/pulse').then(result => { if (active) setPulse(result); }).catch(() => {});
+    return () => { active = false; };
+  }, [services?.artalkUrl, services?.umamiUrl, revision]);
+
+  async function retryPush() {
+    setPushing(true);
+    try { await api('/push', 'POST'); refresh(); notify('已推送'); }
+    catch (error) { notify((error as Error).message, true); }
+    finally { setPushing(false); }
+  }
+
+  function pendingRow(item: PendingChange) {
+    const key = `${item.kind}/${item.key}`;
+    return <li key={key} className="split">
+      <div className="pending-entry">
+        {item.kind === 'media' && !item.deleted && <img className="pending-media-thumb" src={`${mediaUrl(item.key)}?poster=1`} loading="lazy" alt="" />}
+        <span>{item.label}</span>
+      </div>
+      <span className="meta">{kinds[item.kind]}{item.deleted ? ' · 删除' : item.draft ? ' · 草稿' : ''}{item.mediaCount ? ` · 含 ${item.mediaCount} 项媒体` : ''}</span>
+    </li>;
+  }
+
+  return <>
+    <Header title="概览" actions={<Button primary disabled={pushing || publication.busy || (!retry && (!pending.length || !!issues.length))}
+      onClick={() => void (retry ? retryPush() : publication.prepare())}>{retry ? '重试推送' : '发布'}</Button>} />
+    <div className="overview">
+      {overview?.usingExampleContent && showSetup && <section className="workspace-intro split">
+        <h2>开始建你的个人站</h2>
+        <div className="actions"><Button primary onClick={() => setSetup(true)}>选择内容文件夹</Button>
+          <Button className="text-button icon-button" aria-label="关闭开站提示" title="关闭"
+            onClick={() => { sessionStorage.setItem('cairn-hide-example-setup', '1'); setShowSetup(false); }}><X size={17} aria-hidden="true" /></Button></div>
+      </section>}
+      {overview && <div className="overview-intro">
+        <nav className="overview-counts" aria-label="内容概数">{counts.map(kind =>
+          <a key={kind} href={`#${kind}`}>{kinds[kind]} <strong>{overview.counts[kind]}</strong>
+            {kind === 'articles' && <span className="meta">{overview.words.toLocaleString('zh-CN')} 字</span>}</a>)}
+          {overview.bilingual && overview.missingEnglish > 0 && <a href="#articles/:missing">待补英文 <strong>{overview.missingEnglish}</strong> 篇</a>}
+        </nav>
+        <div className="creation-rhythm" role="group" aria-label="近 12 个月创作节奏">
+          {overview.months.map(({ month, count }) => <span key={month} tabIndex={0} aria-label={`${month} ${count} 篇`}
+            data-level={count >= 4 ? 3 : count >= 2 ? 2 : count}>
+            <span className="month-tooltip" aria-hidden="true">{month} · {count} 篇</span>
+          </span>)}
+        </div>
+      </div>}
+      {!!issues.length && <div className="paper-section health-issues" role="status"><h2>发布前需修正</h2>
+        <ul>{issues.map((issue, i) => <li key={i}>{issue}</li>)}</ul></div>}
+      {pending.length > 0 && <section className="paper-section">
+        <div className="section-head"><h2>待发布变更</h2></div>
+        {works.length > 0 && <ul className="rows pending-list">{works.map(pendingRow)}</ul>}
+        {media.length > 0 && <details className="pending-media"><summary>媒体库 <span className="meta">{media.length} 项变更</span></summary>
+          <ul className="rows pending-list">{media.map(pendingRow)}</ul></details>}
+      </section>}
+      {overview && <>
+        <section className="paper-section">
+          <h2>最近编辑</h2>
+          {overview.recent.length ? <ul className="rows">{overview.recent.map(({ kind, key, label, status, updatedAt }) =>
+            <li key={`${kind}/${key}`}><a className="split overview-row recent-link" href={editHref(kind, key)}>
+              <span>{label}</span><span className="row-meta"><span>{kinds[kind]}</span><Publication status={status} />
+                <time dateTime={new Date(updatedAt).toISOString()}>{shortDate.format(updatedAt)}</time></span>
+            </a></li>)}</ul> : <p className="meta">暂无编辑记录</p>}
+        </section>
+        {services && (services.umamiUrl || services.artalkUrl || services.r2DashboardUrl) && <section className="paper-section">
+          <h2>站点服务</h2>
+          <ul className="rows">
+            {services.umamiUrl && <li className="split overview-row">
+              <div><strong>Umami 统计</strong><div className="meta">{pulse?.umami ?
+                `近 7 天 · ${pulse.umami.visitors} 访客 · ${pulse.umami.views} 浏览`
+                : services.umamiMode === 'cloud' ? 'Umami Cloud' : '自建 Umami'}</div></div>
+              <a className="button" href={services.umamiUrl} target="_blank" rel="noreferrer">面板</a>
+            </li>}
+            {services.artalkUrl && <li className="overview-row">
+              <div className="split"><div><strong>Artalk 评论</strong><div className="meta">{services.artalkSite}</div></div>
+                <a className="button" href={services.artalkUrl} target="_blank" rel="noreferrer">后台</a></div>
+              {!!pulse?.comments?.length && <ul className="rows pulse-comments">{pulse.comments.map(({ nick, date, excerpt }, index) =>
+                <li key={index}><div className="split meta"><span>{nick}</span><time>{date.slice(0, 10)}</time></div><p>{excerpt}</p></li>)}</ul>}
+            </li>}
+            {services.r2DashboardUrl && <li className="split overview-row">
+              <div><strong>Cloudflare R2</strong><div className="meta">{services.r2Bucket} · 已托管 {overview.mediaSummary.r2Published} 项 · 待上传 {overview.mediaSummary.r2Pending} 项</div></div>
+              <a className="button" href={services.r2DashboardUrl} target="_blank" rel="noreferrer">控制台</a>
+            </li>}
+          </ul>
+        </section>}
+      </>}
+    </div>
+    {publication.dialog}
+    {setup && <WorkspaceDialog title="开始建你的个人站" close={() => setSetup(false)} />}
+  </>;
+}

@@ -1,0 +1,16 @@
+{
+  "id": "outer-wilds",
+  "slug": "outer-wilds",
+  "category": "game",
+  "title": {
+    "zh": "星际拓荒",
+    "en": "Outer Wilds"
+  },
+  "subtitle": {
+    "zh": "2026",
+    "en": "2026"
+  },
+  "featured": true,
+  "order": 0,
+  "status": "published"
+}

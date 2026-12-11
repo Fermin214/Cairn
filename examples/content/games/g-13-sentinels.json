@@ -1,0 +1,21 @@
+{
+  "id": "g-13-sentinels",
+  "title": {
+    "zh": "十三机兵防卫圈",
+    "en": "13 Sentinels"
+  },
+  "goty": true,
+  "note": {
+    "zh": "把碎片拼起来的成就感真是无与伦比。",
+    "en": "Piecing the thirteen timelines together is unmatched."
+  },
+  "gotyQuote": {
+    "zh": "“十三条时间线在夕阳与炒面面包之间来回穿插，把硬核科幻熬成了少年少女的夏日记忆。”",
+    "en": "“Thirteen intersecting timelines weave hard sci-fi puzzles into an unforgettable summer dusk.”"
+  },
+  "year": 2025,
+  "coverMediaId": "sentinels",
+  "postId": "sentinels-reflection",
+  "featured": false,
+  "order": 4
+}

@@ -1,0 +1,21 @@
+{
+  "id": "g-outer-wilds",
+  "title": {
+    "zh": "星际拓荒",
+    "en": "Outer Wilds"
+  },
+  "goty": true,
+  "note": {
+    "zh": "篝火、星系与无可替代的好奇心。",
+    "en": "Campfires, clockwork orbits, and pure curiosity."
+  },
+  "gotyQuote": {
+    "zh": "“没有任何数值成长，唯一带进下一次循环的，只有你在篝火旁记住的知识与好奇心。”",
+    "en": "“With zero stats or upgrades, the only thing you carry across loops is curiosity and memory.”"
+  },
+  "year": 2026,
+  "coverMediaId": "outer-wilds",
+  "postId": "outer-wilds-reflection",
+  "featured": true,
+  "order": 0
+}

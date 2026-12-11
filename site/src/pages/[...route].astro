@@ -1,0 +1,56 @@
+---
+import { localize, resolveTranslation } from '@cairn/shared';
+import type { Locale } from '@cairn/shared';
+import type { PublicAlbum } from '../lib/content.ts';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Home from '../views/Home.astro';
+import Writing from '../views/Writing.astro';
+import Reading from '../views/Reading.astro';
+import Games from '../views/Games.astro';
+import Gallery from '../views/Gallery.astro';
+import Notes from '../views/Notes.astro';
+import Projects from '../views/Projects.astro';
+import About from '../views/About.astro';
+import { content, enabledLocales, gamePageTitle, includeDrafts, sectionLabel } from '../lib/content.ts';
+import { copy, href } from '../lib/i18n.ts';
+
+export function getStaticPaths() {
+  const routes = [
+    { route: '', view: 'home' }, { route: 'writing', view: 'writing' }, { route: 'games', view: 'games' },
+    { route: 'gallery', view: 'gallery' }, { route: 'gallery/all', view: 'stream' },
+    ...(['notes', 'projects', 'about'] as const).flatMap(id => content.sections[id] || (includeDrafts && id !== 'notes') ? [{ route: id, view: id }] : []),
+    ...content.articles.map(post => ({ route: `writing/${post.slug}`, view: 'reading', post })),
+    ...content.gallery.map(album => ({ route: `gallery/${album.slug}`, view: 'album', album })),
+  ];
+  return enabledLocales.flatMap(locale => routes.map(props => ({
+    params: { route: href(locale, props.route).slice(1, -1) || undefined }, props: { ...props, locale },
+  })));
+}
+interface Props {
+  locale: Locale;
+  route: string;
+  view: string;
+  post?: typeof content.articles[number];
+  album?: PublicAlbum;
+}
+const { locale, route, view, post, album } = Astro.props;
+const labels: Record<string, string> = {
+  writing: sectionLabel('writing', locale), games: gamePageTitle(locale), gallery: sectionLabel('gallery', locale),
+  stream: copy(locale).allPhotosTitle, notes: sectionLabel('notes', locale),
+  projects: sectionLabel('projects', locale), about: sectionLabel('about', locale),
+};
+---
+{view === 'reading' && post ? <Reading locale={locale} post={post} /> : (
+  <BaseLayout locale={locale} route={route} title={album ? localize(album.title, locale) : labels[view]}
+    fallback={album ? resolveTranslation(album.body, locale).fallback : (view === 'about' || view === 'projects') && resolveTranslation(content[view], locale).fallback}>
+    {view === 'home' && <Home locale={locale} />}
+    {view === 'writing' && <Writing locale={locale} />}
+    {view === 'games' && <Games locale={locale} />}
+    {view === 'gallery' && <Gallery locale={locale} mode="index" />}
+    {view === 'stream' && <Gallery locale={locale} mode="all" />}
+    {view === 'album' && <Gallery locale={locale} mode="album" album={album} />}
+    {view === 'notes' && <Notes locale={locale} />}
+    {view === 'projects' && <Projects locale={locale} />}
+    {view === 'about' && <About locale={locale} />}
+  </BaseLayout>
+)}

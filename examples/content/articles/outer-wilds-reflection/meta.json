@@ -1,0 +1,19 @@
+{
+  "id": "outer-wilds-reflection",
+  "slug": "outer-wilds-reflection",
+  "category": "game",
+  "date": "2026-12-04",
+  "title": {
+    "zh": "在二十二分钟的循环里，学会与宇宙告别：《星际拓荒》玩后感",
+    "en": "Learning to Say Goodbye in 22-Minute Loops: On Outer Wilds"
+  },
+  "description": {
+    "zh": "没有任何数值成长，唯一带进下一次循环的，只有你在篝火旁记住的知识与好奇心。",
+    "en": "With zero stats or upgrades, the only thing you carry across loops is curiosity and memory."
+  },
+  "subtitle": {
+    "zh": "一款把“理解世界本身”当作唯一推进机制的游戏，如何在结局的篝火前让人安静下来。",
+    "en": "How a game built purely on understanding its clockwork solar system earns one of the quietest endings in the medium."
+  },
+  "coverMediaId": "outer-wilds"
+}

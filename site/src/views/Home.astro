@@ -1,0 +1,117 @@
+---
+import { localize, signalParts } from '@cairn/shared';
+import type { Locale } from '@cairn/shared';
+import PostRow from '../components/PostRow.astro';
+import GameCard from '../components/GameCard.astro';
+import AlbumCard from '../components/AlbumCard.astro';
+import Icon from '../components/Icon.astro';
+import { articleFor, content, imageFor, mediaUrl } from '../lib/content.ts';
+import { copy, href, translated } from '../lib/i18n.ts';
+const { locale } = Astro.props as { locale: Locale };
+const { site, sections, now, articles, games, gallery } = content;
+const t = copy(locale);
+const hero = imageFor(site.heroMediaId);
+const whispers = site.whispers.map(value => localize(value, locale));
+const homeGames = (games.some(game => game.featured) ? games.filter(game => game.featured) : games).slice(0, 4);
+const homeAlbums = (gallery.some(album => album.featured) ? gallery.filter(album => album.featured) : gallery).slice(0, 2);
+---
+<div class="home-hero">
+  <div class:list={['home-hero-grid', { 'without-portrait': !hero }]}>
+    <div class="hero-copy">
+      <h1 class="hero-greeting">{localize(site.greeting, locale)}</h1>
+      <p class="hero-signature">{localize(site.description, locale)}</p>
+      {now.length > 0 && <div class="now-signal-row" id="nowSignalRow">
+        {now.map((item, index) => {
+          const game = games.find(game => game.id === item.gameId);
+          const post = articleFor(item.postId ?? game?.postId);
+          const link = post ? href(locale, `writing/${post.slug}`) : game ? `${href(locale, 'games')}#games-year-${game.year}` : undefined;
+          const text = localize(item.text, locale);
+          const parts = signalParts(text);
+          return <span class="now-signal-item" hidden={index !== 0}>
+            {item.active && <span class="signal-dot" aria-hidden="true"></span>}
+            {link && !parts.some(part => part.emphasis) ? <a class="signal-highlight" href={link}>{text}</a>
+              : <span>{parts.map(part => part.emphasis ? (link
+                ? <a class="signal-highlight" href={link}>{part.text}</a>
+                : <span class="signal-highlight">{part.text}</span>) : part.text)}</span>}
+          </span>;
+        })}
+      </div>}
+      {(site.social.length > 0 || site.email) && <div class="hero-socials">
+        {site.social.map(link => <a class="social-icon-btn" href={link.url} data-label={localize(link.label, locale)} aria-label={localize(link.label, locale)}><Icon name={link.icon} /></a>)}
+        {site.email && <>
+          <a class="social-icon-btn" id="homeEmailBtn" href={`mailto:${site.email}`} data-label={translated(locale, '邮箱', 'Email')}
+            data-email={site.email} data-copied={t.emailCopied} aria-label={translated(locale, '复制邮箱', 'Copy email address')}><Icon name="email" /></a>
+          <span class="email-inline-status" id="emailInlineStatus" role="status"></span>
+        </>}
+      </div>}
+    </div>
+    {hero && <div class="hero-portrait-col" data-whispers={JSON.stringify(whispers)}>
+      {whispers.length > 0 ? <button type="button" class="hero-portrait-btn" aria-label={translated(locale, '松枝案头短句', 'A note from the desk')}>
+        <span class="hero-portrait-wrap"><img class="hero-portrait" src={mediaUrl(hero)} alt={site.heroAlt ? localize(site.heroAlt, locale) : ''} fetchpriority="high" /></span>
+      </button> : <div class="hero-portrait-wrap"><img class="hero-portrait" src={mediaUrl(hero)} alt={site.heroAlt ? localize(site.heroAlt, locale) : ''} fetchpriority="high" /></div>}
+      {whispers.length > 0 && <p class="pine-whisper" aria-live="polite"></p>}
+    </div>}
+  </div>
+</div>
+{sections.writing && articles.length > 0 && <section class="home-col">
+  <div class="section-label-row home-section-head"><h2><a class="section-label section-label-link" href={href(locale, 'writing')}>{site.copy?.homeRecentWriting?.[locale] ?? t.recentWritingHeading}</a></h2></div>
+  <div class="writing-list" id="homeWritingList">{articles.slice(0, 5).map(post => <PostRow post={post} locale={locale} />)}</div>
+</section>}
+{sections.games && homeGames.length > 0 && <section class="home-col home-shelf-section">
+  <div class="section-label-row home-shelf-head"><h2><a class="section-label section-label-link" href={href(locale, 'games')}>{site.copy?.homeRecentGames?.[locale] ?? t.homeRecentGames}</a></h2></div>
+  <div class="home-games-row">{homeGames.map(game => <GameCard game={game} locale={locale} home />)}</div>
+</section>}
+{sections.gallery && homeAlbums.length > 0 && <section class="home-col home-shelf-section">
+  <div class="section-label-row home-shelf-head"><h2><a class="section-label section-label-link" href={href(locale, 'gallery')}>{site.copy?.homeFeaturedAlbums?.[locale] ?? t.homeFeaturedAlbums}</a></h2></div>
+  <div class="home-albums-row">{homeAlbums.map(album => <AlbumCard album={album} locale={locale} />)}</div>
+</section>}
+<script>
+  const portrait = document.querySelector<HTMLElement>('[data-whispers]');
+  const portraitButton = portrait?.querySelector('button');
+  const whisper = portrait?.querySelector('.pine-whisper');
+  if (portrait && portraitButton && whisper) {
+    const lines: string[] = JSON.parse(portrait.dataset.whispers!);
+    let index = 0;
+    portraitButton.addEventListener('click', () => {
+      whisper.textContent = lines[index];
+      whisper.classList.add('visible');
+      index = (index + 1) % lines.length;
+    });
+  }
+  const email = document.querySelector<HTMLAnchorElement>('#homeEmailBtn');
+  const status = document.querySelector('#emailInlineStatus');
+  if (email && status && navigator.clipboard) {
+    let timer: ReturnType<typeof setTimeout>;
+    email.addEventListener('click', async event => {
+      event.preventDefault();
+      try { await navigator.clipboard.writeText(email.dataset.email!); }
+      catch { location.href = email.href; return; }
+      status.textContent = email.dataset.copied!;
+      status.classList.add('visible');
+      email.classList.add('is-copied');
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        status.classList.remove('visible');
+        email.classList.remove('is-copied');
+      }, 2000);
+    });
+  }
+  const row = document.querySelector('#nowSignalRow');
+  const items = [...document.querySelectorAll<HTMLElement>('.now-signal-item')];
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  if (row && items.length > 1) {
+    let index = 0;
+    setInterval(() => {
+      if (row.matches(':hover, :focus-within') || document.hidden || reduced.matches) return;
+      row.classList.add('fading');
+      setTimeout(() => {
+        if (!row.matches(':hover, :focus-within')) {
+          items[index].hidden = true;
+          index = (index + 1) % items.length;
+          items[index].hidden = false;
+        }
+        row.classList.remove('fading');
+      }, 260);
+    }, 6500);
+  }
+</script>

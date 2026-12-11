@@ -1,0 +1,223 @@
+import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+import { z } from 'zod';
+import {
+  aboutSchema, albumSchema, articleSchema, extractMarkdownMediaIds, gameSchema, locales, localize,
+  mediaSchema, noteSchema, nowSchema, parseContent, siteSchema, splitMarkdown,
+} from '@cairn/shared';
+import type { Site } from '@cairn/shared';
+import { collections, isWritingCollection, isWritingPage, writingPages } from '../contracts.ts';
+import type { Bilingual, Collection, Entry, Kind } from '../contracts.ts';
+import { assertInsideRoot, identifier, readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
+
+const schemas = {
+  articles: articleSchema, gallery: albumSchema, games: gameSchema, notes: noteSchema,
+  projects: z.null(), media: mediaSchema, now: nowSchema, site: siteSchema, about: z.null(),
+};
+const bodySchema = z.object({ zh: z.string().optional(), en: z.string().optional() });
+const list = (directory: string) => existsSync(directory) ? readdirSync(directory, { withFileTypes: true }) : [];
+export const kinds = z.enum([...collections, 'now', 'site', ...writingPages]);
+export const saveSchema = z.object({ data: z.unknown(), body: bodySchema.optional() });
+const categoryMoves = z.partialRecord(z.enum(['articleCategories', 'albumCategories']), z.record(identifier, identifier));
+export const markdownBody = (text: string) => splitMarkdown(text).markdownText;
+
+export function contentPath(kind: Kind, key: string) {
+  if (isWritingPage(kind)) {
+    if (key !== 'index') throw new StudioError(404, '页面不存在');
+    return `pages/${kind}`;
+  }
+  if (kind === 'now' || kind === 'site') return `${kind}.json`;
+  if (!key || key === '.' || key === '..' || /[/\\:]/.test(key)) throw new StudioError(400, '无效的内容文件名');
+  return isWritingCollection(kind) ? `${kind}/${key}` : `${kind}/${key}.json`;
+}
+
+export class ContentStore {
+  readonly root: string;
+  constructor(root: string) { this.root = root; }
+
+  path(path: string) { return assertInsideRoot(this.root, path); }
+
+  files(kind: Kind, key: string) {
+    const path = contentPath(kind, key);
+    if (!isWritingPage(kind) && !isWritingCollection(kind)) return [path];
+    const bodies = locales.map(locale => `${path}/${locale}.md`);
+    return isWritingCollection(kind) ? [`${path}/meta.json`, ...bodies] : bodies;
+  }
+
+  get<K extends Kind>(kind: K, key: string): Entry<K> | undefined {
+    const [first] = this.files(kind, key);
+    const hasData = !isWritingPage(kind) && existsSync(this.path(first));
+    if (!hasData && kind !== 'now' && !isWritingPage(kind)) return;
+    const data = isWritingPage(kind) ? null : parseContent<unknown>(schemas[kind], hasData ? readJson(this.path(first)) : [], this.path(first));
+    let body: Bilingual | undefined;
+    let saved = hasData;
+    if (isWritingCollection(kind) || isWritingPage(kind)) {
+      const folder = contentPath(kind, key);
+      body = Object.fromEntries(locales.map(locale => {
+        const text = readText(this.path(`${folder}/${locale}.md`));
+        if (text !== undefined) saved = true;
+        return [locale, text ?? ''];
+      }));
+    }
+    return { kind, key, data, body, saved } as Entry<K>;
+  }
+
+  list<K extends Collection>(kind: K): Entry<K>[] {
+    const entries = list(this.path(kind));
+    const keys = isWritingCollection(kind) ? entries.filter(entry => entry.isDirectory()).map(entry => entry.name)
+      : entries.filter(entry => entry.isFile() && entry.name.endsWith('.json')).map(entry => entry.name.slice(0, -5));
+    return keys.map(key => this.get(kind, key)).filter((entry): entry is Entry<K> => !!entry);
+  }
+
+  site() {
+    const entry = this.get('site', 'index');
+    if (!entry) throw new StudioError(400, '内容目录缺少 site.json');
+    return entry.data;
+  }
+
+  save<K extends Kind>(kind: K, key: string, input: z.infer<typeof saveSchema>, moves?: z.infer<typeof categoryMoves>) {
+    const [file] = this.files(kind, key);
+    if (collections.some(collection => collection === kind) && !existsSync(this.path(file))) identifier.parse(key);
+    const data = schemas[kind].parse(input.data);
+    if (data && 'id' in data && data.id !== key && data.id !== (this.get(kind, key)?.data as { id?: string } | undefined)?.id) {
+      throw new StudioError(400, '新条目的标识须与文件名一致');
+    }
+    if (kind === 'site') {
+      const site = data as Site;
+      const migration = categoryMoves.optional().parse(moves);
+      const changes: { path: string; before: string; after: object }[] = [];
+      for (const [collection, field] of [['articles', 'articleCategories'], ['gallery', 'albumCategories']] as const) {
+        const ids = new Set(site[field].map(category => category.id));
+        for (const entry of this.list(collection)) {
+          const { category } = entry.data;
+          if (ids.has(category)) continue;
+          const target = migration?.[field]?.[category];
+          if (!target || !ids.has(target)) throw new StudioError(400, '这个分类仍有内容，请选择迁入分类');
+          const path = this.path(this.files(collection, entry.key)[0]);
+          changes.push({ path, before: readText(path)!, after: { ...entry.data, category: target } });
+        }
+      }
+      const sitePath = this.path('site.json');
+      const before = readText(sitePath);
+      try {
+        for (const change of changes) writeJson(change.path, change.after);
+        writeJson(sitePath, site);
+      } catch (error) {
+        for (const { path, before } of changes) writeText(path, before);
+        if (before !== undefined) writeText(sitePath, before);
+        throw error;
+      }
+      return this.get(kind, key)!;
+    }
+    if (isWritingCollection(kind) && data && 'slug' in data) {
+      const site = this.site();
+      const categories = kind === 'articles' ? site.articleCategories : site.albumCategories;
+      if (!categories.some(category => category.id === data.category)) throw new StudioError(400, '所选分类已不存在，请重新选择');
+      if (this.list(kind).some(entry => entry.key !== key && entry.data.slug === data.slug)) {
+        throw new StudioError(400, `自定义链接已被其他${kind === 'articles' ? '文章' : '影集'}使用，请换一个`);
+      }
+    }
+    if (isWritingCollection(kind) && data && 'status' in data && data.status === 'published' && input.body) {
+      aboutSchema.parse(Object.fromEntries(locales.map(locale => {
+        const body = input.body?.[locale] ?? this.get(kind, key)?.body?.[locale] ?? '';
+        return [locale, markdownBody(body).trim() || undefined];
+      })));
+    }
+    if (!isWritingPage(kind)) writeJson(this.path(file), data);
+    if (input.body && (isWritingCollection(kind) || isWritingPage(kind))) {
+      const folder = contentPath(kind, key);
+      for (const locale of locales) {
+        const text = input.body[locale];
+        if (text === undefined) continue;
+        const path = this.path(`${folder}/${locale}.md`);
+        if (text) writeText(path, text);
+        else rmSync(path, { force: true });
+      }
+    }
+    return this.get(kind, key)!;
+  }
+
+  remove(kind: Collection, key: string) {
+    for (const path of this.files(kind, key)) rmSync(this.path(path), { force: true });
+    if (isWritingCollection(kind)) {
+      const folder = this.path(contentPath(kind, key));
+      if (existsSync(folder) && !readdirSync(folder).length) rmSync(folder, { recursive: true });
+    }
+  }
+
+  reorder(kind: 'games' | 'gallery', keys: string[]) {
+    const entries = this.list(kind).sort((a, b) => a.data.order - b.data.order || a.key.localeCompare(b.key));
+    const byKey = new Map(entries.map(entry => [entry.key, entry]));
+    const selected = new Set(keys);
+    if (selected.size !== keys.length || keys.some(key => !byKey.has(key))) throw new StudioError(400, '排序条目已变化，请刷新');
+    let index = 0;
+    return entries.map((entry, order) => {
+      const item = selected.has(entry.key) ? byKey.get(keys[index++])! : entry;
+      if (item.data.order === order) return item;
+      return this.save(kind, item.key, { data: { ...item.data, order } });
+    });
+  }
+
+  mediaReferences(id: string) {
+    const locations = new Set<string>();
+    for (const [path, ids] of this.references()) {
+      if (!ids.has(id)) continue;
+      const [kind, file] = path.split('/');
+      if (kind === 'site.json' || kind === 'now.json') locations.add('首页');
+      else if (kind === 'pages') locations.add(file === 'about' ? '关于页' : file === 'projects' ? '项目页' : '页面');
+      else if (kind === 'articles' || kind === 'gallery' || kind === 'games' || kind === 'notes') {
+        const entry = this.get(kind, isWritingCollection(kind) ? file : file.replace(/\.json$/, ''));
+        if (!entry) continue;
+        const title = 'title' in entry.data ? localize(entry.data.title, 'zh') : localize(entry.data.text, 'zh');
+        const type = { articles: '文章', gallery: '影集', games: '游戏', notes: '动态' }[kind];
+        locations.add(`${type} · 《${title.trim().slice(0, 48) || '未命名'}》`);
+      } else if (kind === 'media') locations.add('视频封面');
+      else locations.add('其他内容');
+    }
+    return [...locations];
+  }
+
+  referencedMedia(kind: Kind, key: string, references: ReturnType<ContentStore['references']>, media: ReadonlyMap<string, Entry<'media'>>) {
+    const items = new Set<Entry<'media'>>();
+    for (const path of this.files(kind, key)) {
+      for (const id of references.get(path) ?? []) {
+        const entry = media.get(id);
+        if (!entry) continue;
+        items.add(entry);
+        if (entry.data.kind === 'video') {
+          const poster = media.get(entry.data.posterMediaId);
+          if (poster) items.add(poster);
+        }
+      }
+    }
+    return items;
+  }
+
+  references() {
+    const sources = new Map<string, Set<string>>();
+    const scan = (value: unknown, ids: Set<string>) => {
+      if (Array.isArray(value)) value.forEach(item => scan(item, ids));
+      else if (value && typeof value === 'object') {
+        for (const [key, item] of Object.entries(value)) {
+          if ((key === 'mediaId' || key.endsWith('MediaId')) && typeof item === 'string') ids.add(item);
+          scan(item, ids);
+        }
+      }
+    };
+    const visit = (directory: string) => {
+      for (const file of list(directory)) {
+        if (file.name.startsWith('.') || file.name === 'node_modules' || (directory === this.root && ['assets', 'projects'].includes(file.name))) continue;
+        const path = join(directory, file.name);
+        if (file.isDirectory()) { visit(path); continue; }
+        if (!file.isFile() || !/\.(json|md)$/i.test(file.name)) continue;
+        const ids = new Set<string>();
+        if (path === this.path('site.json')) scan(this.site(), ids);
+        else if (/\.json$/i.test(file.name)) scan(readJson(path), ids);
+        else for (const id of extractMarkdownMediaIds(markdownBody(readText(path)!))) ids.add(id);
+        if (ids.size) sources.set(relative(this.root, path).split(sep).join('/'), ids);
+      }
+    };
+    visit(this.root);
+    return sources;
+  }
+}

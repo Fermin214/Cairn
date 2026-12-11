@@ -1,0 +1,89 @@
+# Cairn
+
+一套面向单人创作者的双语静态个人网站与本地写作工作台。
+
+*A calm, bilingual static personal website paired with a local writing studio — plain Markdown source, zero server maintenance.*
+
+我的网站：[hifermin.com](https://hifermin.com)
+
+![公开站首页](docs/images/site-home.jpg)
+
+![公开站游戏档案](docs/images/site-games.jpg)
+
+![公开站相册](docs/images/site-gallery.jpg)
+
+![本地写作工作台](docs/images/studio-writing.jpg)
+
+![中英双语对照写作](docs/images/studio-compare.jpg)
+
+---
+
+## 这是什么
+
+Cairn 由两部分组成：
+
+- **公开静态站（`site/`）**：基于 Astro 7 构建，零后端数据库、零服务器维护，可直接免费托管在 Cloudflare Workers Static Assets。包含**文章、游戏记录、图文影集、日常动态、项目、关于**六个频道，支持中英双语或纯中文单语、浅色/深色主题、RSS 与 Sitemap。
+- **本地工作台（`studio/`）**：只运行在自己电脑上的写作与出版台，用完即关，公网不留后台入口。支持所见即所得 Markdown 写作、中英双语对照、Obsidian 单文件导入（自动收齐本地图片）、自动压缩 WebP 与 1080p 视频、一键本地预览与同步发布。
+
+所有内容以纯文本 Markdown 与 JSON 保存在你自己的内容文件夹里，不锁死任何工具。
+
+## 主要特性
+
+- **统一写作体验**：文章、影集、项目、关于共用同一套稿纸编辑器，图片与视频直接拖入正文；影集自动提取正文照片生成照片流与照片墙。
+- **Obsidian 友好**：配置一次本机 Obsidian 仓库目录，导入单篇笔记时自动解析本地附件并压缩入库。
+- **按需扩展，零强制依赖**：图片可本地打包或托管至 Cloudflare R2；评论（Artalk）、访问统计（Umami）、AI 英文翻译辅助与 [Moerise](https://moerise.hifermin.com)（我做的另一个开源笔记工具）动态导入均为可选开关，不配置不影响正常建站。
+- **程序与内容分离**：`Cairn` 程序仓只负责网站模板与工作台，你的文章、照片和配置放在独立的私有内容文件夹中，升级程序不会覆盖个人数据。
+
+## 快速体验（3 步在本地跑起来）
+
+需要本机已安装 **Node.js 24+** 与 **Git**（如需在工作台处理短视频，再可选安装 FFmpeg）。
+
+```bash
+git clone https://github.com/Fermin214/Cairn.git
+cd Cairn
+npm install
+npm link
+```
+
+安装完成后，在任意终端目录直接输入一行命令启动工作台并自动打开浏览器：
+
+```bash
+cairn
+```
+
+首次打开会加载内置示例站，方便直接体验写作、相册、双语对照与本地预览。准备好建立自己的网站时，点概览顶部的「选择内容文件夹」即可开始。
+
+> 不想全局链接也可以在仓库目录内运行 `npm run studio`。
+
+## 建站与免费上线
+
+完整的新手部署指南见 **[部署与建站指南](docs/DEPLOYMENT.md)**，涵盖：
+
+1. Windows 环境安装与全局 `cairn` 命令配置
+2. 创建你的个人私有内容仓库（与 Cairn 程序分离）
+3. 连接 Cloudflare Workers 免费上线（含可直接复制的 GitHub Actions 自动部署模板）
+4. 可选配置：Cloudflare R2 图床、Obsidian 导入、Artalk 评论、Umami 统计、AI 英文翻译与 [Moerise](https://moerise.hifermin.com) 导入
+
+## 目录结构
+
+```text
+packages/shared/   共享数据结构、Markdown 解析与校验规则
+site/              Astro 7 静态公开站
+studio/            本地写作工作台（React + Vite + Fastify）
+examples/content/  内置中英双语示例内容（零私人数据）
+docs/              设计规范（DESIGN-SYSTEM.md）与部署指南（DEPLOYMENT.md）
+```
+
+## 常用开发命令
+
+```bash
+npm run dev          # 启动公开站开发预览
+npm run build        # 构建公开静态站（读取 CAIRN_CONTENT_DIR，默认 examples/content）
+npm run studio       # 启动本地写作工作台
+npm run check        # 全仓类型检查、内容校验与 Astro 检查
+npm test             # 运行单元测试
+```
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,36 @@
+---
+interface Props { choices: [string, string][]; label: string; active: string; class?: string; }
+const { choices, label, active, class: className } = Astro.props;
+---
+<div class={className} role="group" aria-label={label}>
+  {choices.map(([value, text]) => <button type="button"
+    class:list={['filter-pill', { active: value === active }]} data-filter={value} aria-pressed={value === active}>{text}</button>)}
+</div>
+<script>
+  for (const root of document.querySelectorAll<HTMLElement>('[data-filters]')) {
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>('.filter-pill')];
+    const entries = [...root.querySelectorAll<HTMLElement>('[data-category]')];
+    const years = [...root.querySelectorAll<HTMLElement>('.year-group')];
+    const count = root.querySelector<HTMLElement>('[data-count]');
+    const empty = root.querySelector<HTMLElement>('.empty-state');
+    root.addEventListener('click', event => {
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-filter]');
+      if (!button) return;
+      const key = button.dataset.filter;
+      for (const choice of buttons) {
+        const active = choice.dataset.filter === key;
+        choice.classList.toggle('active', active);
+        choice.setAttribute('aria-pressed', String(active));
+      }
+      let visible = 0;
+      for (const item of entries) {
+        item.hidden = key !== 'all' && key !== item.dataset.category;
+        if (!item.hidden) visible++;
+      }
+      for (const year of years) year.hidden = !year.querySelector('[data-category]:not([hidden])');
+      if (count) count.textContent = `${visible} ${visible === 1 ? count.dataset.single : count.dataset.count}`;
+      if (empty) empty.hidden = visible > 0;
+      if (button.matches('.empty-reset-btn')) buttons[0]?.focus();
+    });
+  }
+</script>

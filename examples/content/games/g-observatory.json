@@ -1,0 +1,16 @@
+{
+  "id": "g-observatory",
+  "title": {
+    "zh": "群山观测者",
+    "en": "Mountain Observatory"
+  },
+  "goty": false,
+  "note": {
+    "zh": "最近晚上慢慢闲逛的风景向独立作品。",
+    "en": "A quiet evening wander through misty ruins."
+  },
+  "year": 2026,
+  "coverMediaId": "observatory",
+  "featured": true,
+  "order": 1
+}

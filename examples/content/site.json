@@ -1,0 +1,111 @@
+{
+  "name": "Cairn",
+  "url": "https://cairn.example",
+  "greeting": {
+    "zh": "你好，欢迎来到 Cairn",
+    "en": "Hi, welcome to Cairn"
+  },
+  "description": {
+    "zh": "写写文章、记记通关的游戏，顺手整理日常拍的照片。",
+    "en": "Essays, finished game logs, and everyday photos in one place."
+  },
+  "email": "hello@cairn.example",
+  "avatarMediaId": "pine",
+  "heroMediaId": "pine",
+  "whispers": [
+    {
+      "zh": "今天也要记得存档。",
+      "en": "Remember to save your game today."
+    },
+    {
+      "zh": "慢慢写，不赶进度。",
+      "en": "No rush—write when there’s something to say."
+    },
+    {
+      "zh": "看到这句说明你点到了彩蛋。",
+      "en": "You found the little easter egg."
+    }
+  ],
+  "social": [
+    {
+      "icon": "zhihu",
+      "label": {
+        "zh": "知乎",
+        "en": "Zhihu"
+      },
+      "url": "https://cairn.example/zhihu"
+    },
+    {
+      "icon": "heybox",
+      "label": {
+        "zh": "小黑盒",
+        "en": "Heybox"
+      },
+      "url": "https://cairn.example/heybox"
+    },
+    {
+      "icon": "steam",
+      "label": {
+        "zh": "Steam",
+        "en": "Steam"
+      },
+      "url": "https://cairn.example/steam"
+    },
+    {
+      "icon": "github",
+      "label": {
+        "zh": "GitHub",
+        "en": "GitHub"
+      },
+      "url": "https://cairn.example/github"
+    }
+  ],
+  "footer": [
+    {
+      "label": "Moerise",
+      "url": "https://moerise.hifermin.com"
+    }
+  ],
+  "umami": {
+    "mode": "disabled"
+  },
+  "articleCategories": [
+    {
+      "id": "essay",
+      "label": {
+        "zh": "随笔",
+        "en": "Essay"
+      }
+    },
+    {
+      "id": "game",
+      "label": {
+        "zh": "玩后感",
+        "en": "Game Notes"
+      }
+    },
+    {
+      "id": "building",
+      "label": {
+        "zh": "折腾",
+        "en": "Building"
+      }
+    }
+  ],
+  "albumCategories": [
+    {
+      "id": "game",
+      "label": {
+        "zh": "游戏截图",
+        "en": "Screenshots"
+      }
+    },
+    {
+      "id": "photo",
+      "label": {
+        "zh": "摄影",
+        "en": "Photography"
+      }
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+---
+import { localize } from '@cairn/shared';
+import type { Locale } from '@cairn/shared';
+import Lightbox from '../components/Lightbox.astro';
+import LightboxLink from '../components/LightboxLink.astro';
+import { content, frameFor, sectionLabel } from '../lib/content.ts';
+const { locale } = Astro.props as { locale: Locale };
+---
+<div class="narrow-col">
+  <div class="page-heading"><h1>{sectionLabel('notes', locale)}</h1></div>
+  <div class="notes-timeline">
+    {content.notes.map(note => {
+      const frame = note.image && frameFor(note.image, locale);
+      return <article class="note-entry">
+        <time class="note-date tabular" datetime={note.date}>{note.date.replaceAll('-', '.')}</time>
+        <div class="note-body">
+          <p>{localize(note.text, locale)}</p>
+          {frame && <div data-lightbox-group><LightboxLink frame={frame}>
+            <img class="note-img" src={frame.preview} alt={frame.title} width={frame.width} height={frame.height} loading="lazy" />
+          </LightboxLink></div>}
+        </div>
+      </article>;
+    })}
+  </div>
+</div>
+{content.notes.some(note => note.image) && <Lightbox locale={locale} />}

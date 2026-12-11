@@ -1,0 +1,47 @@
+---
+import type { MarkdownHeading } from 'astro';
+import type { Locale } from '@cairn/shared';
+import { copy, translated } from '../lib/i18n.ts';
+interface Props { locale: Locale; headings: MarkdownHeading[]; }
+const { locale, headings } = Astro.props;
+const visible = headings.filter(heading => heading.depth === 2 || heading.depth === 3);
+---
+{visible.length > 0 && <aside class="side-toc visible" aria-label={translated(locale, '文章目录', 'Table of contents')}>
+  <div class="toc-trigger" aria-hidden="true">
+    <div class="toc-dashes">
+      {visible.map((heading, index) => <span class:list={['toc-dash', `lvl-${heading.depth - 1}`, { active: index === 0 }]}></span>)}
+    </div>
+  </div>
+  <nav class="toc-panel">
+    <div class="toc-panel-title">{copy(locale).tocTitle}</div>
+    <ul class="toc-list">
+      {visible.map((heading, index) => <li><a class:list={['toc-item-btn', { active: index === 0 }]}
+        href={`#${encodeURIComponent(heading.slug)}`} aria-current={index === 0 ? 'location' : undefined}>{heading.text}</a></li>)}
+    </ul>
+  </nav>
+</aside>}
+<script>
+  const links = [...document.querySelectorAll<HTMLAnchorElement>('.toc-item-btn')];
+  const dashes = [...document.querySelectorAll('.toc-dash')];
+  const headings = links.map(link => document.getElementById(decodeURIComponent(link.hash.slice(1))));
+  headings.forEach(heading => heading?.setAttribute('tabindex', '-1'));
+  let active = -1;
+  function sync() {
+    const atBottom = Math.ceil(scrollY + innerHeight) >= document.documentElement.scrollHeight;
+    const anchor = atBottom ? links.findIndex(link => link.hash === location.hash) : -1;
+    const index = Math.max(0, anchor, headings.findLastIndex(heading => !!heading && heading.getBoundingClientRect().top <= 160));
+    if (active === index) return;
+    active = index;
+    links.forEach((link, position) => {
+      link.classList.toggle('active', active === position);
+      dashes[position].classList.toggle('active', active === position);
+      if (position === active) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
+    });
+  }
+  if (links.length) {
+    sync();
+    window.addEventListener('scroll', sync, { passive: true });
+    window.addEventListener('hashchange', sync);
+  }
+</script>

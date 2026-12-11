@@ -1,0 +1,15 @@
+{
+  "id": "g-phantom-blade",
+  "title": {
+    "zh": "影之刃零",
+    "en": "Phantom Blade Zero"
+  },
+  "goty": false,
+  "note": {
+    "zh": "暂未找封面时的文字排版占位示例。",
+    "en": "Typographic fallback card when cover art is pending."
+  },
+  "year": 2026,
+  "featured": true,
+  "order": 3
+}

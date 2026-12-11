@@ -1,0 +1,212 @@
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { BookOpen, Camera, FileText, Folder, Gamepad2, House, LayoutDashboard, Menu, MessageSquare, Moon, Settings2, Square, Sun, Sprout, X } from 'lucide-react';
+import type { Overview } from '../contracts.ts';
+import { api, bindWorkspace, mediaUrl } from './api.ts';
+import { Studio } from './context.ts';
+import { Button, Modal } from './components/ui.tsx';
+import { OverviewView } from './views/OverviewView.tsx';
+import { GamesView } from './views/GamesView.tsx';
+import { NotesView } from './views/NotesView.tsx';
+import { HomeView } from './views/HomeView.tsx';
+import { SettingsView } from './views/SettingsView.tsx';
+
+const ArticlesView = lazy(() => import('./views/ArticlesView.tsx').then(module => ({ default: module.ArticlesView })));
+const GalleryView = lazy(() => import('./views/GalleryView.tsx').then(module => ({ default: module.GalleryView })));
+const ProjectsView = lazy(() => import('./views/ProjectsView.tsx').then(module => ({ default: module.ProjectsView })));
+const AboutView = lazy(() => import('./views/AboutView.tsx').then(module => ({ default: module.AboutView })));
+
+const groups = [
+  [{ id: 'overview', name: '概览', icon: LayoutDashboard, component: OverviewView }],
+  [
+    { id: 'articles', section: 'writing', name: '文章', icon: FileText, component: ArticlesView },
+    { id: 'games', section: 'games', name: '游戏', icon: Gamepad2, component: GamesView },
+    { id: 'gallery', section: 'gallery', name: '相册', icon: Camera, component: GalleryView },
+    { id: 'notes', section: 'notes', name: '动态', icon: MessageSquare, component: NotesView },
+  ],
+  [
+    { id: 'home', name: '首页', icon: House, component: HomeView },
+    { id: 'projects', section: 'projects', name: '项目', icon: Folder, component: ProjectsView },
+    { id: 'about', section: 'about', name: '关于', icon: BookOpen, component: AboutView },
+  ],
+  [{ id: 'settings', name: '设置', icon: Settings2, component: SettingsView }],
+] as const;
+const items = [...groups[0], ...groups[1], ...groups[2], ...groups[3]];
+
+const initialTheme = () => localStorage.getItem('cairn-studio-theme') === 'dark' ? 'dark'
+  : localStorage.getItem('cairn-studio-theme') === 'light' ? 'light'
+    : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+
+type Notice = { message: string; error: boolean };
+type UndoAction = { undo: () => void; commit?: () => void };
+type UndoNotice = { message: string; actions: UndoAction[]; remaining: number };
+
+export function App() {
+  const [route, setRoute] = useState(() => location.hash.slice(1));
+  const [section, entryKey] = route.split('/');
+  const mediaTab = section === 'media';
+  const view = mediaTab ? 'gallery' : items.find(item => item.id === section)?.id ?? 'overview';
+  const [overview, setOverview] = useState<Overview>();
+  const [revision, setRevision] = useState(0);
+  const [drawer, setDrawer] = useState(false);
+  const [theme, setTheme] = useState(initialTheme);
+  const guards = useRef(new Set<() => Promise<boolean>>());
+  const [sectionDraft, setSectionDraft] = useState<Overview['sections']>();
+  const guardNavigation = useCallback((handler: () => Promise<boolean>) => {
+    guards.current.add(handler);
+    return () => { guards.current.delete(handler); };
+  }, []);
+  const bilingual = overview?.bilingual === true;
+  const [notice, setNotice] = useState<Notice>();
+  const [undoNotice, setUndoNotice] = useState<UndoNotice>();
+  const pendingUndo = useRef<UndoNotice>(undefined);
+  const [paused, setPaused] = useState(false);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  function finishUndo(restore = false) {
+    const group = pendingUndo.current;
+    if (!group) return;
+    pendingUndo.current = undefined;
+    setUndoNotice(undefined);
+    setPaused(false);
+    if (restore) for (const { undo } of group.actions.toReversed()) undo();
+    else for (const { commit } of group.actions) commit?.();
+  }
+  const notify = (message: string, error = false) => setNotice({ message, error });
+  function notifyUndo(message: string, undo: () => void, commit?: () => void) {
+    const actions = [...(pendingUndo.current?.actions ?? []), { undo, commit }];
+    const next = { message, actions, remaining: 5000 };
+    pendingUndo.current = next;
+    setUndoNotice(next);
+  }
+  const refresh = () => setRevision(value => value + 1);
+
+  async function reloadWorkspace(id: string) {
+    bindWorkspace(id, true);
+    const next = await api<Overview>('/overview');
+    history.replaceState(null, '', '#overview');
+    setRoute('overview');
+    setOverview(next);
+    window.scrollTo(0, 0);
+    refresh();
+  }
+
+  useEffect(() => {
+    let active = true;
+    api<Overview>('/overview').then(data => {
+      if (active && bindWorkspace(data.workspaceId)) setOverview(data);
+    })
+      .catch(error => { if (active) notify(error.message, true); });
+    return () => { active = false; };
+  }, [revision]);
+  useEffect(() => {
+    let moving = false;
+    const update = async () => {
+      if (moving || location.hash.slice(1) === route) return;
+      moving = true;
+      let allowed = true;
+      for (const guard of [...guards.current].reverse()) {
+        if (!await guard()) { allowed = false; break; }
+      }
+      moving = false;
+      if (!allowed) { history.replaceState(null, '', route ? `#${route}` : `${location.pathname}${location.search}`); return; }
+      finishUndo();
+      setNotice(undefined);
+      const next = location.hash.slice(1);
+      setRoute(next); window.scrollTo(0, 0);
+      if (!next || next === 'overview') refresh();
+    };
+    addEventListener('hashchange', update);
+    return () => removeEventListener('hashchange', update);
+  }, [route]);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('cairn-studio-theme', theme);
+  }, [theme]);
+  useEffect(() => {
+    if (!notice || notice.error) return;
+    const timer = setTimeout(() => setNotice(undefined), 4200);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  useEffect(() => {
+    if (!undoNotice || paused) return;
+    const start = performance.now();
+    const timer = setTimeout(() => { if (pendingUndo.current === undoNotice) finishUndo(); }, undoNotice.remaining);
+    return () => {
+      clearTimeout(timer);
+      undoNotice.remaining -= performance.now() - start;
+    };
+  }, [undoNotice, paused]);
+  useEffect(() => {
+    const unload = () => finishUndo();
+    addEventListener('pagehide', unload);
+    return () => removeEventListener('pagehide', unload);
+  }, []);
+
+  async function controlPreview(stop = false) {
+    const tab = stop ? null : window.open('', '_blank');
+    if (tab) tab.opener = null;
+    setPreviewBusy(true);
+    try {
+      if (stop) { await api('/preview', 'DELETE'); notify('已停止预览'); }
+      else {
+        const { url } = await api<{ url: string }>('/preview', 'POST');
+        if (tab) tab.location.href = url;
+      }
+      refresh();
+    } catch (error) { tab?.close(); notify((error as Error).message, true); }
+    finally { setPreviewBusy(false); }
+  }
+
+  const navigate = (target: string) => { location.hash = target; setDrawer(false); };
+  const component = items.find(item => item.id === view)!;
+  const ActiveView = component.component;
+  const modal = notice?.error && [...document.querySelectorAll<HTMLDialogElement>('dialog[open]')].at(-1);
+  const toast = notice && <div className="toast">
+    <span role={notice.error ? 'alert' : 'status'}>{notice.message}</span>
+    <Button className="icon-button" aria-label="关闭提示" onClick={() => setNotice(undefined)}><X size={18} /></Button></div>;
+
+  function navigation() {
+    return <>
+      <a className="brand" href="#overview" onClick={() => navigate('overview')}>
+        {overview?.avatarMediaId ? <img src={mediaUrl(overview.avatarMediaId)} alt="" /> : <Sprout size={23} aria-hidden="true" />}
+        <strong>{overview?.siteName ?? 'Cairn'}</strong></a>
+      <nav aria-label="工作台导航">
+        {groups.map(group => <ul className="nav-list" key={group[0].id}>{group.map(item => {
+          const { id, name, icon: Icon } = item;
+          const options = 'section' in item ? (view === 'settings' ? sectionDraft ?? overview?.sections : overview?.sections)?.[item.section] : undefined;
+          return <li key={id}><a href={`#${id}`} className="nav-item" aria-current={view === id ? 'page' : undefined}
+            data-disabled={options?.enabled === false || undefined} onClick={() => navigate(id)}><Icon size={18} aria-hidden="true" />{options?.label?.zh?.trim() || name}</a></li>; })}</ul>)}
+      </nav>
+      <div className="sidebar-footer">
+        <div className="sidebar-controls">
+          <Button className="preview-button" disabled={previewBusy || !overview} onClick={() => void controlPreview()}>
+            {previewBusy ? '正在启动…' : overview?.previewUrl ? '打开预览' : '本地预览'}</Button>
+          {overview?.previewUrl && <Button className="icon-button" aria-label="停止预览" onClick={() => void controlPreview(true)} disabled={previewBusy}><Square size={15} /></Button>}
+          <Button className="icon-button" aria-label={theme === 'dark' ? '切换浅色主题' : '切换深色主题'}
+            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</Button>
+        </div>
+      </div>
+    </>;
+  }
+
+  return <Studio.Provider value={{ overview, bilingual, entryKey, mediaTab, revision, guardNavigation, setSectionDraft,
+    refresh, reloadWorkspace, navigate, notify, notifyUndo }}>
+    <aside className="sidebar">{navigation()}</aside>
+    <header className="mobile-bar"><Button className="icon-button" aria-label="打开导航" aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={22} /></Button>
+      <strong>{overview?.siteName ?? 'Cairn'}</strong></header>
+    {drawer && <Modal title="工作台导航" className="drawer" close={() => setDrawer(false)}>{navigation()}</Modal>}
+    <main className="workspace" id="workspace"><Suspense fallback={<p className="meta">正在读取</p>}>
+      {overview ? <ActiveView key={`${overview.workspaceId}:${section === 'articles' || section === 'gallery' ? section : route}`} /> : <p className="meta">正在读取</p>}
+    </Suspense></main>
+    {modal && createPortal(toast, modal)}
+    {(undoNotice || (toast && !modal)) && <div className="toast-stack" role="region" aria-label="提示">
+      {!modal && toast}
+      {undoNotice && <div className="toast" onPointerEnter={event => { if (event.pointerType === 'mouse') setPaused(true); }}
+        onPointerLeave={() => setPaused(false)}>
+        <span role="status">{undoNotice.actions.length > 1 ? `已移除 ${undoNotice.actions.length} 项` : undoNotice.message}</span>
+        <Button className="text-button" onClick={() => finishUndo(true)}>撤销</Button>
+        <Button className="icon-button" aria-label="关闭撤销提示" onClick={() => finishUndo()}><X size={18} /></Button>
+      </div>}
+    </div>}
+  </Studio.Provider>;
+}

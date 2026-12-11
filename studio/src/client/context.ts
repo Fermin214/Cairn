@@ -1,0 +1,69 @@
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { Collection, Entry, Overview } from '../contracts.ts';
+import { api } from './api.ts';
+
+export interface StudioContext {
+  overview?: Overview;
+  bilingual: boolean;
+  entryKey?: string;
+  mediaTab: boolean;
+  revision: number;
+  refresh(): void;
+  reloadWorkspace(id: string): Promise<void>;
+  navigate(view: string): void;
+  setSectionDraft(sections: Overview['sections']): void;
+  guardNavigation(guard: () => Promise<boolean>): () => void;
+  notify(message: string, error?: boolean): void;
+  notifyUndo(message: string, undo: () => void, commit?: () => void): void;
+}
+
+export const Studio = createContext<StudioContext | null>(null);
+export const useStudio = () => useContext(Studio)!;
+
+export function useDataState<T>(load: () => Promise<T>) {
+  const { revision, notify } = useStudio();
+  const [data, setData] = useState<T>();
+  useEffect(() => {
+    let active = true;
+    load().then(result => { if (active) setData(result); }).catch(error => { if (active) notify(error.message, true); });
+    return () => { active = false; };
+  }, [revision]);
+  return [data, setData] as const;
+}
+
+export function useData<T>(load: () => Promise<T>) {
+  return useDataState(load)[0];
+}
+
+export const useEntries = <K extends Collection>(kind: K) => useData(() => api<Entry<K>[]>(`/entities/${kind}`));
+
+export function useEntrySelection<K extends Collection>(entries?: Entry<K>[]) {
+  const { entryKey } = useStudio();
+  const [selection, setSelection] = useState<Entry<K> | null>();
+  const selected = selection === undefined ? entries?.find(entry => encodeURIComponent(entry.key) === entryKey) : selection;
+  return [selected, (entry?: Entry<K>) => setSelection(entry ?? null)] as const;
+}
+
+export function useNavigationGuard(guard: () => Promise<boolean>) {
+  const { guardNavigation } = useStudio();
+  const latest = useRef(guard);
+  useLayoutEffect(() => { latest.current = guard; });
+  useLayoutEffect(() => guardNavigation(() => latest.current()), [guardNavigation]);
+}
+
+export function useEntryOrder<K extends 'games' | 'gallery'>(kind: K, entries?: Entry<K>[]) {
+  const { refresh, notify } = useStudio();
+  const [change, setChange] = useState<{ source: Entry<K>[]; result: Entry<K>[] }>();
+  const [moving, setMoving] = useState(false);
+  async function reorder(items: Entry<K>[]) {
+    if (moving || !entries) return;
+    setMoving(true);
+    try {
+      const result = await api<Entry<K>[]>(`/order/${kind}`, 'PUT', items.map(item => item.key));
+      setChange({ source: entries, result });
+      refresh();
+    } catch (error) { notify((error as Error).message, true); }
+    finally { setMoving(false); }
+  }
+  return { ordered: change && change.source === entries ? change.result : entries, reorder };
+}

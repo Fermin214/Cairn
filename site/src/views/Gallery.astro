@@ -1,0 +1,77 @@
+---
+import { getEntry, render } from 'astro:content';
+import { localize, resolveTranslation } from '@cairn/shared';
+import type { Locale } from '@cairn/shared';
+import AlbumCard from '../components/AlbumCard.astro';
+import EmptyState from '../components/EmptyState.astro';
+import Filters from '../components/Filters.astro';
+import Lightbox from '../components/Lightbox.astro';
+import LightboxLink from '../components/LightboxLink.astro';
+import { albumFrames, content, sectionLabel } from '../lib/content.ts';
+import type { PublicAlbum } from '../lib/content.ts';
+import { clipTime, copy, href, translated } from '../lib/i18n.ts';
+interface Props { locale: Locale; mode: 'index' | 'all' | 'album'; album?: PublicAlbum; }
+const { locale, mode, album } = Astro.props;
+const t = copy(locale);
+const { gallery, site } = content;
+const categories = site.albumCategories;
+const frames = mode === 'album' ? [] : gallery.flatMap(item => albumFrames(item, locale));
+const defaultCategory = (categories.find(category => gallery.some(item => item.category === category.id)) ?? categories[0]).id;
+const subdivision = album?.subtitle && localize(album.subtitle, locale);
+const document = album && await getEntry('documents', `${locale}-album-${album.id}`);
+const Content = document && (await render(document)).Content;
+const bodyLocale = album && resolveTranslation(album.body, locale).locale;
+---
+{mode === 'index' && <div class="gallery-col" data-filters>
+  <div class="page-heading"><h1>{sectionLabel('gallery', locale)}</h1></div>
+  <div class="gal-section-head">
+    <h2 class="gal-section-label">{t.photostreamTitle}</h2>
+    {frames.length > 0 && <div class="stream-nav">
+      <a class="view-all-btn" href={href(locale, 'gallery/all')}>{t.viewAllPhotos}</a>
+      <button type="button" class="stream-arrow" data-scroll="-270" aria-label={translated(locale, '向左滚动', 'Scroll left')}>‹</button>
+      <button type="button" class="stream-arrow" data-scroll="270" aria-label={translated(locale, '向右滚动', 'Scroll right')}>›</button>
+    </div>}
+  </div>
+  {frames.length > 0 && <div class="photostream-strip" data-lightbox-group>
+    {frames.map(frame => <LightboxLink frame={frame} class="stream-card">
+      <img src={frame.preview} alt={frame.title} />
+      {frame.duration && <span class="clip-badge">▶ {clipTime(frame.duration)}</span>}
+    </LightboxLink>)}
+  </div>}
+  <div class="gal-section-head">
+    <h2 class="gal-section-label">{t.photosetsTitle}</h2>
+    <Filters class="album-tabs" label={translated(locale, '影集分类', 'Album categories')} active={defaultCategory}
+      choices={categories.map(({ id, label }) => [id, localize(label, locale)])} />
+  </div>
+  <div class="album-grid">
+    {gallery.map(item => <div class="album-grid-item" data-category={item.category} hidden={item.category !== defaultCategory}>
+      <AlbumCard album={item} locale={locale} />
+    </div>)}
+  </div>
+  <EmptyState message={t.emptyListMsg} hidden={gallery.some(item => item.category === defaultCategory)} />
+</div>}
+{mode === 'all' && <div class="stream-wall-wrap">
+  <a class="back-btn" href={href(locale, 'gallery')}>{t.backToGallery}</a>
+  <div class="page-heading"><h1>{t.allPhotosTitle}</h1></div>
+  {frames.length ? <div class="stream-wall-grid" data-lightbox-group>
+    {frames.map(frame => <LightboxLink frame={frame} class="stream-wall-item">
+      <img src={frame.preview} alt={frame.title} loading="lazy" />
+      {frame.duration && <span class="clip-badge">▶ {clipTime(frame.duration)}</span>}
+    </LightboxLink>)}
+  </div> : <EmptyState message={t.emptyListMsg} />}
+</div>}
+{mode === 'album' && album && <article class="photo-essay-col">
+  <header>
+    <a class="back-btn" href={href(locale, 'gallery')}>{t.backToGallery}</a>
+    <div class="page-heading"><h1>{localize(album.title, locale)}</h1></div>
+    {subdivision && <p class="section-meta tabular">{subdivision}</p>}
+  </header>
+  {Content && <div class="prose photo-essay-prose" lang={bodyLocale} data-lightbox-group><Content /></div>}
+</article>}
+{(mode === 'album' || frames.length > 0) && <Lightbox locale={locale} />}
+<script>
+  const stream = document.querySelector('.photostream-strip');
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-scroll]')) {
+    button.addEventListener('click', () => stream?.scrollBy({ left: Number(button.dataset.scroll) }));
+  }
+</script>

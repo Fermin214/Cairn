@@ -1,0 +1,18 @@
+{
+  "id": "rebuilding-cairn-site",
+  "slug": "rebuilding-cairn-site",
+  "category": "building",
+  "date": "2026-12-06",
+  "title": {
+    "zh": "为什么我重新搭了自己的个人网站：从零散脚本到 Cairn",
+    "en": "Why I Rebuilt My Personal Site: From Loose Scripts to Cairn"
+  },
+  "description": {
+    "zh": "把静态生成、双语内容模型、1080p 录屏压缩与无框纸面排版收进一套能长期维护的个人系统。",
+    "en": "Unifying static builds, bilingual schemas, 1080p clip compression, and calm paper typography into one quiet system."
+  },
+  "subtitle": {
+    "zh": "一次关于工具克制、内容主权与代码美学的折腾记录。",
+    "en": "Notes on tool restraint, content ownership, and keeping personal software calm."
+  }
+}

@@ -1,0 +1,77 @@
+import { useState } from 'react';
+import type { ReactNode } from 'react';
+import { Film, Image } from 'lucide-react';
+import type { Media } from '@cairn/shared';
+import type { MediaListEntry } from '../../contracts.ts';
+import { api, importMedia, mediaImportMessage, mediaUrl } from '../api.ts';
+import { useData, useStudio } from '../context.ts';
+import { Button, Files, Modal } from './ui.tsx';
+
+export const mediaType = (media: Media) => media.kind === 'video' ? '视频' : media.kind === 'gif' ? '动图' : '图片';
+export const imageFiles = 'image/jpeg,image/png,image/webp,image/gif';
+export const mediaFiles = `${imageFiles},.mp4,.mov,.webm`;
+
+export function MediaThumb({ media, alt = '' }: { media?: Media; alt?: string }) {
+  if (!media) return <span className="media-thumb media-placeholder"><Image size={22} aria-hidden="true" /></span>;
+  return <span className="media-thumb">
+    <img src={mediaUrl(media.kind === 'video' ? media.posterMediaId : media.id)} loading="lazy" alt={alt} />
+    {media.kind === 'video' && <span className="clip-indicator" aria-label="视频"><Film size={16} /></span>}
+  </span>;
+}
+
+export const useMedia = () => useData(() => api<MediaListEntry[]>('/entities/media'));
+
+export function MediaMonthGrid({ entries, render, picker }: {
+  entries: MediaListEntry[]; render(entry: MediaListEntry): ReactNode; picker?: boolean;
+}) {
+  const sorted = entries.toSorted((a, b) => b.updatedAt - a.updatedAt);
+  const months = new Map<string, MediaListEntry[]>();
+  for (const entry of sorted) {
+    const date = new Date(entry.updatedAt);
+    const month = `${date.getFullYear()} 年 ${date.getMonth() + 1} 月`;
+    const group = months.get(month) ?? [];
+    group.push(entry);
+    months.set(month, group);
+  }
+  return <div className={picker ? 'picker-months' : undefined}>{[...months].map(([month, items]) => <section className="media-month" key={month}>
+    <h2 className="meta">{month}</h2>
+    <div className={picker ? 'picker-grid' : 'media-grid'}>{items.map(render)}</div>
+  </section>)}</div>;
+}
+
+export function MediaPickerModal({ close, select, imagesOnly = false, multiple = false, trackUpload }: {
+  close(): void; select(items: Media[]): void; imagesOnly?: boolean; multiple?: boolean;
+  trackUpload?(task: Promise<boolean>): void;
+}) {
+  const media = useMedia();
+  const { refresh, notify } = useStudio();
+  const [selected, setSelected] = useState<Media[]>([]);
+  const [busy, setBusy] = useState(false);
+  const filtered = media?.filter(({ data }) => !imagesOnly || data.kind !== 'video');
+  const choose = (item: Media) => {
+    if (multiple) setSelected(list => list.some(media => media.id === item.id) ? list.filter(media => media.id !== item.id) : [...list, item]);
+    else { select([item]); close(); }
+  };
+  function importFiles(files: File[]) {
+    setBusy(true);
+    const task = importMedia(files).then(({ imported, failed }) => {
+      if (failed.length) notify(mediaImportMessage(failed), true);
+      if (!imported.length) return false;
+      refresh();
+      select(imported.map(({ entry }) => entry.data));
+      close();
+      return true;
+    }).catch(error => { notify(error.message, true); return false; }).finally(() => setBusy(false));
+    trackUpload?.(task);
+  }
+  return <Modal title="从媒体库选择" close={close} closeDisabled={busy} wide
+    tools={<Files label={busy ? '正在上传…' : '上传文件'} accept={imagesOnly ? imageFiles : mediaFiles} multiple={multiple} onFiles={importFiles} disabled={busy} />}>
+    <MediaMonthGrid entries={filtered ?? []} picker render={({ data }) => <button type="button" className="picker-tile" key={data.id} aria-label={mediaType(data)}
+      disabled={busy} aria-pressed={multiple ? selected.some(item => item.id === data.id) : undefined} onClick={() => choose(data)}>
+      <MediaThumb media={data} />
+    </button>} />
+    {filtered?.length === 0 && <p className="empty">媒体库暂无{imagesOnly ? '图片' : '内容'}</p>}
+    {multiple && <div className="actions modal-actions"><Button primary disabled={busy || !selected.length}
+      onClick={() => { select(selected); close(); }}>插入{selected.length ? ` ${selected.length} 项` : ''}</Button></div>}
+  </Modal>;
+}

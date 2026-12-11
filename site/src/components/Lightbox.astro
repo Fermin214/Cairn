@@ -1,0 +1,144 @@
+---
+import type { Locale } from '@cairn/shared';
+import { copy, translated } from '../lib/i18n.ts';
+const { locale } = Astro.props as { locale: Locale };
+const t = copy(locale);
+---
+<template id="darkroom-caption" data-prev={translated(locale, '上一张', 'Previous image')}
+  data-next={translated(locale, '下一张', 'Next image')} data-close={translated(locale, '关闭灯箱', 'Close lightbox')}
+  data-label={translated(locale, '图片全屏灯箱', 'Media lightbox')} data-image={translated(locale, '查看照片', 'View photo')}>
+  <div class="lightbox-colophon-left"><span class="lightbox-title"></span><span class="lightbox-note"></span></div>
+  <div class="lightbox-colophon-right tabular"><span class="lightbox-meta"></span><span class="lightbox-counter"></span></div>
+</template>
+<template id="darkroom-clip" data-expand={t.clipFullscreen}>
+  <div class="lightbox-clip-wrap">
+    <video class="clip-video" preload="metadata" playsinline loop aria-label={translated(locale, '视频', 'Video')}></video>
+    <div class="clip-controls">
+      <button type="button" class="clip-play-btn" data-play={t.clipPlay} data-pause={t.clipPause}>{t.clipPlay}</button>
+      <div class="clip-progress-wrap"><input type="range" class="clip-range" min="0" step="0.1" value="0"
+        aria-label={translated(locale, '播放进度', 'Playback position')} /></div>
+      <span class="clip-time tabular"></span><span class="clip-time tabular clip-resolution"></span>
+    </div>
+  </div>
+</template>
+<script>
+  import PhotoSwipeLightbox from 'photoswipe/lightbox';
+  import 'photoswipe/style.css';
+  import '../styles/darkroom.css';
+  import { connectClip } from '../lib/clip.ts';
+  import { clipTime } from '../lib/i18n.ts';
+
+  const caption = document.querySelector<HTMLTemplateElement>('#darkroom-caption')!;
+  const clip = document.querySelector<HTMLTemplateElement>('#darkroom-clip')!;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  for (const stage of document.querySelectorAll<HTMLElement>('[data-clip]')) {
+    const controls = clip.content.querySelector('.clip-controls')!.cloneNode(true) as HTMLElement;
+    controls.querySelector('.clip-resolution')?.remove();
+    const link = stage.querySelector('a')!;
+    link.textContent = clip.dataset.expand!;
+    controls.querySelector('input')!.max = link.dataset.duration!;
+    controls.querySelector('.clip-time')!.textContent = `0:00 / ${clipTime(Number(link.dataset.duration))}`;
+    controls.append(link);
+    stage.append(controls);
+    stage.querySelector('video')!.controls = false;
+    connectClip(stage);
+  }
+  const icon = (path: string, size: number) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
+
+  for (const gallery of document.querySelectorAll<HTMLElement>('[data-lightbox-group]')) {
+    for (const image of gallery.querySelectorAll<HTMLImageElement>('[data-lightbox]:not([aria-label]):not([data-video]) img[alt=""]')) {
+      image.closest('a')?.setAttribute('aria-label', caption.dataset.image!);
+    }
+    const lightbox = new PhotoSwipeLightbox({
+      gallery, children: '[data-lightbox]', pswpModule: () => import('photoswipe'),
+      mainClass: 'darkroom', bgOpacity: 1, loop: false, showHideAnimationType: reduced.matches ? 'none' : 'fade',
+      showAnimationDuration: 240, hideAnimationDuration: 240, zoom: false, counter: false,
+      paddingFn: viewport => viewport.x <= 640 ? { top: 58, bottom: 86, left: 46, right: 46 }
+        : { top: 66, bottom: 84, left: 84, right: 84 },
+      arrowPrevSVG: icon('M15 5.5 8.5 12 15 18.5', 26), arrowNextSVG: icon('M9 5.5 15.5 12 9 18.5', 26),
+      closeSVG: icon('M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5', 20),
+      arrowPrevTitle: caption.dataset.prev, arrowNextTitle: caption.dataset.next, closeTitle: caption.dataset.close,
+      bgClickAction: 'close', clickToCloseNonZoomable: false,
+    });
+    lightbox.addFilter('domItemData', (data, _, link) => {
+      data.width = Number(link.dataset.width);
+      data.height = Number(link.dataset.height);
+      if (link.dataset.video) {
+        data.type = 'video';
+        const width = Math.min(data.width, 960);
+        data.height = Math.round(width * data.height / data.width) + 52;
+        data.width = width;
+      }
+      return data;
+    });
+    lightbox.addFilter('isContentZoomable', (zoomable, item) => item.type === 'video' ? false : zoomable);
+    lightbox.on('contentLoad', event => {
+      const { content } = event;
+      if (content.type !== 'video') return;
+      event.preventDefault();
+      const link = content.data.element as HTMLAnchorElement;
+      const player = document.importNode(clip.content.firstElementChild!, true) as HTMLDivElement;
+      const video = player.querySelector('video')!;
+      video.src = link.href;
+      video.poster = link.dataset.video!;
+      video.style.aspectRatio = `${link.dataset.width} / ${link.dataset.height}`;
+      if (link.dataset.title) video.setAttribute('aria-label', link.dataset.title);
+      player.querySelector('input')!.max = link.dataset.duration!;
+      player.querySelector('.clip-time')!.textContent = `0:00 / ${clipTime(Number(link.dataset.duration))}`;
+      player.querySelector('.clip-resolution')!.textContent = `${link.dataset.height}p`;
+      const controls = player.querySelector('.clip-controls')!;
+      controls.addEventListener('pointerdown', event => event.stopPropagation());
+      controls.addEventListener('click', event => event.stopPropagation());
+      controls.addEventListener('keydown', event => {
+        if (event instanceof KeyboardEvent && event.key !== 'Escape' && event.target instanceof HTMLInputElement) event.stopPropagation();
+      });
+      connectClip(player);
+      content.element = player;
+      content.onLoaded();
+    });
+    lightbox.on('contentDeactivate', ({ content }) => content.element?.querySelector('video')?.pause());
+    lightbox.on('close', () => lightbox.pswp?.currSlide?.content.element?.querySelector('video')?.pause());
+    lightbox.on('beforeOpen', () => document.querySelectorAll('video').forEach(video => video.pause()));
+    lightbox.on('uiElementCreate', ({ data }) => {
+      if (data.name !== 'close') return;
+      data.onClick = (_, __, pswp) => {
+        if (pswp.opener.isOpen) pswp.close();
+        else pswp.on('openingAnimationEnd', () => pswp.close());
+      };
+    });
+    lightbox.on('uiRegister', () => {
+      const pswp = lightbox.pswp!;
+      pswp.element?.setAttribute('aria-label', caption.dataset.label!);
+      pswp.element?.setAttribute('aria-modal', 'true');
+      pswp.element?.setAttribute('aria-busy', 'true');
+      pswp.on('openingAnimationEnd', () => pswp.element?.removeAttribute('aria-busy'));
+      let pointerTimer: ReturnType<typeof setTimeout>;
+      pswp.element?.addEventListener('mousemove', () => {
+        pswp.element?.classList.add('pointer-active');
+        clearTimeout(pointerTimer);
+        pointerTimer = setTimeout(() => pswp.element?.classList.remove('pointer-active'), 1800);
+      }, { passive: true });
+      pswp.on('destroy', () => clearTimeout(pointerTimer));
+      pswp.ui!.registerElement({
+        name: 'colophon', className: 'lightbox-colophon', appendTo: 'root',
+        onInit(element) {
+          element.append(caption.content.cloneNode(true));
+          const left = element.querySelector<HTMLElement>('.lightbox-colophon-left')!;
+          const title = element.querySelector('.lightbox-title')!;
+          const note = element.querySelector('.lightbox-note')!;
+          const meta = element.querySelector('.lightbox-meta')!;
+          const counter = element.querySelector('.lightbox-counter')!;
+          pswp.on('change', () => {
+            const link = pswp.currSlide?.data.element;
+            title.textContent = link?.dataset.title ?? '';
+            note.textContent = link?.dataset.note ?? '';
+            left.hidden = !title.textContent && !note.textContent;
+            meta.textContent = link?.dataset.meta ?? '';
+            counter.textContent = pswp.getNumItems() > 1 ? `${pswp.currIndex + 1} / ${pswp.getNumItems()}` : '';
+          });
+        },
+      });
+    });
+    lightbox.init();
+  }
+</script>

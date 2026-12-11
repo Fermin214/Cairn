@@ -1,0 +1,12 @@
+---
+interface Props { message: string; reset?: string; hidden?: boolean; }
+const { message, reset, hidden = !!reset } = Astro.props;
+---
+<div class="empty-state" hidden={hidden}>
+  <svg class="empty-state-svg" width="56" height="44" viewBox="0 0 56 44" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M8 34c10-2 22-3 40-1M22 33c0-8 2-17 6-24M25 22c-5-4-9-6-13-6M26 17c5-4 10-6 15-6M27 12c-3-3-6-5-9-6" />
+    <ellipse cx="38" cy="30" rx="5.5" ry="2.8" />
+  </svg>
+  <p class="empty-state-msg">{message}</p>
+  {reset && <button type="button" class="empty-reset-btn ink-link" data-filter="all">{reset}</button>}
+</div>

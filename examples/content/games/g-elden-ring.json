@@ -1,0 +1,17 @@
+{
+  "id": "g-elden-ring",
+  "title": {
+    "zh": "艾尔登法环",
+    "en": "Elden Ring"
+  },
+  "goty": false,
+  "note": {
+    "zh": "每一次推开新区域的大门都像初见。",
+    "en": "Every cliffside vista feels like a first discovery."
+  },
+  "year": 2026,
+  "coverMediaId": "elden-ring",
+  "postId": "elden-ring-reflection",
+  "featured": true,
+  "order": 2
+}

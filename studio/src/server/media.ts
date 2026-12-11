@@ -1,0 +1,128 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, extname, join } from 'node:path';
+import { promisify } from 'node:util';
+import { DeleteObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { contentAssetPath } from '@cairn/shared';
+import type { Media } from '@cairn/shared';
+import exifr from 'exifr';
+import sharp from 'sharp';
+import type { LocalSettings } from '../contracts.ts';
+import { hash, StudioError } from './fs-utils.ts';
+import { privateDirectory } from './local-settings.ts';
+import type { ContentStore } from './store.ts';
+
+export const runFile = promisify(execFile);
+const opticalFields = ['FocalLength', 'FNumber', 'ExposureTime', 'ISO'];
+
+export async function hasFfmpeg(run = runFile) {
+  try { await run('ffmpeg', ['-version']); return true; }
+  catch { return false; }
+}
+
+export function r2Client(config: NonNullable<LocalSettings['r2']>) {
+  return new S3Client({ region: 'auto', endpoint: `https://${config.accountId}.r2.cloudflarestorage.com`,
+    credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey } });
+}
+
+export function mediaFile(store: ContentStore, file: string) {
+  return contentAssetPath(store.root, file, true);
+}
+
+export class MediaLibrary {
+  readonly store: ContentStore;
+  readonly ffmpeg: boolean;
+  private readonly run: typeof runFile;
+  private readonly makeR2: typeof r2Client;
+
+  constructor(store: ContentStore, ffmpeg: boolean, run = runFile, makeR2 = r2Client) {
+    this.store = store;
+    this.ffmpeg = ffmpeg;
+    this.run = run;
+    this.makeR2 = makeR2;
+  }
+
+  private save(bytes: Buffer, extension: string, fields: { width: number; height: number; exif?: string } & (
+    { kind: 'image' | 'gif' } | { kind: 'video'; duration: number; posterMediaId: string }
+  ), r2?: LocalSettings['r2']) {
+    const digest = hash(bytes);
+    const existing = this.store.list('media').find(entry => entry.data.hash === digest);
+    if (existing) return existing;
+    const id = `media-${digest.slice(0, 24)}`;
+    const file = `${id}.${extension}`;
+    const directory = r2 ? join(privateDirectory(this.store.root), 'media-staging') : this.store.path('assets');
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, file), bytes);
+    return this.store.save('media', id, { data: { id, file, status: 'draft', hash: digest, ...fields } });
+  }
+
+  async image(bytes: Buffer, r2?: LocalSettings['r2']) {
+    const metadata = await sharp(bytes).metadata().catch(() => { throw new StudioError(400, '无法读取图片'); });
+    const animated = (metadata.pages ?? 1) > 1;
+    const optical = await exifr.parse(bytes, { pick: opticalFields, gps: false }).catch(() => undefined);
+    const exif = optical && [
+      optical.FocalLength && `${optical.FocalLength} mm`,
+      optical.FNumber && `f/${optical.FNumber}`,
+      optical.ExposureTime && (optical.ExposureTime < 1 ? `1/${Math.round(1 / optical.ExposureTime)} s` : `${optical.ExposureTime} s`),
+      optical.ISO && `ISO ${optical.ISO}`,
+    ].filter(Boolean).join('  ');
+    const { data, info } = await sharp(bytes, { animated }).rotate()
+      .resize({ width: 2400, height: 2400, fit: 'inside', withoutEnlargement: true })
+      .webp({ quality: 82 }).toBuffer({ resolveWithObject: true })
+      .catch(() => { throw new StudioError(400, '无法读取图片'); });
+    const { pageHeight, height, width } = await sharp(data, { animated }).metadata();
+    return this.save(data, 'webp', { kind: animated ? 'gif' : 'image', width: width ?? info.width,
+      height: pageHeight ?? height ?? info.height, exif: exif || undefined }, r2);
+  }
+
+  async import(bytes: Buffer, name: string, r2?: LocalSettings['r2']) {
+    const ext = extname(name).toLowerCase();
+    if (!['.mp4', '.mov', '.webm'].includes(ext)) return this.image(bytes, r2);
+    if (!this.ffmpeg) throw new StudioError(400, '视频需要 FFmpeg。可运行 winget install Gyan.FFmpeg，安装后重启工作台。');
+    const directory = await mkdtemp(join(tmpdir(), 'cairn-media-'));
+    try {
+      const input = join(directory, `source${ext}`);
+      const video = join(directory, 'video.mp4');
+      const frame = join(directory, 'frame.webp');
+      const run = (program: string, args: string[]) => this.run(program, args).catch(() => {
+        throw new StudioError(400, '无法处理这个视频，请确认文件能播放，并使用新版 FFmpeg');
+      });
+      await writeFile(input, bytes);
+      await run('ffmpeg', ['-nostdin', '-i', input, '-map', '0:v:0', '-map', '0:a:0?',
+        '-vf', "scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-map_metadata', '-1', '-movflags', '+faststart', video]);
+      const { stdout } = await run('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries',
+        'stream=width,height:format=duration', '-of', 'json', video]);
+      const { streams: [size], format } = JSON.parse(stdout);
+      await run('ffmpeg', ['-nostdin', '-i', video, '-frames:v', '1', frame]);
+      const poster = await this.image(await readFile(frame), r2);
+      return this.save(await readFile(video), 'mp4', { kind: 'video', width: size.width, height: size.height,
+        duration: Number(format.duration), posterMediaId: poster.data.id }, r2);
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  }
+
+  async remove(key: string, r2?: LocalSettings['r2'], referencesRemovedOnline = false) {
+    const entry = this.store.get('media', key);
+    if (!entry) throw new StudioError(404, '媒体不存在');
+    const references = this.store.mediaReferences(entry.data.id);
+    if (references.length) throw new StudioError(400, `媒体仍被引用\n${references.join('\n')}`);
+    const media = entry.data;
+    if (media.objectKey) {
+      if (!r2) throw new StudioError(400, '请先在设置中启用 R2');
+      if (!referencesRemovedOnline) throw new StudioError(400, '请确认线上已移除引用，再删除 R2 媒体');
+      const client = this.makeR2(r2);
+      try { await client.send(new DeleteObjectCommand({ Bucket: r2.bucket, Key: media.objectKey })); }
+      finally { client.destroy(); }
+    }
+    if ('file' in media && !this.store.list('media').some(item => item.key !== key && 'file' in item.data && item.data.file === media.file)) {
+      rmSync(mediaFile(this.store, media.file), { force: true });
+    }
+    this.store.remove('media', key);
+  }
+}
+
+export function mediaKey(media: Media) {
+  return 'file' in media ? `media/${basename(media.file)}` : media.objectKey ?? `media/${media.id}`;
+}

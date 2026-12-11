@@ -1,0 +1,16 @@
+{
+  "id": "kyoto",
+  "slug": "kyoto",
+  "category": "photo",
+  "title": {
+    "zh": "京都 · 2026 秋",
+    "en": "Kyoto · Autumn 2026"
+  },
+  "subtitle": {
+    "zh": "35mm 胶片",
+    "en": "35mm Film"
+  },
+  "featured": true,
+  "order": 3,
+  "status": "published"
+}

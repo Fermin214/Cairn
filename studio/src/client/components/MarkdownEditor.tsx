@@ -1,0 +1,180 @@
+import { useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import type { Ref } from 'react';
+import { Crepe } from '@milkdown/crepe';
+import { imageBlockSchema } from '@milkdown/kit/component/image-block';
+import { editorViewCtx, editorViewOptionsCtx } from '@milkdown/kit/core';
+import type { Ctx } from '@milkdown/kit/ctx';
+import { listenerConfigCtx } from '@milkdown/kit/plugin/listener';
+import { uploadConfig } from '@milkdown/kit/plugin/upload';
+import { Plugin } from '@milkdown/kit/prose/state';
+import type { EditorState } from '@milkdown/kit/prose/state';
+import { Decoration, DecorationSet } from '@milkdown/kit/prose/view';
+import { $prose } from '@milkdown/kit/utils';
+import { markdownMediaId, splitMarkdown } from '@cairn/shared/markdown';
+import type { Media } from '@cairn/shared';
+import type { MediaImportResult } from '../../contracts.ts';
+import { importMedia, importSingleMedia, mediaImportMessage, mediaUrl } from '../api.ts';
+import { useStudio } from '../context.ts';
+import { EditorToolbar, slashMenu } from './EditorFormat.tsx';
+import '../styles/writing.css';
+
+export type MediaInsert = (items: Media[]) => void;
+export type EditorHandle = { pick(): void; locate(id: string): void };
+type TrackUpload = (task: Promise<boolean>) => void;
+const feature = Crepe.Feature;
+const external = 'cairn-content';
+const mediaAttrs = (item: Media) => ({ src: `media:${item.id}`, alt: '' });
+
+export function MarkdownEditor({ value, onChange, english, video, pickMedia, trackUpload, ref }: {
+  value: string; onChange(value: string): void; english: boolean; video: boolean; pickMedia(insert: MediaInsert): void;
+  trackUpload: TrackUpload; ref?: Ref<EditorHandle>;
+}) {
+  const id = useId();
+  const host = useRef<HTMLDivElement>(null);
+  const instance = useRef<Crepe>(null);
+  const context = useRef<Ctx>(null);
+  const [format, setFormat] = useState<string[]>([]);
+  const { notify, refresh } = useStudio();
+  const { frontmatter, markdownText } = splitMarkdown(value);
+  const latest = useRef({ onChange, notify, refresh, frontmatter, pickMedia, trackUpload });
+  const source = useRef(markdownText);
+  const mediaLabel = video ? '插入照片或视频' : '插图';
+
+  function pick() {
+    const ctx = context.current;
+    if (!ctx) return;
+    latest.current.pickMedia(items => {
+      if (context.current !== ctx) return;
+      const view = ctx.get(editorViewCtx);
+      const { $from, to } = view.state.selection;
+      const empty = $from.depth === 1 && $from.parent.type.name === 'paragraph' && !$from.parent.content.size;
+      const start = $from.depth ? (empty ? $from.before(1) : $from.after(1)) : to;
+      const end = empty ? $from.after(1) : start;
+      const nodes = items.map(item => imageBlockSchema.type(ctx).create(mediaAttrs(item)));
+      view.dispatch(view.state.tr.replaceWith(start, end, nodes));
+      requestAnimationFrame(() => { if (context.current === ctx) view.focus(); });
+    });
+  }
+
+  useImperativeHandle(ref, () => ({ pick, locate(mediaId) {
+    const view = context.current?.get(editorViewCtx);
+    view?.state.doc.descendants((node, position) => {
+      if (node.attrs.src !== `media:${mediaId}`) return;
+      const element = view.nodeDOM(position);
+      if (element instanceof HTMLElement) element.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      return false;
+    });
+  } }));
+  useLayoutEffect(() => { latest.current = { onChange, notify, refresh, frontmatter, pickMedia, trackUpload }; });
+  useLayoutEffect(() => {
+    let mounted = true;
+    const crepe = new Crepe({
+      root: host.current, defaultValue: source.current, preserveSource: true,
+      features: { [feature.Latex]: false, [feature.BlockEdit]: false },
+      featureConfigs: {
+        [feature.Placeholder]: { text: english ? 'Start writing…' : '从这里开始写……', mode: 'doc' },
+        [feature.Table]: { selectCellOnClick: false },
+        [feature.Toolbar]: { boldLabel: '加粗', italicLabel: '斜体', strikethroughLabel: '删除线', codeLabel: '行内代码', linkLabel: '链接' },
+        [feature.LinkTooltip]: { inputPlaceholder: '粘贴链接', onCopyLink: () => latest.current.notify('已复制链接') },
+        [feature.CodeMirror]: { theme: [], searchPlaceholder: '搜索语言', copyText: '复制', noResultText: '没有匹配的语言' },
+        [feature.ImageBlock]: {
+          onUpload(file) {
+            const task = importSingleMedia(file).then(item => { latest.current.refresh(); return `media:${item.id}`; })
+              .catch(error => { latest.current.notify(error.message, true); return ''; });
+            latest.current.trackUpload(task.then(src => new Promise<boolean>(resolve => setTimeout(() => resolve(!!src), 0))));
+            return task;
+          },
+          proxyDomURL(url) { const id = markdownMediaId(url); return id === undefined ? url : `${mediaUrl(id)}${video ? '?poster=1' : ''}`; },
+          blockUploadButton: '上传图片', inlineUploadButton: '上传图片', blockConfirmButton: '插入',
+          blockCaptionPlaceholderText: '图片说明', blockUploadPlaceholderText: '或粘贴图片地址', inlineUploadPlaceholderText: '或粘贴图片地址',
+        },
+      },
+    });
+    crepe.editor.use(slashMenu(pick, mediaLabel));
+    crepe.editor.config(ctx => {
+      ctx.set(listenerConfigCtx, { debounce: 0 });
+      ctx.update(editorViewOptionsCtx, previous => ({ ...previous, attributes: {
+        id, 'aria-label': english ? 'English body' : '正文', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'false',
+      } }));
+      ctx.update(uploadConfig.key, previous => ({ ...previous, enableHtmlFileUploader: true,
+        uploader(files) {
+          const accepted: File[] = [];
+          const unsupported: MediaImportResult['failed'] = [];
+          for (const file of files) {
+            if (file.type.startsWith('image/') || (video && (file.type.startsWith('video/') || /\.(mp4|mov|webm)$/i.test(file.name)))) accepted.push(file);
+            else unsupported.push({ name: file.name, message: video ? '请选择图片或视频' : '请选择图片' });
+          }
+          if (!accepted.length) {
+            latest.current.notify(mediaImportMessage(unsupported), true);
+            return Promise.resolve([]);
+          }
+          const task = importMedia(accepted).then(({ imported, failed }) => {
+            if (failed.length || unsupported.length) latest.current.notify(mediaImportMessage([...failed, ...unsupported]), true);
+            if (imported.length) latest.current.refresh();
+            return imported.map(({ entry }) => imageBlockSchema.type(ctx).create(mediaAttrs(entry.data)));
+          }).catch(error => { latest.current.notify(error.message, true); return []; });
+          latest.current.trackUpload(task.then(nodes => new Promise<boolean>(resolve => setTimeout(() => resolve(nodes.length > 0), 0))));
+          return task;
+        },
+        uploadWidgetFactory(pos, spec) {
+          const text = document.createElement('span');
+          text.className = 'meta';
+          text.textContent = '正在上传…';
+          return Decoration.widget(pos, text, spec);
+        },
+      }));
+    });
+    function syncFormat(state: EditorState) {
+      if (!mounted) return;
+      const { selection, storedMarks, doc, schema } = state;
+      const { $from, from, to } = selection;
+      const block = $from.parent;
+      const next = [
+        ...(block.type.name === 'heading' ? [`h${block.attrs.level}`] : block.type.name === 'paragraph' ? ['text'] : []),
+        ...[['strong', 'bold'], ['emphasis', 'italic']].flatMap(([type, name]) => (selection.empty
+          ? (storedMarks ?? $from.marks()).some(mark => mark.type === schema.marks[type]) : doc.rangeHasMark(from, to, schema.marks[type])) ? [name] : []),
+      ];
+      setFormat(previous => previous.join() === next.join() ? previous : next);
+    }
+    crepe.editor.use($prose(() => new Plugin({
+      view(view) {
+        syncFormat(view.state);
+        return { update: next => syncFormat(next.state) };
+      },
+      props: { decorations({ doc }) {
+        const emptyHeaders: Decoration[] = [];
+        doc.descendants((node, start) => {
+          if (node.type.name === 'table_header_row' && !node.textContent.trim()) {
+            emptyHeaders.push(Decoration.node(start, start + node.nodeSize, { class: 'empty-table-header' }));
+          }
+        });
+        return DecorationSet.create(doc, emptyHeaders);
+      } },
+    })));
+    crepe.on(listener => listener.markdownUpdated((_ctx, markdown, _previous, { origins }) => {
+      if (!mounted || origins.every(origin => origin === external)) return;
+      source.current = markdown;
+      latest.current.onChange(latest.current.frontmatter + markdown);
+    }));
+    instance.current = crepe;
+    const ready = crepe.create();
+    void ready.then(() => { if (mounted) context.current = crepe.editor.ctx; }, error => {
+      if (mounted) latest.current.notify(error.message, true);
+    });
+    return () => {
+      mounted = false;
+      instance.current = context.current = null;
+      void ready.then(() => crepe.destroy(), () => crepe.destroy());
+    };
+  }, [english, video, id]);
+  useLayoutEffect(() => {
+    if (source.current === markdownText) return;
+    source.current = markdownText;
+    instance.current?.setMarkdown(markdownText, { origin: external, addToHistory: false });
+  }, [markdownText]);
+
+  return <div className="markdown-editor">
+    <EditorToolbar context={() => context.current ?? undefined} label={english ? '英文格式' : '正文格式'} state={format} pick={pick} mediaLabel={mediaLabel} />
+    <div ref={host} className="markdown-paper" />
+  </div>;
+}

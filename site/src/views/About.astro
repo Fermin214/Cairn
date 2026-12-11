@@ -1,0 +1,22 @@
+---
+import { getEntry, render } from 'astro:content';
+import { resolveTranslation } from '@cairn/shared';
+import type { Locale } from '@cairn/shared';
+import ArtalkComments from '../components/ArtalkComments.astro';
+import Lightbox from '../components/Lightbox.astro';
+import { content, sectionLabel } from '../lib/content.ts';
+import { href, translated } from '../lib/i18n.ts';
+const { locale } = Astro.props as { locale: Locale };
+const entry = await getEntry('documents', `${locale}-about`);
+if (!entry) throw new Error('Missing About Markdown');
+const { Content } = await render(entry);
+const { locale: bodyLocale, fallback } = resolveTranslation(content.about, locale);
+const title = sectionLabel('about', locale);
+---
+<div class="reading-col">
+  <div class="page-heading"><h1>{title}</h1></div>
+  {fallback && <p class="translation-note">{translated(locale, '此页暂提供英文原文。', 'This page is available in Chinese.')}</p>}
+  <div class="prose about-prose" lang={bodyLocale} data-lightbox-group><Content /></div>
+  <ArtalkComments locale={locale} pageKey={href('zh', 'about')} title={title} guestbook />
+</div>
+<Lightbox locale={locale} />

@@ -1,0 +1,102 @@
+---
+import { artalkBaseUrl } from '@cairn/shared';
+import type { Locale } from '@cairn/shared';
+import { content, includeDrafts } from '../lib/content.ts';
+import { copy, translated } from '../lib/i18n.ts';
+interface Props { locale: Locale; pageKey: string; title: string; guestbook?: boolean; }
+const { locale, pageKey, title, guestbook } = Astro.props;
+const { site } = content;
+const server = !includeDrafts && site.artalk?.server && artalkBaseUrl(site.artalk.server);
+const t = copy(locale);
+const config = {
+  server, site: site.artalk?.site ?? site.name, pageKey, pageTitle: title,
+  locale: locale === 'zh' ? 'zh-CN' : 'en',
+  placeholder: guestbook ? t.guestbookPlaceholder : t.commentPlaceholder,
+  sendBtn: t.commentSubmit,
+  name: translated(locale, '昵称', 'Name'),
+  email: translated(locale, '邮箱', 'Email'),
+};
+---
+{server && <section class="artalk-section" aria-labelledby="comments-title">
+  <div class="artalk-head"><h2 class="artalk-title" id="comments-title">{guestbook ? t.guestbookTitle : t.commentsTitle}</h2>
+    <span id="artalk-count" class="artalk-count tabular" hidden></span></div>
+  <div id="artalk-comments" hidden></div>
+  <p class="artalk-offline" role="status" hidden>{site.email ? <>{t.artalkOfflineMsg}{locale === 'en' && ' '}
+    <a class="artalk-offline-link ink-link" href={`mailto:${site.email}`}>{t.artalkOfflineLink}</a></>
+    : translated(locale, '留言册此刻正在小憩', 'The guestbook is taking a nap.')}</p>
+  <script is:inline define:vars={{ config }}>
+    const mount = document.querySelector('#artalk-comments');
+    const offline = document.querySelector('.artalk-offline');
+    const count = document.querySelector('#artalk-count');
+    let instance;
+    let theme;
+    const mountStatus = new MutationObserver(() => {
+      if (mount.querySelector('.atk-error-layer')) fail();
+    });
+    const sheet = document.createElement('link');
+    const script = document.createElement('script');
+    const fail = () => {
+      mountStatus.disconnect();
+      theme?.disconnect();
+      instance?.destroy();
+      mount.hidden = true;
+      count.hidden = true;
+      offline.hidden = false;
+      sheet.remove();
+      script.remove();
+    };
+    if (!navigator.onLine) fail();
+    else {
+      const ready = element => new Promise((resolve, reject) => {
+        element.onload = resolve;
+        element.onerror = reject;
+        document.head.append(element);
+      });
+      sheet.rel = 'stylesheet';
+      sheet.href = `${config.server}/dist/Artalk.css`;
+      script.src = `${config.server}/dist/Artalk.js`;
+      script.async = true;
+      Promise.all([ready(sheet), ready(script)]).then(() => {
+        const Artalk = window.Artalk.default ?? window.Artalk;
+        const root = document.documentElement;
+        const isDark = () => root.dataset.theme === 'dark';
+        instance = Artalk.init({
+          ...config, el: mount, darkMode: isDark(),
+          preferRemoteConf: false, reqTimeout: 8000, versionCheck: false, vote: false, pageVote: false, pvAdd: false,
+          uaBadge: false, listSort: false, imgUpload: false, emoticons: false,
+          preview: false, editorTravel: false, noComment: '', pluginURLs: [],
+          dateFormatter: date => date.toISOString().slice(0, 10).replaceAll('-', '.'),
+          avatarURLBuilder: () => 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
+        });
+        mountStatus.observe(mount, { childList: true, subtree: true });
+        instance.on('list-failed', fail);
+        instance.on('list-fetched', ({ data }) => { if (data) count.textContent = String(data.count); });
+        instance.on('comment-inserted', () => { count.textContent = String(Number(count.textContent) + 1); });
+        instance.on('comment-deleted', () => { count.textContent = String(Number(count.textContent) - 1); });
+        instance.on('mounted', () => {
+          mountStatus.disconnect();
+          const input = mount.querySelector('.atk-textarea');
+          const submit = mount.querySelector('.atk-send-btn');
+          const fit = () => {
+            input.style.height = 'auto';
+            input.style.height = `${input.scrollHeight}px`;
+            submit.classList.toggle('ready', !!input.value.trim());
+          };
+          queueMicrotask(() => {
+            mount.querySelector('[name="name"]')?.setAttribute('placeholder', config.name);
+            mount.querySelector('[name="email"]')?.setAttribute('placeholder', config.email);
+          });
+          input.addEventListener('input', fit);
+          instance.on('editor-submitted', fit);
+          instance.on('list-loaded', () => {
+            mount.hidden = false;
+            count.hidden = false;
+            fit();
+          });
+        });
+        theme = new MutationObserver(() => instance.setDarkMode(isDark()));
+        theme.observe(root, { attributeFilter: ['data-theme'] });
+      }).catch(fail);
+    }
+  </script>
+</section>}
