@@ -149,6 +149,7 @@ export type PublishDependency = { id: string; label: string; choices: Dependency
 
 export interface PreferencesOverview {
   rules: Array<{ partition: '视觉审美' | '写作口吻' | '翻译' | '禁忌'; text: string }>;
+  unconfirmed?: string[];
   raw: string;
   lines: number;
   chars: number;

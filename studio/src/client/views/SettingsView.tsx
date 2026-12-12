@@ -256,6 +256,7 @@ type PreferencePlanReply = {
   action?: string;
   before?: string;
   after?: string;
+  compressed?: Array<{ partition: PreferencePartition; before: [string, string]; after: string }>;
   reason?: string;
   revision?: string;
 };
@@ -270,12 +271,14 @@ function PreferencesSettings() {
   const [rewriting, setRewriting] = useState<{ signature: string; partition: PreferencePartition; text: string }>();
   const [pendingConflict, setPendingConflict] = useState<{
     mode: 'add' | 'adopt' | 'rewrite';
+    action?: string;
     signature?: string;
     partition: PreferencePartition;
     text: string;
     scope?: string;
-    before: string;
-    after: string;
+    before?: string;
+    after?: string;
+    compressed?: Array<{ partition: PreferencePartition; before: [string, string]; after: string }>;
     revision?: string;
   }>();
   const [busy, setBusy] = useState(false);
@@ -286,23 +289,27 @@ function PreferencesSettings() {
 
   if (!state) return null;
   const readonly = !!overview?.usingExampleContent;
+  const unconfirmedSet = new Set(state.unconfirmed ?? []);
 
-  async function addRule(confirmedReplace = false) {
+  async function addRule(confirmed = false, expectedRevision?: string) {
     if (!ruleText.trim()) return;
     setBusy(true);
     try {
       const reply = await api<PreferencePlanReply>('/preferences/apply', 'POST', {
         partition,
         text: ruleText.trim(),
-        ...(confirmedReplace ? { confirmedReplace: true } : {}),
+        ...(confirmed ? { confirmed: true, confirmedReplace: true } : {}),
+        ...(expectedRevision ? { expectedRevision } : {}),
       });
-      if (reply.needsConfirmation && reply.before && reply.after) {
+      if (reply.needsConfirmation) {
         setPendingConflict({
           mode: 'add',
+          action: reply.action,
           partition,
           text: ruleText.trim(),
           before: reply.before,
           after: reply.after,
+          compressed: reply.compressed,
           revision: reply.revision,
         });
       } else {
@@ -321,7 +328,7 @@ function PreferencesSettings() {
   async function handleSuggestion(
     signature: string,
     decision: 'adopt' | 'rewrite' | 'ignore',
-    payload?: { partition: PreferencePartition; text: string; scope?: string; confirmedReplace?: boolean },
+    payload?: { partition: PreferencePartition; text: string; scope?: string; confirmedReplace?: boolean; confirmed?: boolean; expectedRevision?: string },
   ) {
     setBusy(true);
     try {
@@ -330,15 +337,18 @@ function PreferencesSettings() {
         decision,
         ...payload,
       });
-      if ('needsConfirmation' in reply && reply.needsConfirmation && reply.before && reply.after) {
+      if ('needsConfirmation' in reply && reply.needsConfirmation) {
         setPendingConflict({
           mode: decision === 'rewrite' ? 'rewrite' : 'adopt',
+          action: reply.action,
           signature,
           partition: payload?.partition ?? '写作口吻',
-          text: payload?.text ?? reply.after,
+          text: payload?.text ?? reply.after ?? '',
           scope: payload?.scope,
           before: reply.before,
           after: reply.after,
+          compressed: reply.compressed,
+          revision: reply.revision,
         });
       } else {
         setRewriting(undefined);
@@ -400,17 +410,30 @@ function PreferencesSettings() {
           return <div key={group} className="pref-group">
             <h3 className="meta">{group}</h3>
             <ul className="pref-rule-list">
-              {items.map(rule => <li key={`${group}:${rule.text}`} className="row-with-delete">
-                <span>{rule.text}</span>
-                {!readonly && <Button className="icon-button" aria-label={`删除规则：${rule.text}`} disabled={busy}
-                  onClick={() => {
-                    setBusy(true);
-                    void api('/preferences/rule', 'DELETE', { partition: group, text: rule.text })
-                      .then(() => { notify('已删除偏好规则'); refresh(); })
-                      .catch((error: Error) => notify(error.message, true))
-                      .finally(() => setBusy(false));
-                  }}><Trash2 size={16} /></Button>}
-              </li>)}
+              {items.map(rule => {
+                const pendingConfirm = unconfirmedSet.has(`${group}\n${rule.text}`);
+                return <li key={`${group}:${rule.text}`} className="row-with-delete">
+                  <span>{rule.text}{pendingConfirm && <span className="meta">（助手写入，待确认）</span>}</span>
+                  <div className="actions">
+                    {!readonly && pendingConfirm && <Button className="text-button" disabled={busy}
+                      onClick={() => {
+                        setBusy(true);
+                        void api('/preferences/confirm', 'POST', { partition: group, text: rule.text })
+                          .then(() => { notify('已确认纳入私人备份'); refresh(); })
+                          .catch((error: Error) => notify(error.message, true))
+                          .finally(() => setBusy(false));
+                      }}>确认</Button>}
+                    {!readonly && <Button className="icon-button" aria-label={`删除规则：${rule.text}`} disabled={busy}
+                      onClick={() => {
+                        setBusy(true);
+                        void api('/preferences/rule', 'DELETE', { partition: group, text: rule.text })
+                          .then(() => { notify('已删除偏好规则'); refresh(); })
+                          .catch((error: Error) => notify(error.message, true))
+                          .finally(() => setBusy(false));
+                      }}><Trash2 size={16} /></Button>}
+                  </div>
+                </li>;
+              })}
             </ul>
           </div>;
         })}
@@ -462,21 +485,26 @@ function PreferencesSettings() {
         </>}
       </div>)}
     </div>}
-    {pendingConflict && <Modal title="确认替换同范围冲突规则" close={() => setPendingConflict(undefined)}>
+    {pendingConflict && <Modal title={pendingConflict.action === 'merge' ? '确认合并同类偏好' : pendingConflict.compressed?.length ? '确认压缩并保存偏好' : '确认替换同范围冲突规则'} close={() => setPendingConflict(undefined)}>
       <div className="pref-diff">
-        <p className="meta">现有规则：{pendingConflict.before}</p>
-        <p><strong>改为：</strong>{pendingConflict.after}</p>
+        {pendingConflict.before && <p className="meta">现有规则：{pendingConflict.before}</p>}
+        {pendingConflict.after && <p><strong>{pendingConflict.action === 'replace' ? '改为：' : '写入后：'}</strong>{pendingConflict.after}</p>}
+        {pendingConflict.compressed?.map((item, idx) => (
+          <p key={idx} className="meta">[{item.partition}] 合并：{item.before.join(' + ')} → {item.after}</p>
+        ))}
       </div>
       <div className="actions modal-actions">
         <Button onClick={() => setPendingConflict(undefined)}>取消</Button>
         <Button primary disabled={busy} onClick={() => {
-          if (pendingConflict.mode === 'add') void addRule(true);
+          if (pendingConflict.mode === 'add') void addRule(true, pendingConflict.revision);
           else if (pendingConflict.signature) {
             void handleSuggestion(pendingConflict.signature, pendingConflict.mode === 'rewrite' ? 'rewrite' : 'adopt', {
               partition: pendingConflict.partition,
               text: pendingConflict.text,
               scope: pendingConflict.scope,
+              expectedRevision: pendingConflict.revision,
               confirmedReplace: true,
+              confirmed: true,
             });
           }
         }}>确认替换</Button>

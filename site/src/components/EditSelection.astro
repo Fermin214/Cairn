@@ -17,7 +17,7 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
     align-items: center;
     gap: 6px;
     padding: 6px 8px;
-    background: var(--surface);
+    background: var(--bg);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     box-shadow: 0 6px 20px rgba(34, 39, 36, 0.12);
@@ -149,15 +149,22 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
       requestAnimationFrame(() => scrollTo(x, y));
     }
   }
-  const hashScroll = Number(new URLSearchParams(location.hash.slice(1)).get('cairn-scroll'));
-  if (Number.isFinite(hashScroll) && hashScroll > 0) {
+  const scrollTarget = Number(sessionStorage.getItem('cairn-pending-scroll') ?? new URLSearchParams(location.hash.slice(1)).get('cairn-scroll'));
+  if (Number.isFinite(scrollTarget) && scrollTarget > 0) {
+    sessionStorage.removeItem('cairn-pending-scroll');
     await document.fonts.ready;
-    requestAnimationFrame(() => scrollTo(0, hashScroll));
+    requestAnimationFrame(() => scrollTo(0, scrollTarget));
   }
-  if (!document.documentElement.classList.contains('cairn-canvas')) createHotContext('/cairn-editing-preview').on('cairn:author-changed', () => {
-    sessionStorage.setItem(scrollKey, JSON.stringify({ url: location.href, x: scrollX, y: scrollY }));
-    location.reload();
-  });
+  if (!document.documentElement.classList.contains('cairn-canvas')) {
+    const hot = createHotContext('/cairn-editing-preview');
+    hot.on('cairn:author-changed', () => {
+      sessionStorage.setItem(scrollKey, JSON.stringify({ url: location.href, x: scrollX, y: scrollY }));
+      location.reload();
+    });
+    hot.on('cairn:selection-cleared', data => {
+      window.dispatchEvent(new CustomEvent('cairn:selection-cleared', { detail: data }));
+    });
+  }
 </script>
 <script is:inline define:vars={{ pageMeta: { locale, route }, messages: {
   sep: locale === 'en' ? ': ' : '：',
@@ -192,6 +199,8 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
   }
 
   const hashParams = new URLSearchParams(location.hash.slice(1));
+  const pendingScroll = hashParams.get('cairn-scroll');
+  if (pendingScroll) sessionStorage.setItem('cairn-pending-scroll', pendingScroll);
   let key = hashParams.get('cairn-session');
   if (key) {
     sessionStorage.setItem('cairn-session', key);
@@ -199,6 +208,7 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
   } else {
     key = new URLSearchParams(location.search).get('cairn-session') || sessionStorage.getItem('cairn-session') || 'local';
     if (key !== 'local') sessionStorage.setItem('cairn-session', key);
+    if (pendingScroll) history.replaceState(null, '', location.pathname + location.search);
   }
 
   const sharedStorageKey = `cairn-shared:${key}`;
@@ -241,7 +251,21 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
   const rawSavedShared = sessionStorage.getItem(sharedStorageKey);
   if (rawSavedShared) {
     try { showSharedChip(JSON.parse(rawSavedShared)); } catch { showSharedChip(rawSavedShared); }
+    fetch(`/__cairn_selection?session=${encodeURIComponent(key)}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(state => { if (state && state.active === false) showSharedChip(''); })
+      .catch(() => {});
   }
+  const handleExternalClear = detail => {
+    if (!detail?.session || detail.session === key) {
+      showSharedChip('');
+      status.textContent = messages.cleared;
+    }
+  };
+  window.addEventListener('cairn:selection-cleared', event => handleExternalClear(event.detail));
+  window.addEventListener('message', event => {
+    if (event.data?.type === 'cairn:selection-cleared') handleExternalClear(event.data);
+  });
 
   const send = data => fetch('/__cairn_selection', {
     method: 'POST',

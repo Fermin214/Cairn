@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { closeSync, mkdirSync, openSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { z } from 'zod';
 import {
   changeSchema, fieldRevision, homeCopyFields, operationId, safeThemeCss, sessionSchema,
@@ -8,6 +8,7 @@ import {
 import type { EditTarget } from '@cairn/shared';
 import { hash, readJson, StudioError, writeJson } from './fs-utils.ts';
 import { privateDirectory } from './local-settings.ts';
+import { recordPreferenceClue } from './preferences.ts';
 import { appearance, saveAppearance } from './theme-history.ts';
 import type { ContentStore } from './store.ts';
 
@@ -132,16 +133,22 @@ export function readProposal(store: ContentStore, id: string) {
   catch { throw new StudioError(404, '提案已结束，请重新生成差异'); }
 }
 
-export function cleanupStaleProposals(store: ContentStore, maxAgeMs = 24 * 60 * 60_000) {
+export function cleanupStaleProposals(store: ContentStore, activeSessions?: ReadonlySet<string>, maxAgeMs = 24 * 60 * 60_000) {
   const folder = store.path(proposals);
   if (!readdirSyncSafe(folder).length) return 0;
+  const siteId = hash(store.root);
   let removed = 0;
   for (const file of readdirSync(folder)) {
     const path = store.path(`${proposals}/${file}`);
-    if (file.endsWith('.json') && Date.now() - statSync(path).mtimeMs > maxAgeMs) {
-      rmSync(path, { force: true });
-      removed++;
+    if (!file.endsWith('.json') || Date.now() - statSync(path).mtimeMs <= maxAgeMs) continue;
+    if (activeSessions?.size) {
+      try {
+        const item = proposalSchema.parse(readJson(path));
+        if (item.siteId === siteId && activeSessions.has(item.session)) continue;
+      } catch {}
     }
+    rmSync(path, { force: true });
+    removed++;
   }
   return removed;
 }
@@ -150,8 +157,8 @@ function readdirSyncSafe(folder: string) {
   try { return readdirSync(folder); } catch { return []; }
 }
 
-export function listProposals(store: ContentStore, session: string) {
-  cleanupStaleProposals(store);
+export function listProposals(store: ContentStore, session: string, activeSessions?: ReadonlySet<string>) {
+  cleanupStaleProposals(store, activeSessions);
   const siteId = hash(store.root);
   const folder = store.path(proposals);
   return readdirSyncSafe(folder)
@@ -182,9 +189,9 @@ export function discardSession(store: ContentStore, session: string) {
   }
 }
 
-export function edit(store: ContentStore, request: z.infer<typeof editsInput>) {
+export function edit(store: ContentStore, request: z.infer<typeof editsInput>, activeSessions?: ReadonlySet<string>) {
   if (request.action === 'read') return readField(store, request.target);
-  if (request.action === 'proposals') return listProposals(store, request.session);
+  if (request.action === 'proposals') return listProposals(store, request.session, activeSessions);
   if (request.action === 'selection') return;
   if (request.action === 'end-session') { discardSession(store, request.session); return { ended: true }; }
   if (request.action === 'discard') {
@@ -212,9 +219,9 @@ export function edit(store: ContentStore, request: z.infer<typeof editsInput>) {
       createdAt: new Date().toISOString(),
       changes,
     };
-    if (Buffer.byteLength(JSON.stringify(proposal)) > 1024 * 1024) throw new StudioError(400, '提案超过 1 MiB，请拆分作品');
+    if (Buffer.byteLength(`${JSON.stringify(proposal, null, 2)}\n`) > 1024 * 1024) throw new StudioError(400, '提案超过 1 MiB，请拆分作品');
     mkdirSync(store.path(proposals), { recursive: true });
-    cleanupStaleProposals(store);
+    cleanupStaleProposals(store, activeSessions);
     if (input.replace && readProposal(store, input.replace).session !== input.session) throw new StudioError(403, '提案属于另一个会话');
     if (!input.replace && readdirSync(store.path(proposals)).length >= 3) throw new StudioError(409, '已有三份提案，请放弃或替换一份');
     writeJson(proposalPath(store, proposal.id), proposal);
@@ -250,8 +257,8 @@ export function edit(store: ContentStore, request: z.infer<typeof editsInput>) {
   return { id, applied: changes.map(change => change.target), remaining: remaining.length };
 }
 
-export function runEdit(store: ContentStore, request: z.infer<typeof editsInput>) {
-  if (request.action === 'read' || request.action === 'selection') return edit(store, request);
+export function runEdit(store: ContentStore, request: z.infer<typeof editsInput>, activeSessions?: ReadonlySet<string>) {
+  if (request.action === 'read' || request.action === 'selection') return edit(store, request, activeSessions);
   privateDirectory(store.root);
   const lock = store.path('.cairn/edit.lock');
   let descriptor: number;
@@ -260,6 +267,41 @@ export function runEdit(store: ContentStore, request: z.infer<typeof editsInput>
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new StudioError(409, '此站点正在写入，请稍后继续');
     throw error;
   }
-  try { return edit(store, request); }
+  try { return edit(store, request, activeSessions); }
   finally { closeSync(descriptor); rmSync(lock, { force: true }); }
+}
+
+export function recordArticleRefinementClues(
+  store: ContentStore,
+  key: string,
+  after: { title?: Record<string, string | undefined>; subtitle?: Record<string, string | undefined>; description?: Record<string, string | undefined> },
+) {
+  const opsDir = store.path('.cairn/operations');
+  if (!existsSync(opsDir)) return;
+  for (const file of readdirSyncSafe(opsDir)) {
+    if (!file.endsWith('.json')) continue;
+    let record: z.infer<typeof undoSchema>;
+    try { record = undoSchema.parse(readJson(store.path(`.cairn/operations/${file}`))); } catch { continue; }
+    for (const change of record.changes) {
+      if (change.target.kind !== 'articles' || change.target.id !== key) continue;
+      const nextValue = after[change.target.field]?.[change.target.locale]?.trim() ?? '';
+      if (!nextValue || nextValue === change.value.trim()) continue;
+      if (change.target.field === 'description' && change.value.trim().length >= 25 && nextValue.length <= Math.min(35, Math.floor(change.value.trim().length * 0.6))) {
+        recordPreferenceClue(store, {
+          signature: 'concise-summary',
+          partition: '写作口吻',
+          statement: '文章摘要简短精炼',
+          workKey: `articles:${key}`,
+        });
+      }
+      if (/[!！]/.test(change.value) && !/[!！]/.test(nextValue)) {
+        recordPreferenceClue(store, {
+          signature: 'no-exclamation',
+          partition: '禁忌',
+          statement: '文章标题与摘要不使用感叹号',
+          workKey: `articles:${key}`,
+        });
+      }
+    }
+  }
 }

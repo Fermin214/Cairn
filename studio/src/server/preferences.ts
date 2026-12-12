@@ -26,10 +26,13 @@ const learningStateSchema = z.object({
   enabled: z.boolean().default(true),
   clues: z.array(clueSchema).default([]),
   dismissed: z.array(z.string()).default([]),
+  unconfirmed: z.array(z.string()).default([]),
 });
 
 export type PreferenceClue = z.infer<typeof clueSchema>;
 type LearningState = z.infer<typeof learningStateSchema>;
+
+const ruleKey = (partition: PreferencePartition, text: string) => `${partition}\n${text}`;
 
 export const preferenceRuleInput = z.strictObject({
   partition: preferencePartitionSchema,
@@ -37,16 +40,18 @@ export const preferenceRuleInput = z.strictObject({
   scope: z.string().trim().max(40).optional(),
   expectedRevision: z.string().optional(),
   confirmedReplace: z.boolean().optional(),
+  confirmed: z.boolean().optional(),
 });
 
 export const preferenceCommandInput = z.discriminatedUnion('subaction', [
-  z.strictObject({ subaction: z.literal('get') }),
-  z.strictObject({ subaction: z.literal('propose'), partition: preferencePartitionSchema, text: z.string().trim().min(1).max(300), scope: z.string().trim().max(40).optional() }),
-  z.strictObject({ subaction: z.literal('apply'), partition: preferencePartitionSchema, text: z.string().trim().min(1).max(300), scope: z.string().trim().max(40).optional(), expectedRevision: z.string().optional(), confirmedReplace: z.boolean().optional() }),
-  z.strictObject({ subaction: z.literal('delete'), partition: preferencePartitionSchema, text: z.string().trim().min(1) }),
-  z.strictObject({ subaction: z.literal('save-raw'), raw: z.string().max(20_000) }),
-  z.strictObject({ subaction: z.literal('clue'), signature: z.string().trim().min(1).max(80), partition: preferencePartitionSchema, statement: z.string().trim().min(1).max(300), workKey: z.string().trim().min(1).max(160), scope: z.string().trim().max(40).optional() }),
-  z.strictObject({ subaction: z.literal('suggestion'), signature: z.string().trim().min(1).max(80).optional(), decision: z.enum(['adopt', 'rewrite', 'ignore', 'disable', 'enable']), text: z.string().trim().max(300).optional(), partition: preferencePartitionSchema.optional(), scope: z.string().trim().max(40).optional(), confirmedReplace: z.boolean().optional() }),
+  z.strictObject({ subaction: z.literal('get'), partition: preferencePartitionSchema.optional(), forAssistant: z.boolean().optional(), actor: z.enum(['author', 'tool']).optional() }),
+  z.strictObject({ subaction: z.literal('propose'), partition: preferencePartitionSchema, text: z.string().trim().min(1).max(300), scope: z.string().trim().max(40).optional(), actor: z.enum(['author', 'tool']).optional() }),
+  z.strictObject({ subaction: z.literal('apply'), partition: preferencePartitionSchema, text: z.string().trim().min(1).max(300), scope: z.string().trim().max(40).optional(), expectedRevision: z.string().optional(), confirmedReplace: z.boolean().optional(), confirmed: z.boolean().optional(), actor: z.enum(['author', 'tool']).optional() }),
+  z.strictObject({ subaction: z.literal('delete'), partition: preferencePartitionSchema, text: z.string().trim().min(1), actor: z.enum(['author', 'tool']).optional() }),
+  z.strictObject({ subaction: z.literal('confirm'), partition: preferencePartitionSchema, text: z.string().trim().min(1), actor: z.enum(['author', 'tool']).optional() }),
+  z.strictObject({ subaction: z.literal('save-raw'), raw: z.string().max(20_000), actor: z.enum(['author', 'tool']).optional() }),
+  z.strictObject({ subaction: z.literal('clue'), signature: z.string().trim().min(1).max(80), partition: preferencePartitionSchema, statement: z.string().trim().min(1).max(300), workKey: z.string().trim().min(1).max(160), scope: z.string().trim().max(40).optional(), actor: z.enum(['author', 'tool']).optional() }),
+  z.strictObject({ subaction: z.literal('suggestion'), signature: z.string().trim().min(1).max(80).optional(), decision: z.enum(['adopt', 'rewrite', 'ignore', 'disable', 'enable']), text: z.string().trim().max(300).optional(), partition: preferencePartitionSchema.optional(), scope: z.string().trim().max(40).optional(), expectedRevision: z.string().optional(), confirmedReplace: z.boolean().optional(), confirmed: z.boolean().optional(), actor: z.enum(['author', 'tool']).optional() }),
 ]);
 
 export type PreferenceSuggestion = {
@@ -62,9 +67,9 @@ function readRaw(store: ContentStore) {
 }
 
 function readLearning(store: ContentStore): LearningState {
-  if (!existsSync(store.path(learningFile))) return { enabled: true, clues: [], dismissed: [] };
+  if (!existsSync(store.path(learningFile))) return { enabled: true, clues: [], dismissed: [], unconfirmed: [] };
   try { return learningStateSchema.parse(readJson(store.path(learningFile))); }
-  catch { return { enabled: true, clues: [], dismissed: [] }; }
+  catch { return { enabled: true, clues: [], dismissed: [], unconfirmed: [] }; }
 }
 
 function writeLearning(store: ContentStore, state: LearningState) {
@@ -114,16 +119,35 @@ function computeSuggestions(doc: ReturnType<typeof parsePreferences>, learning: 
   return suggestions;
 }
 
-export function getPreferencesState(store: ContentStore) {
+export function getPreferencesState(store: ContentStore, options?: { partition?: PreferencePartition; forAssistant?: boolean }) {
   const raw = readRaw(store);
   const doc = parsePreferences(raw);
   const learning = readLearning(store);
+  const suggestions = computeSuggestions(doc, learning);
+  const unconfirmedSet = new Set(learning.unconfirmed);
+  const filteredRules = options?.partition ? doc.rules.filter(rule => rule.partition === options.partition) : doc.rules;
+  if (options?.forAssistant) {
+    return {
+      rules: doc.injectionPaused ? [] : filteredRules,
+      confirmedRules: doc.injectionPaused ? [] : filteredRules.filter(rule => !unconfirmedSet.has(ruleKey(rule.partition, rule.text))),
+      lines: doc.lines,
+      chars: doc.chars,
+      nearLimit: doc.nearLimit,
+      overLimit: doc.overLimit,
+      injectionPaused: doc.injectionPaused,
+      revision: hash(raw),
+      learningEnabled: learning.enabled,
+      suggestions,
+      ...(options.partition ? { partition: options.partition } : {}),
+    };
+  }
   return {
     ...doc,
     revision: hash(raw),
-    confirmedRules: doc.injectionPaused ? [] : doc.rules,
+    confirmedRules: doc.injectionPaused ? [] : filteredRules.filter(rule => !unconfirmedSet.has(ruleKey(rule.partition, rule.text))),
+    unconfirmed: learning.unconfirmed.filter(key => doc.rules.some(rule => ruleKey(rule.partition, rule.text) === key)),
     learningEnabled: learning.enabled,
-    suggestions: computeSuggestions(doc, learning),
+    suggestions,
   };
 }
 
@@ -136,7 +160,9 @@ export function confirmedPreferenceRules(store: ContentStore, partition?: Prefer
 export function confirmedBackupPreferences(store: ContentStore) {
   const doc = parsePreferences(readRaw(store));
   if (doc.overLimit || !doc.rules.length) return undefined;
-  return formatPreferences(doc.rules);
+  const unconfirmed = new Set(readLearning(store).unconfirmed);
+  const confirmed = doc.rules.filter(rule => !unconfirmed.has(ruleKey(rule.partition, rule.text)));
+  return confirmed.length ? formatPreferences(confirmed) : undefined;
 }
 
 export function proposePreferenceRule(store: ContentStore, input: { partition: PreferencePartition; text: string; scope?: string }) {
@@ -150,29 +176,81 @@ export function proposePreferenceRule(store: ContentStore, input: { partition: P
   };
 }
 
-export function applyPreferenceRule(store: ContentStore, input: z.infer<typeof preferenceRuleInput>, signatureToClear?: string) {
+export function applyPreferenceRule(store: ContentStore, input: z.infer<typeof preferenceRuleInput>, signatureToClear?: string, actor: 'author' | 'tool' = 'author') {
   const raw = readRaw(store);
   const revision = hash(raw);
+  const confirmed = Boolean(input.confirmedReplace || input.confirmed);
+  if (actor === 'tool' && confirmed) throw new StudioError(403, '偏好合并与冲突替换须由作者确认');
   if (input.expectedRevision && input.expectedRevision !== revision) {
     throw new StudioError(409, '偏好文件刚被修改，请刷新后重试');
   }
   const plan = planPreferenceChange(raw, input);
   if (plan.action === 'paused' || plan.action === 'limit') throw new StudioError(409, plan.reason!);
-  if (plan.action === 'replace' && !input.confirmedReplace) {
+  const requiresConfirm = plan.action === 'replace' || plan.action === 'merge' || Boolean(plan.compressed?.length);
+  if (requiresConfirm && !confirmed) {
     return { applied: false, needsConfirmation: true, revision, ...plan };
   }
+  const beforeRules = parsePreferences(raw).rules;
   if (plan.action !== 'noop') writeRawPreferences(store, formatPreferences(plan.rules));
   const learning = readLearning(store);
-  const remaining = learning.clues.filter(clue =>
+  let nextLearning = { ...learning };
+  let learningChanged = false;
+  const remainingClues = learning.clues.filter(clue =>
     (signatureToClear ? clue.signature !== signatureToClear : true)
     && !matchingClue(clue, input.partition, plan.after ?? input.text),
   );
-  if (remaining.length !== learning.clues.length) writeLearning(store, { ...learning, clues: remaining });
-  return { applied: true, needsConfirmation: false, ...plan, state: getPreferencesState(store) };
+  if (remainingClues.length !== learning.clues.length) {
+    nextLearning.clues = remainingClues;
+    learningChanged = true;
+  }
+  const targetKey = ruleKey(input.partition, plan.after ?? input.text);
+  if (actor === 'tool' && plan.action !== 'noop') {
+    if (!nextLearning.unconfirmed.includes(targetKey)) {
+      nextLearning.unconfirmed = [...nextLearning.unconfirmed, targetKey];
+      learningChanged = true;
+    }
+  } else if (actor === 'author') {
+    const activeKeys = new Set(plan.rules.map(rule => ruleKey(rule.partition, rule.text)));
+    const nextUnconfirmed = nextLearning.unconfirmed.filter(key => {
+      if (key === targetKey) return false;
+      if (!activeKeys.has(key)) return false;
+      const changedOld = beforeRules.some(rule => ruleKey(rule.partition, rule.text) === key && !activeKeys.has(key));
+      return !changedOld;
+    });
+    if (nextUnconfirmed.length !== nextLearning.unconfirmed.length) {
+      nextLearning.unconfirmed = nextUnconfirmed;
+      learningChanged = true;
+    }
+  }
+  if (learningChanged) writeLearning(store, nextLearning);
+  return { applied: true, needsConfirmation: false, ...plan, state: getPreferencesState(store, actor === 'tool' ? { partition: input.partition, forAssistant: true } : undefined) };
+}
+
+export function confirmPreferenceRule(store: ContentStore, partition: PreferencePartition, text: string) {
+  const doc = parsePreferences(readRaw(store));
+  if (!doc.rules.some(rule => rule.partition === partition && rule.text === text)) throw new StudioError(404, '找不到这条偏好规则');
+  const learning = readLearning(store);
+  const key = ruleKey(partition, text);
+  const next = learning.unconfirmed.filter(item => item !== key);
+  if (next.length !== learning.unconfirmed.length) writeLearning(store, { ...learning, unconfirmed: next });
+  return getPreferencesState(store);
 }
 
 export function savePreferencesRaw(store: ContentStore, raw: string) {
-  writeRawPreferences(store, raw.replace(/\r\n?/g, '\n'));
+  const previousRules = parsePreferences(readRaw(store)).rules;
+  const normalized = raw.replace(/\r\n?/g, '\n');
+  writeRawPreferences(store, normalized);
+  const nextDoc = parsePreferences(readRaw(store));
+  const nextKeys = new Set(nextDoc.rules.map(rule => ruleKey(rule.partition, rule.text)));
+  const removed = previousRules.filter(rule => !nextKeys.has(ruleKey(rule.partition, rule.text)));
+  const learning = readLearning(store);
+  const remainingClues = removed.length && !nextDoc.overLimit
+    ? learning.clues.filter(clue => !removed.some(rule => matchingClue(clue, rule.partition, rule.text)))
+    : learning.clues;
+  const nextUnconfirmed = nextDoc.overLimit ? learning.unconfirmed.filter(key => nextKeys.has(key)) : [];
+  if (remainingClues.length !== learning.clues.length || nextUnconfirmed.length !== learning.unconfirmed.length) {
+    writeLearning(store, { ...learning, clues: remainingClues, unconfirmed: nextUnconfirmed });
+  }
   const state = getPreferencesState(store);
   if (state.overLimit) {
     return {
@@ -197,7 +275,11 @@ export function deletePreferenceRule(store: ContentStore, partition: PreferenceP
   writeRawPreferences(store, formatPreferences(next));
   const learning = readLearning(store);
   const remaining = learning.clues.filter(clue => !matchingClue(clue, partition, text));
-  if (remaining.length !== learning.clues.length) writeLearning(store, { ...learning, clues: remaining });
+  const key = ruleKey(partition, text);
+  const nextUnconfirmed = learning.unconfirmed.filter(item => item !== key);
+  if (remaining.length !== learning.clues.length || nextUnconfirmed.length !== learning.unconfirmed.length) {
+    writeLearning(store, { ...learning, clues: remaining, unconfirmed: nextUnconfirmed });
+  }
   return getPreferencesState(store);
 }
 
@@ -227,11 +309,13 @@ export function resolvePreferenceSuggestion(store: ContentStore, input: {
   text?: string;
   partition?: PreferencePartition;
   scope?: string;
+  expectedRevision?: string;
   confirmedReplace?: boolean;
-}) {
+  confirmed?: boolean;
+}, actor: 'author' | 'tool' = 'author') {
   const learning = readLearning(store);
   if (input.decision === 'disable') {
-    writeLearning(store, { enabled: false, clues: [], dismissed: learning.dismissed });
+    writeLearning(store, { enabled: false, clues: [], dismissed: learning.dismissed, unconfirmed: learning.unconfirmed });
     return getPreferencesState(store);
   }
   if (input.decision === 'enable') {
@@ -255,21 +339,44 @@ export function resolvePreferenceSuggestion(store: ContentStore, input: {
     partition: targetPartition,
     text: targetText,
     scope: input.scope ?? matching?.scope,
+    expectedRevision: input.expectedRevision,
     confirmedReplace: input.confirmedReplace,
-  }, input.signature);
+    confirmed: input.confirmed,
+  }, input.signature, actor);
   if (result.needsConfirmation) return result;
-  return getPreferencesState(store);
+  return getPreferencesState(store, actor === 'tool' ? { partition: targetPartition, forAssistant: true } : undefined);
 }
 
 export function runPreferenceCommand(store: ContentStore, command: z.infer<typeof preferenceCommandInput>) {
+  const actor = command.actor ?? 'author';
   switch (command.subaction) {
-    case 'get': return getPreferencesState(store);
+    case 'get':
+      return getPreferencesState(store, {
+        partition: command.partition,
+        forAssistant: actor === 'tool' || command.forAssistant,
+      });
     case 'propose': return proposePreferenceRule(store, command);
-    case 'apply': return applyPreferenceRule(store, command);
-    case 'delete': return deletePreferenceRule(store, command.partition, command.text);
-    case 'save-raw': return savePreferencesRaw(store, command.raw);
-    case 'clue': return recordPreferenceClue(store, command);
-    case 'suggestion': return resolvePreferenceSuggestion(store, command);
+    case 'apply': {
+      const { subaction: _, actor: __, ...input } = command;
+      return applyPreferenceRule(store, input, undefined, actor);
+    }
+    case 'delete':
+      if (actor === 'tool') throw new StudioError(403, '删除规则须由作者在工作台或终端完成');
+      return deletePreferenceRule(store, command.partition, command.text);
+    case 'confirm':
+      if (actor === 'tool') throw new StudioError(403, '确认规则须由作者完成');
+      return confirmPreferenceRule(store, command.partition, command.text);
+    case 'save-raw':
+      if (actor === 'tool') throw new StudioError(403, '全文整理须由作者在工作台完成');
+      return savePreferencesRaw(store, command.raw);
+    case 'clue': {
+      const { subaction: _, actor: __, ...clue } = command;
+      return recordPreferenceClue(store, clue);
+    }
+    case 'suggestion': {
+      const { subaction: _, actor: __, ...input } = command;
+      return resolvePreferenceSuggestion(store, input, actor);
+    }
   }
 }
 

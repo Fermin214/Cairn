@@ -114,7 +114,10 @@ const knownScopes: Array<[string, RegExp]> = [
 ];
 
 const negativeCue = /不要|禁止|避免|少用|禁用|去掉|删除|不加|不写|不用|不得|别用|不可|切忌|绝不|无|零/;
-const positiveCue = /使用|采用|多用|保留|保持|坚持|偏爱|优先|允许|加上|保留|开启|直译|意译/;
+const positiveCue = /使用|采用|多用|保留|保持|坚持|偏爱|优先|允许|加上|开启|直译|意译/;
+const negatedVerbCue = /(?:不要|禁止|避免|不得|切忌|绝不|别|勿|无需|不再|不|少)\s*(?:使用|采用|保留|保持|加上|开启|启用|写)/;
+const numeralPattern = /[零一二两三四五六七八九十百千\d]+/g;
+const boundedNumeralPattern = /(?:最多|不超过|至多|至少|少于|超过|控制在|大于|小于)\s*[零一二两三四五六七八九十百千\d]+|[零一二两三四五六七八九十百千\d]+\s*(?:句|字|行|段|篇|天|分钟|秒|小时|px|rem|%)/;
 const opposingPairs: Array<[RegExp, RegExp]> = [
   [/保留|不译|原文|不翻/, /全部.*译|全译|音译|改译|全都翻译|一律翻译/],
   [/直译/, /意译/],
@@ -157,17 +160,30 @@ function jaccard(a: Set<string>, b: Set<string>) {
 }
 
 function stance(text: string): -1 | 0 | 1 {
-  const neg = negativeCue.test(text);
-  const pos = positiveCue.test(text);
-  if (neg && !pos) return -1;
-  if (pos && !neg) return 1;
+  const neg = negativeCue.exec(text);
+  const pos = positiveCue.exec(text);
+  if (neg && (!pos || negatedVerbCue.test(text) || neg.index < pos.index)) return -1;
+  if (pos) return 1;
   return 0;
+}
+
+function quantifiedTemplate(text: string) {
+  const values: string[] = [];
+  if (!boundedNumeralPattern.test(text)) return { skeleton: '', values };
+  const skeleton = text
+    .replace(/^(全局|全站|首页|文章正文|文章标题|摘要|深色模式|浅色模式|英文翻译|专有名词|代码与链接)[：:]\s*/, '')
+    .replace(numeralPattern, match => { values.push(match); return '\0'; })
+    .replace(/\s+/g, '');
+  return { skeleton, values };
 }
 
 function isConflicting(a: string, b: string, similarity: number) {
   for (const [left, right] of opposingPairs) {
     if ((left.test(a) && right.test(b)) || (right.test(a) && left.test(b))) return true;
   }
+  const qa = quantifiedTemplate(a);
+  const qb = quantifiedTemplate(b);
+  if (qa.values.length && qa.skeleton === qb.skeleton && qa.values.join('\0') !== qb.values.join('\0')) return true;
   const sa = stance(a);
   const sb = stance(b);
   return sa !== 0 && sb !== 0 && sa !== sb && similarity >= 0.2;
@@ -216,6 +232,7 @@ export function planPreferenceChange(raw: string, candidate: { partition: Prefer
 
     if (!conflict && (similarity >= 0.45 || rule.text.includes(nextScope.body) || nextScope.body.includes(existingScope.body))) {
       const merged = mergeTwoTexts(rule.text, formattedIncoming);
+      if (merged === rule.text) return { action: 'noop', partition: candidate.partition, rules, after: rule.text };
       rules[i] = { partition: candidate.partition, text: merged };
       if (unicodeLength(formatPreferences(rules)) > PREFERENCE_HARD_CHARS || lineCount(formatPreferences(rules)) > PREFERENCE_HARD_LINES) {
         return { action: 'limit', partition: candidate.partition, rules: doc.rules, reason: '偏好文件已达 60 行或 4,000 字符上限，请先合并或删除旧规则。' };

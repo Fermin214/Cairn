@@ -1,11 +1,13 @@
 import { spawn } from 'node:child_process';
-import { existsSync, openSync, closeSync, rmSync } from 'node:fs';
+import { existsSync, openSync, closeSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { inspect, parseArgs } from 'node:util';
 import { z } from 'zod';
+import { collections, isWritingCollection } from '../contracts.ts';
+import type { Locale } from '@cairn/shared';
 import { contentDirectory, operationId, repositoryRoot, sessionSchema, targetSchema } from '@cairn/shared';
 import { preferencePartitionSchema, targetLabel } from '@cairn/shared';
 import { adoptDeployment, adoptionInput, applyCandidate, candidateInput } from './candidate.ts';
@@ -13,8 +15,10 @@ import { editsInput, proposalInput, runEdit } from './edits.ts';
 import { StudioError } from './fs-utils.ts';
 import { connectionFile, connectionFor, sendLocal, siteStatus } from './local-commands.ts';
 import type { Connection, LocalCommand } from './local-commands.ts';
+import { readSettings } from './local-settings.ts';
 import { privateDirectory } from './local-settings.ts';
-import { hasFfmpeg } from './media.ts';
+import { hasFfmpeg, MediaLibrary } from './media.ts';
+import { ObsidianMigration, origins, vaultFiles } from './migration.ts';
 import { preferenceCommandInput, runPreferenceCommand } from './preferences.ts';
 import { validate } from './publish.ts';
 import { createBackup, restoreBackup } from './backup.ts';
@@ -22,21 +26,25 @@ import { cfAccounts } from './cloudflare.ts';
 import { validationMessage } from './validation.ts';
 import { ContentStore } from './store.ts';
 import { validateThemeFile } from './theme-colors.ts';
+import { editWritingSource, readWritingSource, writingActionNames } from './writing-sources.ts';
 import { initializeWorkspace, isExampleWorkspace, saveWorkspaceDirectory, switchInput } from './workspace.ts';
 
 const help = `Cairn Studio
   无参数启动工作台，可加 --dev 或 --no-open
   doctor [--video]
   init --name 名称 [--url 网址] [--bilingual]
-  status | validate
+  status | validate | list [articles|gallery|games|notes|media]
   read --target JSON
   propose --input JSON | propose list | propose discard 提案ID
   apply 候选提案ID [--indexes JSON] | undo 操作ID
   preview [--proposal ID] [--route 路径] [--stop] | selection [--clear]
-  preferences [get]
+  import [--source 目录] [--apply] [--select JSON] [--category 分类ID] [--redirects]
+  handoff [status|enable|pull|push|export|bind|compare|detach|rename] [--id 文章ID] [--locale zh|en] [--path 路径] [--revision SHA]
+  preferences [get] [--partition 分类]
   preferences propose --partition 分类 --text 规则 [--scope 范围]
   preferences apply --partition 分类 --text 规则 [--scope 范围] [--confirmed]
-  preferences delete --partition 分类 --text 规则
+  preferences confirm --partition 分类 --text 规则 | preferences delete --partition 分类 --text 规则
+  preferences clue --signature 标识 --partition 分类 --text 描述 --work 作品Key [--scope 范围]
   preferences suggestion --decision <adopt|rewrite|ignore|disable|enable> [--signature ID] [--text 规则]
   publish login
   publish prepare --worker 名称 [--url 网址] [--account 名称] [--select JSON] [--resolutions JSON] [--full]
@@ -106,6 +114,19 @@ function formatHuman(command: string | undefined, result: unknown): string {
   if (command === 'preview' && 'url' in data) {
     return `预览地址：${data.url}\n工作台：${data.studioUrl}`;
   }
+  if (command === 'list' && Array.isArray(data.items)) {
+    const entries = data.items as Array<{ kind: string; id: string; title?: string; status?: string }>;
+    return entries.length ? entries.map(item => `[${item.kind}] ${item.id} · ${item.title || '未命名'}（${item.status ?? 'draft'}）`).join('\n') : '当前没有内容。';
+  }
+  if (command === 'import' && Array.isArray(data.rows)) {
+    const rows = data.rows as Array<{ path: string; title: string; state: string; issues: string[] }>;
+    return `扫描 ${rows.length} 篇（可导入 ${rows.filter(r => r.state === 'ready').length} / 待核对 ${rows.filter(r => r.state === 'review').length} / 已一致 ${rows.filter(r => r.state === 'existing').length}）`;
+  }
+  if (command === 'import' && Array.isArray(data.results)) {
+    const results = data.results as Array<{ path: string; id: string; error?: string }>;
+    const failed = results.filter(r => r.error).length;
+    return `已迁移 ${results.length - failed} 篇${failed ? `（失败 ${failed} 篇）` : ''}`;
+  }
   if (command === 'preferences') {
     if ('needsConfirmation' in data && data.needsConfirmation) {
       return `需要确认同范围替换：\n现有：${data.before}\n改为：${data.after}\n请追加 --confirmed 执行替换。`;
@@ -154,8 +175,10 @@ export async function runCli(args: string[]) {
       url: { type: 'string' }, bilingual: { type: 'boolean' }, video: { type: 'boolean' }, stop: { type: 'boolean' },
       session: { type: 'string' }, target: { type: 'string' }, proposal: { type: 'string' }, input: { type: 'string' }, indexes: { type: 'string' },
       route: { type: 'string' }, clear: { type: 'boolean' },
-      partition: { type: 'string' }, text: { type: 'string' }, scope: { type: 'string' },
+      partition: { type: 'string' }, text: { type: 'string' }, scope: { type: 'string' }, work: { type: 'string' },
       signature: { type: 'string' }, decision: { type: 'string' }, confirmed: { type: 'boolean' },
+      id: { type: 'string' }, locale: { type: 'string' }, path: { type: 'string' }, revision: { type: 'string' },
+      apply: { type: 'boolean' }, category: { type: 'string' }, redirects: { type: 'boolean' },
       remote: { type: 'string' }, source: { type: 'string' }, worker: { type: 'string' }, account: { type: 'string' }, full: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, select: { type: 'string' },
       resolutions: { type: 'string' },
       'content-commit': { type: 'string' }, 'program-commit': { type: 'string' }, version: { type: 'string' }, run: { type: 'string' },
@@ -197,6 +220,73 @@ export async function runCli(args: string[]) {
       validateThemeFile(store.root);
       output({ valid: true }); return;
     }
+    if (command === 'list') {
+      const targetKinds = operand ? [z.enum(collections).parse(operand)] : [...collections];
+      const items = targetKinds.flatMap(kind => store.list(kind).map(entry => {
+        const data = entry.data as { id?: string; slug?: string; status?: string; date?: string; title?: { zh?: string; en?: string } };
+        return {
+          kind,
+          id: entry.key,
+          ...(data.slug ? { slug: data.slug } : {}),
+          title: data.title?.zh || data.title?.en || entry.key,
+          status: data.status ?? (isWritingCollection(kind) ? 'draft' : 'published'),
+          ...(data.date ? { date: data.date } : {}),
+        };
+      }));
+      output({ items });
+      return;
+    }
+    if (command === 'import') {
+      if (isExampleWorkspace(store.root)) throw new StudioError(403, '请先建立自己的站点');
+      const settings = readSettings(store.root);
+      const library = new MediaLibrary(store, await hasFfmpeg());
+      let migration: ObsidianMigration;
+      if (values.source) {
+        const files = [...vaultFiles(contentDirectory(values.source))].map(([name, file]) => ({ name, bytes: readFileSync(file) }));
+        migration = new ObsidianMigration(library, settings, { files });
+      } else {
+        const paths = values.select ? z.array(z.string()).parse(parse(values.select, '--select'))
+          : [...vaultFiles(settings.obsidianDirectory ?? '').keys()].filter(path => /\.md$/i.test(path));
+        migration = new ObsidianMigration(library, settings, { paths });
+      }
+      if (!values.apply) {
+        output({
+          id: migration.id,
+          summary: {
+            total: migration.rows.length,
+            ready: migration.rows.filter(r => r.state === 'ready').length,
+            review: migration.rows.filter(r => r.state === 'review').length,
+            existing: migration.rows.filter(r => r.state === 'existing').length,
+          },
+          rows: migration.rows,
+        });
+        return;
+      }
+      const chosenPaths = values.select ? new Set(z.array(z.string()).parse(parse(values.select, '--select'))) : undefined;
+      const items = migration.rows
+        .filter(row => row.state === 'ready' && (!chosenPaths || chosenPaths.has(row.path)))
+        .map(row => ({ path: row.path, category: values.category ?? row.category }));
+      output({ results: await migration.apply(items, !!values.redirects) });
+      return;
+    }
+    if (command === 'handoff') {
+      const action = operand ?? 'status';
+      if (action === 'status' && !values.id) {
+        output({ sources: origins(store).map(item => ({ id: item.id, locale: item.locale, mode: item.mode, path: item.path, root: item.root })) });
+        return;
+      }
+      const articleId = z.string().trim().min(1).parse(values.id);
+      const locale = z.enum(['zh', 'en']).parse(values.locale ?? 'zh') as Locale;
+      if (action === 'status') {
+        output(readWritingSource(store, articleId, locale));
+        return;
+      }
+      if (isExampleWorkspace(store.root)) throw new StudioError(403, '请先建立自己的站点');
+      const parsedAction = z.enum(writingActionNames).parse(action);
+      const library = new MediaLibrary(store, false);
+      output(await editWritingSource(library, articleId, locale, { action: parsedAction, path: values.path, revision: values.revision }));
+      return;
+    }
     if (command === 'publish' && operand === 'login') {
       if (!process.stdin.isTTY) throw new StudioError(403, '请在交互终端完成浏览器授权');
       output(await cfAccounts(true));
@@ -237,12 +327,14 @@ export async function runCli(args: string[]) {
       case 'preview': request = values.stop ? { action: 'preview-stop' } : { action: 'preview', session, proposal: values.proposal ? operationId.parse(values.proposal) : undefined, route: values.route }; break;
       case 'preferences': {
         const sub = operand ?? 'get';
-        if (sub === 'get') request = { action: 'preferences', input: { subaction: 'get' } };
+        if (sub === 'get') request = { action: 'preferences', input: { subaction: 'get', ...(values.partition ? { partition: preferencePartitionSchema.parse(values.partition) } : {}) } };
         else if (sub === 'propose') request = { action: 'preferences', input: { subaction: 'propose', partition: preferencePartitionSchema.parse(values.partition), text: z.string().trim().min(1).parse(values.text), ...(values.scope ? { scope: values.scope } : {}) } };
-        else if (sub === 'apply') request = { action: 'preferences', input: { subaction: 'apply', partition: preferencePartitionSchema.parse(values.partition), text: z.string().trim().min(1).parse(values.text), ...(values.scope ? { scope: values.scope } : {}), ...(values.confirmed ? { confirmedReplace: true } : {}) } };
+        else if (sub === 'apply') request = { action: 'preferences', input: { subaction: 'apply', partition: preferencePartitionSchema.parse(values.partition), text: z.string().trim().min(1).parse(values.text), ...(values.scope ? { scope: values.scope } : {}), ...(values.confirmed ? { confirmed: true, confirmedReplace: true } : {}) } };
         else if (sub === 'delete') request = { action: 'preferences', input: { subaction: 'delete', partition: preferencePartitionSchema.parse(values.partition), text: z.string().trim().min(1).parse(values.text) } };
-        else if (sub === 'suggestion') request = { action: 'preferences', input: { subaction: 'suggestion', decision: z.enum(['adopt', 'rewrite', 'ignore', 'disable', 'enable']).parse(values.decision), ...(values.signature ? { signature: values.signature } : {}), ...(values.text ? { text: values.text } : {}), ...(values.partition ? { partition: preferencePartitionSchema.parse(values.partition) } : {}), ...(values.confirmed ? { confirmedReplace: true } : {}) } };
-        else throw new StudioError(400, 'preferences 支持 get、propose、apply、delete 或 suggestion');
+        else if (sub === 'confirm') request = { action: 'preferences', input: { subaction: 'confirm', partition: preferencePartitionSchema.parse(values.partition), text: z.string().trim().min(1).parse(values.text) } };
+        else if (sub === 'clue') request = { action: 'preferences', input: { subaction: 'clue', signature: z.string().trim().min(1).max(80).parse(values.signature), partition: preferencePartitionSchema.parse(values.partition), statement: z.string().trim().min(1).max(300).parse(values.text), workKey: z.string().trim().min(1).max(160).parse(values.work), ...(values.scope ? { scope: values.scope } : {}) } };
+        else if (sub === 'suggestion') request = { action: 'preferences', input: { subaction: 'suggestion', decision: z.enum(['adopt', 'rewrite', 'ignore', 'disable', 'enable']).parse(values.decision), ...(values.signature ? { signature: values.signature } : {}), ...(values.text ? { text: values.text } : {}), ...(values.partition ? { partition: preferencePartitionSchema.parse(values.partition) } : {}), ...(values.confirmed ? { confirmed: true, confirmedReplace: true } : {}) } };
+        else throw new StudioError(400, 'preferences 支持 get、propose、apply、confirm、delete、clue 或 suggestion');
         break;
       }
       case 'publish': {

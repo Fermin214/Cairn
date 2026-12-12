@@ -10,7 +10,7 @@ import { artalkBaseUrl, operationId, preferencePartitionSchema, siteSchema, them
 import { collections, isWritingCollection, workspaceHeader, writingPages } from '../contracts.ts';
 import type { Collection, Entry, MediaImportResult, Overview } from '../contracts.ts';
 import { homeFieldLabel, homeFieldNames, homeFieldValue, setHomeField } from '../home-fields.ts';
-import { cleanupStaleProposals } from './edits.ts';
+import { cleanupStaleProposals, recordArticleRefinementClues } from './edits.ts';
 import { hash, StudioError } from './fs-utils.ts';
 import { importMoerise, moeriseConfigured, moeriseNotes, translate } from './external.ts';
 import { integrations, overviewStats, sitePulse, testIntegration } from './insights.ts';
@@ -20,7 +20,7 @@ import { importObsidian } from './obsidian.ts';
 import type { ImportFile } from './obsidian.ts';
 import { ObsidianMigration, originFor, vaultFiles } from './migration.ts';
 import {
-  applyPreferenceRule, confirmedPreferenceRules, deletePreferenceRule, getPreferencesState,
+  applyPreferenceRule, confirmPreferenceRule, confirmedPreferenceRules, deletePreferenceRule, getPreferencesState,
   preferenceRuleInput, proposePreferenceRule, recordPreferenceClue, resolvePreferenceSuggestion, savePreferencesRaw,
 } from './preferences.ts';
 import { editWritingSource, readWritingSource, syncWriting, writingActionNames, writingDirectory, writingPaths } from './writing-sources.ts';
@@ -102,8 +102,9 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   });
   await app.register(multipart, { limits: { fileSize: 256 * 1024 * 1024, files: 1000 } });
 
-  app.get('/api/overview', async (): Promise<Overview> => {
-    if (local) local.openedStudio();
+  app.get('/api/overview', async (request): Promise<Overview> => {
+    const windowId = typeof (request.query as { window?: unknown })?.window === 'string' ? (request.query as { window: string }).window : undefined;
+    if (local && windowId) local.openedStudio(windowId);
     const store = library.store;
     const id = workspaceId;
     const example = usingExampleContent;
@@ -161,6 +162,11 @@ export async function createApp(options: { directory: string; clientDirectory?: 
       publication: { state: publicationState.state, last: publicationState.last?.receipt, changes: changes.map(({ before, after, ...change }) => change) },
       previewUrl: preview.url, ffmpeg, r2: !!config.r2, moerise: moeriseConfigured(config.moerise), translation: !!config.translation };
   });
+  app.delete('/api/studio/window', request => {
+    const windowId = typeof (request.query as { id?: unknown })?.id === 'string' ? (request.query as { id: string }).id : undefined;
+    if (local && windowId) local.closedStudio(windowId);
+    return { closed: true };
+  });
   app.get('/api/overview/pulse', () => sitePulse(store.site(), settings(), fetcher));
   app.get<{ Params: { kind: string } }>('/api/entities/:kind', request => {
     const kind = z.enum(collections).parse(request.params.kind);
@@ -192,7 +198,12 @@ export async function createApp(options: { directory: string; clientDirectory?: 
       const status = store.get(kind, key)?.data.status ?? 'draft';
       input.data = { ...z.looseObject({}).parse(input.data), status };
     }
-    return store.save(kind, key, input);
+    const savedEntry = store.save(kind, key, input);
+    if (kind === 'articles' && !usingExampleContent) {
+      const savedData = savedEntry.data as { title?: Record<string, string | undefined>; subtitle?: Record<string, string | undefined>; description?: Record<string, string | undefined> };
+      recordArticleRefinementClues(store, key, savedData);
+    }
+    return savedEntry;
   });
   app.patch('/api/home', request => {
     const changes = z.array(z.strictObject({ field: z.enum(homeFieldNames), before: z.json(), value: z.json() })).parse(request.body);
@@ -334,6 +345,11 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     const body = z.strictObject({ partition: preferencePartitionSchema, text: z.string().trim().min(1) }).parse(request.body);
     return deletePreferenceRule(store, body.partition, body.text);
   });
+  app.post('/api/preferences/confirm', request => {
+    if (usingExampleContent) throw new StudioError(403, '请先创建自己的站点');
+    const body = z.strictObject({ partition: preferencePartitionSchema, text: z.string().trim().min(1) }).parse(request.body);
+    return confirmPreferenceRule(store, body.partition, body.text);
+  });
   app.post('/api/preferences/clue', request => {
     if (usingExampleContent) throw new StudioError(403, '请先创建自己的站点');
     const body = z.strictObject({
@@ -353,7 +369,9 @@ export async function createApp(options: { directory: string; clientDirectory?: 
       text: z.string().trim().max(300).optional(),
       partition: preferencePartitionSchema.optional(),
       scope: z.string().trim().max(40).optional(),
+      expectedRevision: z.string().optional(),
       confirmedReplace: z.boolean().optional(),
+      confirmed: z.boolean().optional(),
     }).parse(request.body);
     return resolvePreferenceSuggestion(store, body);
   });

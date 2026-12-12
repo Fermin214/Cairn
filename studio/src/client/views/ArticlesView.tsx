@@ -36,7 +36,7 @@ function prepareArticle(entry: Entry<'articles'>, previous: Entry<'articles'>): 
 function ArticleEditor({ initial, site, articles }: {
   initial: Entry<'articles'>; site: Entry<'site'>; articles: Entry<'articles'>[];
 }) {
-  const { navigate, overview } = useStudio();
+  const { navigate, overview, switchHint, clearSwitchHint } = useStudio();
   const media = useEntries('media');
   const action = useEntryAction();
   const { entry, setEntry, updateBody, save: saveEntry, uploads, status, reload, saved, lastSaved, composition } = useWritingEntry<'articles'>(initial, (draft, previous): Entry<'articles'> | undefined => {
@@ -52,7 +52,20 @@ function ArticleEditor({ initial, site, articles }: {
   const save = async () => await sources.flush() && await saveEntry();
   const properties = useWritingProperties('文章属性');
   const [manage, setManage] = useState(false);
-  const [locale, setLocale] = useState<Locale>('zh');
+  const [initialLanguage] = useState<Locale>(() => (switchHint?.selection?.locale === 'en' || switchHint?.locale === 'en') ? 'en' : 'zh');
+  const [locale, setLocale] = useState<Locale>(initialLanguage);
+  useEffect(() => {
+    if (!switchHint) return;
+    const fieldName = switchHint.selection?.kind === 'articles' ? String(switchHint.selection.field ?? '') : '';
+    if (fieldName === 'description' && !properties.open) properties.toggle();
+    if (fieldName === 'title' || fieldName === 'subtitle' || fieldName === 'description') {
+      requestAnimationFrame(() => {
+        const selector = fieldName === 'description' ? `.inspector textarea, .inspector input` : `.writing-paper[lang="${locale}"] ${fieldName === 'subtitle' ? '.paper-subtitle' : '.paper-title'}`;
+        document.querySelector<HTMLElement>(selector)?.focus();
+      });
+    }
+    clearSwitchHint();
+  }, [switchHint, clearSwitchHint]);
   const categories = site.data.articleCategories;
   const data = entry.data;
   const englishSource = sources.sources.en;
@@ -78,7 +91,7 @@ function ArticleEditor({ initial, site, articles }: {
 
   return <>
     <WritingPaper composition={composition} label={label} back={back} uploads={uploads} save={save} reload={reload} promote={{ kind: 'articles', key: entry.key }}
-      previewPath={() => { const saved = lastSaved(); return saved && `writing/${saved.data.slug}/`; }} title={data.title} subtitle={data.subtitle} body={entry.body ?? {}}
+      initialLanguage={initialLanguage} previewPath={() => { const saved = lastSaved(); return saved && `writing/${saved.data.slug}/`; }} title={data.title} subtitle={data.subtitle} body={entry.body ?? {}}
       updateTitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, title: { ...previous.data.title, [locale]: text } } }))}
       updateSubtitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, subtitle: { ...previous.data.subtitle, [locale]: text } } }))}
       updateBody={updateBody} source={language => sources.sources[language] === undefined
@@ -116,7 +129,8 @@ export function ArticlesView() {
   const directory = overview?.contentDirectory;
   const recovered = useMemo(() => directory && articles ? recoverNewEntries<'articles'>(directory, 'articles', articles) : [], [directory, articles]);
   const allArticles = [...(articles ?? []), ...recovered];
-  const entry = allArticles.find(item => encodeURIComponent(item.key) === entryKey)
+  const decodedKey = entryKey ? decodeURIComponent(entryKey) : '';
+  const entry = allArticles.find(item => encodeURIComponent(item.key) === entryKey || (decodedKey && item.data.slug === decodedKey))
     ?? (newDraft?.key === entryKey ? newDraft : undefined);
   useEffect(() => { if (entryKey === ':missing') setFilter(':missing'); }, [entryKey]);
   const [imported, setImported] = useState<string[]>([]);

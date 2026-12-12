@@ -626,6 +626,7 @@ try {
   await englishPreview.getByRole('heading', { name: 'A quiet draft', exact: true }).waitFor({ timeout: 40_000 });
   assert.equal(new URL(englishPreview.url()).pathname, `/en/writing/${englishSlug}/`);
   assert.equal(await englishPreview.locator('html').getAttribute('lang'), 'en');
+  await englishPreview.waitForLoadState('networkidle');
   await capture(englishPreview, '1440-english-draft-preview');
   await englishPreview.close();
   await button(page, '中文').click();
@@ -1611,6 +1612,12 @@ try {
       await capture(prefPage, 'stage-e-1920-light-pref-diff');
       await button(modal, '确认替换').click();
       await modal.waitFor({ state: 'hidden' });
+      await field(prefSection, '新增规则').fill('技术专有名词音译成中文，优先标准译名');
+      await button(prefSection, '添加').click();
+      const mergeModal = prefPage.getByRole('dialog', { name: '确认合并同类偏好' });
+      await mergeModal.waitFor();
+      await button(mergeModal, '确认替换').click();
+      await mergeModal.waitFor({ state: 'hidden' });
       await button(prefSection, '采纳').click();
       await prefSection.getByText('全站保持大白纸留白', { exact: true }).waitFor();
     }
@@ -1687,6 +1694,13 @@ try {
   }
   discardStageE(storeForProposal, 'local');
   await fetch(`${address}/api/preview`, { method: 'DELETE', headers: stageEHeaders, body: JSON.stringify({}) });
+
+  const switchCheck = await open({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+  await switchCheck.goto(`${address}/?siteRoute=writing%2Fforest-notes&locale=en`);
+  await switchCheck.getByRole('textbox', { name: 'Article title' }).waitFor({ timeout: 20_000 });
+  await switchCheck.goto(`${address}/?siteRoute=&locale=zh`);
+  await canvas(switchCheck).getByRole('textbox', { name: '首屏问候' }).waitFor({ timeout: 20_000 });
+  await switchCheck.context().close();
 
   await app.close();
   app = undefined;

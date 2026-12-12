@@ -69,9 +69,16 @@ async function saveHome(entry: Entry<'site'>, previous: Entry<'site'>) {
 }
 
 function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNow: Entry<'now'> }) {
-  const { bilingual, notifyUndo, refresh } = useStudio();
-  const [locale, setLocale] = useState<Locale>('zh');
-  const [panel, setPanel] = useState<string>();
+  const { bilingual, notifyUndo, refresh, switchHint, clearSwitchHint } = useStudio();
+  const [initialHint] = useState(() => switchHint);
+  const [locale, setLocale] = useState<Locale>(() => (initialHint?.selection?.locale === 'en' || initialHint?.locale === 'en') ? 'en' : 'zh');
+  const [panel, setPanel] = useState<string | undefined>(() => {
+    if (initialHint?.selection?.kind === 'theme') return 'appearance';
+    if (initialHint?.selection?.kind === 'site' && ['homeRecentWriting', 'homeRecentGames', 'homeFeaturedAlbums'].includes(String(initialHint.selection.field ?? ''))) {
+      return 'home';
+    }
+    return undefined;
+  });
   const [preview, setPreview] = useState<string>();
   const [previewError, setPreviewError] = useState('');
   const frame = useRef<HTMLIFrameElement>(null);
@@ -79,14 +86,17 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   function startPreview() {
     setPreviewError('');
     return api<{ url: string }>('/preview', 'POST').then(({ url }) => {
-      const target = new URL(url);
+      const target = new URL(initialHint?.locale === 'en' && bilingual ? 'en/' : '', url);
       target.searchParams.set('cairn-studio', location.origin);
       target.searchParams.set('cairn-theme', document.documentElement.dataset.theme ?? 'light');
       setPreview(target.href);
       refresh();
     }, error => setPreviewError(error.message));
   }
-  useEffect(() => { void startPreview(); }, []);
+  useEffect(() => {
+    if (switchHint) clearSwitchHint();
+    void startPreview();
+  }, []);
   useEffect(() => {
     const listener = (event: MessageEvent) => packet.current(event);
     addEventListener('message', listener);

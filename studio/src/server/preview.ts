@@ -31,7 +31,7 @@ export class Preview {
   private child?: ChildProcess;
   private directory?: string;
   private writingPaths: string[] = [];
-  private selections = new Map<string, { data: z.infer<typeof selectionSchema>; expires: number }>();
+  private selections = new Map<string, { data: z.infer<typeof selectionSchema> & { sharedAt: number }; expires: number }>();
   private viewStates = new Map<string, { route?: string; locale?: 'zh' | 'en'; scrollY?: number; proposal?: string }>();
 
   selection(session: string) {
@@ -42,7 +42,10 @@ export class Preview {
 
   viewState(session: string) { return this.viewStates.get(session); }
 
-  clearSelection(session: string) { this.selections.delete(session); }
+  clearSelection(session: string) {
+    const existed = this.selections.delete(session);
+    if (existed && this.child?.connected) this.child.send({ type: 'selection-cleared', session });
+  }
   private changing: Promise<unknown> = Promise.resolve();
   url?: string;
 
@@ -82,7 +85,7 @@ export class Preview {
       const cleared = clearedSelection.safeParse(message.data);
       if (cleared.success) { this.clearSelection(cleared.data.session); return; }
       const selection = selectionSchema.safeParse(message.data);
-      if (selection.success) this.selections.set(selection.data.session, { data: selection.data, expires: Date.now() + 30 * 60_000 });
+      if (selection.success) this.selections.set(selection.data.session, { data: { ...selection.data, sharedAt: Date.now() }, expires: Date.now() + 30 * 60_000 });
     });
     child.once('close', () => { if (child === this.child) { this.child = undefined; this.url = undefined; } });
     try {

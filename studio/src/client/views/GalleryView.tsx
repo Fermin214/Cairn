@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ImagePlus, Star, Trash2 } from 'lucide-react';
 import type { Album, Locale } from '@cairn/shared';
 import { albumFramesFromMarkdown, extractMarkdownMediaIds, markdownBodies } from '@cairn/shared/markdown';
@@ -30,11 +30,13 @@ function prepareAlbum(entry: Entry<'gallery'>, previous: Entry<'gallery'>): Entr
 }
 
 function AlbumWriting({ initial, site, albums, media }: { initial: Entry<'gallery'>; site: Entry<'site'>; albums: Entry<'gallery'>[]; media?: MediaListEntry[] }) {
-  const { navigate, overview, bilingual } = useStudio();
+  const { navigate, overview, bilingual, switchHint, clearSwitchHint } = useStudio();
   const paper = useRef<PaperHandle>(null);
   const action = useEntryAction();
   const { entry, setEntry, updateBody, save, uploads, status, reload, saved, lastSaved, composition } = useWritingEntry<'gallery'>(initial, prepareAlbum);
-  const [locale, setLocale] = useState<Locale>('zh');
+  const [initialLanguage] = useState<Locale>(() => (switchHint?.selection?.locale === 'en' || switchHint?.locale === 'en') ? 'en' : 'zh');
+  const [locale, setLocale] = useState<Locale>(initialLanguage);
+  useEffect(() => { if (switchHint) clearSwitchHint(); }, [switchHint, clearSwitchHint]);
   const [manage, setManage] = useState(false);
   const properties = useWritingProperties('影集属性');
   const categories = site.data.albumCategories;
@@ -76,7 +78,7 @@ function AlbumWriting({ initial, site, albums, media }: { initial: Entry<'galler
   </>;
   return <>
     <WritingPaper composition={composition} ref={paper} album summary label={label} back={back} uploads={uploads} save={save} reload={reload} promote={{ kind: 'gallery', key: entry.key }}
-      previewPath={() => { const saved = lastSaved(); return saved && `gallery/${saved.data.slug}/`; }} title={data.title} subtitle={data.subtitle} body={body}
+      initialLanguage={initialLanguage} previewPath={() => { const saved = lastSaved(); return saved && `gallery/${saved.data.slug}/`; }} title={data.title} subtitle={data.subtitle} body={body}
       updateTitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, title: { ...previous.data.title, [locale]: text } } }))}
       updateSubtitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, subtitle: { ...previous.data.subtitle, [locale]: text } } }))}
       updateBody={updateBody} status={status} onLanguage={setLocale} properties={properties.panel(actions)}
@@ -223,7 +225,8 @@ export function GalleryView() {
   const media = useMedia();
   const directory = overview?.contentDirectory;
   const recovered = useMemo(() => directory && albums ? recoverNewEntries<'gallery'>(directory, 'gallery', albums) : [], [directory, albums]);
-  const edit = [...(albums ?? []), ...recovered].find(entry => encodeURIComponent(entry.key) === entryKey) ?? (draft?.key === entryKey ? draft : undefined);
+  const decodedKey = entryKey ? decodeURIComponent(entryKey) : '';
+  const edit = [...(albums ?? []), ...recovered].find(entry => encodeURIComponent(entry.key) === entryKey || (decodedKey && entry.data.slug === decodedKey)) ?? (draft?.key === entryKey ? draft : undefined);
   const categories = site?.data.albumCategories ?? [];
   const options = categoryOptions(categories);
   const labels = new Map(options);

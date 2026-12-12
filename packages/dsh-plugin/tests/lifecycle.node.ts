@@ -85,10 +85,17 @@ test('supports DSH 0.2.2-rc.5 compatibility, site discovery, switch URL mapping,
     writePluginOverride({ programDirectory: program, contentDirectory: siteDir, node: 'node' }, temp);
     assert.deepEqual(readPluginOverride(temp), { programDirectory: program, contentDirectory: siteDir, node: 'node' });
 
+    assert.equal(mapPreviewToStudioHash(''), 'home');
+    assert.equal(mapPreviewToStudioHash('/'), 'home');
     assert.equal(mapPreviewToStudioHash('en/writing/hello-world'), 'articles/hello-world');
+    assert.equal(mapPreviewToStudioHash('en/gallery/outer-wilds'), 'gallery/outer-wilds');
     assert.equal(
-      buildStudioSwitchUrl('http://127.0.0.1:4322/', { route: 'writing/hello-world', locale: 'en', scrollY: 420 }),
-      'http://127.0.0.1:4322/?siteRoute=writing%2Fhello-world&locale=en&scrollY=420#articles/hello-world',
+      buildStudioSwitchUrl('http://127.0.0.1:4322/', { route: '', locale: 'en' }),
+      'http://127.0.0.1:4322/?siteRoute=&locale=en#home',
+    );
+    assert.equal(
+      buildStudioSwitchUrl('http://127.0.0.1:4322/', { route: 'writing/hello-world', locale: 'en', scrollY: 420 }, { target: { kind: 'articles', id: 'a1' } }),
+      'http://127.0.0.1:4322/?siteRoute=writing%2Fhello-world&locale=en&scrollY=420&selection=%7B%22kind%22%3A%22articles%22%2C%22id%22%3A%22a1%22%7D#articles/hello-world',
     );
 
     const calls: string[] = [];
@@ -101,6 +108,16 @@ test('supports DSH 0.2.2-rc.5 compatibility, site discovery, switch URL mapping,
     await pluginStudio.call('sess-1', { action: 'status' });
     await pluginStudio.end('sess-1');
     assert.deepEqual(calls, ['status', 'end-session', 'shutdown']);
+
+    const switchCalls: string[] = [];
+    const switchStudio = new LocalStudio({
+      find: async () => undefined,
+      start: async () => owned,
+      call: async (_conn, req) => { switchCalls.push(String(req.action)); return { shutdown: true }; },
+    });
+    await switchStudio.call('sess-old', { action: 'preview', session: 'sess-old' });
+    await switchStudio.reset();
+    assert.deepEqual(switchCalls, ['preview', 'end-session', 'shutdown']);
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
@@ -134,7 +151,7 @@ test('built dist/client.js registers through __ModuleLoader__, uses only DSH see
 
   const registeredSlots: string[] = [];
   const registeredTabs: string[] = [];
-  const registeredShortcuts: string[] = [];
+  const registeredShortcuts: Array<{ id: string; defaults: Record<string, { code: string; modifiers: string[] }> }> = [];
   const mockCtx = {
     effect: (fn: () => void | (() => void)) => { fn(); },
     inject: (_deps: string[], cb: (scope: unknown) => void) => cb(mockCtx),
@@ -149,7 +166,7 @@ test('built dist/client.js registers through __ModuleLoader__, uses only DSH see
       register: (def: { kind: string }) => { registeredTabs.push(def.kind); return () => {}; },
     },
     shortcuts: {
-      register: (cmd: { id: string }) => { registeredShortcuts.push(cmd.id); return () => {}; },
+      register: (cmd: { id: string; defaults: Record<string, { code: string; modifiers: string[] }> }) => { registeredShortcuts.push(cmd); return () => {}; },
     },
   };
   (exportsObj.apply as (ctx: unknown) => void)(mockCtx);
@@ -158,5 +175,12 @@ test('built dist/client.js registers through __ModuleLoader__, uses only DSH see
   assert(registeredSlots.includes('plugins.row.config'));
   assert(registeredSlots.includes('plugins.bundle.activation'));
   assert.deepEqual(registeredTabs, ['cairn']);
-  assert.deepEqual(registeredShortcuts, ['cairn.open']);
+  assert.deepEqual(registeredShortcuts.map(c => c.id), ['cairn.open']);
+
+  const reservedCodes = new Set(['KeyC', 'KeyV', 'KeyX', 'KeyZ', 'KeyY', 'KeyQ', 'KeyH']);
+  const linux = registeredShortcuts[0].defaults['desktop:linux'];
+  assert(linux && !(linux.modifiers.includes('primary') && reservedCodes.has(linux.code)));
+  for (const key of ['desktop:macos', 'desktop:windows', 'desktop:linux', 'web:macos', 'web:windows']) {
+    assert(registeredShortcuts[0].defaults[key]?.code === 'KeyO');
+  }
 });

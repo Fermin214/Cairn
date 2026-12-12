@@ -16,7 +16,7 @@ import { AutoTextarea, Button, LanguageSwitch, SaveState, TranslateButton } from
 
 export type PaperHandle = { addMedia(): void; locateMedia(id: string, locale: Locale): void };
 
-export function WritingPaper({ label, back, save, promote, previewPath, reload, status, body, updateBody, title, updateTitle, subtitle, updateSubtitle, meta, properties, onLanguage, uploads, composition, album = false, summary = false, source, translationSource, ref }: {
+export function WritingPaper({ label, back, save, promote, previewPath, reload, status, body, updateBody, title, updateTitle, subtitle, updateSubtitle, meta, properties, onLanguage, initialLanguage = 'zh', uploads, composition, album = false, summary = false, source, translationSource, ref }: {
   label: string; back?: () => void; save(): Promise<boolean>; promote?: PublishOptions['promote']; previewPath(): string | undefined;
   reload(): Promise<void>; status: SaveStatus;
   uploads: ReturnType<typeof useWritingUploads>;
@@ -24,6 +24,7 @@ export function WritingPaper({ label, back, save, promote, previewPath, reload, 
   title?: Bilingual; updateTitle?: (locale: Locale, title: string) => void;
   subtitle?: Bilingual; updateSubtitle?: (locale: Locale, subtitle: string) => void; meta?: (locale: Locale) => ReactNode;
   onLanguage?(locale: Locale): void;
+  initialLanguage?: Locale;
   properties?: { open: boolean; toggle(): void; content: ReactNode };
   composition: ReturnType<typeof import('./useAutosave.ts').useAutosave>['composition'];
   album?: boolean;
@@ -33,8 +34,8 @@ export function WritingPaper({ label, back, save, promote, previewPath, reload, 
   ref?: Ref<PaperHandle>;
 }) {
   const { bilingual, notify, refresh } = useStudio();
-  const [language, setLanguage] = useState<Locale | 'split'>('zh');
-  const [active, setActive] = useState<Locale>('zh');
+  const [language, setLanguage] = useState<Locale | 'split'>(bilingual ? initialLanguage : 'zh');
+  const [active, setActive] = useState<Locale>(bilingual ? initialLanguage : 'zh');
   const [picker, setPicker] = useState<MediaInsert>();
   const [previewing, setPreviewing] = useState(false);
   const translation = useRef<Promise<void>>(undefined);

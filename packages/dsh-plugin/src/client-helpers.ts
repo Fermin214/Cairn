@@ -5,6 +5,7 @@ export type DshSidebarRight = {
 };
 
 export type CairnViewState = { route?: string; locale?: 'zh' | 'en'; scrollY?: number; proposal?: string } | null;
+export type CairnSelectionRef = { target?: Record<string, unknown> } | null;
 
 export function openCairn(sidebarRight: Pick<DshSidebarRight, 'openTab'>, rawUrl: string) {
   let url: URL;
@@ -20,17 +21,22 @@ export function mapPreviewToStudioHash(route = '') {
   if (!clean) return 'home';
   if (clean === 'writing') return 'articles';
   if (clean.startsWith('writing/')) return `articles/${clean.slice('writing/'.length)}`;
-  if (clean.startsWith('gallery/')) return 'gallery';
+  if (clean === 'gallery/all') return 'gallery';
+  if (clean.startsWith('gallery/')) return `gallery/${clean.slice('gallery/'.length)}`;
   const section = clean.split('/')[0];
   return ['overview', 'articles', 'games', 'gallery', 'notes', 'home', 'projects', 'about', 'settings'].includes(section)
     ? section : 'overview';
 }
 
-export function buildStudioSwitchUrl(studioUrl: string, viewState?: CairnViewState) {
+export function buildStudioSwitchUrl(studioUrl: string, viewState?: CairnViewState, selection?: CairnSelectionRef) {
   const url = new URL(studioUrl);
-  if (viewState?.route) url.searchParams.set('siteRoute', viewState.route);
-  if (viewState?.locale) url.searchParams.set('locale', viewState.locale);
-  if (viewState?.scrollY) url.searchParams.set('scrollY', String(Math.round(viewState.scrollY)));
-  url.hash = viewState?.route ? `#${mapPreviewToStudioHash(viewState.route)}` : '';
+  const route = viewState?.route ?? '';
+  if (viewState) {
+    url.searchParams.set('siteRoute', route);
+    if (viewState.locale) url.searchParams.set('locale', viewState.locale);
+    if (viewState.scrollY) url.searchParams.set('scrollY', String(Math.round(viewState.scrollY)));
+  }
+  if (selection?.target) url.searchParams.set('selection', JSON.stringify(selection.target));
+  url.hash = viewState ? `#${mapPreviewToStudioHash(route)}` : '';
   return url.href;
 }

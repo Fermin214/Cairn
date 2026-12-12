@@ -1,9 +1,11 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BookOpen, Camera, FileText, Folder, Gamepad2, House, LayoutDashboard, Menu, MessageSquare, Moon, Settings2, Square, Sun, Sprout, X } from 'lucide-react';
+import type { Locale } from '@cairn/shared';
 import type { Overview } from '../contracts.ts';
 import { api, bindWorkspace, mediaUrl } from './api.ts';
 import { Studio } from './context.ts';
+import type { SwitchHint } from './context.ts';
 import { Button, Modal } from './components/ui.tsx';
 import { OverviewView } from './views/OverviewView.tsx';
 import { GamesView } from './views/GamesView.tsx';
@@ -46,22 +48,44 @@ function mapSiteRouteToHash(siteRoute: string) {
   if (!clean) return 'home';
   if (clean === 'writing') return 'articles';
   if (clean.startsWith('writing/')) return `articles/${clean.slice('writing/'.length)}`;
-  if (clean.startsWith('gallery/')) return 'gallery';
+  if (clean === 'gallery/all') return 'gallery';
+  if (clean.startsWith('gallery/')) return `gallery/${clean.slice('gallery/'.length)}`;
   const section = clean.split('/')[0];
   return items.some(item => item.id === section) ? section : 'overview';
 }
 
+function parseInitialSwitch() {
+  const params = new URLSearchParams(location.search);
+  let selection: Record<string, unknown> | undefined;
+  const rawSelection = params.get('selection');
+  if (rawSelection) {
+    try {
+      const parsed = JSON.parse(rawSelection);
+      if (parsed && typeof parsed === 'object') selection = parsed as Record<string, unknown>;
+    } catch {}
+  }
+  const localeParam = params.get('locale') ?? (typeof selection?.locale === 'string' ? selection.locale : undefined);
+  const siteRoute = params.get('siteRoute');
+  const locale = localeParam === 'en' || localeParam === 'zh' ? localeParam
+    : siteRoute && /^\/?en(?:\/|$)/.test(siteRoute) ? 'en' : undefined;
+  let mapped = '';
+  if (selection?.kind === 'articles' && typeof selection.id === 'string') mapped = `articles/${encodeURIComponent(selection.id)}`;
+  else if (selection?.kind === 'theme' || selection?.kind === 'site') mapped = 'home';
+  else if (location.hash.slice(1)) mapped = location.hash.slice(1);
+  else if (siteRoute !== null) mapped = mapSiteRouteToHash(siteRoute);
+  if (params.has('siteRoute') || params.has('locale') || params.has('scrollY') || params.has('selection')) {
+    history.replaceState(null, '', mapped ? `#${mapped}` : location.pathname);
+  }
+  const hint: SwitchHint | undefined = locale || selection ? { locale, selection } : undefined;
+  return { route: mapped, hint };
+}
+
 export function App() {
-  const [route, setRoute] = useState(() => {
-    if (location.hash.slice(1)) return location.hash.slice(1);
-    const params = new URLSearchParams(location.search);
-    const mapped = params.has('siteRoute') ? mapSiteRouteToHash(params.get('siteRoute')!) : '';
-    if (mapped) {
-      history.replaceState(null, '', `#${mapped}`);
-      return mapped;
-    }
-    return '';
-  });
+  const initialSwitch = useMemo(() => parseInitialSwitch(), []);
+  const windowId = useMemo(() => Math.random().toString(36).slice(2) + Date.now().toString(36), []);
+  const [route, setRoute] = useState(initialSwitch.route);
+  const [switchHint, setSwitchHint] = useState<SwitchHint | undefined>(initialSwitch.hint);
+  const clearSwitchHint = useCallback(() => setSwitchHint(undefined), []);
   const [section, entryKey] = route.split('/');
   const mediaTab = section === 'media';
   const view = mediaTab ? 'gallery' : items.find(item => item.id === section)?.id ?? 'overview';
@@ -113,12 +137,12 @@ export function App() {
 
   useEffect(() => {
     let active = true;
-    api<Overview>('/overview').then(data => {
+    api<Overview>(`/overview?window=${encodeURIComponent(windowId)}`).then(data => {
       if (active && bindWorkspace(data.workspaceId)) setOverview(data);
     })
       .catch(error => { if (active) notify(error.message, true); });
     return () => { active = false; };
-  }, [revision]);
+  }, [revision, windowId]);
   useEffect(() => {
     let moving = false;
     const update = async () => {
@@ -158,10 +182,13 @@ export function App() {
     };
   }, [undoNotice, paused]);
   useEffect(() => {
-    const unload = () => finishUndo();
+    const unload = () => {
+      finishUndo();
+      void api(`/studio/window?id=${encodeURIComponent(windowId)}`, 'DELETE', undefined, true).catch(() => {});
+    };
     addEventListener('pagehide', unload);
     return () => removeEventListener('pagehide', unload);
-  }, []);
+  }, [windowId]);
 
   async function flushEdits() {
     for (const guard of [...guards.current].reverse()) if (!await guard(false)) return false;
@@ -216,7 +243,7 @@ export function App() {
     </>;
   }
 
-  return <Studio.Provider value={{ overview, bilingual, entryKey, mediaTab, revision, guardNavigation, flushEdits, setSectionDraft, setSavedBilingual,
+  return <Studio.Provider value={{ overview, bilingual, entryKey, mediaTab, revision, switchHint, clearSwitchHint, guardNavigation, flushEdits, setSectionDraft, setSavedBilingual,
     refresh, reloadWorkspace, navigate, notify, notifyUndo }}>
     <aside className="sidebar">{navigation()}</aside>
     <header className="mobile-bar"><Button className="icon-button" aria-label="打开导航" aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={22} /></Button>

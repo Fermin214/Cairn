@@ -1,4 +1,5 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,10 +11,10 @@ import { adoptDeployment, applyCandidate, CandidatePreview, checkAssetSizes, pre
 import { backupFiles, restoreBackup } from '../src/server/backup.ts';
 import { createApp } from '../src/server/app.ts';
 import { workspaceHeader } from '../src/contracts.ts';
-import { cleanupStaleProposals, edit, listProposals, readField } from '../src/server/edits.ts';
+import { cleanupStaleProposals, edit, listProposals, readField, recordArticleRefinementClues } from '../src/server/edits.ts';
 import { hash, readJson, writeJson } from '../src/server/fs-utils.ts';
 import {
-  applyPreferenceRule, confirmedPreferenceRules, deletePreferenceRule, getPreferencesState,
+  applyPreferenceRule, confirmedBackupPreferences, confirmedPreferenceRules, confirmPreferenceRule, deletePreferenceRule, getPreferencesState,
   proposePreferenceRule, recordPreferenceClue, resolvePreferenceSuggestion, savePreferencesRaw,
 } from '../src/server/preferences.ts';
 import { sharedWriting } from '../src/server/shared-writing.ts';
@@ -680,7 +681,7 @@ it('resolves an unpublished article link, a changed category, and a shared image
   expect(frozen.get('articles', 'quiet-web-reading')?.body?.zh).not.toContain('media:pine');
 });
 
-it('handles .cairn/preferences.md evolution, soft compression, over-limit preservation, cross-work learning, and backup isolation', () => {
+it('handles .cairn/preferences.md evolution, soft compression, over-limit preservation, cross-work learning, and backup isolation', async () => {
   const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: true, url: 'https://example.test' } }));
 
   const first = applyPreferenceRule(store, { partition: '翻译', text: '技术专有名词保留英文原文，不硬译' });
@@ -688,13 +689,28 @@ it('handles .cairn/preferences.md evolution, soft compression, over-limit preser
 
   const merged = applyPreferenceRule(store, { partition: '翻译', text: '保留技术专有名词的英文原文' });
   expect(merged.action).toBe('merge');
+  expect(merged.needsConfirmation).toBe(true);
   expect(getPreferencesState(store).rules.filter(r => r.partition === '翻译')).toHaveLength(1);
+  const confirmedMerge = applyPreferenceRule(store, { partition: '翻译', text: '保留技术专有名词的英文原文', confirmed: true, expectedRevision: 'revision' in merged ? merged.revision : undefined });
+  expect(confirmedMerge.applied).toBe(true);
 
   const conflict = applyPreferenceRule(store, { partition: '翻译', text: '技术专有名词全部音译成中文' });
   expect(conflict.needsConfirmation).toBe(true);
   expect(conflict.before).toContain('保留');
   expect(conflict.after).toContain('音译');
   expect(getPreferencesState(store).rules.filter(r => r.partition === '翻译')).toHaveLength(1);
+
+  applyPreferenceRule(store, { partition: '写作口吻', text: '所有摘要最多三句' });
+  const numericConflict = applyPreferenceRule(store, { partition: '写作口吻', text: '所有摘要最多两句' });
+  expect(numericConflict.action).toBe('replace');
+  expect(numericConflict.needsConfirmation).toBe(true);
+  expect(applyPreferenceRule(store, { partition: '写作口吻', text: '所有摘要最多两句', confirmed: true })).toMatchObject({ applied: true });
+
+  applyPreferenceRule(store, { partition: '禁忌', text: '不要使用感叹号' });
+  const oppositeStance = applyPreferenceRule(store, { partition: '禁忌', text: '使用感叹号' });
+  expect(oppositeStance.action).toBe('replace');
+  expect(oppositeStance.needsConfirmation).toBe(true);
+  expect(() => applyPreferenceRule(store, { partition: '禁忌', text: '使用感叹号', confirmed: true, expectedRevision: 'stale-rev' })).toThrow(/修改/);
 
   const split = applyPreferenceRule(store, { partition: '翻译', text: '专有名词：全部译成中文', scope: '专有名词' });
   expect(split.applied).toBe(true);
@@ -718,9 +734,25 @@ it('handles .cairn/preferences.md evolution, soft compression, over-limit preser
   recordPreferenceClue(store, { signature: 'calm-color', partition: '视觉审美', statement: '深色背景优先暖墨色调', workKey: 'site:home' });
   recordPreferenceClue(store, { signature: 'calm-color', partition: '视觉审美', statement: '深色背景优先暖墨色调', workKey: 'site:theme' });
   expect(getPreferencesState(store).suggestions).toHaveLength(1);
+  savePreferencesRaw(store, formatPreferences(getPreferencesState(store).rules.filter(r => r.text !== 'Deep work')));
   deletePreferenceRule(store, '写作口吻', '每段控制在四句以内');
+  savePreferencesRaw(store, formatPreferences(getPreferencesState(store).rules.filter(r => r.partition !== '写作口吻')));
   const ignored = resolvePreferenceSuggestion(store, { signature: 'calm-color', decision: 'ignore' }) as ReturnType<typeof getPreferencesState>;
   expect(ignored.suggestions).toEqual([]);
+
+  const { runPreferenceCommand, preferenceCommandInput } = await import('../src/server/preferences.ts');
+  const clueCmd = preferenceCommandInput.parse({ subaction: 'clue', signature: 'cli-clue', partition: '写作口吻', statement: '每段最多两句', workKey: 'articles:a' });
+  expect(runPreferenceCommand(store, clueCmd)).toMatchObject({ recorded: true });
+  const toolAdded = runPreferenceCommand(store, preferenceCommandInput.parse({ subaction: 'apply', partition: '视觉审美', text: '正文行宽适中', actor: 'tool' })) as { applied: boolean };
+  expect(toolAdded.applied).toBe(true);
+  expect(confirmedBackupPreferences(store) ?? '').not.toContain('正文行宽适中');
+  confirmPreferenceRule(store, '视觉审美', '正文行宽适中');
+  expect(confirmedBackupPreferences(store) ?? '').toContain('正文行宽适中');
+  expect(() => runPreferenceCommand(store, preferenceCommandInput.parse({ subaction: 'save-raw', raw: '## 翻译\n- hack', actor: 'tool' }))).toThrow(/工作台/);
+
+  const toolGet = runPreferenceCommand(store, preferenceCommandInput.parse({ subaction: 'get', partition: '视觉审美', actor: 'tool' })) as { raw?: string; rules: Array<{ partition: string }> };
+  expect(toolGet.raw).toBeUndefined();
+  expect(toolGet.rules.every(r => r.partition === '视觉审美')).toBe(true);
 
   const backed = backupFiles(store);
   expect(backed).toContain('.cairn/preferences.md');
@@ -732,6 +764,10 @@ it('handles .cairn/preferences.md evolution, soft compression, over-limit preser
   expect(paused.overLimit).toBe(true);
   expect(paused.injectionPaused).toBe(true);
   expect(confirmedPreferenceRules(store)).toEqual([]);
+  const pausedToolGet = runPreferenceCommand(store, preferenceCommandInput.parse({ subaction: 'get', actor: 'tool' })) as { raw?: string; rules: unknown[]; injectionPaused: boolean };
+  expect(pausedToolGet.raw).toBeUndefined();
+  expect(pausedToolGet.injectionPaused).toBe(true);
+  expect(pausedToolGet.rules).toEqual([]);
   expect(readFileSync(store.path('.cairn/preferences.md'), 'utf8')).toBe(overText);
   expect(backupFiles(store)).not.toContain('.cairn/preferences.md');
   expect(() => applyPreferenceRule(store, { partition: '禁忌', text: '不要堆砌形容词' })).toThrow(/上限/);
@@ -784,8 +820,27 @@ it('supports 3-proposal comparison with appearance changes, 24h stale cleanup, a
   const orphan = store.path(`.cairn/proposals/${p3.id}.json`);
   const old = new Date(Date.now() - 25 * 60 * 60_000);
   utimesSync(orphan, old, old);
+  expect(cleanupStaleProposals(store, new Set(['s1']))).toBe(0);
+  expect(existsSync(orphan)).toBe(true);
   expect(cleanupStaleProposals(store)).toBe(1);
   expect(existsSync(orphan)).toBe(false);
+
+  const oversized = '木'.repeat(116_390);
+  const bigChanges = Array.from({ length: 3 }, (_, i) => {
+    const id = `art-${i}`;
+    store.save('articles', id, { data: { id, slug: id, title: { zh: id }, description: {}, date: '2026-12-10', category: 'essay', status: 'draft' }, body: { zh: '正文' } });
+    const ref = readField(store, { kind: 'articles', id, field: 'description', locale: 'zh' });
+    return { ...ref, value: oversized };
+  });
+  expect(() => edit(store, { action: 'propose', input: { session: 's1', changes: bigChanges } })).toThrow(/1 MiB/);
+
+  for (const id of ['art-0', 'art-1']) {
+    const readDesc = readField(store, { kind: 'articles', id, field: 'description', locale: 'zh' });
+    const prop = edit(store, { action: 'propose', input: { session: 's1', changes: [{ ...readDesc, value: '这是一段非常长且详细地介绍文章背景与阅读体验的自动摘要文字内容。' }] } }) as { id: string };
+    edit(store, { action: 'apply', id: prop.id, session: 's1' });
+    recordArticleRefinementClues(store, id, { description: { zh: '精简后的一句摘要。' } });
+  }
+  expect(getPreferencesState(store).suggestions.some(s => s.signature === 'concise-summary')).toBe(true);
 
   const app = await createApp({ directory: root, ffmpeg: false });
   try {
@@ -827,6 +882,21 @@ it('runs unified CLI commands cleanly with human-readable Chinese output and --j
     expect(logs.at(-1)).toContain('全站不用感叹号');
     await runCli(['propose', 'list', '--dir', legacyDir]);
     expect(logs.at(-1)).toContain('没有待处理提案');
+
+    await runCli(['list', 'articles', '--dir', legacyDir, '--json']);
+    expect(JSON.parse(logs.at(-1)!)).toMatchObject({ items: [] });
+
+    const importDir = join(root, 'markdown-import');
+    mkdirSync(importDir);
+    writeFileSync(join(importDir, 'first-note.md'), '---\ntitle: 外部导入文章\ndate: 2026-12-10\n---\n正文第一段。\n');
+    await runCli(['import', '--dir', legacyDir, '--source', importDir, '--apply', '--json']);
+    const imported = JSON.parse(logs.at(-1)!) as { results: Array<{ id: string }> };
+    expect(imported.results).toHaveLength(1);
+    await runCli(['handoff', '--dir', legacyDir, '--id', imported.results[0].id, '--json']);
+    expect(JSON.parse(logs.at(-1)!)).toMatchObject({ mode: 'copy', path: 'first-note.md' });
+
+    const cliStdout = execFileSync(process.execPath, [join(repositoryRoot, 'studio/start.ts'), 'status', '--dir', legacyDir, '--json'], { encoding: 'utf8' });
+    expect(JSON.parse(cliStdout)).toMatchObject({ name: '旧站松风' });
   } finally {
     console.log = origLog;
   }

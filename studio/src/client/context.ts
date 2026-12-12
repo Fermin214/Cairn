@@ -1,6 +1,9 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { Locale } from '@cairn/shared';
 import type { Collection, Entry, Overview } from '../contracts.ts';
 import { api } from './api.ts';
+
+export type SwitchHint = { locale?: Locale; selection?: Record<string, unknown> };
 
 export interface StudioContext {
   overview?: Overview;
@@ -8,6 +11,8 @@ export interface StudioContext {
   entryKey?: string;
   mediaTab: boolean;
   revision: number;
+  switchHint?: SwitchHint;
+  clearSwitchHint(): void;
   refresh(): void;
   reloadWorkspace(id: string): Promise<void>;
   navigate(view: string): void;

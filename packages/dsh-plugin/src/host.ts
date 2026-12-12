@@ -151,7 +151,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
   ctx.on('config', next => {
     if (next && typeof next === 'object') {
       config = { ...(next as Configuration) };
-      studio.reset();
+      void studio.reset();
     }
   });
 
@@ -191,7 +191,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
         : action === 'undo' ? { action, id: data.id }
         : action === 'preview' ? { action, session: key, proposal: data.proposal, route: data.route, scrollY: data.scrollY }
         : action === 'selection' ? { action, session: key, clear: Boolean(data.clear) }
-        : action === 'preferences' ? { action, input: data }
+        : action === 'preferences' ? { action, input: { ...data, actor: 'tool' } }
         : { action: 'status' };
       return JSON.stringify(await studio.call(key, command));
     },
@@ -280,7 +280,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
               contentDirectory: typeof payload.contentDirectory === 'string' ? payload.contentDirectory.trim() : '',
               node: typeof payload.node === 'string' && payload.node.trim() ? payload.node.trim() : 'node',
             });
-            studio.reset();
+            await studio.reset();
             return Response.json({ saved: true });
           }
 

@@ -28,7 +28,7 @@ export function useWritingProperties(title: string) {
     query.addEventListener('change', resize);
     return () => query.removeEventListener('change', resize);
   }, []);
-  return { closeDrawer: () => setDrawer(false), panel: (children: ReactNode) => ({ open, toggle, content: open && (wide
+  return { open, toggle, closeDrawer: () => setDrawer(false), panel: (children: ReactNode) => ({ open, toggle, content: open && (wide
     ? <aside className="inspector form-stack" aria-label={title}>
       <div className="split inspector-head"><h2>{title}</h2><Button className="icon-button text-button" aria-label="收起属性" onClick={toggle}><X size={17} /></Button></div>
       {children}

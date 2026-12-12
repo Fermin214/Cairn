@@ -63,7 +63,19 @@ export function editingPreview(directory, refresh) {
         } catch {}
         return changes ? previewRequest.run(changes, next) : next();
       });
+      const sharedSessions = new Set();
+      process.on('message', message => {
+        if (message?.type === 'selection-cleared' && typeof message.session === 'string') {
+          sharedSessions.delete(message.session);
+          server.environments.client.hot.send('cairn:selection-cleared', { session: message.session });
+        }
+      });
       server.middlewares.use('/__cairn_selection', async (req, res) => {
+        if (req.method === 'GET') {
+          const session = new URL(req.url, 'http://127.0.0.1').searchParams.get('session') ?? 'local';
+          res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ active: sharedSessions.has(session) }));
+          return;
+        }
         if (req.method !== 'POST' || req.headers.origin !== `http://${req.headers.host}` ||
             req.headers['content-type'] !== 'application/json' || !process.send) {
           res.writeHead(403).end(); return;
@@ -73,7 +85,13 @@ export function editingPreview(directory, refresh) {
           body += chunk;
           if (body.length > 4096) { res.writeHead(400).end(); return; }
         }
-        try { process.send({ type: 'selection', data: JSON.parse(body) }); res.writeHead(204).end(); }
+        try {
+          const parsed = JSON.parse(body);
+          if (parsed?.clear && typeof parsed.session === 'string') sharedSessions.delete(parsed.session);
+          else if (parsed?.target && typeof parsed.session === 'string') sharedSessions.add(parsed.session);
+          process.send({ type: 'selection', data: parsed });
+          res.writeHead(204).end();
+        }
         catch { res.writeHead(400).end(); }
       });
     },

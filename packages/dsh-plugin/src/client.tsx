@@ -82,6 +82,7 @@ type CairnSelection = {
   baseRevision: string;
   displayedLocale: 'zh' | 'en';
   label?: string;
+  sharedAt?: number;
 };
 
 type CairnStatusReply = {
@@ -281,7 +282,7 @@ function CairnActivationDialog(props: ActivationProps) {
   return (
     <Modal open onClose={onDismiss} title="Cairn 个人站点已启用" closeLabel="关闭"
       description={status?.ready
-        ? `已发现站点：${status.contentDirectory}。可直接在右侧栏打开预览与选区助手，或按下 Ctrl/Cmd+Alt+C 随时呼出。`
+        ? `已发现站点：${status.contentDirectory}。可直接在右侧栏打开预览与选区助手，或按下 Ctrl/Cmd+Alt+O 随时呼出。`
         : '请先填写本机 Cairn 程序目录与站点内容目录，或点击自动发现扫描站点。'}
       footer={(
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
@@ -308,38 +309,49 @@ function CairnSidebarPane(props: SidebarPaneProps) {
   const [error, setError] = useState('');
   const [composerFeedback, setComposerFeedback] = useState('');
   const lastQuotedRevision = useRef('');
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+
+  const syncSelection = useCallback((sel: CairnSelection | null) => {
+    setSelection(sel);
+    if (!sel) {
+      lastQuotedRevision.current = '';
+      setComposerFeedback('');
+      return;
+    }
+    const token = `${sel.baseRevision}:${sel.sharedAt ?? ''}:${JSON.stringify(sel.target)}`;
+    if (token !== lastQuotedRevision.current) {
+      lastQuotedRevision.current = token;
+      const ok = props.shareToComposer(activeSessionId, sel);
+      setComposerFeedback(ok ? '已填入对话输入框' : '未自动填入，请切回可输入对话窗口后点「引用到聊天」');
+    }
+  }, [activeSessionId, props]);
 
   const refreshLive = useCallback(async (ensurePreview = false, proposal?: string, targetMode = mode) => {
     if (ensurePreview) setBusy(true);
     setError('');
     try {
-      if (ensurePreview || targetMode === 'preview') {
-        const preview = await props.callApi('preview', {
-          sessionId: activeSessionId,
-          ...(proposal ? { proposal } : {}),
-          ...(targetMode === 'preview' && status?.viewState?.route ? { route: status.viewState.route } : {}),
-          ...(targetMode === 'preview' && status?.viewState?.scrollY ? { scrollY: status.viewState.scrollY } : {}),
-        }) as { url: string; studioUrl: string; proposals?: CairnProposalSummary[]; viewState?: CairnViewState };
-        if (targetMode === 'preview') setFrameUrl(preview.url);
-        else setFrameUrl(buildStudioSwitchUrl(preview.studioUrl, preview.viewState ?? status?.viewState));
-        if (Array.isArray(preview.proposals)) setProposals(preview.proposals);
-      }
       const next = await props.callApi('status', { sessionId: activeSessionId }) as CairnStatusReply;
       setStatus(next);
       setProposals(next.proposals ?? []);
       const sel = next.selection ?? null;
-      setSelection(sel);
-      if (sel && `${sel.baseRevision}:${JSON.stringify(sel.target)}` !== lastQuotedRevision.current) {
-        lastQuotedRevision.current = `${sel.baseRevision}:${JSON.stringify(sel.target)}`;
-        const ok = props.shareToComposer(activeSessionId, sel);
-        setComposerFeedback(ok ? '已填入对话输入框' : '');
+      syncSelection(sel);
+      if (ensurePreview || targetMode === 'preview') {
+        const preview = await props.callApi('preview', {
+          sessionId: activeSessionId,
+          ...(proposal ? { proposal } : {}),
+          ...(targetMode === 'preview' && next.viewState?.route !== undefined ? { route: next.viewState.locale === 'en' ? `en/${next.viewState.route}` : next.viewState.route } : {}),
+          ...(targetMode === 'preview' && next.viewState?.scrollY ? { scrollY: next.viewState.scrollY } : {}),
+        }) as { url: string; studioUrl: string; proposals?: CairnProposalSummary[]; viewState?: CairnViewState };
+        if (targetMode === 'preview') setFrameUrl(preview.url);
+        else setFrameUrl(buildStudioSwitchUrl(preview.studioUrl, preview.viewState ?? next.viewState, sel));
+        if (Array.isArray(preview.proposals)) setProposals(preview.proposals);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : '连接 Cairn 失败');
     } finally {
       if (ensurePreview) setBusy(false);
     }
-  }, [activeSessionId, mode, props, status?.viewState]);
+  }, [activeSessionId, mode, props, syncSelection]);
 
   useEffect(() => {
     void refreshLive(true, activeProposal, mode);
@@ -348,31 +360,28 @@ function CairnSidebarPane(props: SidebarPaneProps) {
         const s = next as CairnStatusReply;
         setStatus(s);
         setProposals(s.proposals ?? []);
-        const sel = s.selection ?? null;
-        setSelection(sel);
-        if (sel && `${sel.baseRevision}:${JSON.stringify(sel.target)}` !== lastQuotedRevision.current) {
-          lastQuotedRevision.current = `${sel.baseRevision}:${JSON.stringify(sel.target)}`;
-          const ok = props.shareToComposer(activeSessionId, sel);
-          setComposerFeedback(ok ? '已填入对话输入框' : '');
-        }
+        syncSelection(s.selection ?? null);
       }).catch(() => {});
     }, 1800);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      void props.callApi('end-session', { sessionId: activeSessionId }).catch(() => {});
+    };
   }, [activeSessionId]);
 
   async function switchMode(nextMode: 'preview' | 'studio') {
     setBusy(true);
     setError('');
     try {
-      const latest = await props.callApi('selection', { sessionId: activeSessionId }) as { viewState?: CairnViewState };
-      const view = latest.viewState ?? status?.viewState;
+      const latest = await props.callApi('selection', { sessionId: activeSessionId }) as { viewState?: CairnViewState; selection?: CairnSelection | null };
+      const view = latest.viewState ?? status?.viewState ?? {};
       if (nextMode === 'studio') {
         const studioUrl = status?.studioUrl
           || (await props.callApi('preview', { sessionId: activeSessionId }) as { studioUrl: string }).studioUrl;
         setMode('studio');
-        setFrameUrl(buildStudioSwitchUrl(studioUrl, view));
+        setFrameUrl(buildStudioSwitchUrl(studioUrl, view, latest.selection ?? selection));
       } else {
-        const routePrefix = view?.locale === 'en' ? `en/${view?.route ?? ''}` : view?.route;
+        const routePrefix = view?.locale === 'en' ? `en/${view?.route ?? ''}` : (view?.route ?? '');
         const preview = await props.callApi('preview', {
           sessionId: activeSessionId,
           ...(activeProposal ? { proposal: activeProposal } : {}),
@@ -416,6 +425,7 @@ function CairnSidebarPane(props: SidebarPaneProps) {
     lastQuotedRevision.current = '';
     setSelection(null);
     setComposerFeedback('');
+    iframeRef.current?.contentWindow?.postMessage({ type: 'cairn:selection-cleared', session: activeSessionId }, '*');
     await props.callApi('selection', { sessionId: activeSessionId, clear: true }).catch(() => {});
   }
 
@@ -487,7 +497,7 @@ function CairnSidebarPane(props: SidebarPaneProps) {
       )}
 
       {frameUrl ? (
-        <iframe src={frameUrl} title="Cairn 预览" style={{ flex: 1, width: '100%', minHeight: 320, border: '1px solid var(--dsw-alias-border-default, rgba(128,128,128,0.22))', borderRadius: 8, background: 'var(--dsw-alias-bg-primary, #fff)' }} />
+        <iframe ref={iframeRef} src={frameUrl} title="Cairn 预览" style={{ flex: 1, width: '100%', minHeight: 320, border: '1px solid var(--dsw-alias-border-default, rgba(128,128,128,0.22))', borderRadius: 8, background: 'var(--dsw-alias-bg-primary, #fff)' }} />
       ) : (
         <div style={{ padding: 16, fontSize: 13 }}>正在连接本机 Cairn 站点…</div>
       )}
@@ -590,11 +600,11 @@ export function apply(ctx: ClientContext) {
       label: () => '打开 Cairn 站点预览',
       aliases: ['cairn', 'cairn preview'],
       defaults: {
-        'desktop:macos': { code: 'KeyC', modifiers: ['primary', 'alt'] },
-        'desktop:windows': { code: 'KeyC', modifiers: ['primary', 'alt'] },
-        'desktop:linux': { code: 'KeyC', modifiers: ['primary', 'alt'] },
-        'web:macos': { code: 'KeyC', modifiers: ['primary', 'alt'] },
-        'web:windows': { code: 'KeyC', modifiers: ['primary', 'alt'] },
+        'desktop:macos': { code: 'KeyO', modifiers: ['primary', 'alt'] },
+        'desktop:windows': { code: 'KeyO', modifiers: ['primary', 'alt'] },
+        'desktop:linux': { code: 'KeyO', modifiers: ['primary', 'alt'] },
+        'web:macos': { code: 'KeyO', modifiers: ['primary', 'alt'] },
+        'web:windows': { code: 'KeyO', modifiers: ['primary', 'alt'] },
       },
       regions: ['page', 'editable'],
       modals: [],

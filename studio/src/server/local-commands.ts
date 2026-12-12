@@ -58,9 +58,10 @@ export class LocalCommands {
   readonly visitor = new CandidatePreview();
   private binding?: { store: ContentStore; connection: Connection };
   private sessions = new Set<string>();
-  private manualStudio = false;
+  private studioWindows = new Set<string>();
 
-  openedStudio() { this.manualStudio = true; }
+  openedStudio(windowId = 'default') { this.studioWindows.add(windowId); }
+  closedStudio(windowId = 'default') { this.studioWindows.delete(windowId); }
 
   bind(store: ContentStore, port: number, owner: Connection['owner']) {
     this.unbind();
@@ -81,6 +82,7 @@ export class LocalCommands {
       for (const session of this.sessions) discardSession(store, session);
     }
     this.sessions.clear();
+    this.studioWindows.clear();
   }
 
   async run(store: ContentStore, preview: Preview, header: string | undefined, input: unknown) {
@@ -111,7 +113,7 @@ export class LocalCommands {
           studioUrl: `http://127.0.0.1:${binding.connection.port}/`,
           siteId: hash(store.root),
           session: command.session,
-          proposals: listProposals(store, command.session).map(item => ({ id: item.id, label: item.label, count: item.changes.length })),
+          proposals: listProposals(store, command.session, this.sessions).map(item => ({ id: item.id, label: item.label, count: item.changes.length })),
           viewState: preview.viewState(command.session) ?? null,
         };
       }
@@ -133,7 +135,7 @@ export class LocalCommands {
       case 'end-session': {
         this.sessions.delete(command.session);
         preview.clearSelection(command.session);
-        return runEdit(store, command);
+        return runEdit(store, command, this.sessions);
       }
       case 'preferences': {
         if (isExampleWorkspace(store.root) && command.input.subaction !== 'get') throw new StudioError(403, '请先建立自己的站点');
@@ -148,11 +150,11 @@ export class LocalCommands {
       }
       case 'shutdown': {
         if (!this.binding || this.binding.connection.owner === 'studio') throw new StudioError(403, '请从工作台关闭此进程');
-        return { shutdown: !this.sessions.size && !(this.binding.connection.owner === 'plugin' && this.manualStudio) };
+        return { shutdown: !this.sessions.size && !(this.binding.connection.owner === 'plugin' && this.studioWindows.size > 0) };
       }
       default:
         if (isExampleWorkspace(store.root) && command.action !== 'read') throw new StudioError(403, '请先建立自己的站点');
-        return runEdit(store, command);
+        return runEdit(store, command, this.sessions);
     }
   }
 }

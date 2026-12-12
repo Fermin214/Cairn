@@ -23,9 +23,29 @@ export class LocalStudio {
     return started;
   }
 
-  reset() {
+  private async drain(pending: Promise<Connection> | undefined, sessions: string[], owned: number | undefined) {
+    const connection = await pending?.catch(() => undefined);
+    if (!connection) return;
+    for (const session of sessions) {
+      await this.options.call(connection, { action: 'end-session', session }).catch(error => {
+        if (!disconnected(error)) throw error;
+      });
+    }
+    if (connection.pid === owned) {
+      await this.options.call(connection, { action: 'shutdown' }).catch(error => {
+        if (!disconnected(error)) throw error;
+      });
+    }
+  }
+
+  async reset() {
+    const pending = this.connection;
+    const owned = this.owned;
+    const sessions = [...this.sessions];
     this.connection = undefined;
     this.owned = undefined;
+    this.sessions.clear();
+    await this.drain(pending, sessions, owned);
   }
 
   async call(session: string, command: Record<string, unknown>) {
@@ -56,13 +76,12 @@ export class LocalStudio {
   }
 
   async dispose() {
-    const connection = await this.connection;
-    for (const session of [...this.sessions]) await this.end(session, false);
-    this.connection = undefined;
+    const pending = this.connection;
     const owned = this.owned;
+    const sessions = [...this.sessions];
+    this.connection = undefined;
     this.owned = undefined;
-    if (connection && connection.pid === owned) await this.options.call(connection, { action: 'shutdown' }).catch(error => {
-      if (!disconnected(error)) throw error;
-    });
+    this.sessions.clear();
+    await this.drain(pending, sessions, owned);
   }
 }
