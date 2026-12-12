@@ -1,9 +1,11 @@
+import { cloudVersion } from './cloudflare.ts';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
 import { hash, readJson, StudioError } from './fs-utils.ts';
 import { CandidatePreview, candidateInput, prepareCandidate } from './candidate.ts';
 import { discardSession, editsInput, readField, readProposal, runEdit } from './edits.ts';
+import { publicationStatus } from './publication-state.ts';
 import { privateDirectory } from './local-settings.ts';
 import type { Preview } from './preview.ts';
 import type { ContentStore } from './store.ts';
@@ -44,7 +46,7 @@ export function siteStatus(store: ContentStore) {
     return existsSync(path) ? readdirSync(path, { withFileTypes: true }).filter(entry => entry.isDirectory()).length : 0;
   };
   return { id: hash(store.root), name: site.name, bilingual: site.bilingual, url: site.url || null,
-    publication: 'unverified', counts: { articles: count('articles'), gallery: count('gallery') },
+    publication: publicationStatus(store).state, counts: { articles: count('articles'), gallery: count('gallery') },
     example: isExampleWorkspace(store.root) };
 }
 
@@ -109,7 +111,7 @@ export class LocalCommands {
         return runEdit(store, command);
       }
       case 'publish-prepare': {
-        return prepareCandidate(store, this.visitor, command.input);
+        return prepareCandidate(store, this.visitor, command.input, cloudVersion);
       }
       case 'shutdown': {
         if (!this.binding || this.binding.connection.owner === 'studio') throw new StudioError(403, '请从工作台关闭此进程');

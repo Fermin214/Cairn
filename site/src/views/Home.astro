@@ -1,6 +1,6 @@
 ---
-import { localize, signalParts } from '@cairn/shared';
-import type { Locale } from '@cairn/shared';
+import { localize, sectionVisibility, signalParts } from '@cairn/shared';
+import type { Locale, Site } from '@cairn/shared';
 import PostRow from '../components/PostRow.astro';
 import GameCard from '../components/GameCard.astro';
 import AlbumCard from '../components/AlbumCard.astro';
@@ -11,11 +11,26 @@ import { copy, href, translated } from '../lib/i18n.ts';
 const { locale } = Astro.props as { locale: Locale };
 const { site, sections, now, articles, games, gallery } = content;
 const t = copy(locale);
-const hero = imageFor(site.heroMediaId);
+const legacy = site.heroMediaId ? { mediaId: site.heroMediaId, alt: site.heroAlt, x: 50, y: 50 } : undefined;
+const portrait = (value: NonNullable<Site['hero']>['light']) => {
+  const image = imageFor(value?.mediaId);
+  return value && image && { src: mediaUrl(image), alt: value.alt ? localize(value.alt, locale) : '',
+    width: image.width, height: image.height, position: `${value.x}% ${value.y}%` };
+};
+const light = portrait(site.hero?.light ?? legacy ?? site.hero?.dark);
+const dark = portrait(site.hero?.dark ?? site.hero?.light ?? legacy);
+const hero = light ?? dark;
 const whispers = site.whispers.map(value => localize(value, locale));
-const homeGames = (games.some(game => game.featured) ? games.filter(game => game.featured) : games).slice(0, 4);
-const homeAlbums = (gallery.some(album => album.featured) ? gallery.filter(album => album.featured) : gallery).slice(0, 2);
-const nameCard = !hero && !now.length && !articles.length && !games.length && !gallery.length;
+const defaults: NonNullable<Site['home']>['blocks'] = [{ key: 'intro' }, { key: 'now' }, { key: 'writing', limit: 5 }, { key: 'games', limit: 4 }, { key: 'gallery', limit: 2 }];
+const available = { intro: true, now: !!now.length, writing: !!articles.length && sections.writing,
+  games: !!games.length && sections.games, gallery: !!gallery.length && sections.gallery };
+const blocks = (site.home?.mode === 'manual' ? site.home.blocks : defaults).filter(block => available[block.key] &&
+  (site.home?.mode === 'manual' || block.key === 'intro' || block.key === 'now' || sectionVisibility(site, block.key).home));
+const nameCard = site.home?.mode === 'card' || (site.home?.mode !== 'manual' && !hero && blocks.length === 1);
+const layout = nameCard ? defaults.slice(0, 1) : blocks;
+const count = (key: 'writing' | 'games' | 'gallery', fallback: number) => blocks.find(block => block.key === key && 'limit' in block && block.limit)?.limit ?? fallback;
+const homeGames = (games.some(game => game.featured) ? games.filter(game => game.featured) : games).slice(0, count('games', 4));
+const homeAlbums = (gallery.some(album => album.featured) ? gallery.filter(album => album.featured) : gallery).slice(0, count('gallery', 2));
 const copyValue = (field: 'greeting' | 'description', fallback: string) => previewValue({ kind: 'site', field, locale },
   site[field][locale], localize(site[field], locale) || fallback, site[field][locale === 'zh' ? 'en' : 'zh'] || fallback);
 const greeting = copyValue('greeting', site.name);
@@ -23,12 +38,48 @@ const description = copyValue('description', '');
 const siteField = (field: 'greeting' | 'description') => editable({ kind: 'site', field, locale }, site[field][locale],
   site[field][locale] ? locale : site[field].zh ? 'zh' : site[field].en ? 'en' : locale);
 ---
-<div class:list={['home-hero', { 'home-name-card': nameCard }]}>
-  <div class:list={['home-hero-grid', { 'without-portrait': !hero }]}>
+<div class="home-blocks">
+{layout.map(({ key }) => <Fragment>
+{key === 'intro' && <div data-home-block="intro" class:list={['home-hero', { 'home-name-card': nameCard }]}>
+  <div class:list={['home-hero-grid', { 'without-portrait': !hero || nameCard }]}>
     <div class="hero-copy">
       <h1 class="hero-greeting" {...siteField('greeting')}>{greeting}</h1>
       {description && <p class="hero-signature" {...siteField('description')}>{description}</p>}
-      {now.length > 0 && <div class="now-signal-row" id="nowSignalRow">
+      {(site.social.length > 0 || site.email) && <div class="hero-socials">
+        {site.social.map(link => <a class="social-icon-btn" href={link.url} data-label={localize(link.label, locale)} aria-label={localize(link.label, locale)}><Icon name={link.icon} /></a>)}
+        {site.email && <>
+          <a class="social-icon-btn" id="homeEmailBtn" href={`mailto:${site.email}`} data-label={translated(locale, '邮箱', 'Email')}
+            data-email={site.email} data-copied={t.emailCopied} aria-label={translated(locale, '复制邮箱', 'Copy email address')}><Icon name="email" /></a>
+          <span class="email-inline-status" id="emailInlineStatus" role="status"></span>
+        </>}
+      </div>}
+    </div>
+    {hero && !nameCard && <div class="hero-portrait-col" data-whispers={JSON.stringify(whispers)}>
+      <div class="hero-portrait-wrap" data-hero-light={JSON.stringify(light)} data-hero-dark={JSON.stringify(dark)}>
+        <img class="hero-portrait" alt={hero.alt} width={hero.width} height={hero.height} fetchpriority="high" />
+        <noscript><img class="hero-portrait" src={hero.src} alt={hero.alt} width={hero.width} height={hero.height} style={{ objectPosition: hero.position }} /></noscript>
+        {whispers.length > 0 && <button type="button" class="hero-portrait-hit" aria-label={translated(locale, '松枝案头短句', 'A note from the desk')}></button>}
+        <script is:inline>
+          (() => {
+            const frame = document.currentScript.parentElement;
+            const image = frame.querySelector('img');
+            const update = () => {
+              const source = JSON.parse(document.documentElement.dataset.theme === 'dark' ? frame.dataset.heroDark : frame.dataset.heroLight);
+              if (!source) return;
+              image.alt = source.alt;
+              image.style.objectPosition = source.position;
+              if (image.getAttribute('src') !== source.src) image.src = source.src;
+            };
+            update();
+            new MutationObserver(update).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+          })();
+        </script>
+      </div>
+      {whispers.length > 0 && <p class="pine-whisper" aria-live="polite"></p>}
+    </div>}
+  </div>
+</div>}
+{key === 'now' && <section data-home-block="now"><div class="now-signal-row" id="nowSignalRow">
         {now.map((item, index) => {
           const game = games.find(game => game.id === item.gameId);
           const post = articleFor(item.postId ?? game?.postId);
@@ -43,36 +94,21 @@ const siteField = (field: 'greeting' | 'description') => editable({ kind: 'site'
                 : <span class="signal-highlight">{part.text}</span>) : part.text)}</span>}
           </span>;
         })}
-      </div>}
-      {(site.social.length > 0 || site.email) && <div class="hero-socials">
-        {site.social.map(link => <a class="social-icon-btn" href={link.url} data-label={localize(link.label, locale)} aria-label={localize(link.label, locale)}><Icon name={link.icon} /></a>)}
-        {site.email && <>
-          <a class="social-icon-btn" id="homeEmailBtn" href={`mailto:${site.email}`} data-label={translated(locale, '邮箱', 'Email')}
-            data-email={site.email} data-copied={t.emailCopied} aria-label={translated(locale, '复制邮箱', 'Copy email address')}><Icon name="email" /></a>
-          <span class="email-inline-status" id="emailInlineStatus" role="status"></span>
-        </>}
-      </div>}
-    </div>
-    {hero && <div class="hero-portrait-col" data-whispers={JSON.stringify(whispers)}>
-      {whispers.length > 0 ? <button type="button" class="hero-portrait-btn" aria-label={translated(locale, '松枝案头短句', 'A note from the desk')}>
-        <span class="hero-portrait-wrap"><img class="hero-portrait" src={mediaUrl(hero)} alt={site.heroAlt ? localize(site.heroAlt, locale) : ''} fetchpriority="high" /></span>
-      </button> : <div class="hero-portrait-wrap"><img class="hero-portrait" src={mediaUrl(hero)} alt={site.heroAlt ? localize(site.heroAlt, locale) : ''} fetchpriority="high" /></div>}
-      {whispers.length > 0 && <p class="pine-whisper" aria-live="polite"></p>}
-    </div>}
-  </div>
-</div>
-{sections.writing && articles.length > 0 && <section class="home-col">
+      </div></section>}
+{key === 'writing' && <section data-home-block="writing" class="home-col">
   <div class="section-label-row home-section-head"><h2><a class="section-label section-label-link" href={href(locale, 'writing')} {...editable({ kind: 'site', field: 'homeRecentWriting', locale }, site.copy?.homeRecentWriting?.[locale])}>{previewValue({ kind: 'site', field: 'homeRecentWriting', locale }, site.copy?.homeRecentWriting?.[locale], site.copy?.homeRecentWriting?.[locale] ?? t.recentWritingHeading, t.recentWritingHeading)}</a></h2></div>
-  <div class="writing-list" id="homeWritingList">{articles.slice(0, 5).map(post => <PostRow post={post} locale={locale} />)}</div>
+  <div class="writing-list" id="homeWritingList">{articles.slice(0, count('writing', 5)).map(post => <PostRow post={post} locale={locale} />)}</div>
 </section>}
-{sections.games && homeGames.length > 0 && <section class="home-col home-shelf-section">
+{key === 'games' && <section data-home-block="games" class="home-col home-shelf-section">
   <div class="section-label-row home-shelf-head"><h2><a class="section-label section-label-link" href={href(locale, 'games')} {...editable({ kind: 'site', field: 'homeRecentGames', locale }, site.copy?.homeRecentGames?.[locale])}>{previewValue({ kind: 'site', field: 'homeRecentGames', locale }, site.copy?.homeRecentGames?.[locale], site.copy?.homeRecentGames?.[locale] ?? t.homeRecentGames, t.homeRecentGames)}</a></h2></div>
   <div class="home-games-row">{homeGames.map(game => <GameCard game={game} locale={locale} home />)}</div>
 </section>}
-{sections.gallery && homeAlbums.length > 0 && <section class="home-col home-shelf-section">
+{key === 'gallery' && <section data-home-block="gallery" class="home-col home-shelf-section">
   <div class="section-label-row home-shelf-head"><h2><a class="section-label section-label-link" href={href(locale, 'gallery')} {...editable({ kind: 'site', field: 'homeFeaturedAlbums', locale }, site.copy?.homeFeaturedAlbums?.[locale])}>{previewValue({ kind: 'site', field: 'homeFeaturedAlbums', locale }, site.copy?.homeFeaturedAlbums?.[locale], site.copy?.homeFeaturedAlbums?.[locale] ?? t.homeFeaturedAlbums, t.homeFeaturedAlbums)}</a></h2></div>
   <div class="home-albums-row">{homeAlbums.map(album => <AlbumCard album={album} locale={locale} />)}</div>
 </section>}
+</Fragment>)}
+</div>
 <script>
   const portrait = document.querySelector<HTMLElement>('[data-whispers]');
   const portraitButton = portrait?.querySelector('button');

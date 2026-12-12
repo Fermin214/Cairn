@@ -18,7 +18,9 @@ import { connectionFor, sendLocal } from '../src/server/local-commands.ts';
 import { hasFfmpeg, MediaLibrary, mediaFile, runFile } from '../src/server/media.ts';
 import { importObsidian } from '../src/server/obsidian.ts';
 import { overviewStats } from '../src/server/insights.ts';
-import { contentGit, contentStatus, pendingChanges, publish, validate } from '../src/server/publish.ts';
+import { validate } from '../src/server/publish.ts';
+import { backupFiles, blocksBackup } from '../src/server/backup.ts';
+import { publicationStatus } from '../src/server/publication-state.ts';
 import { ContentStore } from '../src/server/store.ts';
 import { inspectWorkspace, pickDirectory, saveWorkspaceDirectory } from '../src/server/workspace.ts';
 
@@ -64,19 +66,6 @@ async function initGit() {
   return git;
 }
 
-async function mockContentPush(git: ReturnType<typeof simpleGit>) {
-  await git.addRemote('origin', './test-remote');
-  const { simpleGit: actual } = await vi.importActual<typeof import('simple-git')>('simple-git');
-  const push = vi.fn(async (_remote: string, branch: string) => {
-    await git.raw(['update-ref', `refs/remotes/origin/${branch}`, 'HEAD']);
-  });
-  const factory = vi.mocked(simpleGit).mockImplementation(() => {
-    const instance = actual(directory);
-    instance.push = push as unknown as typeof instance.push;
-    return instance;
-  });
-  return { push, restore: () => factory.mockImplementation(actual) };
-}
 
 function draftArticle(id: string, body: string) {
   return store.save('articles', id, { body: { zh: body }, data: {
@@ -150,14 +139,14 @@ describe('本机 API 与内容文件', () => {
       expect(await overview()).toMatchObject({ usingExampleContent: false, contentDirectory: next, siteName: '山舍',
         counts: { articles: 0, games: 0, gallery: 0, notes: 0, media: 0 } });
       expect(readFileSync(envFile, 'utf8')).toBe(original.replace('=old', `='${next}'`));
-      expect(readFileSync(join(next, 'now.json'), 'utf8')).toBe('[]\n');
+      expect(existsSync(join(next, 'now.json'))).toBe(false);
       const note = { id: 'old-tab', text: { zh: '旧标签页' }, date: '2026-12-11', status: 'draft' };
       const rejected = await app.inject({ method: 'PUT', url: '/api/entities/notes/old-tab', headers: before, payload: { data: note } });
       expect(rejected.statusCode).toBe(412);
       expect(rejected.json().message).toContain('请刷新工作台');
       expect(existsSync(join(next, 'notes', 'old-tab.json'))).toBe(false);
       expect((await app.inject({ method: 'POST', url: '/api/publish', headers: before })).statusCode).toBe(412);
-      for (const kind of ['about', 'projects']) expect(readFileSync(join(next, 'pages', kind, 'zh.md'), 'utf8')).toBe('');
+      for (const kind of ['about', 'projects']) expect(existsSync(join(next, 'pages', kind, 'zh.md'))).toBe(false);
       expect((await post('inspect', { directory: next })).json().site).toEqual(site);
       expect((await post('switch', { directory: next, site: { ...site, name: '替换名称' } })).statusCode).toBe(200);
       expect((await overview()).siteName).toBe('山舍');
@@ -268,6 +257,8 @@ describe('本机 API 与内容文件', () => {
       expect(invalidSlug.statusCode).toBe(400);
       expect(invalidSlug.json().message).toBe('自定义链接请使用小写字母、数字和连字符');
       const site = store.get('site', 'index')!;
+      const patched = await app.inject({ url: '/api/settings/site', method: 'PATCH', headers, payload: { bilingual: false } });
+      expect(patched.json().data).toMatchObject({ url: site.data.url, bilingual: false });
       const invalidEmail = await app.inject({ url: '/api/settings/all', method: 'PUT', headers,
         payload: { site: { data: { ...site.data, email: 'bad' } }, local: {} } });
       expect(invalidEmail.json().message).toBe('请输入有效的邮箱地址');
@@ -285,7 +276,7 @@ describe('本机 API 与内容文件', () => {
       const message = 'gallery/kyoto/meta.json：请填写标题';
       const overview = await app.inject({ url: '/api/overview', headers });
       expect(overview.json().issues).toContain(message);
-      const response = await app.inject({ url: '/api/publish/prepare', method: 'POST', headers, payload: {} });
+      const response = await app.inject({ url: '/api/publish/prepare', method: 'POST', headers, payload: { worker: 'test-site', full: true } });
       expect(response.statusCode).toBe(400);
       expect(response.json().message).toBe(message);
     } finally { await app.close(); }
@@ -440,7 +431,7 @@ describe('本机 API 与内容文件', () => {
       const headers = workspaceHeaders();
       const overview = await app.inject({ url: '/api/overview', headers });
       expect(overview.json().issues).toEqual([]);
-      const options = { method: 'POST' as const, url: '/api/publish', headers, payload: { promote: { kind: 'articles', key: entry.key } } };
+      const options = { method: 'POST' as const, url: '/api/publish/prepare', headers, payload: { worker: 'test-site', full: true, select: [{ kind: 'articles', id: entry.key }] } };
       expect((await app.inject(options)).json().message).toContain('请填写标题');
       store.save('articles', entry.key, { data: { ...entry.data, title: { zh: '山水' } } });
       expect((await app.inject(options)).json().message).toContain('找不到媒体 missing');
@@ -754,143 +745,14 @@ describe('外部只读集成', () => {
 });
 
 describe('发布与内容仓边界', () => {
-  it('过时的发布请求提示刷新，工作区改动留在本地', async () => {
-    const git = await initGit();
-    const head = await git.revparse(['HEAD']);
-    draftArticle('unsynced', '草稿正文');
-    const app = await createApp({ directory, ffmpeg: false });
-    try {
-      for (const path of ['publish/prepare', 'publish', 'preview']) {
-        const response = await app.inject({ method: 'POST', url: `/api/${path}`, headers: workspaceHeaders(),
-          payload: { keys: ['articles/unsynced'] } });
-        expect(response.statusCode).toBe(400);
-        expect(response.json().message).toContain('请刷新工作台');
-      }
-      expect(await git.revparse(['HEAD'])).toBe(head);
-      expect(store.get('articles', 'unsynced')?.data.status).toBe('draft');
-    } finally { await app.close(); }
-  });
-
-  it.each(['articles', 'gallery'] as const)('普通保存保留 %s 的落盘状态', async kind => {
-    const key = 'old-tab';
-    const data = { id: key, slug: key, title: { zh: '旧标签页' }, category: kind === 'articles' ? 'essay' : 'photo', date: '2026-12-11' };
-    const app = await createApp({ directory, ffmpeg: false });
-    const save = (status: string, title = data.title) => app.inject({ method: 'PUT', url: `/api/entities/${kind}/${key}`,
-      headers: workspaceHeaders(), payload: { data: { ...data, title, status }, body: { zh: '正文' } } });
-    try {
-      expect((await save('published')).json().data.status).toBe('draft');
-      expect((await app.inject({ method: 'POST', url: '/api/publish', headers: workspaceHeaders(), payload: { promote: { kind, key } } })).statusCode).toBe(200);
-      const edited = await save('draft', { zh: '续写后的标题' });
-      expect(edited.json().data).toMatchObject({ title: { zh: '续写后的标题' }, status: 'published' });
-    } finally { await app.close(); }
-  });
-
-  it('发布暂时占用内容仓，R2 上传结束后可以继续保存', async () => {
-    const git = await initGit();
-    saveSettings(directory, { r2 });
-    const image = await library.image(await png(), r2);
-    const draft = draftArticle('uploading', `正文\n\n![](media:${image.key})`);
-    let uploading!: () => void;
-    let uploaded!: () => void;
-    const started = new Promise<void>(resolve => { uploading = resolve; });
-    const finished = new Promise<void>(resolve => { uploaded = resolve; });
-    const upload = vi.fn(async () => { uploading(); await finished; });
-    const makeR2 = (() => ({ send: upload, destroy: vi.fn() })) as unknown as Parameters<typeof createApp>[0]['makeR2'];
-    const app = await createApp({ directory, ffmpeg: false, makeR2 });
-    const release = (promote?: { kind: 'articles'; key: string }) =>
-      app.inject({ method: 'POST', url: '/api/publish', headers: workspaceHeaders(), payload: { promote } });
-    const save = () => app.inject({ method: 'PUT', url: `/api/entities/articles/${draft.key}`, headers: workspaceHeaders(),
-      payload: { data: { ...draft.data, title: { zh: '上传期间的修改' } } } });
-    const first = Promise.resolve(release({ kind: 'articles', key: draft.key }));
-    try {
-      await Promise.race([started, first.then(result => { throw new Error(`发布提前结束：${result.statusCode}`); })]);
-      expect((await save()).statusCode).toBe(503);
-      expect((await release()).statusCode).toBe(503);
-      expect(store.get('articles', draft.key)?.data.title).toEqual(draft.data.title);
-      uploaded();
-      expect((await first).statusCode).toBe(200);
-      expect((await git.status()).isClean()).toBe(true);
-      expect((await save()).json().data).toMatchObject({ status: 'published', title: { zh: '上传期间的修改' } });
-    } finally { uploaded(); await first; await app.close(); }
-  });
-
-  it('无 Git 时可从概览发布首页引用的头像和主视觉', async () => {
-    const image = await png();
-    const avatar = await library.image(image);
-    const hero = await library.image(await sharp(image).resize(24).png().toBuffer());
-    const orphan = await library.image(await sharp(image).negate().png().toBuffer());
-    const site = store.get('site', 'index')!;
+  it('发布只接受工作台提交的候选 ID', async () => {
     const app = await createApp({ directory, ffmpeg: false });
     const headers = workspaceHeaders();
     try {
-      const saved = await app.inject({ method: 'PUT', url: '/api/entities/site/index', headers, payload: {
-        data: { ...site.data, avatarMediaId: avatar.data.id, heroMediaId: hero.data.id },
-      } });
-      expect(saved.statusCode).toBe(200);
-      const overview = (await app.inject({ url: '/api/overview', headers })).json<Overview>();
-      expect(overview.git.enabled).toBe(false);
-      expect(overview.pending.map(({ kind, key }) => `${kind}/${key}`).sort()).toEqual([`media/${avatar.key}`, `media/${hero.key}`].sort());
-      const result = await app.inject({ method: 'POST', url: '/api/publish', headers, payload: {} });
-      expect(result.json()).toEqual({ published: true });
-      const visible = loadContent(directory).media.map(entry => entry.id);
-      expect(visible).toEqual(expect.arrayContaining([avatar.data.id, hero.data.id]));
-      expect(visible).not.toContain(orphan.data.id);
+      expect((await app.inject({ method: 'POST', url: '/api/publish', headers, payload: { confirmed: true } })).statusCode).toBe(403);
+      expect((await app.inject({ method: 'POST', url: '/api/publish', headers: { ...headers, origin: 'http://localhost' }, payload: { confirmed: true } })).statusCode).toBe(400);
+      expect(publicationStatus(store).state).toBe('unverified');
     } finally { await app.close(); }
-  });
-
-  it('程序仓内示例禁止提交和推送，独立仓须以内容目录为根', async () => {
-    expect(await contentGit(examples)).toEqual({ enabled: false });
-    expect(await contentGit(directory)).toEqual({ enabled: false });
-    await initGit();
-    expect((await contentGit(directory)).enabled).toBe(true);
-    expect(await contentGit(join(directory, 'articles'))).toEqual({ enabled: false });
-  });
-
-  it('项目作为单页落盘并发布，文章摘要按语言从纯文本补齐', async () => {
-    const git = await initGit();
-    const zh = '# 项目\n\n![松枝](media:pine)';
-    const en = '## Notes';
-    const app = await createApp({ directory, ffmpeg: false });
-    const headers = workspaceHeaders();
-    try {
-      const page = await app.inject({ method: 'PUT', url: '/api/entities/projects/index', headers,
-        payload: { data: null, body: { zh, en } } });
-      expect(page.json()).toMatchObject({ kind: 'projects', key: 'index', data: null, body: { zh, en } });
-      expect((await app.inject({ url: '/api/entities/projects', headers })).statusCode).toBe(400);
-      expect(store.mediaReferences('pine')).toContain('项目页');
-      expect(pendingChanges(store, await contentStatus(directory), validate(store))).toMatchObject([{ kind: 'projects', key: 'index', label: '项目页' }]);
-      await publish(store, {});
-      expect((await git.log({ maxCount: 1 })).latest?.message).toBe('发布项目页');
-      expect((await git.diff(['HEAD~', '--name-only'])).trim().split('\n')).toEqual(['pages/projects/en.md', 'pages/projects/zh.md']);
-      const article = draftArticle('summary', '原文');
-      store.save('articles', article.key, { data: { ...article.data, description: {} }, body: {
-        zh: '---\nsecret: frontmatter\n---\n\n# 松枝\n\n**松风**与[星光](https://example.com)。\n\n![隐藏](media:pine)',
-        en: 'A **long** note ' + 'x'.repeat(85),
-      } });
-      await publish(store, { promote: { kind: 'articles', key: article.key } });
-      expect((await git.log({ maxCount: 1 })).latest?.message).toBe('发布文章《草稿文章》');
-      expect(store.get('articles', 'summary')?.data.description).toEqual({ zh: '松枝 松风与星光。', en: 'A long note ' + 'x'.repeat(68) });
-    } finally { await app.close(); }
-  });
-
-  it('确认发布时尝试推送，失败后概览显示未推送，内容可原样重试', async () => {
-    const git = await initGit();
-    const { push, restore } = await mockContentPush(git);
-    push.mockRejectedValueOnce(new Error('远端不可达'));
-    const app = await createApp({ directory, ffmpeg: false });
-    const headers = workspaceHeaders();
-    const overview = async () => (await app.inject({ url: '/api/overview', headers })).json();
-    try {
-      draftArticle('push-draft', '正文');
-      const result = await app.inject({ method: 'POST', url: '/api/publish', headers });
-      expect(result.statusCode).toBe(502);
-      expect(await overview()).toMatchObject({ git: { unpushed: true }, pending: [] });
-      expect((await app.inject({ method: 'POST', url: '/api/push', headers })).statusCode).toBe(200);
-      expect((await overview()).git.unpushed).toBe(false);
-      expect(store.get('articles', 'push-draft')?.data.status).toBe('draft');
-      const branch = await git.revparse(['--abbrev-ref', 'HEAD']);
-      expect(push.mock.calls).toEqual([['origin', branch], ['origin', branch]]);
-    } finally { restore(); await app.close(); }
   });
 
   it('拖拽排序接口写入游戏和影集顺序', async () => {
@@ -915,78 +777,17 @@ describe('发布与内容仓边界', () => {
     expect(() => validate(store)).toThrow('找不到媒体 pine_old');
   });
 
-  it('概览同步短内容和草稿，写作页逐篇转正并上传各自的媒体', async () => {
+  it('私有备份排除无关文件和密钥，旧工作流不得覆盖备份分支', async () => {
     const git = await initGit();
+    writeFileSync(store.path('site-extra.txt'), 'local only');
+    draftArticle('private-draft', '未发布稿件');
     saveSettings(directory, { r2 });
-    const image = await png();
-    const [articleImage, albumImage, sharedImage, orphan] = await Promise.all([32, 28, 24, 20].map(async width =>
-      library.image(await sharp(image).resize(width).png().toBuffer(), r2)));
-    const file = (entry: typeof articleImage) => 'file' in entry.data ? entry.data.file : '';
-    const article = draftArticle('release-article', `正文\n\n![](media:${articleImage.key})\n\n![](media:${sharedImage.key})`);
-    const album = store.save('gallery', 'release-album', { body: { zh: `![](media:${albumImage.key})` }, data: {
-      id: 'release-album', slug: 'release-album', category: 'photo', title: { zh: '草稿影集' }, status: 'draft',
-    } });
-    store.save('games', 'new-game', { data: { id: 'new-game', title: { zh: '新游戏' }, year: 2026, note: { zh: '短评' },
-      coverMediaId: sharedImage.data.id, postId: article.data.id } });
-    store.save('notes', 'new-note', { data: { id: 'new-note', date: '2026-12-10', text: { zh: '新动态' } } });
-    store.save('now', 'index', { data: [{ id: 'new-now', gameId: 'new-game', postId: article.data.id, text: { zh: '新近况' } }] });
-    writeFileSync(store.path('site-extra.txt'), 'staged change');
-    await git.add('site-extra.txt');
-    const send = vi.fn(async (_command: PutObjectCommand) => ({}));
-    const makeR2 = (() => ({ send, destroy: vi.fn() })) as unknown as Parameters<typeof createApp>[0]['makeR2'];
-    const uploaded = () => send.mock.calls.map(([command]) => command.input.Key);
-    const { push, restore } = await mockContentPush(git);
-    const app = await createApp({ directory, ffmpeg: false, makeR2 });
-    const publishRequest = (path: string, payload = {}) => app.inject({ method: 'POST', url: `/api/publish${path}`, headers: workspaceHeaders(), payload });
-    try {
-      const summary = await publishRequest('/prepare');
-      expect(summary.json()).toMatchObject({ draftMedia: 1, uploadMedia: 1, entries: expect.arrayContaining([
-        expect.objectContaining({ kind: 'articles', key: article.key, draft: true, mediaCount: 2 }),
-        expect.objectContaining({ kind: 'gallery', key: album.key, draft: true, mediaCount: 1 }),
-        expect.objectContaining({ kind: 'games', key: 'new-game', draft: false, mediaCount: 1 }),
-      ]) });
-      expect(send).not.toHaveBeenCalled();
-      expect((await publishRequest('')).statusCode).toBe(200);
-      expect(uploaded()).toEqual([`media/${file(sharedImage)}`]);
-      expect((await git.status()).isClean()).toBe(true);
-      expect(await git.raw(['ls-files', '--', 'site-extra.txt', '.cairn'])).toBe('site-extra.txt\n');
-      const publicContent = loadContent(directory);
-      expect(publicContent.games.map(({ id }) => id)).toContain('new-game');
-      expect(publicContent.notes.map(({ id }) => id)).toContain('new-note');
-      expect(publicContent.now.map(({ id }) => id)).toEqual(['new-now']);
-      expect(publicContent.articles.map(({ id }) => id)).not.toContain(article.key);
-      expect(publicContent.gallery.map(({ id }) => id)).not.toContain(album.key);
-      for (const item of [articleImage, albumImage, orphan]) {
-        expect(store.get('media', item.key)?.data.status).toBe('draft');
-        expect(existsSync(store.path(`.cairn/media-staging/${file(item)}`))).toBe(true);
-      }
-
-      const articleOptions = { promote: { kind: 'articles', key: article.key } };
-      expect((await publishRequest('/prepare', articleOptions)).json()).toMatchObject({ promotion: '草稿文章', draftMedia: 1 });
-      expect((await publishRequest('', articleOptions)).statusCode).toBe(200);
-      expect(loadContent(directory).articles.map(({ id }) => id)).toContain(article.key);
-      expect(store.get('gallery', album.key)?.data.status).toBe('draft');
-      expect(uploaded()).toEqual([`media/${file(sharedImage)}`, `media/${file(articleImage)}`]);
-      expect((await publishRequest('', { promote: { kind: 'gallery', key: album.key } })).statusCode).toBe(200);
-      expect(loadContent(directory).gallery.find(({ id }) => id === album.key)?.items.map(({ mediaId }) => mediaId)).toEqual([albumImage.key]);
-      expect(uploaded()).toEqual([sharedImage, articleImage, albumImage].map(item => `media/${file(item)}`));
-      for (const item of [articleImage, albumImage]) {
-        expect(store.get('media', item.key)?.data).toMatchObject({ status: 'published', url: `${r2.publicBaseUrl}/media/${file(item)}` });
-        expect(existsSync(store.path(`.cairn/media-staging/${file(item)}`))).toBe(false);
-      }
-      expect(store.get('media', orphan.key)?.data.status).toBe('draft');
-      expect((await git.status()).isClean()).toBe(true);
-      expect(push).toHaveBeenCalledTimes(3);
-    } finally { restore(); await app.close(); }
-  });
-
-  it('本地发布媒体时将取消 R2 后的暂存文件移到 assets', async () => {
-    const media = await library.image(await png(), r2);
-    const file = 'file' in media.data ? media.data.file : '';
-    const site = store.get('site', 'index')!;
-    store.save('site', 'index', { data: { ...site.data, heroMediaId: media.data.id } });
-    await publish(store, {});
-    expect(existsSync(join(directory, 'assets', file))).toBe(true);
-    expect(store.get('media', media.key)?.data.status).toBe('published');
+    const paths = backupFiles(store);
+    expect(paths).toContain('articles/private-draft/zh.md');
+    expect(paths).not.toContain('site-extra.txt');
+    expect(paths).not.toContain('.cairn/local-settings.json');
+    expect((await git.status()).isClean()).toBe(false);
+    expect(blocksBackup('on: [push, pull_request]')).toBe(true);
+    expect(blocksBackup('on:\n  push:\n    branches: [publish]')).toBe(false);
   });
 });

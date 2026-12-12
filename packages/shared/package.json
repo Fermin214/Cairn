@@ -6,7 +6,9 @@
     ".": "./src/index.ts",
     "./icons": "./src/icons.ts",
     "./markdown": "./src/markdown.ts",
-    "./signal": "./src/signal.ts"
+    "./signal": "./src/signal.ts",
+    "./theme": "./src/theme.ts",
+    "./schemas": "./src/schemas.ts"
   },
   "dependencies": {
     "culori": "4.0.2",

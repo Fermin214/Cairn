@@ -15,6 +15,9 @@ import type { Connection, LocalCommand } from './local-commands.ts';
 import { privateDirectory } from './local-settings.ts';
 import { hasFfmpeg } from './media.ts';
 import { validate } from './publish.ts';
+import { createBackup, restoreBackup } from './backup.ts';
+import { cfAccounts } from './cloudflare.ts';
+import { validationMessage } from './validation.ts';
 import { ContentStore } from './store.ts';
 import { validateThemeFile } from './theme-colors.ts';
 import { initializeWorkspace, isExampleWorkspace, saveWorkspaceDirectory, switchInput } from './workspace.ts';
@@ -28,8 +31,11 @@ const help = `Cairn Studio
   propose --input JSON
   apply 候选提案ID [--indexes JSON] | undo 操作ID
   preview [--proposal ID] [--stop] | selection
-  publish prepare --worker 名称 [--url 网址] [--account-id ID] [--select JSON]
+  publish login
+  publish prepare --worker 名称 [--url 网址] [--account 名称] [--select JSON] [--full]
+  publish prepare --worker 名称 --url 网址 --dry-run
   publish apply 候选ID [--dry-run]
+  backup save --remote 仓库网址 | backup restore --source 备份目录 --dir 新目录
   通用参数 --dir 目录、--json，编辑会话可加 --session ID`;
 
 async function activeConnection(store: ContentStore) {
@@ -72,7 +78,7 @@ export async function runCli(args: string[]) {
       dir: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean' }, name: { type: 'string' },
       url: { type: 'string' }, bilingual: { type: 'boolean' }, video: { type: 'boolean' }, stop: { type: 'boolean' },
       session: { type: 'string' }, target: { type: 'string' }, proposal: { type: 'string' }, input: { type: 'string' }, indexes: { type: 'string' },
-      worker: { type: 'string' }, 'account-id': { type: 'string' }, 'dry-run': { type: 'boolean' }, select: { type: 'string' },
+      remote: { type: 'string' }, source: { type: 'string' }, worker: { type: 'string' }, account: { type: 'string' }, full: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, select: { type: 'string' },
     } });
     const [command, operand, id, ...extras] = positionals;
     if (values.help) { show(help, !!values.json); return; }
@@ -104,13 +110,20 @@ export async function runCli(args: string[]) {
       output({ site: siteStatus(new ContentStore(initialized)), directory: initialized });
       return;
     }
+    if (command === 'backup' && operand === 'save' && values.remote) { output(await createBackup(store, values.remote)); return; }
+    if (command === 'backup' && operand === 'restore' && values.source && values.dir) { output(restoreBackup(store, contentDirectory(values.source))); return; }
     if (command === 'validate') {
       validate(store);
       validateThemeFile(store.root);
       output({ valid: true }); return;
     }
+    if (command === 'publish' && operand === 'login') {
+      if (!process.stdin.isTTY) throw new StudioError(403, '请在交互终端完成浏览器授权');
+      output(await cfAccounts(true));
+      return;
+    }
     if (command === 'publish' && operand === 'apply') {
-      if (values.worker || values['account-id'] || values.url || values.select) {
+      if (values.worker || values.account || values.url || values.select) {
         throw new StudioError(400, '部署目标与范围须在 publish prepare 时指定');
       }
       if (!process.stdin.isTTY) throw new StudioError(403, '请在交互终端由作者输入候选 ID');
@@ -132,10 +145,14 @@ export async function runCli(args: string[]) {
       case 'undo': request = { action: 'undo', id: operationId.parse(operand) }; break;
       case 'selection': request = { action: 'selection', session }; break;
       case 'preview': request = values.stop ? { action: 'preview-stop' } : { action: 'preview', session, proposal: values.proposal ? operationId.parse(values.proposal) : undefined }; break;
-      case 'publish':
+      case 'publish': {
         if (operand !== 'prepare') throw new StudioError(400, '请选择 publish prepare 或 publish apply');
-        request = { action: 'publish-prepare', input: candidateInput.parse({ worker: values.worker, accountId: values['account-id'], url: values.url,
-          select: values.select ? parse(values.select, '--select') : [] }) }; break;
+        const accounts = values['dry-run'] ? [] : await cfAccounts();
+        const account = values.account ? accounts.find(account => account.name === values.account) : accounts.length === 1 ? accounts[0] : undefined;
+        if (!values['dry-run'] && !account) throw new StudioError(400, accounts.length ? `请用 --account 选择账号：${accounts.map(account => account.name).join('、')}` : '请先运行 publish login 连接 Cloudflare');
+        request = { action: 'publish-prepare', input: candidateInput.parse({ worker: values.worker, accountId: account?.id, url: values.url,
+          full: values.full, select: values.select ? parse(values.select, '--select') : [] }) }; break;
+      }
       default: throw new StudioError(400, '未知命令，请查看 --help');
     }
     let connection = await activeConnection(store);
@@ -155,7 +172,7 @@ export async function runCli(args: string[]) {
       output(runEdit(store, editsInput.parse(request)));
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = validationMessage(error, contentDirectory()) ?? (error instanceof Error ? error.message : String(error));
     const code = error instanceof StudioError ? error.statusCode : 400;
     if (args.includes('--json')) show({ error: { code, message } }, true);
     else console.error(message);

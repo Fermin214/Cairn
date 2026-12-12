@@ -23,15 +23,27 @@ npm run studio -- preview
 
 ## 核对静态部署
 
-部署使用锁文件中的 Wrangler 4。仓库的 `wrangler.jsonc` 指向 `site/dist`，包含结尾斜杠与 `404.html` 的设置。Cloudflare 官方 Wrangler 支持范围包含 Windows 11。Windows 10 的工作台可继续本机写作，静态部署可走下文的 Actions。
+Cairn 使用锁定的 `cf` 1.1.0，`cloudflare.config.ts` 定义公开路由，`wrangler.config.ts` 提供静态资源构建设置。Wrangler 由 cf 调用。
 
-1. 在程序目录登录 Cloudflare 时运行 `npm exec -- wrangler login`，在浏览器确认账号。首次使用 `workers.dev` 时，先在 Cloudflare 账户中选定子域。
-2. 选定专用 Worker 名称和最终网址。已有同名 Worker 时先核对归属。
-3. 运行 `npm run studio -- publish prepare --worker my-cairn-site --account-id 账户ID --url https://my-cairn-site.example.workers.dev`。打开返回的访客网址，核对首页、详情、语言切换、订阅和 404。候选以站内标为已发布的内容为起点，也接受 `--select` 指定要加入候选的文章或影集。`omittedNowLinks` 列出访客版省略的草稿链接。
-4. 用 `npm run studio -- publish apply 候选ID --dry-run` 做本机部署演练。终端会列出目标、网址和页面，作者输入完整候选 ID 后运行 Wrangler 演练。演练可省略账户 ID 和 Cloudflare 登录。
-5. 用 `npm run studio -- publish apply 候选ID` 直发到已确认的测试 Worker。作者再次输入完整候选 ID 后，Wrangler 会使用访客版的同一份静态产物，并返回版本 ID 和部署地址。打开返回的地址核对首页和文章详情。
+1. 在工作台打开「发布」，连接 Cloudflare。授权保存在独立的 `cairn` 登录档案，单账号直接选中，多账号从列表选择。终端也可运行 `npm run studio -- publish login`。
+2. 填写专用 Worker 名称。留空公开主站域名时，Cairn 按账号补齐 `workers.dev` 网址。新账号先到 Cloudflare 控制台 **Compute → Workers & Pages** 开通子域，再返回重试。
+3. 按作品、语言或设置勾选要发的改动，生成并打开访客版。核对中英文详情、撤下的旧址和媒体后，确认发布。上次上线的内容会留作下次选发的基线。
+4. 已有站点缺少基线时，按清单确认整站上线以建档，或从含基线的私人备份恢复并核对线上版本。
 
-访客预览会屏蔽本机对 Umami 和 Artalk 的请求。静态素材单文件上限 25 MiB，超限时换用小文件或 R2。
+本机访客版屏蔽 Umami 和 Artalk 请求，待上传的 R2 媒体由本机提供，正式产物保留公开地址。直传静态素材单文件上限 25 MiB，超限时换用小文件或使用 R2。
+
+```powershell
+npm run build
+npm exec -- cf deploy ./site/dist --profile cairn --dry-run
+```
+
+命令行选发使用 `publish prepare --worker my-cairn-site`。指定账号用 `--account` 加账号名称。演练可加 `--url https://example.test --dry-run` 以跳过登录。执行 `npm run studio -- publish apply 候选ID` 时，终端会列出范围并要求输入完整候选 ID，追加 `--dry-run` 只演练部署。
+
+## 私有备份
+
+已有站点继续放在原目录。准备 GitHub 私人仓库并通过 `gh auth login` 登录，在工作台「设置 → 私人备份」填写仓库网址，也可运行 `npm run studio -- backup save --remote https://github.com/OWNER/REPO`。工作稿、主题、必要媒体与最近的公开基线保存到 `cairn-backup`。如果旧工作流会在备份分支运行，将其触发范围限制到专用发布分支或停用后再试。备份与公开部署可以分别重试。
+
+检出备份分支后，在新的空目录用 `npm run studio -- backup restore --dir 新目录 --source 备份目录` 恢复。重新连接 Cloudflare、配置服务密钥并核对线上版本。只存于 R2 的媒体仍依赖原存储桶。
 
 ## 使用 GitHub Actions 实际上线
 
@@ -68,7 +80,7 @@ jobs:
           path: cairn
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: '24.22.2'
           cache: npm
           cache-dependency-path: cairn/package-lock.json
       - name: Build static site
@@ -83,28 +95,18 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npm exec -- wrangler deploy --config wrangler.jsonc --name my-cairn-site
+          CAIRN_WORKER: my-cairn-site
+        run: npm exec -- cf deploy ./site/dist --profile cairn
 ```
 
-确认站点 `site.json` 中的 `url` 对应最终访问地址，并把要上线的稿件设为已发布。从 Actions 页选择要部署的分支手动运行工作流，或把核对过的站点内容提交到 `publish` 分支。以此次 Actions 的部署成功结果和访客页面为准。已有 Studio 的同步发布功能仍负责媒体和内容仓同步。
+确认站点 `site.json` 中的 `url` 对应最终访问地址，并把要上线的稿件设为已发布。从 Actions 页选择要部署的分支手动运行工作流，或把核对过的站点内容提交到 `publish` 分支。以此次 Actions 的部署成功结果和访客页面为准。整仓工作流和 Studio 直发只选一路用于同一个 Worker。
 
 绑定域名时打开 **Workers & Pages → 目标 Worker → Settings → Domains & Routes → Add → Custom domain**。绑定后更新 `site.json` 的网址并重新部署，使网页、订阅和 Sitemap 使用一致的链接。
-
-## Windows 比对 Wrangler 与 cf
-
-在程序目录构建示例站后运行 `node scripts/cf-static-probe.ts`。也可用 `--assets` 指向已准备的候选 `dist`。脚本把同一份静态产物放入独立的测试目录，并生成锁定工具版本的 `cloudflare.config.ts` 和 `wrangler.config.ts`。在脚本返回的目录运行下面两条命令。
-
-```powershell
-npm install
-npm exec -- cf deploy --dry-run
-```
-
-用 `npm exec -- cf auth login` 测试独立的浏览器登录。登录后，在单独指定的测试 Worker 上比较纯静态部署、`workers.dev`、带斜杠的详情、404、域名和路由，使用原站的 R2 媒体链接核对访客加载。`cf deploy --prebuilt` 用来核对已生成的 Build Output 能否复用。验证完成后删除生成的探针目录。Cairn 正常构建和 CI 统一使用 Wrangler。
 
 ## 可选服务
 
 - **Obsidian**：在「设置 → 本机路径」选择笔记库，文章页的「导入」会将单篇 Markdown 和可解析的图片复制到站点。
-- **R2**：在「设置」填写存储桶、公开媒体域名和访问凭据，使用已有 Studio 同步发布时上传引用媒体。
+- **R2**：在「设置」填写存储桶、公开媒体域名和访问凭据，发布时上传候选引用的媒体。
 - **Artalk、Umami**：在「设置」启用对应服务，并填写评论服务地址或统计网站标识。
 - **英文翻译**：启用双语后，在「设置」接入兼容的翻译服务。
 - **Moerise**：使用带 `notes:read` 的令牌，在动态页按标签手动导入。

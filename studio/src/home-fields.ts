@@ -15,6 +15,8 @@ const homeFields = {
   'copy.homeFeaturedAlbums.en': '英文精选影集标题',
   avatarMediaId: '头像',
   heroMediaId: '主视觉',
+  hero: '昼夜主图',
+  home: '首页组合',
   whispers: '耳语',
   email: '联系邮箱',
   social: '社交外链',

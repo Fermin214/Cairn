@@ -1,0 +1,232 @@
+import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { z } from 'zod';
+import { sectionVisibility, sectionKeys, siteSchema, splitMarkdown, themeSchema } from '@cairn/shared';
+import type { Site } from '@cairn/shared';
+import { hash, identifier, readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
+import { privateDirectory } from './local-settings.ts';
+import { ContentStore } from './store.ts';
+
+const siteGroups = {
+  identity: ['name', 'greeting', 'description', 'email', 'avatarMediaId', 'social', 'footer'],
+  address: ['url'], author: ['author'], home: ['hero', 'heroMediaId', 'heroAlt', 'home', 'whispers'], navigation: [], visibility: [],
+  categories: ['articleCategories', 'albumCategories'], services: ['artalk', 'umami'], display: ['bilingual', 'showReadTime', 'copy'],
+} as const satisfies Record<string, readonly (keyof Site)[]>;
+const groupLabels = { identity: '站点名片', address: '公开网址', author: '作者署名', home: '首页组合和主图', navigation: '导航入口', visibility: '栏目公开范围',
+  categories: '分类', services: '公开服务', display: '语言和页面文案' };
+const kinds = ['articles', 'gallery', 'games', 'notes', 'now', 'about', 'projects', 'site', 'theme'] as const;
+export const publicationSelection = z.object({ kind: z.enum(kinds), id: identifier, part: z.enum(['zh', 'en', 'shared']).optional() });
+export type Selection = z.infer<typeof publicationSelection>;
+export type Change = Selection & { label: string; action: 'add' | 'update' | 'remove'; draft?: boolean; impact?: string; before?: string; after?: string };
+export const receiptSchema = z.object({ id: z.uuid(), accountId: z.string(), worker: identifier, url: z.url(), versionId: z.string().min(1),
+  program: z.string(), time: z.string(), routes: z.array(z.string()), media: z.array(z.string()) });
+export type Receipt = z.infer<typeof receiptSchema>;
+const targetKey = (accountId: string | undefined, worker: string) => `${accountId ?? 'local'}-${worker}`;
+export const snapshotPath = (accountId: string | undefined, worker: string) => `.cairn/public/${targetKey(accountId, worker)}`;
+export function snapshot(store: ContentStore, accountId: string | undefined, worker: string) {
+  const path = snapshotPath(accountId, worker);
+  if (!existsSync(store.path(`${path}/receipt.json`))) return undefined;
+  const receipt = receiptSchema.parse(readJson(store.path(`${path}/receipt.json`)));
+  return { receipt, store: new ContentStore(store.path(`${path}/input`)) };
+}
+export function publicationStatus(store: ContentStore) {
+  const file = store.path('.cairn/public/active.json');
+  const active = existsSync(file) ? receiptSchema.parse(readJson(file)) : undefined;
+  const last = active && snapshot(store, active.accountId, active.worker);
+  const pending = existsSync(store.path('.cairn/public/verify.json'));
+  return { state: (pending ? 'unverified' : last ? 'live' : existsSync(store.path('.cairn/new-site.json')) ? 'new' : 'unverified') as 'live' | 'new' | 'unverified', last };
+}
+
+type Work = { meta?: Record<string, unknown>; zh?: string; en?: string };
+const writing = (kind: Selection['kind']) => ['articles', 'gallery', 'about', 'projects'].includes(kind);
+const pages = (kind: Selection['kind']) => kind === 'about' || kind === 'projects';
+const json = (store: ContentStore, file: string) => existsSync(store.path(file)) ? readJson(store.path(file)) : undefined;
+const plain = (body?: string) => body && splitMarkdown(body).markdownText.trimEnd() || undefined;
+const now = (store: ContentStore) => store.get('now', 'index')!.data;
+function work(store: ContentStore, kind: Selection['kind'], id: string): Work {
+  if (kind === 'now') return { meta: now(store).find(item => item.id === id) };
+  if (kind === 'games' || kind === 'notes') return { meta: json(store, `${kind}/${id}.json`) as Work['meta'] };
+  if (!writing(kind)) return {};
+  const folder = pages(kind) ? `pages/${kind}` : `${kind}/${id}`;
+  const meta = pages(kind) ? undefined : json(store, `${folder}/meta.json`) as Work['meta'];
+  return { meta, zh: plain(readText(store.path(`${folder}/zh.md`))), en: plain(readText(store.path(`${folder}/en.md`))) };
+}
+function workKeys(store: ContentStore, kind: Selection['kind']) {
+  if (pages(kind)) return ['index'];
+  if (kind === 'now') return now(store).map(item => item.id);
+  if (!existsSync(store.path(kind))) return [];
+  return readdirSync(store.path(kind), { withFileTypes: true }).flatMap(entry =>
+    entry.isDirectory() && writing(kind) ? [entry.name] : entry.isFile() && !writing(kind) && entry.name.endsWith('.json') ? [entry.name.slice(0, -5)] : []);
+}
+const languageFields = ['title', 'description', 'subtitle'];
+function localizedMeta(meta: Work['meta'], field: string, locale: 'zh' | 'en') {
+  return (meta?.[field] as Record<string, string> | undefined)?.[locale];
+}
+function language(value: Work, locale: 'zh' | 'en') {
+  return [value[locale], ...languageFields.map(field => localizedMeta(value.meta, field, locale))];
+}
+function shared(value: Work) {
+  return Object.fromEntries(Object.entries(value.meta ?? {}).filter(([key]) => key !== 'status' && !languageFields.includes(key)));
+}
+function siteGroup(site: Site, id: string) {
+  if (id === 'navigation') return Object.fromEntries(sectionKeys.map(key => [key, { nav: sectionVisibility(site, key).nav, label: site.sections?.[key]?.label }]));
+  if (id === 'visibility') return Object.fromEntries(sectionKeys.map(key => [key, sectionVisibility(site, key).public]));
+  const fields = siteGroups[id as keyof typeof siteGroups];
+  if (!fields) throw new StudioError(400, '找不到所选站点设置');
+  return Object.fromEntries(fields.map(field => [field, site[field]]));
+}
+function mergeSite(site: Site, source: Site, id: string): Site {
+  if (id !== 'navigation' && id !== 'visibility') return { ...site, ...siteGroup(source, id) };
+  return { ...site, sections: Object.fromEntries(sectionKeys.map(key => [key, { ...site.sections?.[key], ...(id === 'navigation'
+    ? { nav: sectionVisibility(source, key).nav, label: source.sections?.[key]?.label }
+    : { public: sectionVisibility(source, key).public }) }])) };
+}
+const themeValue = (store: ContentStore) => [json(store, 'theme.json') ?? { version: 1 }, readText(store.path('theme.css'))?.trim() ?? ''];
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value && typeof value === 'object') return `{${Object.entries(value).filter(([, item]) => item !== undefined).sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(',')}}`;
+  return JSON.stringify(value ?? null);
+}
+const equal = (a: unknown, b: unknown) => canonical(a) === canonical(b);
+const exists = (value: Work) => !!(value.meta || value.zh || value.en);
+function selectionValue(store: ContentStore, item: Selection) {
+  if (item.kind === 'site') return siteGroup(store.site(), item.id);
+  if (item.kind === 'theme') {
+    const [theme, css] = themeValue(store);
+    const { customCss, ...appearance } = themeSchema.parse(theme);
+    return item.id === 'css' ? [customCss, css] : appearance;
+  }
+  const value = work(store, item.kind, item.id);
+  if (item.part === 'shared') return shared(value);
+  if (item.part) return language(value, item.part);
+  return value;
+}
+export function selectionRevision(store: ContentStore, items: Selection[], dependencies: string[]) {
+  return hash(canonical([items.map(item => selectionValue(store, item)), dependencies.map(file => {
+    const stat = statSync(store.path(file), { throwIfNoEntry: false });
+    return !stat ? null : file.endsWith('.json') ? json(store, file) : [stat.size, stat.mtimeMs];
+  })]));
+}
+
+export function publicationChanges(store: ContentStore, base?: ContentStore): Change[] {
+  const changes: Change[] = [];
+  for (const id of Object.keys(siteGroups) as (keyof typeof siteGroups)[]) {
+    const site = store.site();
+    const earlier = base?.site() ?? siteSchema.parse({ name: site.name, bilingual: site.bilingual });
+    if (base && id === 'address' && !site.url && earlier.url.endsWith('.workers.dev')) continue;
+    if ((!base && id === 'identity') || !equal(siteGroup(site, id), siteGroup(earlier, id))) changes.push({ kind: 'site', id, label: groupLabels[id], action: 'update',
+      impact: id === 'author' ? '页脚、网页作者信息和订阅' : id === 'display' || id === 'address' ? '影响全站' : undefined });
+  }
+  for (const [id, label, fallback] of [['appearance', '主题配色与排版', { version: 1 }], ['css', '自定义样式', [undefined, '']]] as const) {
+    const item = { kind: 'theme', id } as const;
+    if (!equal(selectionValue(store, item), base ? selectionValue(base, item) : fallback)) changes.push({ ...item, label, action: 'update' });
+  }
+  const site = store.site();
+  for (const kind of ['articles', 'gallery', 'games', 'notes', 'now', 'about', 'projects'] as const) {
+    for (const id of new Set([...workKeys(store, kind), ...(base ? workKeys(base, kind) : [])])) {
+      const local = work(store, kind, id);
+      const before = base ? work(base, kind, id) : {};
+      if (!exists(local) && !exists(before)) continue;
+      const meta = local.meta ?? before.meta;
+      const title = (meta?.title ?? meta?.text) as { zh?: string; en?: string } | undefined;
+      const label = title?.zh || title?.en || (pages(kind) ? kind === 'about' ? '关于页' : '项目页' : id);
+      const item: Change = { kind, id, label, action: !exists(local) ? 'remove' : exists(before) ? 'update' : 'add', draft: local.meta?.status === 'draft' };
+      if (base && exists(local) && exists(before) && (kind === 'articles' || kind === 'gallery')) {
+        if (!equal(shared(local), shared(before))) changes.push({ ...item, part: 'shared', impact: '网址、封面、分类等中英文共用信息' });
+        for (const locale of site.bilingual ? ['zh', 'en'] as const : ['zh'] as const) {
+          if (!equal(language(local, locale), language(before, locale))) changes.push({ ...item, part: locale, before: language(before, locale).filter(Boolean).join('\n\n'), after: language(local, locale).filter(Boolean).join('\n\n') });
+        }
+      } else if (!equal(local, before)) changes.push(item);
+    }
+  }
+  return changes;
+}
+function mergeWork(current: Work, source: Work, part?: Selection['part']): Work {
+  if (!part) return source;
+  if (!current.meta || !source.meta) throw new StudioError(400, '新作品请先选整篇发布');
+  if (part === 'shared') return { ...current, meta: { ...shared(source), ...Object.fromEntries(languageFields.map(key => [key, current.meta?.[key]])) } };
+  const meta = { ...current.meta };
+  for (const field of languageFields) {
+    const other = part === 'zh' ? 'en' : 'zh';
+    const translations = { [part]: localizedMeta(source.meta, field, part), [other]: localizedMeta(current.meta, field, other) };
+    meta[field] = Object.values(translations).some(Boolean) || field === 'title' ? translations : undefined;
+  }
+  return { ...current, [part]: source[part], meta };
+}
+function writeWork(destination: ContentStore, kind: Selection['kind'], id: string, value: Work) {
+  if (kind === 'now') {
+    const items = now(destination);
+    const next = value.meta ? { ...value.meta, status: 'published' } : undefined;
+    const existing = items.some(item => item.id === id);
+    writeJson(destination.path('now.json'), existing ? items.flatMap(item => item.id === id ? next ? [next] : [] : [item]) : next ? [...items, next] : items);
+    return;
+  }
+  if (kind === 'games' || kind === 'notes') {
+    const file = destination.path(`${kind}/${id}.json`);
+    if (value.meta) writeJson(file, { ...value.meta, status: 'published' });
+    else rmSync(file, { force: true });
+    return;
+  }
+  const folder = pages(kind) ? `pages/${kind}` : `${kind}/${id}`;
+  if (!pages(kind)) {
+    if (!value.meta) { rmSync(destination.path(folder), { recursive: true, force: true }); return; }
+    if (!value.zh && !value.en) throw new StudioError(400, `${id}：至少填写一种语言的正文`);
+    writeJson(destination.path(`${folder}/meta.json`), { ...value.meta, status: 'published' });
+  }
+  for (const locale of ['zh', 'en'] as const) {
+    const file = destination.path(`${folder}/${locale}.md`);
+    if (value[locale]) writeText(file, value[locale]);
+    else rmSync(file, { force: true });
+  }
+}
+export function freezeContent(store: ContentStore, destination: ContentStore, base: ContentStore | undefined, items: Selection[], full: boolean, url: string) {
+  const source = store.site();
+  let site = full ? source : base?.site() ?? siteSchema.parse({ name: source.name, bilingual: source.bilingual });
+  writeJson(destination.path('now.json'), []);
+  for (const kind of ['articles', 'gallery', 'games', 'notes', 'now', 'about', 'projects'] as const) {
+    const copy = full ? store : base;
+    if (!copy) continue;
+    for (const id of workKeys(copy, kind)) {
+      const value = work(copy, kind, id);
+      if (value.meta?.status !== 'draft' && exists(value)) writeWork(destination, kind, id, value);
+    }
+  }
+  const themeSource = full ? store : base;
+  let paletteSource = themeSource;
+  let cssSource = themeSource;
+  for (const item of items) {
+    if (item.kind === 'site') { site = mergeSite(site, source, item.id); continue; }
+    if (item.kind === 'theme') {
+      if (item.id === 'css') cssSource = store;
+      else paletteSource = store;
+      continue;
+    }
+    writeWork(destination, item.kind, item.id, mergeWork(work(destination, item.kind, item.id), work(store, item.kind, item.id), item.part));
+  }
+  const [rawTheme] = paletteSource ? themeValue(paletteSource) : [];
+  const [rawCssTheme, css] = cssSource ? themeValue(cssSource) : [];
+  const theme = themeSchema.parse(rawTheme ?? { version: 1 });
+  const customCss = rawCssTheme ? themeSchema.parse(rawCssTheme).customCss : undefined;
+  writeJson(destination.path('theme.json'), { ...theme, customCss });
+  if (typeof css === 'string' && css) writeText(destination.path('theme.css'), css);
+  for (const kind of ['articles', 'gallery'] as const) {
+    const field = kind === 'articles' ? 'articleCategories' : 'albumCategories';
+    for (const id of workKeys(destination, kind)) {
+      const category = work(destination, kind, id).meta?.category;
+      if (site[field].some(item => item.id === category)) continue;
+      const dependency = source[field].find(item => item.id === category) ?? base?.site()[field].find(item => item.id === category);
+      if (!dependency || items.some(item => item.kind === 'site' && item.id === 'categories')) {
+        throw new StudioError(400, `${id} 仍使用分类「${category}」。请保留该分类，或把改用其他分类的作品一起选上。`);
+      }
+      site = { ...site, [field]: [...site[field], dependency] };
+    }
+  }
+  writeJson(destination.path('site.json'), { ...site, url });
+}
+export function recordReceipt(store: ContentStore, receipt: Receipt, verify = false) {
+  privateDirectory(store.root);
+  writeJson(store.path(`${snapshotPath(receipt.accountId, receipt.worker)}/receipt.json`), receipt);
+  writeJson(store.path('.cairn/public/active.json'), receipt);
+  if (verify) writeJson(store.path('.cairn/public/verify.json'), { version: receipt.versionId });
+  else rmSync(store.path('.cairn/public/verify.json'), { force: true });
+}

@@ -1,5 +1,5 @@
 ---
-import { localize, resolveTranslation } from '@cairn/shared';
+import { localize, resolveTranslation, sectionVisibility } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
 import type { PublicAlbum } from '../lib/content.ts';
 import BaseLayout from '../layouts/BaseLayout.astro';
@@ -16,9 +16,10 @@ import { copy, href } from '../lib/i18n.ts';
 
 export function getStaticPaths() {
   const routes = [
-    { route: '', view: 'home' }, { route: 'writing', view: 'writing' }, { route: 'games', view: 'games' },
-    { route: 'gallery', view: 'gallery' }, { route: 'gallery/all', view: 'stream' },
-    ...(['notes', 'projects', 'about'] as const).flatMap(id => content.sections[id] || (includeDrafts && id !== 'notes') ? [{ route: id, view: id }] : []),
+    { route: '', view: 'home' },
+    ...(['writing', 'games', 'gallery'] as const).filter(id => content.sections[id]).map(id => ({ route: id, view: id })),
+    ...(content.sections.gallery ? [{ route: 'gallery/all', view: 'stream' }] : []),
+    ...(['notes', 'projects', 'about'] as const).flatMap(id => content.sections[id] || (includeDrafts && id !== 'notes' && sectionVisibility(content.site, id).public) ? [{ route: id, view: id }] : []),
     ...content.articles.map(post => ({ route: `writing/${post.slug}`, view: 'reading', post })),
     ...content.gallery.map(album => ({ route: `gallery/${album.slug}`, view: 'album', album })),
   ];

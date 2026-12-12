@@ -6,7 +6,7 @@
     "cairn": "studio/start.ts"
   },
   "engines": {
-    "node": ">=24"
+    "node": "^24.22.0"
   },
   "workspaces": [
     "packages/shared",
@@ -19,7 +19,7 @@
     "validate-content": "node scripts/validate-content.ts",
     "check": "tsc --noEmit -p tsconfig.json && npm run validate-content && npm run check -w @cairn/site && npm run check -w @cairn/studio",
     "test": "vitest run --maxWorkers=1",
-    "build": "npm run build --workspace @cairn/site",
+    "build": "node scripts/build-site.ts",
     "test:browser": "node site/tests/public-site.ts",
     "studio": "node studio/start.ts",
     "studio:dev": "npm run dev -w @cairn/studio",
@@ -27,6 +27,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "cf": "1.1.0",
     "playwright": "^1.65.2",
     "typescript": "~6.0.3",
     "vitest": "^5.1.2",

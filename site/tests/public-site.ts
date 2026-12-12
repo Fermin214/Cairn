@@ -62,7 +62,7 @@ try {
     assert.equal(await signal.getAttribute('href'), '/writing/outer-wilds-reflection/');
     assert.equal(await page.locator('.now-signal-item').first().innerText(), '最近在重玩《星际拓荒》');
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-    await page.locator('.hero-portrait-btn').click();
+    await page.locator('.hero-portrait-hit').click();
     await page.locator('.pine-whisper.visible').waitFor();
     await page.locator('.hero-socials [data-label="GitHub"]').hover();
     await capture(page, `1920-${colorScheme}-home-hover-whisper`);

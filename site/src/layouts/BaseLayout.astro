@@ -6,7 +6,7 @@ import '@fontsource-variable/newsreader/opsz-italic.css';
 import '@fontsource-variable/noto-serif-sc';
 import '@fontsource/jetbrains-mono/latin-400.css';
 import '../styles/site.css';
-import { localize } from '@cairn/shared';
+import { localize, sectionVisibility } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
 import { content, imageFor, includeDrafts, mediaUrl, sectionLabel } from '../lib/content.ts';
 import { href, otherLocale, translated } from '../lib/i18n.ts';
@@ -28,8 +28,8 @@ const lang = locale === 'zh' ? 'zh-CN' : 'en';
 const alternate = otherLocale(locale);
 const avatar = imageFor(site.avatarMediaId);
 const hasPublicWorks = content.articles.length || content.games.length || content.gallery.length || sections.notes;
-const primaryNav = hasPublicWorks ? (['writing', 'games', 'gallery', 'notes'] as const).filter(section => sections[section]) : [];
-const footerPages = (['projects', 'about'] as const).filter(section => sections[section]);
+const primaryNav = hasPublicWorks ? (['writing', 'games', 'gallery', 'notes'] as const).filter(section => sections[section] && sectionVisibility(site, section).nav) : [];
+const footerPages = (['projects', 'about'] as const).filter(section => sections[section] && sectionVisibility(site, section).nav);
 const activeSection = route.split('/')[0];
 const feedPath = `${href(locale)}rss.xml`;
 const analytics = site.umami;
@@ -49,6 +49,7 @@ const siteUrl = site.url || Astro.url.origin;
       document.documentElement.dataset.theme = theme === 'light' || theme === 'dark'
         ? theme : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     </script>
+    <style is:inline set:html={content.appearance}></style>
     <title>{title ? `${title} · ${site.name}` : site.name}</title>
     <meta name="description" content={description || localize(site.description, locale) || site.name} />
     <meta name="author" content={author} />

@@ -4,11 +4,16 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { contrast, exampleContentDirectory, loadContent, siteAuthor, siteSchema, validateTheme } from '@cairn/shared';
 import { applyCandidate, CandidatePreview, checkAssetSizes, prepareCandidate } from '../src/server/candidate.ts';
+import { backupFiles, restoreBackup } from '../src/server/backup.ts';
 import { edit, readField } from '../src/server/edits.ts';
-import { hash, readJson, writeJson } from '../src/server/fs-utils.ts';
+import { readJson, writeJson } from '../src/server/fs-utils.ts';
 import { sharedWriting } from '../src/server/shared-writing.ts';
+import { publicationChanges, publicationStatus, snapshot } from '../src/server/publication-state.ts';
 import { ContentStore } from '../src/server/store.ts';
 import { colorsFromHero } from '../src/server/theme-colors.ts';
+import { saveSettings } from '../src/server/local-settings.ts';
+import { appearance, restoreAppearance, saveAppearance, themeHistory } from '../src/server/theme-history.ts';
+import type { r2Client } from '../src/server/media.ts';
 import { initializeWorkspace } from '../src/server/workspace.ts';
 import type { WritingRoot } from '../src/server/shared-writing.ts';
 
@@ -53,42 +58,87 @@ it('checks the exact static asset byte limit and requires confirmation before dr
   const id = 'f4607eb3-77e1-441b-b466-34f549ef7c28';
   const store = new ContentStore(root);
   writeJson(store.path(`.cairn/candidates/${id}/candidate.json`), { id, siteId: 'fixture', worker: 'test-site',
-    url: 'https://test.example', revision: '', paths: [], routes: ['/'], media: [], localMedia: {}, program: 'fixture', scope: 'full' });
+    url: 'https://test.example', revision: '', select: [], dependencies: [], changes: [], addedRoutes: [], removedRoutes: [],
+    omittedNowLinks: [], routes: ['/'], media: [], blobs: [], localMedia: {}, program: 'fixture', scope: 'selected' });
   await expect(applyCandidate(store, id, true, async summary => { expect(summary.id).toBe(id); return false; })).rejects.toThrow(/完整 ID/);
 });
 
-it('publishes the frozen candidate to its confirmed account and returns the Wrangler version', async () => {
-  const id = 'f4607eb3-77e1-441b-b466-34f549ef7c28';
+it('advances the snapshot only after a deployment receipt and keeps edits made during deployment', async () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://test.example' } }));
   const accountId = '0123456789abcdef'.repeat(2);
-  const store = new ContentStore(root);
-  const dist = store.path(`.cairn/candidates/${id}/dist`);
-  mkdirSync(dist, { recursive: true });
-  writeJson(store.path(`.cairn/candidates/${id}/candidate.json`), { id, siteId: hash(root), worker: 'test-site', accountId,
-    url: 'https://test.example', revision: hash('[]'), paths: [], routes: ['/'], media: [], localMedia: {}, program: 'fixture', scope: 'full' });
-  const run = vi.fn<NonNullable<Parameters<typeof applyCandidate>[4]>>().mockImplementation(async (_exe, args, options) => {
-    expect(args).toContain(dist);
-    expect(options?.env?.CLOUDFLARE_ACCOUNT_ID).toBe(accountId);
-    if (!args.includes('--dry-run')) {
-      writeFileSync(options.env.WRANGLER_OUTPUT_FILE_PATH!, JSON.stringify({
-        type: 'deploy', worker_name: 'test-site', version_id: 'test-version', targets: ['https://test.example'],
-      }) + '\n');
-    }
-    return { stdout: 'Wrangler result', stderr: '' };
+  const worker = 'test-site';
+  const versionId = '19cf36aa-4536-4afb-8947-84498b449a26';
+  const create = (id: string, text: string, status: 'published' | 'draft' = 'published') => store.save('articles', id, {
+    data: { id, slug: id, status, category: 'essay', title: { zh: id }, date: '2026-12-12' }, body: { zh: text },
   });
-  await expect(applyCandidate(store, id, false, async () => false, run)).rejects.toThrow(/完整 ID/);
-  expect(run).not.toHaveBeenCalled();
-  await expect(applyCandidate(store, id, true, async () => true, run)).resolves.toMatchObject({ dryRun: true });
-  await expect(applyCandidate(store, id, false, async summary => summary.id === id && summary.accountId === accountId, run))
-    .resolves.toMatchObject({ dryRun: false, versionId: 'test-version', url: 'https://test.example', targets: ['https://test.example'] });
-  expect(run.mock.calls[0][1]).toContain('--dry-run');
-  expect(run.mock.calls[1][1]).not.toContain('--dry-run');
-});
+  const visitor = new CandidatePreview();
+  const media = 'shared-image';
+  saveSettings(store.root, { r2: { accountId, bucket: 'media', accessKeyId: 'test', secretAccessKey: 'test', publicBaseUrl: 'https://media.example' } });
+  mkdirSync(store.path('.cairn/media-staging'), { recursive: true });
+  for (const id of [media, 'private-image']) {
+    cpSync(join(exampleContentDirectory, 'assets/pine.jpg'), store.path(`.cairn/media-staging/${id}.jpg`));
+    store.save('media', id, { data: { id, kind: 'image', file: `${id}.jpg`, width: 100, height: 100, status: 'draft' } });
+  }
+  const upload = vi.fn();
+  const r2 = (() => ({ send: upload, destroy() {} })) as unknown as typeof r2Client;
+  const run = vi.fn<NonNullable<Parameters<typeof applyCandidate>[4]>>().mockResolvedValue({ stdout: `Current Version ID: ${versionId}\nDeploy complete` });
+  try {
+    create('article-a', '线上甲');
+    const first = await prepareCandidate(store, visitor, { worker, accountId, select: [], full: true });
+    await expect(applyCandidate(store, first.id, false, async () => false, run)).rejects.toThrow(/完整 ID/);
+    await applyCandidate(store, first.id, false, async () => true, run);
+    expect(run.mock.calls[0][1]).toEqual(expect.arrayContaining(['--profile', 'cairn']));
+    const a = store.get('articles', 'article-a')!;
+    store.save('articles', a.key, { data: a.data, body: { zh: '甲改一半' } });
+    store.save('site', 'index', { data: { ...store.site(), url: 'https://unfinished.example' } });
+    const b = create('article-b', `乙完成\n\n![共有图片](media:${media})`, 'draft');
+    create('article-c', `丙私稿\n\n![共有图片](media:${media}) ![私图](media:private-image)`, 'draft');
+    writeFileSync(store.path('site-extra.txt'), '留在本机');
+    const second = await prepareCandidate(store, visitor, { worker, accountId, select: [{ kind: 'articles', id: b.key }] });
+    const frozen = new ContentStore(store.path(`.cairn/candidates/${second.id}/input`));
+    expect(frozen.site().url).toBe('https://test.example');
+    expect(store.site().url).toBe('https://unfinished.example');
+    expect(frozen.get('articles', a.key)?.body?.zh).toBe('线上甲');
+    expect(frozen.get('articles', 'article-c')).toBeUndefined();
+    expect(second.routes).not.toContain('/writing/article-c/');
+    expect(second.r2?.uploads.map(item => item.id)).toEqual([media]);
+    const url = new URL('/writing/article-b/', second.preview);
+    const response = await fetch(url);
+    const localPath = (await response.text()).match(/\/__cairn_media\/[^" ]+\.jpg/)?.[0];
+    expect(localPath).toBeDefined();
+    expect((await fetch(new URL(localPath!, url))).status).toBe(200);
+    expect(readFileSync(store.path(`.cairn/candidates/${second.id}/dist/writing/article-b/index.html`), 'utf8')).toContain('https://media.example/');
+    upload.mockImplementationOnce(async () => {
+      store.save('articles', b.key, { data: b.data, body: { zh: '乙上传时继续编辑' } });
+    });
+    run.mockRejectedValueOnce(new Error('connection lost'));
+    await expect(applyCandidate(store, second.id, false, async () => true, run, r2)).rejects.toThrow(/Cloudflare/);
+    expect(store.get('articles', b.key)?.body?.zh).toBe('乙上传时继续编辑');
+    store.save('articles', b.key, { data: b.data, body: b.body });
+    run.mockResolvedValueOnce({ stdout: 'Deploy complete' });
+    await expect(applyCandidate(store, second.id, false, async () => true, run, r2)).rejects.toThrow(/回执/);
+    expect(publicationStatus(store).last?.receipt.id).toBe(first.id);
+    run.mockImplementationOnce(async () => {
+      store.save('articles', b.key, { data: b.data, body: { zh: '乙部署时继续编辑' } });
+      return { stdout: `Current Version ID: ${versionId}\nDeploy complete` };
+    });
+    await applyCandidate(store, second.id, false, async () => true, run, r2);
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(store.get('media', media)?.data).toMatchObject({ status: 'published', url: expect.stringContaining('https://media.example/') });
+    expect(store.get('media', 'private-image')?.data.status).toBe('draft');
+    const online = snapshot(store, accountId, worker)!.store;
+    expect(online.get('articles', b.key)?.body?.zh).toContain('乙完成');
+    expect(store.get('articles', b.key)?.body?.zh).toBe('乙部署时继续编辑');
+    expect(publicationChanges(store, online).map(change => change.id)).toEqual(expect.arrayContaining([a.key, b.key, 'article-c']));
+  } finally { await visitor.stop(); }
+}, 60_000);
 
 it('omits a link to an unselected draft in the visitor candidate and keeps the working copy', async () => {
   const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://test.example' } }));
   store.save('articles', 'draft-post', { data: { id: 'draft-post', slug: 'draft-post', category: store.site().articleCategories[0].id,
     title: { zh: '草稿标题' }, date: '2026-12-12', status: 'draft' } });
   store.save('now', 'index', { data: [{ id: 'now-1', postId: 'draft-post', text: { zh: '近况正文' } }] });
+  store.save('site', 'index', { data: { ...store.site(), umami: { mode: 'cloud', websiteId: '19cf36aa-4536-4afb-8947-84498b449a26' }, artalk: { server: 'https://comments.example' } } });
   const visitor = new CandidatePreview();
   try {
     const candidate = await prepareCandidate(store, visitor, { worker: 'test-site', select: [] });
@@ -96,7 +146,14 @@ it('omits a link to an unselected draft in the visitor candidate and keeps the w
     const now = readJson(store.path(`.cairn/candidates/${candidate.id}/input/now.json`)) as { postId?: string }[];
     expect(now[0]).not.toHaveProperty('postId');
     expect(store.get('now', 'index')!.data[0].postId).toBe('draft-post');
-    const html = await fetch(candidate.preview).then(response => response.text());
+    const response = await fetch(candidate.preview);
+    const html = await response.text();
+    expect(response.headers.get('content-security-policy')).toContain("connect-src 'self'");
+    expect(html).not.toMatch(/data-website-id|artalk-section/);
+    const dist = store.path(`.cairn/candidates/${candidate.id}/dist`);
+    expect(readFileSync(join(dist, 'index.html'), 'utf8')).toContain('cloud.umami.is');
+    const about = await fetch(new URL('/about/', candidate.preview)).then(response => response.text());
+    expect(about).not.toContain('artalk-section');
     expect(html).toContain('近况正文');
     expect(html).not.toContain('draft-post');
   } finally { await visitor.stop(); }
@@ -112,6 +169,21 @@ it('checks both color modes and builds two accessible OKLCH palettes from images
   const dark = await colorsFromHero(join(exampleContentDirectory, 'assets/outer-wilds.jpg'), 'dark');
   expect(validateTheme({ version: 1, colors: { light, dark } }).issues).toEqual([]);
   expect(light.bg).not.toBe(dark.bg);
+});
+
+it('keeps ten appearance operations and restores only the chosen group', () => {
+  const store = new ContentStore(root);
+  for (let i = 0; i < 12; i++) saveAppearance(store, { theme: { version: 1, customCss: false }, css: `.home { padding: ${i}px; }` });
+  expect(themeHistory(store)).toHaveLength(10);
+  const last = appearance(store);
+  saveAppearance(store, last);
+  expect(themeHistory(store)[0].css).toContain('10px');
+  restoreAppearance(store, 0, 'colors');
+  expect(appearance(store)).toEqual(last);
+  restoreAppearance(store, 0, 'css');
+  expect(appearance(store).css).toContain('10px');
+  restoreAppearance(store, undefined, 'all');
+  expect(appearance(store)).toEqual({ theme: { version: 1 }, css: '' });
 });
 
 describe('shared Markdown', () => {
@@ -153,4 +225,26 @@ describe('shared Markdown', () => {
     await expect(shared.project({ source: '京都 雨夜.md', articleId: 'quiet-web-reading', locale: 'zh' }, new ContentStore(target)))
       .rejects.toThrow(/图片超出写作及附件目录/);
   });
+});
+
+it('restores a working draft, staged media and the prior deployment as an unverified baseline', () => {
+  const backup = new ContentStore(join(root, 'backup'));
+  const target = new ContentStore(join(root, '恢复 站点'));
+  cpSync(exampleContentDirectory, backup.root, { recursive: true });
+  cpSync(exampleContentDirectory, backup.path('public-baseline'), { recursive: true });
+  const draft = backup.get('articles', 'quiet-web-reading')!;
+  backup.save('articles', draft.key, { data: { ...draft.data, status: 'draft' }, body: { zh: '恢复后继续写 ![图](media:pine)' } });
+  const pine = backup.get('media', 'pine')!.data;
+  if (!('file' in pine)) throw new Error('fixture requires a local image');
+  backup.save('media', 'pine', { data: { ...pine, status: 'draft' } });
+  mkdirSync(backup.path('.cairn/media-staging'), { recursive: true });
+  cpSync(backup.path(`assets/${pine.file}`), backup.path(`.cairn/media-staging/${pine.file}`));
+  const receipt = { id: '19cf36aa-4536-4afb-8947-84498b449a26', accountId: '0123456789abcdef'.repeat(2), worker: 'test-site',
+    url: backup.site().url, versionId: 'online', program: 'fixture', time: '2026-12-12T00:00:00Z', routes: ['/'], media: ['pine'] };
+  writeJson(backup.path('cairn-backup.json'), { version: 1, receipt });
+  expect(backupFiles(backup)).toContain(`.cairn/media-staging/${pine.file}`);
+  restoreBackup(target, backup.root);
+  expect(target.get('articles', draft.key)?.body?.zh).toContain('恢复后继续写');
+  expect(readFileSync(target.path(`.cairn/media-staging/${pine.file}`)).length).toBeGreaterThan(0);
+  expect(publicationStatus(target)).toMatchObject({ state: 'unverified', last: { receipt } });
 });

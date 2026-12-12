@@ -34,6 +34,7 @@
     "simple-git": "^4.3.0",
     "unist-util-visit": "5.2.0",
     "vite": "^8.4.2",
+    "yaml": "2.9.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

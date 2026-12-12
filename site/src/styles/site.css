@@ -2136,3 +2136,8 @@ button .hero-portrait-wrap { display: block; }
 .home-name-card { flex: 1; margin-bottom: 0; min-height: 220px; }
 .home-name-card .hero-copy { text-align: center; }
 .home-name-card .hero-socials { justify-content: center; }
+
+.home-blocks { display: flex; flex-direction: column; }
+.hero-portrait-wrap { position: relative; }
+.hero-portrait:not([src]) { display: none; }
+.hero-portrait-hit { position: absolute; inset: 0; border: 0; background: transparent; cursor: pointer; border-radius: inherit; }

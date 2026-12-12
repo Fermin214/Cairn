@@ -1,3 +1,6 @@
+import { themeSchema, themeCss, safeThemeCss } from './theme.ts';
+import { sectionVisibility } from './schemas.ts';
+import type { Section } from './schemas.ts';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
@@ -170,7 +173,7 @@ export function loadContent(directory = contentDirectory(), { includeDrafts = pr
   const publicNotes = visible(notes).sort(byDate);
   const mediaById = new Map(publicMedia.map(item => [item.id, item]));
   const draftMediaIds = new Set(includeDrafts ? [] : media.filter(item => item.status === 'draft').map(item => item.id));
-  const publicGallery = visible(gallery).map(album => {
+  const publicGallery = (sectionVisibility(site, 'gallery').public ? visible(gallery) : []).map(album => {
     const items = albumFramesFromMarkdown(album.body, site.bilingual, mediaById).filter(({ mediaId }) => {
       const media = resolveMedia(mediaId, mediaById, draftMediaIds);
       if (!media && !includeDrafts) throw new Error(`gallery/${album.id}: 正文找不到已发布的媒体「${mediaId}」`);
@@ -180,18 +183,23 @@ export function loadContent(directory = contentDirectory(), { includeDrafts = pr
     return { ...album, items, coverMediaId: cover && cover !== 'draft' ? album.coverMediaId : items[0]?.mediaId,
       title: album.title.zh || album.title.en ? album.title : { zh: '未命名影集', en: 'Untitled Album' } };
   }).sort(byOrder);
-  const enabled = (section: keyof NonNullable<typeof site.sections>) => site.sections?.[section]?.enabled !== false;
+  const visibleSection = (section: Section) => sectionVisibility(site, section).public;
+  const themePath = join(directory, 'theme.json');
+  const theme = existsSync(themePath) ? readJson(themeSchema, themePath) : { version: 1 as const };
+  const cssPath = join(directory, 'theme.css');
+  const appearance = themeCss(theme) + (theme.customCss !== false && existsSync(cssPath) ? safeThemeCss(readFileSync(cssPath, 'utf8')) : '');
   return {
-    directory, site, about, now: visible(now), articles: visible(articles).sort(byDate).map(article => ({
+    appearance, directory, site, about, now: visible(now), articles: (visibleSection('writing') ? visible(articles) : []).sort(byDate).map(article => ({
       ...article, title: article.title.zh || article.title.en ? article.title : { zh: '未命名草稿', en: 'Untitled Draft' },
       description: articleDescriptions(article.description, article.body),
     })),
-    games: visible(games).sort((a, b) => b.year - a.year || byOrder(a, b)), gallery: publicGallery,
-    notes: publicNotes, projects, media: publicMedia, draftMediaIds,
+    games: (visibleSection('games') ? visible(games) : []).sort((a, b) => b.year - a.year || byOrder(a, b)),
+    gallery: visibleSection('gallery') ? publicGallery : [],
+    notes: visibleSection('notes') ? publicNotes : [], projects, media: publicMedia, draftMediaIds,
     sections: {
-      writing: enabled('writing'), games: enabled('games'), gallery: enabled('gallery'),
-      notes: enabled('notes') && publicNotes.length > 0, projects: enabled('projects') && Object.keys(projects).length > 0,
-      about: enabled('about') && Object.keys(about).length > 0,
+      writing: visibleSection('writing'), games: visibleSection('games'), gallery: visibleSection('gallery'),
+      notes: visibleSection('notes') && publicNotes.length > 0, projects: visibleSection('projects') && Object.keys(projects).length > 0,
+      about: visibleSection('about') && Object.keys(about).length > 0,
     },
   };
 }

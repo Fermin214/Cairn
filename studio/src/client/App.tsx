@@ -56,7 +56,8 @@ export function App() {
     guards.current.add(handler);
     return () => { guards.current.delete(handler); };
   }, []);
-  const bilingual = overview?.bilingual === true;
+  const [savedBilingual, setSavedBilingual] = useState<boolean>();
+  const bilingual = savedBilingual ?? (overview?.bilingual === true);
   const [notice, setNotice] = useState<Notice>();
   const [undoNotice, setUndoNotice] = useState<UndoNotice>();
   const pendingUndo = useRef<UndoNotice>(undefined);
@@ -82,6 +83,7 @@ export function App() {
 
   async function reloadWorkspace(id: string) {
     bindWorkspace(id, true);
+    setSavedBilingual(undefined);
     const next = await api<Overview>('/overview');
     history.replaceState(null, '', '#overview');
     setRoute('overview');
@@ -107,11 +109,11 @@ export function App() {
       for (const guard of [...guards.current].reverse()) {
         if (!await guard()) { allowed = false; break; }
       }
-      moving = false;
-      if (!allowed) { history.replaceState(null, '', route ? `#${route}` : `${location.pathname}${location.search}`); return; }
+      if (!allowed) { moving = false; history.replaceState(null, '', route ? `#${route}` : `${location.pathname}${location.search}`); return; }
       finishUndo();
       setNotice(undefined);
       const next = location.hash.slice(1);
+      moving = false;
       setRoute(next); window.scrollTo(0, 0);
       if (!next || next === 'overview') refresh();
     };
@@ -142,6 +144,11 @@ export function App() {
     return () => removeEventListener('pagehide', unload);
   }, []);
 
+  async function flushEdits() {
+    for (const guard of [...guards.current].reverse()) if (!await guard()) return false;
+    return true;
+  }
+
   async function controlPreview(stop = false) {
     const tab = stop ? null : window.open('', '_blank');
     if (tab) tab.opener = null;
@@ -149,6 +156,7 @@ export function App() {
     try {
       if (stop) { await api('/preview', 'DELETE'); notify('已停止预览'); }
       else {
+        if (!await flushEdits()) { tab?.close(); return; }
         const { url } = await api<{ url: string }>('/preview', 'POST');
         if (tab) tab.location.href = url;
       }
@@ -175,7 +183,7 @@ export function App() {
           const { id, name, icon: Icon } = item;
           const options = 'section' in item ? (view === 'settings' ? sectionDraft ?? overview?.sections : overview?.sections)?.[item.section] : undefined;
           return <li key={id}><a href={`#${id}`} className="nav-item" aria-current={view === id ? 'page' : undefined}
-            data-disabled={options?.enabled === false || undefined} onClick={() => navigate(id)}><Icon size={18} aria-hidden="true" />{options?.label?.zh?.trim() || name}</a></li>; })}</ul>)}
+            data-disabled={(options?.nav ?? options?.enabled) === false || undefined} onClick={() => navigate(id)}><Icon size={18} aria-hidden="true" />{options?.label?.zh?.trim() || name}</a></li>; })}</ul>)}
       </nav>
       <div className="sidebar-footer">
         <div className="sidebar-controls">
@@ -189,7 +197,7 @@ export function App() {
     </>;
   }
 
-  return <Studio.Provider value={{ overview, bilingual, entryKey, mediaTab, revision, guardNavigation, setSectionDraft,
+  return <Studio.Provider value={{ overview, bilingual, entryKey, mediaTab, revision, guardNavigation, flushEdits, setSectionDraft, setSavedBilingual,
     refresh, reloadWorkspace, navigate, notify, notifyUndo }}>
     <aside className="sidebar">{navigation()}</aside>
     <header className="mobile-bar"><Button className="icon-button" aria-label="打开导航" aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={22} /></Button>

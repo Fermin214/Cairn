@@ -77,6 +77,7 @@ export interface Overview {
     r2DashboardUrl?: string;
   };
   git: { enabled: boolean; branch?: string; remote?: string; unpushed?: boolean };
+  publication?: { state: 'live' | 'new' | 'unverified'; last?: PublicationReceipt; changes: PublishChange[] };
   previewUrl?: string;
   ffmpeg: boolean;
   r2: boolean;
@@ -111,3 +112,18 @@ export interface Pulse {
   comments?: { nick: string; excerpt: string; date: string }[];
   umami?: { visitors: number; views: number };
 }
+
+export interface PublishSelection {
+  kind: 'articles' | 'gallery' | 'games' | 'notes' | 'now' | 'about' | 'projects' | 'site' | 'theme';
+  id: string;
+  part?: 'zh' | 'en' | 'shared';
+}
+export interface PublishChange extends PublishSelection {
+  label: string;
+  action: 'add' | 'update' | 'remove';
+  draft?: boolean;
+  impact?: string;
+  before?: string;
+  after?: string;
+}
+export interface PublicationReceipt { accountId: string; worker: string; url: string; time: string }

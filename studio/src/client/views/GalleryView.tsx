@@ -33,7 +33,7 @@ function AlbumWriting({ initial, site, albums, media }: { initial: Entry<'galler
   const { navigate, overview, bilingual } = useStudio();
   const paper = useRef<PaperHandle>(null);
   const action = useEntryAction();
-  const { entry, setEntry, updateBody, save, uploads, status, reload, saved, lastSaved } = useWritingEntry<'gallery'>(initial, prepareAlbum);
+  const { entry, setEntry, updateBody, save, uploads, status, reload, saved, lastSaved, composition } = useWritingEntry<'gallery'>(initial, prepareAlbum);
   const [locale, setLocale] = useState<Locale>('zh');
   const [manage, setManage] = useState(false);
   const properties = useWritingProperties('影集属性');
@@ -75,7 +75,7 @@ function AlbumWriting({ initial, site, albums, media }: { initial: Entry<'galler
       remove={async () => { if (await save()) void action.remove(entry, back); }} /></div>}
   </>;
   return <>
-    <WritingPaper ref={paper} album label={label} back={back} uploads={uploads} save={save} reload={reload} promote={{ kind: 'gallery', key: entry.key }}
+    <WritingPaper composition={composition} ref={paper} album label={label} back={back} uploads={uploads} save={save} reload={reload} promote={{ kind: 'gallery', key: entry.key }}
       previewPath={() => { const saved = lastSaved(); return saved && `gallery/${saved.data.slug}/`; }} title={data.title} subtitle={data.subtitle} body={body}
       updateTitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, title: { ...previous.data.title, [locale]: text } } }))}
       updateSubtitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, subtitle: { ...previous.data.subtitle, [locale]: text } } }))}

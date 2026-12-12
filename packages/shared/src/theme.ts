@@ -9,7 +9,8 @@ const rgb = converter('rgb');
 const oklch = converter('oklch');
 const color = z.string().refine(value => !!parse(value), '请输入有效的 CSS 颜色');
 const colorPatch = z.partialRecord(z.enum(themeKeys), color);
-export const themeSchema = z.object({ version: z.literal(1), colors: z.object({ light: colorPatch.optional(), dark: colorPatch.optional() }).optional() });
+export const themeSchema = z.object({ version: z.literal(1), colors: z.object({ light: colorPatch.optional(), dark: colorPatch.optional() }).optional(),
+  typography: z.enum(['paper', 'sans']).optional(), density: z.enum(['comfortable', 'compact']).optional(), customCss: z.boolean().optional() });
 export type Theme = z.infer<typeof themeSchema>;
 
 export const defaultColors: Record<ColorMode, ThemeColors> = {
@@ -81,4 +82,18 @@ export function paletteFromImage(sample: [number, number, number], mode: ColorMo
     }
   }
   return palette;
+}
+
+export function themeCss(theme: Theme) {
+  const { colors, issues } = validateTheme(theme);
+  if (issues.length) throw new Error(issues.map(issue => `${issue.mode === 'light' ? '浅色' : '深色'} ${issue.use} 的对比度为 ${issue.ratio.toFixed(3)}∶1，至少需要 ${issue.minimum}∶1，建议 ${issue.suggestion}`).join('\n'));
+  return themeModes.map(mode => `[data-theme="${mode}"]{${Object.entries(colors[mode]).map(([key, value]) => `--${key}:${value}`).join(';')}}`).join('\n')
+    + (theme.typography === 'sans' ? ':root{--font-serif:var(--font-sans)}' : '')
+    + (theme.density === 'compact' ? '.home-col{margin-block-start:32px}' : '');
+}
+
+export function safeThemeCss(css: string) {
+  const normalized = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\\([a-f0-9]{1,6})\s?/gi, (_, value) => String.fromCodePoint(Math.min(0x10ffff, parseInt(value, 16))));
+  if (/<\/style|@import|url\s*\(|image-set\s*\(|(?:https?:)?\/\//i.test(normalized)) throw new Error('自定义样式不能加载外部资源，请移除外部链接。');
+  return css;
 }

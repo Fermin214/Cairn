@@ -27,7 +27,8 @@ export function recoverNewEntries<K extends 'articles' | 'gallery'>(directory: s
 
 export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: Entry<K>, previous: Entry<K>) => Entry<K> | undefined = entry => entry,
   enqueue: (write: () => Promise<boolean>) => Promise<boolean> = write => write(),
-  save?: (entry: Entry<K>, previous: Entry<K>) => Promise<Entry<K>>) {
+  save?: (entry: Entry<K>, previous: Entry<K>) => Promise<Entry<K>>,
+  incomplete?: (entry: Entry<K>) => boolean) {
   const { notify, refresh, overview } = useStudio();
   const key = draftPrefix(overview!.contentDirectory, initial.kind) + encodeURIComponent(initial.key);
   const [draft] = useState(() => readDraft<K>(key));
@@ -39,12 +40,13 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
   const written = useRef(initial);
   const committed = useRef(save ? draft?.base ?? initial : initial);
   const task = useRef<Promise<boolean>>(undefined);
+  const composing = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const inputFor = (snapshot: Entry<K>) => prepare({ ...snapshot, saved: committed.current.saved }, committed.current);
 
   function persistDraft() {
     try {
-      if (current.current !== written.current && inputFor(current.current)) {
+      if (current.current !== written.current) {
         localStorage.setItem(key, JSON.stringify({ ...current.current, saved: committed.current.saved,
           base: save && !olderDraft.current ? committed.current : undefined }));
       } else localStorage.removeItem(key);
@@ -56,7 +58,7 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
     const next = update(current.current);
     current.current = next;
     setRenderEntry(next);
-    if (!task.current) setStatus(inputFor(next) ? 'pending' : 'saved');
+    if (!task.current) setStatus('pending');
     if (!persistDraft()) void flush();
   }
 
@@ -76,7 +78,7 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
   function flush(): Promise<boolean> {
     clearTimeout(timer.current);
     if (task.current) return task.current;
-    if (olderDraft.current) return Promise.resolve(false);
+    if (olderDraft.current || composing.current) return Promise.resolve(false);
     if (written.current === current.current || !inputFor(current.current)) return Promise.resolve(true);
     const write = async () => {
       setStatus('saving');
@@ -86,6 +88,12 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
           const input = inputFor(snapshot);
           if (!input) break;
           committed.current = await (save ? save(input, committed.current) : saveEntry<K>(input));
+          if (current.current === snapshot && incomplete?.(snapshot)) {
+            persistDraft();
+            setStatus('error');
+            refresh();
+            return false;
+          }
           written.current = snapshot;
           persistDraft();
         }
@@ -110,7 +118,7 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
     return () => clearTimeout(timer.current);
   }, [entry]);
 
-  return { entry, setEntry, flush, reload, status, conflict, saved: committed.current.saved,
+  return { composition: { onCompositionStart: () => { composing.current = true; }, onCompositionEnd: () => { composing.current = false; timer.current = setTimeout(() => void flush(), 600); }, onBlur: () => { if (!composing.current) void flush(); } }, entry, setEntry, flush, reload, status, conflict, saved: committed.current.saved,
     lastSaved: () => committed.current.saved ? committed.current : undefined };
 }
 

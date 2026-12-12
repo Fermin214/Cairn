@@ -37,7 +37,7 @@ function ArticleEditor({ initial, site, articles }: {
   const { navigate, overview } = useStudio();
   const media = useEntries('media');
   const action = useEntryAction();
-  const { entry, setEntry, updateBody, save, uploads, status, reload, saved, lastSaved } = useWritingEntry<'articles'>(initial, prepareArticle);
+  const { entry, setEntry, updateBody, save, uploads, status, reload, saved, lastSaved, composition } = useWritingEntry<'articles'>(initial, prepareArticle);
   const properties = useWritingProperties('文章属性');
   const [manage, setManage] = useState(false);
   const [locale, setLocale] = useState<Locale>('zh');
@@ -62,7 +62,7 @@ function ArticleEditor({ initial, site, articles }: {
   </Language.Provider>;
 
   return <>
-    <WritingPaper label={label} back={back} uploads={uploads} save={save} reload={reload} promote={{ kind: 'articles', key: entry.key }}
+    <WritingPaper composition={composition} label={label} back={back} uploads={uploads} save={save} reload={reload} promote={{ kind: 'articles', key: entry.key }}
       previewPath={() => { const saved = lastSaved(); return saved && `writing/${saved.data.slug}/`; }} title={data.title} subtitle={data.subtitle} body={entry.body ?? {}}
       updateTitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, title: { ...previous.data.title, [locale]: text } } }))}
       updateSubtitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, subtitle: { ...previous.data.subtitle, [locale]: text } } }))}

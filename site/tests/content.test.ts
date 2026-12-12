@@ -241,10 +241,10 @@ describe('public content', () => {
     mkdirSync(join(directory, 'pages', 'about'), { recursive: true });
     writeFileSync(join(directory, 'pages', 'about', 'en.md'), 'About');
     const loaded = loadContent(directory);
-    expect(loaded.sections).toEqual({ writing: false, games: false, gallery: false, notes: false, projects: false, about: false });
+    expect(loaded.sections).toEqual({ writing: true, games: true, gallery: true, notes: false, projects: false, about: false });
     expect(loaded.articles[0].category).toBe('field-notes');
     expect(loaded.gallery[0].category).toBe('night');
-    expect(loaded.notes).toHaveLength(1);
+    expect(loaded.notes).toHaveLength(0);
     expect(resolveTranslation(loaded.projects, 'zh')).toEqual({ body: '## Project\n\n[Read more](https://example.com)', locale: 'en', fallback: true });
   });
 

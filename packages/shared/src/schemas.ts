@@ -17,7 +17,20 @@ const albumCategory = z.object({ id: categoryId, label: localized });
 const uniqueCategories = (values: { id: string }[]) => new Set(values.map(category => category.id)).size === values.length;
 export const sectionKeys = ['writing', 'games', 'gallery', 'notes', 'projects', 'about'] as const;
 export type Section = typeof sectionKeys[number];
-const sectionOptions = z.object({ enabled: z.boolean().optional(), label: localized.optional() });
+const sectionOptions = z.object({ enabled: z.boolean().optional(), public: z.boolean().optional(), nav: z.boolean().optional(), label: localized.optional() });
+export const homeBlocks = ['intro', 'now', 'writing', 'gallery', 'games'] as const;
+const homeBlock = z.object({ key: z.enum(homeBlocks), limit: z.number().int().min(1).max(20).optional() });
+const heroImage = z.object({ mediaId: id, alt: localized.optional(), x: z.number().min(0).max(100).default(50), y: z.number().min(0).max(100).default(50) });
+
+export function sectionVisibility(site: Pick<Site, 'sections'>, key: Section) {
+  const section = site.sections?.[key];
+  const legacyHidden = section?.enabled === false;
+  return {
+    public: section?.public ?? (!legacyHidden || ['writing', 'games', 'gallery'].includes(key)),
+    nav: section?.nav ?? !legacyHidden,
+    home: !legacyHidden,
+  };
+}
 
 export function localize(value: z.infer<typeof localized>, locale: Locale): string {
   return value[locale] ?? value.zh ?? value.en ?? '';
@@ -35,6 +48,9 @@ export const siteSchema = z.object({
   avatarMediaId: id.optional(),
   heroMediaId: id.optional(),
   heroAlt: localized.optional(),
+  hero: z.object({ light: heroImage.optional(), dark: heroImage.optional() }).optional(),
+  home: z.object({ mode: z.enum(['auto', 'card', 'manual']), blocks: z.array(homeBlock).default([])
+    .refine(blocks => new Set(blocks.map(block => block.key)).size === blocks.length, '首页区块不能重复') }).optional(),
   whispers: z.array(localized).default([]),
   articleCategories: z.array(albumCategory).min(1).refine(uniqueCategories, 'Category identifiers must be unique').prefault([
     { id: 'essay', label: { zh: '随笔', en: 'Essay' } },

@@ -16,7 +16,7 @@ import { Button, LanguageSwitch, SaveState, TranslateButton } from './ui.tsx';
 
 export type PaperHandle = { addMedia(): void; locateMedia(id: string, locale: Locale): void };
 
-export function WritingPaper({ label, back, save, promote, previewPath, reload, status, body, updateBody, title, updateTitle, subtitle, updateSubtitle, meta, properties, onLanguage, uploads, album = false, ref }: {
+export function WritingPaper({ label, back, save, promote, previewPath, reload, status, body, updateBody, title, updateTitle, subtitle, updateSubtitle, meta, properties, onLanguage, uploads, composition, album = false, ref }: {
   label: string; back?: () => void; save(): Promise<boolean>; promote?: PublishOptions['promote']; previewPath(): string | undefined;
   reload(): Promise<void>; status: SaveStatus;
   uploads: ReturnType<typeof useWritingUploads>;
@@ -25,6 +25,7 @@ export function WritingPaper({ label, back, save, promote, previewPath, reload, 
   subtitle?: Bilingual; updateSubtitle?: (locale: Locale, subtitle: string) => void; meta?: (locale: Locale) => ReactNode;
   onLanguage?(locale: Locale): void;
   properties?: { open: boolean; toggle(): void; content: ReactNode };
+  composition: ReturnType<typeof import('./useAutosave.ts').useAutosave>['composition'];
   album?: boolean;
   ref?: Ref<PaperHandle>;
 }) {
@@ -81,7 +82,7 @@ export function WritingPaper({ label, back, save, promote, previewPath, reload, 
     finally { setPreviewing(false); }
   }
 
-  return <section className="writing" data-properties={properties?.open || undefined}>
+  return <section className="writing" onCompositionStart={composition.onCompositionStart} onCompositionEnd={composition.onCompositionEnd} data-properties={properties?.open || undefined}>
     <header className="writing-top">
       <div className="writing-left">
         {back ? <Button className="text-button" onClick={back}>{label}</Button> : <span className="writing-label">{label}</span>}

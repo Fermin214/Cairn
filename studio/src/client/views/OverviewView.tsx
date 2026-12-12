@@ -23,13 +23,13 @@ function editHref(kind: Kind, key: string) {
 export function OverviewView() {
   const { overview, refresh, notify, revision } = useStudio();
   const publication = usePublication();
-  const [pushing, setPushing] = useState(false);
   const [setup, setSetup] = useState(false);
   const [showSetup, setShowSetup] = useState(() => sessionStorage.getItem('cairn-hide-example-setup') !== '1');
   const pending = overview?.pending ?? [];
   const works = pending.filter(item => item.kind !== 'media');
   const media = pending.filter(item => item.kind === 'media');
-  const retry = !pending.length && overview?.git.unpushed;
+  const state = overview?.publication?.state;
+  const live = overview?.publication?.last;
   const services = overview?.services;
   const issues = overview?.issues ?? [];
   const [pulse, setPulse] = useState<Pulse>();
@@ -40,13 +40,6 @@ export function OverviewView() {
     void api<Pulse>('/overview/pulse').then(result => { if (active) setPulse(result); }).catch(() => {});
     return () => { active = false; };
   }, [services?.artalkUrl, services?.umamiUrl, revision]);
-
-  async function retryPush() {
-    setPushing(true);
-    try { await api('/push', 'POST'); refresh(); notify('已推送'); }
-    catch (error) { notify((error as Error).message, true); }
-    finally { setPushing(false); }
-  }
 
   function pendingRow(item: PendingChange) {
     const key = `${item.kind}/${item.key}`;
@@ -60,8 +53,8 @@ export function OverviewView() {
   }
 
   return <>
-    <Header title="概览" actions={<Button primary disabled={pushing || publication.busy || (!retry && (!pending.length || !!issues.length))}
-      onClick={() => void (retry ? retryPush() : publication.prepare())}>{retry ? '重试推送' : '发布'}</Button>} />
+    <Header title="概览" actions={!overview?.usingExampleContent && state !== 'new' && <Button primary disabled={publication.busy}
+      onClick={() => void publication.prepare()}>发布</Button>} />
     <div className="overview">
       {overview?.usingExampleContent && showSetup && <section className="workspace-intro split">
         <h2>开始建你的个人站</h2>
@@ -69,7 +62,15 @@ export function OverviewView() {
           <Button className="text-button icon-button" aria-label="关闭开站提示" title="关闭"
             onClick={() => { sessionStorage.setItem('cairn-hide-example-setup', '1'); setShowSetup(false); }}><X size={17} aria-hidden="true" /></Button></div>
       </section>}
-      {overview && <div className="overview-intro">
+      {!overview?.usingExampleContent && state === 'new' && <section className="paper-section form-stack">
+        <h2>{overview?.siteName}</h2>
+        <div className="actions"><a className="button" href="#home">完善名片</a>
+          <Button onClick={async () => { try { const result = await api<{ url: string }>('/preview', 'POST'); window.open(result.url, '_blank', 'noopener'); refresh(); } catch (error) { notify((error as Error).message, true); } }}>本地预览</Button>
+          <Button primary onClick={() => void publication.prepare()}>准备首发</Button></div>
+      </section>}
+      {!overview?.usingExampleContent && state === 'unverified' && <p className="meta">待核对线上版本</p>}
+      {live && <p className="meta"><a href={live.url} target="_blank" rel="noreferrer">{live.url}</a></p>}
+      {overview && state === 'live' && <div className="overview-intro">
         <nav className="overview-counts" aria-label="内容概数">{counts.map(kind =>
           <a key={kind} href={`#${kind}`}>{kinds[kind]} <strong>{overview.counts[kind]}</strong>
             {kind === 'articles' && <span className="meta">{overview.words.toLocaleString('zh-CN')} 字</span>}</a>)}
@@ -82,7 +83,7 @@ export function OverviewView() {
           </span>)}
         </div>
       </div>}
-      {!!issues.length && <div className="paper-section health-issues" role="status"><h2>发布前需修正</h2>
+      {state === 'live' && !!issues.length && <div className="paper-section health-issues" role="status"><h2>发布前需修正</h2>
         <ul>{issues.map((issue, i) => <li key={i}>{issue}</li>)}</ul></div>}
       {pending.length > 0 && <section className="paper-section">
         <div className="section-head"><h2>待发布变更</h2></div>
@@ -90,7 +91,7 @@ export function OverviewView() {
         {media.length > 0 && <details className="pending-media"><summary>媒体库 <span className="meta">{media.length} 项变更</span></summary>
           <ul className="rows pending-list">{media.map(pendingRow)}</ul></details>}
       </section>}
-      {overview && <>
+      {overview && state === 'live' && <>
         <section className="paper-section">
           <h2>最近编辑</h2>
           {overview.recent.length ? <ul className="rows">{overview.recent.map(({ kind, key, label, status, updatedAt }) =>

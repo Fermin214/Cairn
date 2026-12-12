@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { relative } from 'node:path';
+import { join, relative } from 'node:path';
 import { contentDirectory, exampleContentDirectory, siteSchema } from '@cairn/shared';
 import { z } from 'zod';
-import { collections, writingPages } from '../contracts.ts';
-import { readText, StudioError, writeJson, writeText } from './fs-utils.ts';
+import { collections } from '../contracts.ts';
+import { readText, StudioError, writeJson } from './fs-utils.ts';
+import { privateDirectory } from './local-settings.ts';
 import { ContentStore } from './store.ts';
 import { runFile } from './media.ts';
 
@@ -34,8 +35,7 @@ export function initializeWorkspace(input: z.infer<typeof switchInput>) {
   const store = new ContentStore(workspace.directory);
   const { site } = input;
   for (const folder of [...collections, 'assets']) mkdirSync(store.path(folder), { recursive: true });
-  for (const page of writingPages) writeText(store.path(`pages/${page}/zh.md`), '');
-  writeJson(store.path('now.json'), []);
+  writeJson(join(privateDirectory(store.root), 'new-site.json'), { created: true });
   writeJson(store.path('site.json'), siteSchema.parse(site));
   return store.root;
 }

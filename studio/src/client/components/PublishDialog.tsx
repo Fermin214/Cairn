@@ -1,67 +1,117 @@
-import { useState } from 'react';
-import type { PublicationPlan, PublishOptions } from '../../contracts.ts';
-import { api, ApiError } from '../api.ts';
+import { useEffect, useState } from 'react';
+import type { PublicationReceipt, PublishChange, PublishOptions } from '../../contracts.ts';
+import { api } from '../api.ts';
 import { useStudio } from '../context.ts';
-import { Button, Modal } from './ui.tsx';
+import { Button, Modal, TextField } from './ui.tsx';
 
-function PublishDialog({ plan, git, busy, close, confirm }: {
-  plan: PublicationPlan; git: boolean; busy: boolean; close(): void; confirm(): void;
-}) {
-  const { entries, draftMedia, uploadMedia, promotion } = plan;
-  const media = entries.filter(item => item.kind === 'media').length;
-  return <Modal title={promotion ? '发布当前作品' : '发布'} showClose={false} close={() => { if (!busy) close(); }}>
-    <form onSubmit={event => { event.preventDefault(); confirm(); }}>
-      {promotion && <p>将发布「{promotion}」{git ? '，并同步工作区变更。' : '。'}</p>}
-      <ul className="rows publish-list">{entries.filter(item => item.kind !== 'media').map(({ kind, key, label, draft, deleted, mediaCount }) =>
-        <li key={`${kind}/${key}`} className="split"><span>{deleted ? `删除 ${label}` : label}</span>
-          {(draft || !!mediaCount) && <span className="meta">{draft ? '草稿' : ''}{draft && mediaCount ? ' · ' : ''}{mediaCount ? `含 ${mediaCount} 项媒体` : ''}</span>}</li>)}
-        {media > 0 && <li className="split"><span>媒体库</span><span className="meta">{media} 项变更</span></li>}</ul>
-      {draftMedia > 0 && <p className="meta">一并发布 {draftMedia} 项媒体{uploadMedia > 0 && `，其中 ${uploadMedia} 项上传至 R2`}</p>}
-      <div className="actions modal-actions"><Button autoFocus disabled={busy} onClick={close}>取消</Button>
-        <Button type="submit" primary disabled={busy}>{busy ? '正在发布…' : '确认发布'}</Button></div>
-    </form>
+type Account = { id: string; name: string };
+type Plan = { last?: PublicationReceipt; replace?: boolean; changes: PublishChange[] };
+type Candidate = { onlineVersion?: string; id: string; url: string; preview: string; changes: PublishChange[]; addedRoutes: string[]; removedRoutes: string[]; media: string[]; r2?: { uploads: unknown[] }; omittedNowLinks: { nowId: string; postId: string }[] };
+const key = ({ kind, id, part }: PublishChange) => `${kind}/${id}/${part ?? ''}`;
+const labels = { add: '新增', update: '更新', remove: '撤下' };
+const parts = { zh: '中文', en: '英文', shared: '共用信息' };
+const changeName = (change: PublishChange) => `${labels[change.action]} ${change.label}${change.part ? `（${parts[change.part]}）` : ''}`;
+
+function PublishDialog({ promote, close, finish, beforePublish }: { promote: PublishOptions['promote']; close(): void; finish(accessible?: boolean): Promise<void>; beforePublish?(): Promise<boolean> }) {
+  const { overview, flushEdits } = useStudio();
+  const last = overview?.publication?.last;
+  const [worker, setWorker] = useState(last?.worker ?? 'cairn');
+  const [accountId, setAccountId] = useState(last?.accountId ?? '');
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [plan, setPlan] = useState<Plan>();
+  const [selected, setSelected] = useState<string[]>([]);
+  const [full, setFull] = useState(false);
+  const [candidate, setCandidate] = useState<Candidate>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function task(work: () => Promise<void>) {
+    setBusy(true); setError('');
+    try { await work(); }
+    catch (error) { setError((error as Error).message); }
+    finally { setBusy(false); }
+  }
+  async function connect(login: boolean) {
+    let list: Account[];
+    try { list = await api<Account[]>(login ? '/cloudflare/login' : '/cloudflare/accounts', login ? 'POST' : 'GET'); }
+    catch (error) { if (login) throw error; return; }
+    setAccounts(list);
+    setAccountId(current => list.find(account => account.id === current)?.id ?? (list.length === 1 ? list[0].id : ''));
+  }
+  useEffect(() => { void connect(false); }, []);
+  async function review() {
+    const result = await api<Plan>('/publish/plan', 'POST', { worker, accountId });
+    setPlan(result);
+    setFull(!result.last && (!!result.replace || overview?.publication?.state !== 'new'));
+    setSelected(result.changes.filter(item => promote ? item.kind === promote.kind && item.id === promote.key : !item.draft && (!!result.last || item.kind === 'site' && item.id === 'identity')).map(key));
+  }
+  async function prepare() {
+    if (!beforePublish && !await flushEdits()) return;
+    const select = plan!.changes.filter(item => selected.includes(key(item))).map(({ kind, id, part }) => ({ kind, id, part }));
+    setCandidate(await api('/publish/prepare', 'POST', { worker, accountId, select, full }));
+  }
+  return <Modal title={candidate ? '确认发布' : plan ? '选择发布内容' : '发布到 Cloudflare'} wide className="publication-dialog" closeDisabled={busy} close={() => { if (candidate) void api(`/publish/candidate/${candidate.id}`, 'DELETE').catch(() => {}); close(); }}>
+    <div className="form-stack">
+      {!plan && <>
+        <TextField label="Worker 名称" value={worker} onChange={setWorker} />
+        {accounts.length > 1 && <label className="field"><span>Cloudflare 账号</span><select value={accountId} onChange={event => setAccountId(event.target.value)}>
+          <option value="">请选择账号</option>{accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
+        </select></label>}
+        {accounts.length === 1 && <p className="meta">{accounts[0].name}</p>}
+        <div className="actions modal-actions"><Button disabled={busy} onClick={() => void task(() => connect(true))}>连接 Cloudflare</Button>
+          {!accountId && <Button disabled={busy} onClick={() => void task(() => connect(false))}>读取已登录账号</Button>}
+          <Button primary disabled={busy || !accountId || !worker} onClick={() => void task(review)}>查看清单</Button></div>
+      </>}
+      {plan && !candidate && <>
+        {plan.replace && <p className="meta">此 Worker 的线上版本与本地记录不同。整站发布将替换访客看到的内容。</p>}
+        {<label className="actions"><input type="checkbox" checked={full} onChange={event => setFull(event.target.checked)} />整站发布并建立线上基线</label>}
+        <ul className="rows publish-list">{plan.changes.map(item => <li key={key(item)}><label className="publish-choice">
+          <input type="checkbox" checked={(full && !item.draft) || selected.includes(key(item))} disabled={full && !item.draft}
+            onChange={event => setSelected(current => event.target.checked ? [...current, key(item)] : current.filter(value => value !== key(item)))} />
+          <span>{changeName(item)}{item.impact && <span className="meta publish-impact">{item.impact}</span>}</span>
+        </label>{item.before !== undefined && <details className="publication-diff"><summary>查看差异</summary>
+          <div className="columns"><div><span className="meta">已上线</span><pre>{item.before || '空'}</pre></div>
+            <div><span className="meta">本地稿</span><pre>{item.after || '空'}</pre></div></div>
+        </details>}</li>)}</ul>
+        <div className="actions modal-actions"><Button disabled={busy} onClick={() => setPlan(undefined)}>返回</Button>
+          <Button primary disabled={busy || (!!plan.last && !selected.length && !full)} onClick={() => void task(prepare)}>{busy ? '正在准备…' : '生成访客版'}</Button></div>
+      </>}
+      {candidate && <>
+        <p className="publish-address">{candidate.url}</p>
+        {full && candidate.onlineVersion && <p className="meta">确认发布将替换这个 Worker 正在对外提供的整个站点。</p>}
+        <ul className="rows publish-list">{candidate.changes.map((item, i) => <li key={i}>{changeName(item)}{item.impact && <span className="meta publish-impact">{item.impact}</span>}</li>)}</ul>
+        <p className="meta">{candidate.media.length} 项媒体{candidate.r2?.uploads.length ? `，其中 ${candidate.r2.uploads.length} 项上传至 R2` : ''}</p>
+        {!!candidate.omittedNowLinks.length && <p className="meta">{candidate.omittedNowLinks.length} 条近况链接指向尚未公开的文章，访客版保留文字。</p>}
+        {(['removedRoutes', 'addedRoutes'] as const).map(field => !!candidate[field].length && <details key={field}>
+          <summary>{field === 'removedRoutes' ? '撤下网址' : '新增网址'}（{candidate[field].length}）</summary>
+          <ul className="rows publish-routes">{candidate[field].map(route => <li key={route}>{route}</li>)}</ul>
+        </details>)}
+        <div className="actions modal-actions"><Button disabled={busy} onClick={() => void task(async () => { await api(`/publish/candidate/${candidate.id}`, 'DELETE'); setCandidate(undefined); })}>返回</Button>
+          <a className="button" href={candidate.preview} target="_blank" rel="noreferrer">打开访客版</a>
+          <Button primary disabled={busy} onClick={() => void task(async () => {
+            if (beforePublish ? !await beforePublish() : !await flushEdits()) return;
+            const result = await api<{ access?: { ok: boolean }[] }>('/publish', 'POST', { id: candidate.id });
+            await finish(result.access?.every(check => check.ok));
+          })}>{busy ? '正在发布…' : '确认发布'}</Button></div>
+      </>}
+      {error && <p role="alert" className="field-error">{error}{error.includes('开通 workers.dev') && <> <a href="https://dash.cloudflare.com/" target="_blank" rel="noreferrer">打开 Cloudflare 控制台</a></>}</p>}
+    </div>
   </Modal>;
 }
 
 export function usePublication(options: PublishOptions = {}, { beforePrepare, beforePublish, reload }: {
   beforePrepare?(): Promise<boolean>; beforePublish?(): Promise<boolean>; reload?(): Promise<void>;
 } = {}) {
-  const { overview, notify, refresh } = useStudio();
-  const [plan, setPlan] = useState<PublicationPlan>();
+  const { notify, refresh } = useStudio();
+  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-
-  async function prepare() {
+  return { busy, prepare: async () => {
     setBusy(true);
-    try {
-      if (beforePrepare && !await beforePrepare()) return;
-      const result = await api<PublicationPlan>('/publish/prepare', 'POST', options);
-      if (result.entries.length) setPlan(result);
-      else notify('暂无待发布变更');
-    } catch (error) { notify((error as Error).message, true); }
+    try { if (!beforePrepare || await beforePrepare()) setOpen(true); }
+    catch (error) { notify((error as Error).message, true); }
     finally { setBusy(false); }
-  }
-
-  async function finish() {
-    setPlan(undefined);
+  }, dialog: open && <PublishDialog promote={options.promote} beforePublish={beforePublish} close={() => setOpen(false)} finish={async accessible => {
+    setOpen(false);
     if (reload) await reload();
-    else refresh();
-  }
-
-  async function publish() {
-    setBusy(true);
-    try {
-      if (beforePublish && !await beforePublish()) return;
-      await api('/publish', 'POST', options);
-      await finish();
-      notify('已发布');
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 502) {
-        await finish();
-        requestAnimationFrame(() => notify(error.message, true));
-      } else notify((error as Error).message, true);
-    } finally { setBusy(false); }
-  }
-
-  return { busy, prepare, dialog: plan && <PublishDialog plan={plan} git={!!overview?.git.enabled} busy={busy}
-    close={() => setPlan(undefined)} confirm={() => { if (!busy) void publish(); }} /> };
+    refresh(); notify(accessible === false ? '已部署，站点网址暂未能访问。请稍后从概览打开检查。' : '已发布');
+  }} /> };
 }
