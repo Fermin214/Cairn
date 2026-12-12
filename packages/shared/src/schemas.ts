@@ -25,11 +25,12 @@ export function localize(value: z.infer<typeof localized>, locale: Locale): stri
 
 export const siteSchema = z.object({
   name: text,
-  url,
+  url: z.union([url, z.literal('')]).default(''),
   bilingual: z.boolean().default(true),
   showReadTime: z.boolean().default(true),
-  greeting: localized,
-  description: localized,
+  author: translations.default({}),
+  greeting: translations.default({}),
+  description: translations.default({}),
   email: z.email().optional(),
   avatarMediaId: id.optional(),
   heroMediaId: id.optional(),
@@ -180,3 +181,7 @@ export type Media = z.infer<typeof mediaSchema>;
 export type Frame = z.infer<typeof frame>;
 export type NowItem = z.infer<typeof nowSchema>[number];
 export type Note = z.infer<typeof noteSchema>;
+
+export function siteAuthor(site: Site, locale: Locale): string {
+  return localize(site.author ?? {}, locale) || site.name;
+}

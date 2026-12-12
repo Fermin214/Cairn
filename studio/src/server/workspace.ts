@@ -36,7 +36,7 @@ export function initializeWorkspace(input: z.infer<typeof switchInput>) {
   for (const folder of [...collections, 'assets']) mkdirSync(store.path(folder), { recursive: true });
   for (const page of writingPages) writeText(store.path(`pages/${page}/zh.md`), '');
   writeJson(store.path('now.json'), []);
-  writeJson(store.path('site.json'), siteSchema.parse({ ...site, greeting: { zh: site.name }, description: { zh: site.name } }));
+  writeJson(store.path('site.json'), siteSchema.parse(site));
   return store.root;
 }
 

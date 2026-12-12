@@ -1,0 +1,124 @@
+import { randomBytes } from 'node:crypto';
+import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { z } from 'zod';
+import { hash, readJson, StudioError } from './fs-utils.ts';
+import { CandidatePreview, candidateInput, prepareCandidate } from './candidate.ts';
+import { discardSession, editsInput, readField, readProposal, runEdit } from './edits.ts';
+import { privateDirectory } from './local-settings.ts';
+import type { Preview } from './preview.ts';
+import type { ContentStore } from './store.ts';
+import { isExampleWorkspace } from './workspace.ts';
+import { operationId, sessionSchema } from '@cairn/shared';
+
+export const connectionSchema = z.object({ port: z.number().int().min(1).max(65535), token: z.string().regex(/^[a-f\d]{64}$/),
+  pid: z.number().int().positive(), owner: z.enum(['studio', 'cli', 'plugin']) });
+export type Connection = z.infer<typeof connectionSchema>;
+export const localCommand = z.union([editsInput, z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('status') }),
+  z.strictObject({ action: z.literal('preview'), session: sessionSchema.default('local'), proposal: operationId.optional() }),
+  z.strictObject({ action: z.literal('preview-stop') }),
+  z.strictObject({ action: z.literal('publish-prepare'), input: candidateInput }),
+  z.strictObject({ action: z.literal('shutdown') }),
+])]);
+export type LocalCommand = z.input<typeof localCommand>;
+
+export function connectionFile(store: ContentStore) { return store.path('.cairn/studio-session.json'); }
+export function connectionFor(store: ContentStore) {
+  const path = connectionFile(store);
+  if (existsSync(path)) return connectionSchema.parse(readJson(path));
+}
+
+export async function sendLocal(connection: Connection, command: LocalCommand) {
+  const response = await fetch(`http://127.0.0.1:${connection.port}/local/cairn`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${connection.token}` }, body: JSON.stringify(command),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new StudioError(response.status, data.message);
+  return data;
+}
+
+export function siteStatus(store: ContentStore) {
+  const site = store.site();
+  const count = (collection: 'articles' | 'gallery') => {
+    const path = store.path(collection);
+    return existsSync(path) ? readdirSync(path, { withFileTypes: true }).filter(entry => entry.isDirectory()).length : 0;
+  };
+  return { id: hash(store.root), name: site.name, bilingual: site.bilingual, url: site.url || null,
+    publication: 'unverified', counts: { articles: count('articles'), gallery: count('gallery') },
+    example: isExampleWorkspace(store.root) };
+}
+
+export class LocalCommands {
+  readonly token = randomBytes(32).toString('hex');
+  readonly visitor = new CandidatePreview();
+  private binding?: { store: ContentStore; connection: Connection };
+  private sessions = new Set<string>();
+  private preparing = false;
+  private manualStudio = false;
+
+  openedStudio() { this.manualStudio = true; }
+
+  bind(store: ContentStore, port: number, owner: Connection['owner']) {
+    this.unbind();
+    if (isExampleWorkspace(store.root)) return;
+    const connection = { port, owner, token: this.token, pid: process.pid };
+    privateDirectory(store.root);
+    writeFileSync(connectionFile(store), JSON.stringify(connection), { mode: 0o600 });
+    this.binding = { store, connection };
+  }
+
+  unbind() {
+    if (this.binding) {
+      const { store } = this.binding;
+      if (connectionFor(store)?.token === this.token) rmSync(connectionFile(store), { force: true });
+      for (const session of this.sessions) discardSession(store, session);
+    }
+    this.binding = undefined;
+    this.sessions.clear();
+  }
+
+  async run(store: ContentStore, preview: Preview, header: string | undefined, input: unknown) {
+    if (header !== `Bearer ${this.token}`) throw new StudioError(403, '请使用本机工作台进程凭据');
+    const command = localCommand.parse(input);
+    switch (command.action) {
+      case 'status': return siteStatus(store);
+      case 'preview': {
+        const proposal = command.proposal && readProposal(store, command.proposal);
+        if (proposal && (proposal.session !== command.session || proposal.siteId !== hash(store.root))) throw new StudioError(403, '提案属于另一个站点或会话');
+        const address = new URL(await preview.start(store.root));
+        if (proposal) {
+          address.searchParams.set('cairn-proposal', proposal.id);
+          address.searchParams.set('cairn-session', command.session);
+        }
+        address.hash = `cairn-session=${command.session}`;
+        this.sessions.add(command.session);
+        return { url: address.href, studioUrl: this.binding ? `http://127.0.0.1:${this.binding.connection.port}/` : undefined, siteId: hash(store.root), session: command.session };
+      }
+      case 'preview-stop': await preview.stop(); await this.visitor.stop(); return { stopped: true };
+      case 'selection': {
+        const selection = preview.selection(command.session);
+        if (!selection) return { selection: null };
+        return { selection, current: readField(store, selection.target), siteId: hash(store.root) };
+      }
+      case 'end-session': {
+        this.sessions.delete(command.session);
+        preview.clearSelection(command.session);
+        return runEdit(store, command);
+      }
+      case 'publish-prepare': {
+        if (isExampleWorkspace(store.root)) throw new StudioError(403, '请先建立自己的站点');
+        if (this.preparing) throw new StudioError(409, '正在准备访客版，请稍后继续');
+        this.preparing = true;
+        try { return await prepareCandidate(store, this.visitor, command.input); }
+        finally { this.preparing = false; }
+      }
+      case 'shutdown': {
+        if (!this.binding || this.binding.connection.owner === 'studio') throw new StudioError(403, '请从工作台关闭此进程');
+        return { shutdown: !this.sessions.size && !(this.binding.connection.owner === 'plugin' && this.manualStudio) };
+      }
+      default:
+        if (isExampleWorkspace(store.root) && command.action !== 'read') throw new StudioError(403, '请先建立自己的站点');
+        return runEdit(store, command);
+    }
+  }
+}

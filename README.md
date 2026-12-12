@@ -6,6 +6,10 @@
 
 我的网站：[hifermin.com](https://hifermin.com)
 
+## 用 AI 建站
+
+把这个仓库地址和你的建站要求一起发给能操作本机文件的助手。例如「用我选的旧文章搭一座叫松间的中文站，先打开本机预览」。让助手从 [Cairn Skill](skills/cairn/SKILL.md) 开始，并按 [Windows 建站指南](docs/DEPLOYMENT.md) 安装和启动。DeepSeek Harness 可安装 [Cairn 插件](packages/dsh-plugin/README.md) 在聊天旁打开预览并分享选区。
+
 ![公开站首页](docs/images/site-home.jpg)
 
 ![公开站游戏档案](docs/images/site-games.jpg)
@@ -41,7 +45,7 @@ Cairn 由两部分组成：
 ```bash
 git clone https://github.com/Fermin214/Cairn.git
 cd Cairn
-npm install
+npm ci
 npm link
 ```
 
@@ -59,10 +63,10 @@ cairn
 
 完整的新手部署指南见 **[部署与建站指南](docs/DEPLOYMENT.md)**，涵盖：
 
-1. Windows 环境安装与全局 `cairn` 命令配置
-2. 创建你的个人私有内容仓库（与 Cairn 程序分离）
-3. 连接 Cloudflare Workers 免费上线（含可直接复制的 GitHub Actions 自动部署模板）
-4. 可选配置：Cloudflare R2 图床、Obsidian 导入、Artalk 评论、Umami 统计、AI 英文翻译与 [Moerise](https://moerise.hifermin.com) 导入
+1. 在 Windows 安装 Node 24，从固定版本的仓库启动工作台
+2. 建立独立的内容目录，先预览空站名片或已有文章
+3. 核对 Cloudflare 静态候选，或接入单独触发的 GitHub Actions 部署
+4. 按需配置 R2、Obsidian、Artalk、Umami、英文翻译与 Moerise
 
 ## 目录结构
 

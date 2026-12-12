@@ -1,0 +1,15 @@
+{
+  "name": "cairn-dsh-plugin",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "Open a local Cairn site and share an explicit page selection with DeepSeek Harness.",
+  "engines": { "node": ">=24", "dsh": "0.3.0-alpha.1" },
+  "exports": { ".": "./dist/host.js", "./client": "./dist/client.js", "./package.json": "./package.json", "./cordis.patch.yml": "./cordis.patch.yml" },
+  "files": ["dist/host.js", "dist/client.js", "cordis.patch.yml", "README.md"],
+  "peerDependencies": { "@deepseek-ai/dsh-tools": "0.3.0-alpha.1" },
+  "peerDependenciesMeta": { "@deepseek-ai/dsh-tools": { "optional": true } },
+  "devDependencies": { "esbuild": "0.28.2" },
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" }, "client": { "inject": ["@deepseek-ai/dsh-client-ui-sidebar-right", "@deepseek-ai/dsh-client-ui-sidebar-browser", "@deepseek-ai/dsh-client-shortcuts"], "platform": "web" } },
+  "scripts": { "build": "node build.ts", "check": "node build.ts --check", "test": "node --test tests/lifecycle.node.ts", "prepack": "npm run build" }
+}

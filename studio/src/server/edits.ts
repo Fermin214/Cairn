@@ -1,0 +1,155 @@
+import { randomUUID } from 'node:crypto';
+import { closeSync, mkdirSync, openSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { z } from 'zod';
+import { changeSchema, fieldRevision, homeCopyFields, operationId, sessionSchema, targetSchema } from '@cairn/shared';
+import type { EditTarget } from '@cairn/shared';
+import { hash, readJson, StudioError, writeJson } from './fs-utils.ts';
+import { privateDirectory } from './local-settings.ts';
+import type { ContentStore } from './store.ts';
+
+export const proposalInput = z.strictObject({ session: sessionSchema.default('local'), changes: z.array(changeSchema).min(1), replace: operationId.optional() });
+const recordedChange = changeSchema.extend({ before: z.string(), affected: z.array(z.string()).optional() });
+const proposalSchema = z.object({ id: operationId, session: sessionSchema, siteId: z.string(), changes: z.array(recordedChange) });
+const undoSchema = z.object({ id: operationId, changes: z.array(recordedChange) });
+export const editsInput = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('read'), target: targetSchema }),
+  z.strictObject({ action: z.literal('propose'), input: proposalInput }),
+  z.strictObject({ action: z.literal('apply'), id: operationId, session: sessionSchema.default('local'), indexes: z.array(z.number().int().nonnegative()).min(1).optional() }),
+  z.strictObject({ action: z.literal('undo'), id: operationId }),
+  z.strictObject({ action: z.literal('selection'), session: sessionSchema.default('local') }),
+  z.strictObject({ action: z.literal('end-session'), session: sessionSchema }),
+]);
+
+export function readField(store: ContentStore, target: EditTarget) {
+  const { locale, field } = target;
+  if (target.kind === 'articles') {
+    const entry = store.get('articles', target.id);
+    if (!entry) throw new StudioError(404, `找不到文章 ${target.id}`);
+    const value = entry.data.title[locale] ?? '';
+    const section = locale === 'en' ? '/en/' : '/';
+    return { target, value, baseRevision: fieldRevision(target, value), affected: [section, `${section}writing/`,
+      `${section}writing/${entry.data.slug}/`, `${section}rss.xml`] };
+  }
+  const site = store.site();
+  const value = (field === 'author' || field === 'greeting' || field === 'description'
+    ? site[field][locale] : site.copy?.[field as typeof homeCopyFields[number]]?.[locale]) ?? '';
+  return { target, value, baseRevision: fieldRevision(target, value), affected: field === 'author' ? ['每个网页的页脚与作者信息', 'RSS 条目的作者'] : [locale === 'en' ? '/en/' : '/'] };
+}
+
+function writeFields(store: ContentStore, changes: z.infer<typeof changeSchema>[]) {
+  const site = store.get('site', 'index')!;
+  const articles = new Map<string, NonNullable<ReturnType<typeof readArticle>>>();
+  function readArticle(id: string) { return store.get('articles', id); }
+  let changedSite = false;
+  const localized = (values: Record<string, string | undefined>, locale: string, value: string) => {
+    const updated = { ...values };
+    if (value) updated[locale] = value;
+    else delete updated[locale];
+    return updated;
+  };
+  for (const { target, value } of changes) {
+    const { field, locale } = target;
+    if (target.kind === 'articles') {
+      const entry = articles.get(target.id) ?? readArticle(target.id)!;
+      entry.data.title = localized(entry.data.title, locale, value);
+      if (entry.data.status === 'published' && !Object.keys(entry.data.title).length) throw new StudioError(400, '已公开文章至少保留一种语言的标题');
+      articles.set(target.id, entry);
+    } else if (field === 'author' || field === 'greeting' || field === 'description') {
+      site.data[field] = localized(site.data[field], locale, value);
+      changedSite = true;
+    } else {
+      const key = field as typeof homeCopyFields[number];
+      const translated = localized(site.data.copy?.[key] ?? {}, locale, value);
+      site.data.copy = { ...site.data.copy, [key]: Object.keys(translated).length ? translated : undefined };
+      changedSite = true;
+    }
+  }
+  if (changedSite) store.save('site', 'index', site);
+  for (const entry of articles.values()) writeJson(store.path(store.files('articles', entry.key)[0]), entry.data);
+}
+
+const proposals = '.cairn/proposals';
+const proposalPath = (store: ContentStore, id: string) => store.path(`${proposals}/${id}.json`);
+const undoPath = (store: ContentStore, id: string) => store.path(`.cairn/operations/${id}.json`);
+export function readProposal(store: ContentStore, id: string) {
+  try { return proposalSchema.parse(readJson(proposalPath(store, id))); }
+  catch { throw new StudioError(404, '提案已结束，请重新生成差异'); }
+}
+
+export function discardSession(store: ContentStore, session: string) {
+  mkdirSync(store.path(proposals), { recursive: true });
+  for (const file of readdirSync(store.path(proposals))) {
+    const id = operationId.safeParse(file.replace(/\.json$/, ''));
+    if (id.success && file.endsWith('.json') && readProposal(store, id.data).session === session) rmSync(proposalPath(store, id.data));
+  }
+}
+
+export function edit(store: ContentStore, request: z.infer<typeof editsInput>) {
+  if (request.action === 'read') return readField(store, request.target);
+  if (request.action === 'selection') return;
+  if (request.action === 'end-session') { discardSession(store, request.session); return { ended: true }; }
+  if (request.action === 'propose') {
+    const input = request.input;
+    const seen = new Set<string>();
+    const changes = input.changes.map(change => {
+      const current = readField(store, change.target);
+      if (current.baseRevision !== change.baseRevision) throw new StudioError(409, '字段已变化，请重新读取后生成差异');
+      if (seen.has(current.baseRevision)) throw new StudioError(400, '同一字段只可提出一项改动');
+      seen.add(current.baseRevision);
+      return { ...change, before: current.value, affected: current.affected };
+    });
+    const proposal = { siteId: hash(store.root), id: randomUUID(), session: input.session, changes };
+    if (Buffer.byteLength(JSON.stringify(proposal)) > 1024 * 1024) throw new StudioError(400, '提案超过 1 MiB，请拆分作品');
+    mkdirSync(store.path(proposals), { recursive: true });
+    for (const file of readdirSync(store.path(proposals))) {
+      const path = store.path(`${proposals}/${file}`);
+      if (file.endsWith('.json') && Date.now() - statSync(path).mtimeMs > 24 * 60 * 60_000) rmSync(path);
+    }
+    if (input.replace && readProposal(store, input.replace).session !== input.session) throw new StudioError(403, '提案属于另一个会话');
+    if (!input.replace && readdirSync(store.path(proposals)).length >= 3) throw new StudioError(409, '已有三份提案，请放弃或替换一份');
+    writeJson(proposalPath(store, proposal.id), proposal);
+    if (input.replace) rmSync(proposalPath(store, input.replace));
+    return proposal;
+  }
+  if (request.action === 'undo') {
+    let record: z.infer<typeof undoSchema>;
+    try { record = undoSchema.parse(readJson(undoPath(store, request.id))); }
+    catch { throw new StudioError(404, '找不到这次操作'); }
+    const kept: EditTarget[] = [];
+    const reverted = record.changes.flatMap(change => {
+      if (readField(store, change.target).value === change.value) return [{ ...change, value: change.before }];
+      kept.push(change.target);
+      return [];
+    });
+    writeFields(store, reverted);
+    rmSync(undoPath(store, record.id));
+    return { reverted: reverted.map(change => change.target), kept };
+  }
+  const proposal = readProposal(store, request.id);
+  if (proposal.session !== request.session || proposal.siteId !== hash(store.root)) throw new StudioError(403, '提案属于另一个站点或会话');
+  const indexes = new Set(request.indexes ?? proposal.changes.map((_, index) => index));
+  if ([...indexes].some(index => index >= proposal.changes.length)) throw new StudioError(400, '提案没有指定的差异');
+  const changes = proposal.changes.filter((_, index) => indexes.has(index));
+  for (const change of changes) if (readField(store, change.target).baseRevision !== change.baseRevision) throw new StudioError(409, '字段已变化，请重新生成差异');
+  const id = randomUUID();
+  writeFields(store, changes);
+  writeJson(undoPath(store, id), { id, changes });
+  const remaining = proposal.changes.filter((_, index) => !indexes.has(index));
+  if (remaining.length) writeJson(proposalPath(store, proposal.id), { ...proposal, changes: remaining });
+  else rmSync(proposalPath(store, proposal.id));
+  return { id, applied: changes.map(change => change.target), remaining: remaining.length };
+}
+
+export function runEdit(store: ContentStore, request: z.infer<typeof editsInput>) {
+  if (request.action === 'read' || request.action === 'selection') return edit(store, request);
+  privateDirectory(store.root);
+  const lock = store.path('.cairn/edit.lock');
+  let descriptor: number;
+  try { descriptor = openSync(lock, 'wx'); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new StudioError(409, '此站点正在写入，请稍后继续');
+    throw error;
+  }
+  try { return edit(store, request); }
+  finally { closeSync(descriptor); rmSync(lock, { force: true }); }
+}

@@ -6,7 +6,7 @@
   --ink: #222724;
   --ink-secondary: #434A45;
   --ink-muted: #555D58;
-  --ink-faint: #6D746F;
+  --ink-faint: #626A65;
   --ink-ghost: rgba(34, 39, 36, 0.08);
   --accent: #2F5E4E;
   --accent-wash: color-mix(in srgb, var(--accent) 10%, var(--bg));

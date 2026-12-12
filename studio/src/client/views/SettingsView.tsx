@@ -101,7 +101,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
       <Header title="设置" actions={<>{language}<Button type="submit" primary disabled={busy}>保存</Button></>} />
       <div className="form-stack">
         <div className="columns"><TextField label="站点名称" value={data.name} onChange={name => update({ name })} required />
-          <TextField label="公开主站域名" type="url" value={data.url} onChange={url => update({ url })} required /></div>
+          <TextField label="公开主站域名" type="url" value={data.url} onChange={url => update({ url })} /></div>
         <div className="actions setting-checks"><Check label="启用英文版（双语站）" value={data.bilingual} onChange={bilingual => update({ bilingual })} />
           <Check label="文章显示预计阅读时间" value={data.showReadTime} onChange={showReadTime => update({ showReadTime })} /></div>
       </div>

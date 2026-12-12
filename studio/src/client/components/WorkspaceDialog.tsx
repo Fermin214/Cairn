@@ -52,7 +52,7 @@ export function WorkspaceDialog({ title, close }: { title: string; close(): void
       </div> : <div className="form-stack">
         <TextField label="站点名称" required value={site.name} onChange={name => setSite({ ...site, name })}
           enterKeyHint="next" />
-        <TextField label="公开主站域名" type="url" required value={site.url} onChange={url => setSite({ ...site, url })}
+        <TextField label="公开主站域名" type="url" value={site.url} onChange={url => setSite({ ...site, url })}
           placeholder="https://example.com" enterKeyHint="next" />
         <Check label="启用英文版" value={site.bilingual} onChange={bilingual => setSite({ ...site, bilingual })} />
       </div>)}

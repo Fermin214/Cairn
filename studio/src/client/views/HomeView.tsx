@@ -26,7 +26,7 @@ function prepareHome(entry: Entry<'site'>, previous: Entry<'site'>): Entry<'site
   const social = data.social.map(link => ({ ...link, url: link.url.trim(), label: optionalText(link.label) }));
   const footer = data.footer.map(link => ({ label: link.label.trim(), url: link.url.trim() }));
   return { ...entry, data: { ...data, copy, heroAlt: optionalText(data.heroAlt),
-    greeting: optionalText(data.greeting) ?? previous.data.greeting, description: optionalText(data.description) ?? previous.data.description,
+    author: optionalText(data.author) ?? {}, greeting: optionalText(data.greeting) ?? {}, description: optionalText(data.description) ?? {},
     email: email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? previous.data.email : email || undefined,
     whispers: data.whispers.flatMap(value => optionalText(value) ?? []),
     social: social.some(link => !!link.url && !validUrl(link.url)) ? previous.data.social :
@@ -71,7 +71,8 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     <Header title="首页" actions={<>{language}<SaveState status={status} retry={() => void save()} /></>} />
     <div className="settings-stack home-editor">
       <section className="form-stack">
-        <h2>首屏问候与简介</h2>
+        <h2>站点名片</h2>
+        <Localized label="作者署名" value={data.author} onChange={author => update({ author })} placeholder={data.author[locale === 'zh' ? 'en' : 'zh'] || data.name} />
         <Localized label="首屏问候" value={data.greeting} onChange={greeting => update({ greeting })} />
         <Localized label="站点简介" value={data.description} onChange={description => update({ description })} lines={3} />
       </section>

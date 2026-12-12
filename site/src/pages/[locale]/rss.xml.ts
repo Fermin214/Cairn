@@ -6,4 +6,4 @@ export function getStaticPaths() {
   return enabledLocales.includes('en') ? [{ params: { locale: 'en' } }] : [];
 }
 
-export const GET: APIRoute = () => feed('en');
+export const GET: APIRoute = ({ url }) => feed('en', url.origin);

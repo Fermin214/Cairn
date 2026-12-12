@@ -6,6 +6,7 @@ import GameCard from '../components/GameCard.astro';
 import AlbumCard from '../components/AlbumCard.astro';
 import Icon from '../components/Icon.astro';
 import { articleFor, content, imageFor, mediaUrl } from '../lib/content.ts';
+import { editable, previewValue } from '../lib/editable.ts';
 import { copy, href, translated } from '../lib/i18n.ts';
 const { locale } = Astro.props as { locale: Locale };
 const { site, sections, now, articles, games, gallery } = content;
@@ -14,12 +15,19 @@ const hero = imageFor(site.heroMediaId);
 const whispers = site.whispers.map(value => localize(value, locale));
 const homeGames = (games.some(game => game.featured) ? games.filter(game => game.featured) : games).slice(0, 4);
 const homeAlbums = (gallery.some(album => album.featured) ? gallery.filter(album => album.featured) : gallery).slice(0, 2);
+const nameCard = !hero && !now.length && !articles.length && !games.length && !gallery.length;
+const copyValue = (field: 'greeting' | 'description', fallback: string) => previewValue({ kind: 'site', field, locale },
+  site[field][locale], localize(site[field], locale) || fallback, site[field][locale === 'zh' ? 'en' : 'zh'] || fallback);
+const greeting = copyValue('greeting', site.name);
+const description = copyValue('description', '');
+const siteField = (field: 'greeting' | 'description') => editable({ kind: 'site', field, locale }, site[field][locale],
+  site[field][locale] ? locale : site[field].zh ? 'zh' : site[field].en ? 'en' : locale);
 ---
-<div class="home-hero">
+<div class:list={['home-hero', { 'home-name-card': nameCard }]}>
   <div class:list={['home-hero-grid', { 'without-portrait': !hero }]}>
     <div class="hero-copy">
-      <h1 class="hero-greeting">{localize(site.greeting, locale)}</h1>
-      <p class="hero-signature">{localize(site.description, locale)}</p>
+      <h1 class="hero-greeting" {...siteField('greeting')}>{greeting}</h1>
+      {description && <p class="hero-signature" {...siteField('description')}>{description}</p>}
       {now.length > 0 && <div class="now-signal-row" id="nowSignalRow">
         {now.map((item, index) => {
           const game = games.find(game => game.id === item.gameId);
@@ -54,15 +62,15 @@ const homeAlbums = (gallery.some(album => album.featured) ? gallery.filter(album
   </div>
 </div>
 {sections.writing && articles.length > 0 && <section class="home-col">
-  <div class="section-label-row home-section-head"><h2><a class="section-label section-label-link" href={href(locale, 'writing')}>{site.copy?.homeRecentWriting?.[locale] ?? t.recentWritingHeading}</a></h2></div>
+  <div class="section-label-row home-section-head"><h2><a class="section-label section-label-link" href={href(locale, 'writing')} {...editable({ kind: 'site', field: 'homeRecentWriting', locale }, site.copy?.homeRecentWriting?.[locale])}>{previewValue({ kind: 'site', field: 'homeRecentWriting', locale }, site.copy?.homeRecentWriting?.[locale], site.copy?.homeRecentWriting?.[locale] ?? t.recentWritingHeading, t.recentWritingHeading)}</a></h2></div>
   <div class="writing-list" id="homeWritingList">{articles.slice(0, 5).map(post => <PostRow post={post} locale={locale} />)}</div>
 </section>}
 {sections.games && homeGames.length > 0 && <section class="home-col home-shelf-section">
-  <div class="section-label-row home-shelf-head"><h2><a class="section-label section-label-link" href={href(locale, 'games')}>{site.copy?.homeRecentGames?.[locale] ?? t.homeRecentGames}</a></h2></div>
+  <div class="section-label-row home-shelf-head"><h2><a class="section-label section-label-link" href={href(locale, 'games')} {...editable({ kind: 'site', field: 'homeRecentGames', locale }, site.copy?.homeRecentGames?.[locale])}>{previewValue({ kind: 'site', field: 'homeRecentGames', locale }, site.copy?.homeRecentGames?.[locale], site.copy?.homeRecentGames?.[locale] ?? t.homeRecentGames, t.homeRecentGames)}</a></h2></div>
   <div class="home-games-row">{homeGames.map(game => <GameCard game={game} locale={locale} home />)}</div>
 </section>}
 {sections.gallery && homeAlbums.length > 0 && <section class="home-col home-shelf-section">
-  <div class="section-label-row home-shelf-head"><h2><a class="section-label section-label-link" href={href(locale, 'gallery')}>{site.copy?.homeFeaturedAlbums?.[locale] ?? t.homeFeaturedAlbums}</a></h2></div>
+  <div class="section-label-row home-shelf-head"><h2><a class="section-label section-label-link" href={href(locale, 'gallery')} {...editable({ kind: 'site', field: 'homeFeaturedAlbums', locale }, site.copy?.homeFeaturedAlbums?.[locale])}>{previewValue({ kind: 'site', field: 'homeFeaturedAlbums', locale }, site.copy?.homeFeaturedAlbums?.[locale], site.copy?.homeFeaturedAlbums?.[locale] ?? t.homeFeaturedAlbums, t.homeFeaturedAlbums)}</a></h2></div>
   <div class="home-albums-row">{homeAlbums.map(album => <AlbumCard album={album} locale={locale} />)}</div>
 </section>}
 <script>

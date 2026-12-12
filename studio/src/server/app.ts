@@ -16,6 +16,8 @@ import { readSettings, saveSettings, settingsSchema } from './local-settings.ts'
 import { hasFfmpeg, MediaLibrary, mediaFile, r2Client } from './media.ts';
 import { importObsidian } from './obsidian.ts';
 import type { ImportFile } from './obsidian.ts';
+import { LocalCommands } from './local-commands.ts';
+import type { Connection } from './local-commands.ts';
 import { Preview } from './preview.ts';
 import { contentGit, contentStatus, describeChange, pendingChanges, preparePublication, publish, pushContent, validate } from './publish.ts';
 import { ContentStore, kinds, saveSchema } from './store.ts';
@@ -84,7 +86,7 @@ async function uploaded(request: FastifyRequest) {
 }
 
 export async function createApp(options: { directory: string; clientDirectory?: string; envFile?: string; configuredDirectory?: boolean;
-  ffmpeg?: boolean; fetcher?: typeof fetch; makeR2?: typeof r2Client }) {
+  localOwner?: Connection['owner']; ffmpeg?: boolean; fetcher?: typeof fetch; makeR2?: typeof r2Client }) {
   const app = Fastify({ bodyLimit: 8 * 1024 * 1024 });
   let store = new ContentStore(options.directory);
   let workspaceId = hash(store.root);
@@ -93,6 +95,12 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   let library = mediaLibrary(store);
   let usingExampleContent = !options.configuredDirectory && isExampleWorkspace(store.root);
   const preview = new Preview();
+  const local = options.localOwner && new LocalCommands();
+  const bindLocal = () => {
+    if (!local) return;
+    const address = app.server.address() as { port: number };
+    local.bind(store, address.port, options.localOwner!);
+  };
   const settings = () => readSettings(store.root);
   const fetcher = options.fetcher ?? fetch;
   let publishing = false;
@@ -133,7 +141,15 @@ export async function createApp(options: { directory: string; clientDirectory?: 
       done(new StudioError(412, '内容目录已切换，请刷新工作台。'));
     } else done();
   });
-  app.addHook('onClose', () => preview.stop());
+  app.addHook('onListen', async () => bindLocal());
+  app.addHook('onClose', async () => { await preview.stop(); if (local) { local.unbind(); await local.visitor.stop(); } });
+  if (local) app.post('/local/cairn', async (request, reply) => {
+    const action = (request.body as { action?: string } | undefined)?.action;
+    if (publishing && ['apply', 'undo'].includes(action ?? '')) throw new StudioError(503, '正在发布，请稍后继续编辑。');
+    const result = await local.run(store, preview, request.headers.authorization, request.body);
+    if (result && 'shutdown' in result && result.shutdown) reply.raw.once('finish', () => void app.close());
+    return result;
+  });
   app.setErrorHandler((error, _request, reply) => {
     const message = validationMessage(error, store.root);
     if (message) return reply.code(400).send({ message });
@@ -143,6 +159,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   await app.register(multipart, { limits: { fileSize: 256 * 1024 * 1024, files: 1000 } });
 
   app.get('/api/overview', async (): Promise<Overview> => {
+    if (local) local.openedStudio();
     const store = library.store;
     const id = workspaceId;
     const example = usingExampleContent;
@@ -336,6 +353,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     library = mediaLibrary(store);
     usingExampleContent = false;
     await preview.stop();
+    if (local) { await local.visitor.stop(); bindLocal(); }
     return { directory, workspaceId: id };
   });
 

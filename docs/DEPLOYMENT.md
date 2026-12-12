@@ -1,163 +1,109 @@
-# Cairn 部署与建站指南
+# Cairn 建站与部署
 
-这份指南默认不需要写代码，按步骤执行即可在本地跑起工作台，并将网站免费发布到 Cloudflare（也适合直接交由 AI 编程助手照此配置）。
+Cairn 程序和个人站点数据各放一个目录。站点内容是 Markdown、JSON 和媒体文件，可以只保存在自己的电脑上。需要远端构建时，再把内容放进私有 GitHub 仓库。
 
----
+## Windows 启动
 
-## 先弄清一个概念：两个分开的文件夹
+1. 安装 [Node.js 24 LTS](https://nodejs.org/) 并重新打开 PowerShell。
+2. 解压 Cairn 固定版本的源码包到可写目录。也可以用 Git 检出对应提交。
+3. 在 Cairn 程序目录运行 `npm ci`，然后运行 `npm run studio`。首次启动会构建本地工作台。
+4. 在工作台选择空的内容目录，填站名，即可预览名片。公开网址可在上线前填写。已存在 `site.json` 的目录可直接打开。
 
-使用 Cairn 时，电脑上会有两个互不干扰的文件夹：
+需要插入视频时才安装 FFmpeg。Windows 可运行 `winget install Gyan.FFmpeg`，随后重新打开终端。
 
-1. **`Cairn`（程序文件夹）**：存放网站模板和写作工作台，从 GitHub 拉下来装一次即可，以后更新程序直接拉新版。
-2. **你的「内容文件夹」**：专门存放你写的文章、照片、游戏记录和站点配置。它对应你自己 GitHub 里的一个**私有仓库**，只属于你，跟公开代码彻底分开。
-
-日常写作的流程非常简单：在自己电脑敲 `cairn` → 写文章/发照片 → 点「发布」→ GitHub 自动把最新网站构建并更新到 Cloudflare（约 30 秒生效）。
-
----
-
-## 环境要求
-
-- **Node.js 24+**（[nodejs.org](https://nodejs.org/)）
-- **Git**（[git-scm.com](https://git-scm.com/)）
-- **FFmpeg（可选）**：仅在相册需要上传短视频时安装，Windows 可直接运行 `winget install Gyan.FFmpeg`（安装后重开终端生效）。
-
----
-
-## 第 1 步：把 Cairn 工作台装到电脑上
-
-打开 Windows PowerShell，选一个你习惯放软件代码的目录（比如 `D:\Apps`），依次运行：
+## 从终端建立空站
 
 ```powershell
-git clone https://github.com/Fermin214/Cairn.git
-cd Cairn
-npm install
-npm link
+npm run studio -- doctor
+npm run studio -- init --name 松间 --dir D:\Sites\松间
+npm run studio -- preview
 ```
 
-> 安装结束如看到 `vulnerabilities` 提示直接忽略即可，**不要**执行 `npm audit fix --force`（会强行降级核心依赖）。
+打开 `preview` 返回的本机地址。它显示草稿，供编辑和点选字段。下次运行 `npm run studio` 会打开同一站点。用 `npm run studio -- preview --stop` 关闭终端启动的预览。
 
-装完之后，以后无论你在哪个文件夹打开 PowerShell，直接输入一个词回车就能启动工作台并自动弹开浏览器：
+## 核对静态部署
 
-```powershell
-cairn
-```
+部署使用锁文件中的 Wrangler 4。仓库的 `wrangler.jsonc` 指向 `site/dist`，包含结尾斜杠与 `404.html` 的设置。Cloudflare 官方 Wrangler 支持范围包含 Windows 11。Windows 10 的工作台可继续本机写作，静态部署可走下文的 Actions。
 
----
+1. 在程序目录登录 Cloudflare 时运行 `npm exec -- wrangler login`，在浏览器确认账号。首次使用 `workers.dev` 时，先在 Cloudflare 账户中选定子域。
+2. 选定专用 Worker 名称和最终网址。已有同名 Worker 时先核对归属。
+3. 运行 `npm run studio -- publish prepare --worker my-cairn-site --url https://my-cairn-site.example.workers.dev`。打开返回的访客网址，核对首页、详情、语言切换、订阅和 404。候选以站内标为已发布的内容为起点，也接受 `--select` 指定要在候选中加入的文章或影集。
+4. 用 `npm run studio -- publish apply 候选ID --dry-run` 做部署演练。终端会列出目标、网址和页面，作者输入完整候选 ID 后才运行 Wrangler 演练。候选不上传内容，适合在没有 Cloudflare 登录的电脑核对配置。
 
-## 第 2 步：建立你的私有内容仓库
+访客预览会屏蔽本机对 Umami 和 Artalk 的请求。静态素材单文件上限 25 MiB，超限时换用小文件或 R2。
 
-1. 在 [GitHub](https://github.com/) 新建一个 **Private（私有）空仓库**（例如 `my-site-content`，不要勾选 README 或其他初始化文件）。
-2. 在 PowerShell 里把这个空仓库克隆到本地（替换为你的仓库地址）：
-   ```powershell
-   git clone https://github.com/你的用户名/my-site-content.git
-   ```
-3. 运行 `cairn` 打开工作台，点概览顶部的 **「选择内容文件夹」**：
-   - 选中刚克隆到本地的 `my-site-content` 文件夹；
-   - 填写站点名称、域名，选择是否启用中英双语；
-   - 点 **「保存并切换」**，工作台会自动初始化文章、游戏、相册、动态等目录。
+## 使用 GitHub Actions 实际上线
 
-现在就可以开始写第一篇文章、点左下角 **「本地预览」** 查看效果了。
+### Cloudflare 凭据
 
----
+- **Account ID**：在 Cloudflare 的 **Workers & Pages** 概览页复制账户 ID。
+- **个人 API Token**：打开 [个人令牌页面](https://dash.cloudflare.com/profile/api-tokens/)。新控制台从 **Settings → User settings → API credentials → API tokens** 进入，旧控制台从 **My Profile → API Tokens** 进入。
+- 用 **Edit Cloudflare Workers** 模板生成令牌，将资源限制在目标账户。使用账户持有的服务令牌时，新控制台从 **Account settings → Account API tokens** 进入，旧控制台从 **Manage account → Account API tokens** 进入。权限细节见 [Cloudflare 官方令牌指南](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)。
+- 在私有内容仓的 **Settings → Secrets and variables → Actions** 中保存 `CLOUDFLARE_ACCOUNT_ID` 和 `CLOUDFLARE_API_TOKEN`。
 
-## 第 3 步：连上 Cloudflare 免费上线
+### 部署工作流
 
-以后你在本地工作台点「发布」，内容会自动推到你的 GitHub 私有仓库；下面配一个自动部署脚本，让 GitHub 每次收到新内容后自动帮你更新线上网站。
-
-### 3.1 获取 Cloudflare 两个凭据
-
-登录 [Cloudflare 控制台](https://dash.cloudflare.com/)（免费账号即可）：
-
-1. **拿 Account ID**：点左侧 **Workers & Pages**，页面右侧栏直接复制 **Account ID**。
-2. **建 API Token**：点右上角头像 → **My Profile → API Tokens → Create Token**，选 **Edit Cloudflare Workers** 模板，点到底部生成并复制这串令牌。
-
-### 3.2 把两个凭据填进你的私有内容仓库
-
-打开你在 GitHub 上的私有内容仓库（`my-site-content`）：
-
-- 依次点击 **Settings → Secrets and variables → Actions → New repository secret**，新建两条：
-  - Name 填 `CLOUDFLARE_ACCOUNT_ID`，Value 填刚才复制的 Account ID；
-  - Name 填 `CLOUDFLARE_API_TOKEN`，Value 填刚才复制的 API Token。
-
-### 3.3 放入自动部署文件
-
-在你的内容文件夹里新建路径 `.github/workflows/deploy.yml`，把下面内容原样复制进去（**仅把最后一行的 `my-cairn-site` 改成你想要的站点英文名**）：
+在内容仓的默认分支和 `publish` 分支放置 `.github/workflows/deploy.yml`。将 `ref` 改为所用 Cairn 发布版本或完整提交 SHA，将 `my-cairn-site` 改成目标 Worker。内容仓默认分支的常规提交不会触发自动部署。已有覆盖所有分支的旧部署工作流应先停用或收窄触发范围。
 
 ```yaml
 name: Deploy Cairn Site
-
 on:
   push:
-    branches: [main]
+    branches: [publish]
   workflow_dispatch:
-
+permissions:
+  contents: read
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout content
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           path: content
-
-      - name: Checkout Cairn
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           repository: Fermin214/Cairn
+          ref: PUT_CAIRN_RELEASE_TAG_OR_COMMIT_SHA_HERE
           path: cairn
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: cairn/package-lock.json
-
-      - name: Install and build
+      - name: Build static site
         working-directory: cairn
         env:
           CAIRN_CONTENT_DIR: ${{ github.workspace }}/content
         run: |
           npm ci
           npm run build
-
-      - name: Deploy to Cloudflare Workers
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: cairn
-          command: deploy --name my-cairn-site
+      - name: Deploy static assets
+        working-directory: cairn
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npm exec -- wrangler deploy --config wrangler.jsonc --name my-cairn-site
 ```
 
-保存后回到工作台点右上角 **「发布」**。等约 30 秒，在 GitHub 仓库的 **Actions** 页看到绿勾，你的网站就已经上线了。
+确认站点 `site.json` 中的 `url` 对应最终访问地址，并把要上线的稿件设为已发布。从 Actions 页选择要部署的分支手动运行工作流，或把核对过的站点内容提交到 `publish` 分支。以此次 Actions 的部署成功结果和访客页面为准。已有 Studio 的同步发布功能仍负责媒体和内容仓同步。
 
-### 3.4 绑定你自己的域名
+绑定域名时打开 **Workers & Pages → 目标 Worker → Settings → Domains & Routes → Add → Custom domain**。绑定后更新 `site.json` 的网址并重新部署，使网页、订阅和 Sitemap 使用一致的链接。
 
-去 Cloudflare 控制台 → **Workers & Pages** → 点开你刚部署的 `my-cairn-site` → **Settings → Domains & Routes → Add → Custom domain**，填入你的域名即可自动配好 HTTPS 证书。
+## Windows 比对 Wrangler 与 cf
 
----
-
-## 第 4 步：可选配置（全都在工作台「设置」里完成）
-
-以下能力按需开启，不配置完全不影响网站运行：
-
-- **Obsidian 导入**：在设置最底部「本机路径 → Obsidian 仓库目录」选一次你的笔记库文件夹。之后在文章页点「导入」选单个 `.md` 文件，文章里的本地图片会自动找齐并压缩入库。
-- **Cloudflare R2（图床托管，推荐图片较多时开启）**：在 Cloudflare 建一个 R2 公开存储桶并绑好域名，在设置里开启 R2 填入账户 ID、存储桶名、Access Key 与公开域名。发布时新图片会自动上传 R2 并清理本地暂存，让私有内容仓库长期保持轻巧。
-- **Artalk（文章评论与关于页留言板）**：填入你的自托管 Artalk 服务地址与站点名；后台地址选填，填了可在概览一键直达。
-- **Umami（访问统计）**：支持 Umami Cloud 与自建版。填入网站标识即可开始统计；填上 API Key（Cloud）或访问令牌（自建）后，概览页会显示近 7 天访客与浏览量。
-- **英文翻译服务**：启用双语时，填入任意 OpenAI 兼容接口（地址、密钥、模型名），在写作页切到「EN」或「对照」即可一键辅助翻译正文。
-- **[Moerise](https://moerise.hifermin.com) 导入**（我做的另一个开源笔记工具）：在 Moerise 后台创建一个只读令牌（`notes:read`）填进设置，之后在「动态 → 从 Moerise 导入」即可按标签筛选拉取想法。
-
----
-
-## 以后如何升级 Cairn
-
-你的内容和程序是分开的，升级 Cairn 只需进入最初的 `Cairn` 程序文件夹跑两行：
+在程序目录构建示例站后运行 `node scripts/cf-static-probe.ts`。也可用 `--assets` 指向已准备的候选 `dist`。脚本把同一份静态产物放入独立的测试目录，并生成锁定工具版本的 `cloudflare.config.ts` 和 `wrangler.config.ts`。在脚本返回的目录运行下面两条命令。
 
 ```powershell
-git pull
 npm install
+npm exec -- cf deploy --dry-run
 ```
 
-重新运行 `cairn` 即可使用新版工作台；线上网站会在下次发布时自动用最新版 Cairn 构建。
+用 `npm exec -- cf auth login` 测试独立的浏览器登录。登录后，在单独指定的测试 Worker 上比较纯静态部署、`workers.dev`、带斜杠的详情、404、域名和路由，使用原站的 R2 媒体链接核对访客加载。`cf deploy --prebuilt` 用来核对已生成的 Build Output 能否复用。验证完成后删除生成的探针目录。Cairn 正常构建和 CI 统一使用 Wrangler。
+
+## 可选服务
+
+- **Obsidian**：在「设置 → 本机路径」选择笔记库，文章页的「导入」会将单篇 Markdown 和可解析的图片复制到站点。
+- **R2**：在「设置」填写存储桶、公开媒体域名和访问凭据，使用已有 Studio 同步发布时上传引用媒体。
+- **Artalk、Umami**：在「设置」启用对应服务，并填写评论服务地址或统计网站标识。
+- **英文翻译**：启用双语后，在「设置」接入兼容的翻译服务。
+- **Moerise**：使用带 `notes:read` 的令牌，在动态页按标签手动导入。

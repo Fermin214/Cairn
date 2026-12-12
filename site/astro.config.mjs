@@ -5,12 +5,14 @@ import { unified } from '@astrojs/markdown-remark';
 import sitemap from '@astrojs/sitemap';
 import expressiveCode from 'astro-expressive-code';
 import { contentDirectory, loadContent } from '@cairn/shared';
+import { editingPreview } from './preview-vite.mjs';
 import { mediaFigures } from './src/lib/media-figures.ts';
 
 const envFile = fileURLToPath(new URL('../.env', import.meta.url));
 const previewDrafts = process.env.CAIRN_PREVIEW_DRAFTS === '1';
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 const directory = contentDirectory();
+if (previewDrafts && process.send) process.once('disconnect', () => process.exit(0));
 
 export default defineConfig({
   output: 'static',
@@ -21,12 +23,17 @@ export default defineConfig({
       hooks: {
         'astro:config:setup': ({ command, updateConfig }) => {
           const includeDrafts = command === 'dev' && previewDrafts;
-          const { site, media, draftMediaIds } = loadContent(directory, { includeDrafts });
+          let snapshot = loadContent(directory, { includeDrafts });
+          const site = snapshot.site;
+          if (command === 'build' && !site.url) throw new Error('site.json：请先设置公开主站域名');
           updateConfig({
-            site: site.url,
+            site: site.url || undefined,
             devToolbar: { enabled: !includeDrafts },
-            markdown: { processor: unified({ rehypePlugins: [[mediaFigures, { media, draftMediaIds, includeDrafts }]] }) },
+            markdown: { processor: unified({ rehypePlugins: [function figures() {
+              return tree => mediaFigures({ ...(snapshot ??= loadContent(directory, { includeDrafts })), includeDrafts })(tree);
+            }] }) },
             vite: {
+              plugins: includeDrafts ? [editingPreview(directory, () => { snapshot = undefined; })] : [],
               define: {
                 __CAIRN_CONTENT_DIR__: JSON.stringify(directory),
                 __CAIRN_INCLUDE_DRAFTS__: JSON.stringify(includeDrafts),

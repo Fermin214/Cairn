@@ -6,7 +6,7 @@
   --ink: #222724;
   --ink-secondary: #434A45;
   --ink-muted: #555D58;
-  --ink-faint: #6D746F;
+  --ink-faint: #626A65;
   --ink-ghost: rgba(34, 39, 36, 0.08);
   --accent: #2F5E4E;
   --accent-soft: rgba(47, 94, 78, 0.09);
@@ -2129,3 +2129,10 @@ button .hero-portrait-wrap { display: block; }
   .photostream-strip { scroll-behavior: auto; }
   .now-signal-row, .tool-btn svg { transition: none; }
 }
+
+.nav-group:not(:has(.nav-links)) { width: auto; margin-left: auto; }
+.main-wrap:has(.home-name-card) { display: flex; flex-direction: column; padding-block: 24px; }
+.view-section.active:has(.home-name-card) { display: flex; flex: 1; flex-direction: column; }
+.home-name-card { flex: 1; margin-bottom: 0; min-height: 220px; }
+.home-name-card .hero-copy { text-align: center; }
+.home-name-card .hero-socials { justify-content: center; }

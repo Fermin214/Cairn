@@ -1,0 +1,87 @@
+---
+import type { Locale } from '@cairn/shared';
+import { translated } from '../lib/i18n.ts';
+const { locale } = Astro.props as { locale: Locale };
+const label = (zh: string, en: string) => translated(locale, zh, en);
+---
+<style is:inline>
+  .cairn-selection.footer-row { justify-content: flex-start; gap: 8px 12px; margin-top: 12px; }
+  .cairn-selection button { font: inherit; padding: 5px 9px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--ink-muted); cursor: pointer; }
+  .cairn-selection button:hover, .cairn-selection button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+  .cairn-selection [hidden] { display: none; }
+  html.cairn-picking [data-cairn-field] { cursor: crosshair; }
+  html.cairn-picking [data-cairn-field]:is(:hover, :focus-visible), html.cairn-picking [data-cairn-selected] { outline: 2px solid var(--accent); outline-offset: 5px; }
+</style>
+<div class="footer-row cairn-selection">
+  <button type="button" id="cairnPick" aria-pressed="false">{label('点选内容', 'Select content')}</button>
+  <button type="button" id="cairnShare" hidden>{label('交给助手', 'Share with assistant')}</button>
+  <output id="cairnSelectionStatus"></output>
+</div>
+<script is:inline define:vars={{ messages: {
+  picked: label('已选中', 'Selected'), shared: label('已交给助手', 'Shared with assistant'),
+  failed: label('选区未送达，请从工作台重新打开预览。', 'Reopen the preview from Studio to share this selection.'),
+} }}>
+  const pick = document.querySelector('#cairnPick');
+  const share = document.querySelector('#cairnShare');
+  const status = document.querySelector('#cairnSelectionStatus');
+  const fields = [...document.querySelectorAll('[data-cairn-field]')];
+  let key = new URLSearchParams(location.hash.slice(1)).get('cairn-session');
+  if (key) {
+    sessionStorage.setItem('cairn-session', key);
+    history.replaceState(null, '', location.pathname + location.search);
+  } else key = sessionStorage.getItem('cairn-session') || 'local';
+  const proposalParams = new URLSearchParams(location.search);
+  if (proposalParams.has('cairn-proposal')) for (const anchor of document.querySelectorAll('a[href]')) {
+    const url = new URL(anchor.href);
+    if (url.origin !== location.origin || anchor.hasAttribute('data-lightbox') || /\.[a-z]+$/i.test(url.pathname)) continue;
+    for (const name of ['cairn-proposal', 'cairn-session']) url.searchParams.set(name, proposalParams.get(name));
+    anchor.href = url.href;
+  }
+  let selected;
+  let pending = Promise.resolve();
+  const send = data => fetch('/__cairn_selection', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session: key, ...data }) });
+  function toggle(active) {
+    pick.setAttribute('aria-pressed', String(active));
+    document.documentElement.classList.toggle('cairn-picking', active);
+    for (const field of fields) if (field.tagName !== 'A') {
+      if (active) field.tabIndex = 0;
+      else field.removeAttribute('tabindex');
+    }
+    if (!active) {
+      selected?.removeAttribute('data-cairn-selected');
+      selected = undefined;
+      share.hidden = true;
+      status.textContent = '';
+    }
+  }
+  pick.addEventListener('click', () => toggle(pick.getAttribute('aria-pressed') === 'false'));
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && pick.getAttribute('aria-pressed') === 'true') { toggle(false); pick.focus(); }
+    if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('[data-cairn-field]:not(a)') && pick.getAttribute('aria-pressed') === 'true') {
+      event.preventDefault(); event.target.click();
+    }
+  });
+  document.addEventListener('click', event => {
+    const field = event.target.closest?.('[data-cairn-field]');
+    if (!field || pick.getAttribute('aria-pressed') !== 'true') return;
+    event.preventDefault(); event.stopPropagation();
+    if (selected !== field) pending = pending.then(() => send({ clear: true })).catch(() => {});
+    selected?.removeAttribute('data-cairn-selected');
+    selected = field;
+    selected.setAttribute('data-cairn-selected', '');
+    share.hidden = false;
+    status.textContent = messages.picked;
+    share.focus({ preventScroll: true });
+  }, true);
+  share.addEventListener('click', async () => {
+    const field = selected;
+    if (!field) return;
+    try {
+      await pending;
+      if (selected !== field) return;
+      const response = await send(JSON.parse(field.dataset.cairnField));
+      status.textContent = response.ok ? messages.shared : messages.failed;
+    } catch { status.textContent = messages.failed; }
+  });
+</script>
