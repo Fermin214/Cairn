@@ -25,6 +25,7 @@ export function CategoryDialog({ initial, field, entries, close, onSaved }: {
   const [removing, setRemoving] = useState<string>();
   const [target, setTarget] = useState('');
   const [busy, setBusy] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [composing, setComposing] = useState(false);
   const commit = useRef(initial);
   const request = useRef<Promise<boolean>>(undefined);
@@ -50,6 +51,7 @@ export function CategoryDialog({ initial, field, entries, close, onSaved }: {
     return pending;
   }
   async function write(confirmed: boolean) {
+    if (!confirmed && JSON.stringify(rows) === JSON.stringify(rowsFrom(commit.current.data, field))) return true;
     const reserved = new Set(['all', ...commit.current.data[field].map(row => row.id), ...rows.map(row => row.id)]);
     const ids = new Map<string, string>();
     const categories = rows.map(({ id, label, saved }) => {
@@ -76,19 +78,29 @@ export function CategoryDialog({ initial, field, entries, close, onSaved }: {
 
   const title = articles ? '管理文章分类' : '管理影集分类';
   useEffect(() => {
-    if (!dirty || composing || needsConfirmation || !!removing || rows.some(row => !optionalText(row.label))) return;
-    const timer = setTimeout(() => void save(false), 600);
-    return () => clearTimeout(timer);
-  }, [rows, composing, needsConfirmation, removing]);
+    if (!dirty || closing || composing || needsConfirmation || !!removing || rows.some(row => !optionalText(row.label))) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      if (request.current) await request.current;
+      if (active) void save(false);
+    }, 600);
+    return () => { active = false; clearTimeout(timer); };
+  }, [rows, composing, needsConfirmation, removing, closing]);
   const { confirm, prompt } = useLeavePrompt({ title: '分类尚未保存', busy, save,
     dirty: needsConfirmation && dirty });
   const leave = async () => {
-    if (needsConfirmation ? await confirm() : !dirty || await save(false)) close();
+    if (closing) return;
+    if (needsConfirmation) { if (await confirm()) close(); return; }
+    setClosing(true);
+    try {
+      if (request.current && !await request.current) return;
+      if (await save(false)) close();
+    } finally { setClosing(false); }
   };
 
-  return <><Modal title={title} close={() => void leave()} tools={language}>
+  return <><Modal title={title} close={() => void leave()} closeDisabled={closing} tools={language}>
     <Language.Provider value={locale}>
-      <form className="category-form" onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onSubmit={event => { event.preventDefault(); void save(); }}>
+      <form className="category-form" inert={closing || busy && needsConfirmation} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onSubmit={event => { event.preventDefault(); void save(); }}>
         <SortableList items={rows} identify={row => row.id} onChange={setRows} render={(row, _index, handle) => <div className="category-row">
           {handle}<Localized label="名称" hideLabel value={row.label} onChange={label => update(row.id, { label })} />
           <Button className="text-button icon-button" aria-label={`删除分类 ${categoryOptions([row])[0][1]}`} title="删除分类"

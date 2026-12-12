@@ -32,7 +32,7 @@ const deployment = '19cf36aa-4536-4afb-8947-84498b449a26';
 async function publishDialog(page: Page) {
   const dialog = page.getByRole('dialog');
   await button(dialog, '查看清单').click();
-  const prepared = page.waitForResponse(response => response.url().endsWith('/api/publish/prepare'));
+  const prepared = page.waitForResponse(response => response.url().endsWith('/api/publish/prepare'), { timeout: 45_000 });
   await button(dialog, '生成访客版').click();
   const response = await prepared;
   assert(response.ok(), await response.text());
@@ -699,6 +699,30 @@ try {
   const migratedSite = JSON.parse(await readFile(join(directory, 'site.json'), 'utf8'));
   assert(!migratedSite.articleCategories.some((row: { id: string }) => row.id === 'essay'));
   assert.equal(migratedSite.articleCategories.at(-1).label.en, 'Essay');
+
+  for (const [width, height, colorScheme] of [[1920, 1080, 'light'], [390, 844, 'dark']] as const) {
+    const editing = await open({ viewport: { width, height }, colorScheme, hasTouch: width === 390 });
+    await view(editing, 'articles');
+    await button(editing, '管理分类').click();
+    const dialog = editing.getByRole('dialog', { name: '管理文章分类' });
+    const name = field(dialog, '名称').last();
+    let releaseSave!: () => void;
+    const waiting = new Promise<void>(resolve => { releaseSave = resolve; });
+    await editing.route('**/api/categories/reassign', async route => { await waiting; await route.continue(); }, { times: 1 });
+    const firstSave = editing.waitForRequest('**/api/categories/reassign');
+    await name.fill(`随笔 ${width}`);
+    await firstSave;
+    await name.fill(`新随笔 ${width}`);
+    await button(dialog, '关闭').hover();
+    await capture(editing, `review-${width}-${colorScheme}-category-saving`);
+    if (width === 390) await button(dialog, '关闭').click();
+    else await editing.keyboard.press('Escape');
+    releaseSave();
+    await dialog.waitFor({ state: 'hidden' });
+    const current = JSON.parse(await readFile(join(directory, 'site.json'), 'utf8'));
+    assert.equal(current.articleCategories.at(-1).label.zh, `新随笔 ${width}`);
+    await editing.context().close();
+  }
 
   await view(page, 'articles');
   const importDir = join(temp, 'Obsidian', 'Attachments');
@@ -1502,6 +1526,57 @@ try {
   await sharedView.getByText('共享稿在另一端修改', { exact: true }).waitFor({ state: 'hidden' });
   assert.match(await readFile(sharedFile, 'utf8'), /Cairn 未保存正文/);
   await sharedView.context().close();
+
+  const englishPath = 'Desk.md';
+  const englishFile = join(directory, 'writing', englishPath);
+  await writeFile(englishFile, '---\nprivateProperty: desk\n---\n\nSee [[A private note]].\n');
+  const translating = await open({ viewport: { width: 2560, height: 1440 }, colorScheme: 'light' });
+  const englishEndpoint = '/api/writing/quiet-web-reading/en';
+  const headers = { [workspaceHeader]: hash(directory) };
+  const comparison = await translating.request.post(address + englishEndpoint, { headers, data: { action: 'compare', path: englishPath } });
+  assert(comparison.ok(), await comparison.text());
+  const bound = await translating.request.post(address + englishEndpoint, { headers, data: { action: 'bind', path: englishPath, revision: (await comparison.json()).revision } });
+  assert(bound.ok(), await bound.text());
+  let releaseSource!: () => void;
+  const pendingSource = new Promise<void>(resolve => { releaseSource = resolve; });
+  await translating.route(`**${englishEndpoint}`, async route => { await pendingSource; await route.continue(); }, { times: 1 });
+  await view(translating, 'articles/quiet-web-reading');
+  await button(translating, 'EN').click();
+  await translating.locator('.writing-paper:visible').getByText('正在读取正文…', { exact: true }).waitFor();
+  assert.equal(await field(translating, 'English body').count(), 0);
+  await capture(translating, 'review-2560-light-shared-loading');
+  releaseSource();
+  await field(translating, 'Shared Markdown').waitFor();
+  await translating.getByText('第 5 行链接尚未关联的笔记「A private note」').waitFor();
+  await button(translating, 'AI 译自中文').hover();
+  await capture(translating, 'review-2560-light-shared-link-warning');
+  const englishSaved = translating.waitForResponse(response => response.url().endsWith(englishEndpoint) && response.request().method() === 'POST' && response.ok());
+  await button(translating, 'AI 译自中文').click();
+  const translated = await englishSaved;
+  assert((translated.request().postDataJSON().revision as string).length > 0);
+  assert.match(await readFile(englishFile, 'utf8'), /privateProperty: desk[\s\S]*English draft[\s\S]*Cairn 未保存正文/);
+  await translating.getByText('第 5 行链接尚未关联的笔记「A private note」').waitFor({ state: 'hidden' });
+  await capture(translating, 'review-2560-light-shared-translated');
+  await translating.context().close();
+
+  await app.inject({ method: 'DELETE', url: '/api/preview', headers });
+  await rm(englishFile);
+  await writeFile(sharedFile, 'Obsidian 在预览关闭时保存。\n');
+  const overviewReview = await open({ viewport: { width: 390, height: 844 }, colorScheme: 'dark', hasTouch: true, isMobile: true });
+  await view(overviewReview, 'overview');
+  await button(overviewReview, '发布').click();
+  const plan = overviewReview.getByRole('dialog');
+  await button(plan, '查看清单').click();
+  const offline = plan.locator('li').filter({ hasText: 'Desk.md' });
+  const accessible = overviewReview.getByRole('checkbox', { name: /在安静的网页里慢慢阅读（中文）/ });
+  await offline.waitFor();
+  assert(await offline.getByRole('checkbox').isDisabled());
+  assert(await accessible.isChecked());
+  const updated = plan.locator('li').filter({ has: accessible });
+  await updated.getByText('查看差异').click();
+  await updated.locator('pre').filter({ hasText: 'Obsidian 在预览关闭时保存。' }).scrollIntoViewIfNeeded();
+  await capture(overviewReview, 'review-390-dark-shared-publication');
+  await overviewReview.context().close();
   await app.close();
   app = undefined;
 

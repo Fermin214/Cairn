@@ -28,6 +28,7 @@ import { originPath, origins } from './migration.ts';
 import { syncWriting } from './writing-sources.ts';
 import { resolvePublishDependencies } from './publish-dependencies.ts';
 import { validateThemeFile } from './theme-colors.ts';
+import type { PublishDependency } from '../contracts.ts';
 
 const root = join(repositoryRoot, 'site');
 const require = createRequire(join(root, 'package.json'));
@@ -36,6 +37,13 @@ const candidateDir = '.cairn/candidates';
 export const candidateInput = z.strictObject({ worker: identifier.max(63), accountId: accountIdSchema.optional(),
   url: z.url({ protocol: /^https?$/ }).optional(), select: z.array(publicationSelection).default([]), full: z.boolean().optional(), resolutions: z.record(z.string(), z.enum(['keep', 'remove', 'publish'])).optional() });
 export type CandidateInput = z.infer<typeof candidateInput>;
+export class UnresolvedPublishDependencies extends StudioError {
+  readonly dependencies: PublishDependency[];
+  constructor(dependencies: PublishDependency[]) {
+    super(409, '请先逐条处理发布依赖，再生成访客版');
+    this.dependencies = dependencies;
+  }
+}
 export const adoptionInput = candidateInput.pick({ worker: true, url: true }).extend({
   accountId: accountIdSchema, directory: z.string().min(1), contentCommit: commitIdSchema, programCommit: commitIdSchema,
   versionId: operationId, run: z.url().refine(url => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+(?:\/attempts\/\d+)?\/?$/.test(url)),
@@ -256,33 +264,34 @@ async function buildCandidate(store: ContentStore, preview: CandidatePreview, in
   const omittedNowLinks: Manifest['omittedNowLinks'] = [];
   const uploads: NonNullable<Manifest['r2']>['uploads'] = [];
   try {
-    let dependencyImpacts: string[] = [];
-    let replacementMedia = new Set<string>();
-    let keptMedia = new Set<string>();
-    if (input.resolutions) {
-      const resolved = await resolveSharedDependencies(store, frozen, base?.store, input, full, url);
-      if (resolved.review.some(item => !item.choices.includes(input.resolutions![item.id]))) throw new StudioError(409, '发布依赖已变化，请重新查看并处理清单');
-      const relatedChanges = resolved.select.length > selections.length ? publicationChanges(store, base?.store) : [];
-      for (const item of resolved.select.slice(selections.length)) {
-        tracked.push(item);
-        changes.push(...relatedChanges.filter(change => change.kind === item.kind && change.id === item.id));
-      }
-      selections = resolved.select;
-      replacementMedia = resolved.media;
-      keptMedia = resolved.keptMedia;
-      for (const file of resolved.files) dependencies.add(file);
-      dependencyImpacts = resolved.impacts;
-    } else freezeContent(store, frozen, base?.store, selections, full, url);
+    const resolved = await resolveSharedDependencies(store, frozen, base?.store, input, full, url);
+    if (resolved.review.some(item => !item.choices.some(choice => choice === input.resolutions?.[item.id]))) {
+      throw new UnresolvedPublishDependencies(resolved.review);
+    }
+    const relatedChanges = resolved.select.length > selections.length ? publicationChanges(store, base?.store) : [];
+    for (const item of resolved.select.slice(selections.length)) {
+      tracked.push(item);
+      changes.push(...relatedChanges.filter(change => change.kind === item.kind && change.id === item.id));
+    }
+    selections = resolved.select;
+    const { media: replacementMedia, keptMedia, impacts: dependencyImpacts } = resolved;
+    for (const file of resolved.files) dependencies.add(file);
     const redirects = new Map<string, string>(base ? Object.entries((readText(base.store.path('redirects.json')) ? readJson(base.store.path('redirects.json')) : {}) as Record<string, string>) : []);
     for (const record of origins(store)) {
       if (!record.previousPath || !full && !selections.some(item => item.kind === 'articles' && item.id === record.id)) continue;
       const target = frozen.get('articles', record.id);
       if (!target) continue;
       const destination = `${record.locale === 'en' && frozen.site().bilingual ? '/en' : ''}/writing/${target.data.slug}/`;
-      if (record.previousPath !== destination && !redirects.has(record.previousPath)) redirects.set(record.previousPath, destination);
+      const mapped = redirects.get(record.previousPath);
+      const previous = base?.store.get('articles', record.id);
+      const priorDestination = previous && `${record.locale === 'en' && base!.store.site().bilingual ? '/en' : ''}/writing/${previous.data.slug}/`;
+      if (!mapped || mapped === priorDestination) {
+        if (record.previousPath === destination) redirects.delete(record.previousPath);
+        else redirects.set(record.previousPath, destination);
+      }
       dependencies.add(originPath(record.id, record.locale));
     }
-    for (const record of origins(store)) if (record.mode === 'shared' && (full && store.get('articles', record.id)?.data.status === 'published' || selections.some(item => item.kind === 'articles' && item.id === record.id && (!item.part || item.part === record.locale)))) {
+    for (const record of origins(store)) if (record.mode === 'shared' && (full && store.getValid('articles', record.id)?.data.status === 'published' || selections.some(item => item.kind === 'articles' && item.id === record.id && (!item.part || item.part === record.locale)))) {
       dependencies.add(originPath(record.id, record.locale));
     }
     if (redirects.size) writeJson(frozen.path('redirects.json'), Object.fromEntries(redirects));

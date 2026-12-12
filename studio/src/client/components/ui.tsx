@@ -110,20 +110,20 @@ export function Check({ label, value, onChange }: { label: string; value: boolea
   return <label className="check"><input type="checkbox" name={label} checked={value} onChange={event => onChange(event.target.checked)} />{label}</label>;
 }
 
-export function TranslateButton({ text, translation, onResult, visible = true, track }: {
-  text?: string; translation?: string; onResult(value: string): void; visible?: boolean; track?(task: Promise<void>): void;
+export function TranslateButton({ text, translation, revision, onResult, visible = true, track }: {
+  text?: string; translation?: string; revision?: string; onResult(value: string): void | Promise<void>; visible?: boolean; track?(task: Promise<void>): void;
 }) {
   const { overview, bilingual, notify } = useStudio();
   const [busy, setBusy] = useState(false);
-  const latest = useRef({ translation, onResult });
-  useLayoutEffect(() => { latest.current = { translation, onResult }; }, [translation, onResult]);
+  const latest = useRef({ translation, revision, onResult });
+  useLayoutEffect(() => { latest.current = { translation, revision, onResult }; }, [translation, revision, onResult]);
   if (!visible || !bilingual || !overview?.translation) return null;
   async function translate() {
     setBusy(true);
     try {
       const result = await api<{ text: string }>('/translate', 'POST', text);
-      if (translation !== latest.current.translation) notify('英文已手动修改，已保留手改内容。');
-      else latest.current.onResult(result.text);
+      if (translation !== latest.current.translation || revision !== latest.current.revision) notify('英文稿已变化，已保留现有内容。');
+      else await latest.current.onResult(result.text);
     }
     catch (error) { notify((error as Error).message, true); }
     finally { setBusy(false); }

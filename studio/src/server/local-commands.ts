@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { hash, readJson, StudioError } from './fs-utils.ts';
 import { MediaLibrary } from './media.ts';
 import { syncWriting, writingPaths } from './writing-sources.ts';
-import { CandidatePreview, candidateInput, prepareCandidate } from './candidate.ts';
+import { CandidatePreview, candidateInput, prepareCandidate, UnresolvedPublishDependencies } from './candidate.ts';
 import { discardSession, editsInput, readField, readProposal, runEdit } from './edits.ts';
 import { publicationStatus } from './publication-state.ts';
 import { privateDirectory } from './local-settings.ts';
@@ -114,7 +114,11 @@ export class LocalCommands {
         return runEdit(store, command);
       }
       case 'publish-prepare': {
-        return prepareCandidate(store, this.visitor, command.input, cloudVersion);
+        try { return await prepareCandidate(store, this.visitor, command.input, cloudVersion); }
+        catch (error) {
+          if (!(error instanceof UnresolvedPublishDependencies)) throw error;
+          return { status: 'needs-resolutions', dependencies: error.dependencies };
+        }
       }
       case 'shutdown': {
         if (!this.binding || this.binding.connection.owner === 'studio') throw new StudioError(403, '请从工作台关闭此进程');

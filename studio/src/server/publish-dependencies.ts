@@ -13,7 +13,8 @@ function signature(store: ContentStore, key: string) {
   const media = entry.data;
   if (!('file' in media)) return JSON.stringify(media);
   const file = contentAssetPath(store.root, media.file, media.status === 'draft');
-  return JSON.stringify(media) + (existsSync(file) ? hash(readFileSync(file)) : '');
+  const { status, ...metadata } = media;
+  return JSON.stringify(metadata) + (existsSync(file) ? hash(readFileSync(file)) : '');
 }
 
 function rewriteMarkdown(body: string, remove: (url: string) => boolean) {
@@ -60,7 +61,7 @@ export function resolvePublishDependencies(store: ContentStore, frozen: ContentS
     impacts.set(id, `${label} · ${{ keep: '保留旧值', remove: '解除引用', publish: '一并发布' }[value]}`);
     return value;
   };
-  const sourceArticles = store.list('articles');
+  const sourceArticles = store.list('articles', true);
   let repeat: boolean;
   do {
     repeat = false;
@@ -72,7 +73,7 @@ export function resolvePublishDependencies(store: ContentStore, frozen: ContentS
     const working = new Map(sourceArticles.map(item => [item.data.id, item]));
     const gamesPublic = sectionVisibility(site, 'games').public;
     const activeGames = new Set(gamesPublic ? frozen.list('games').map(item => item.key) : []);
-    const workingGames = new Map(store.list('games').map(item => [item.key, item]));
+    const workingGames = new Map(store.list('games', true).map(item => [item.key, item]));
     const resolveLink = (from: string, name: string, target: string, old = false, kind: 'articles' | 'games' = 'articles') => {
       const targetEntry = (kind === 'articles' ? working : workingGames).get(target);
       const canPublish = targetEntry && (kind === 'articles' ? writingPublic : gamesPublic);
@@ -146,7 +147,7 @@ export function resolvePublishDependencies(store: ContentStore, frozen: ContentS
       else if (choice === 'publish' && after) site[field] = [...site[field].filter(item => item.id !== id), after];
       else for (const item of dependents) {
         const old = base?.get(kind, item.key)?.data.category;
-        const local = store.get(kind, item.key)?.data.category;
+        const local = store.getValid(kind, item.key)?.data.category;
         const category = (choice === 'publish' ? local && working.has(local) && local : choice === 'keep' ? old : undefined) || site[field].find(item => item.id !== id)?.id;
         if (!category) continue;
         const metadata = frozen.files(kind, item.key)[0];

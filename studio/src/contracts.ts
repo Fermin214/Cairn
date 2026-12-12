@@ -121,6 +121,7 @@ export interface PublishSelection {
   part?: 'zh' | 'en' | 'shared';
 }
 export interface PublishChange extends PublishSelection {
+  error?: string;
   label: string;
   action: 'add' | 'update' | 'remove';
   draft?: boolean;
@@ -137,7 +138,8 @@ export type ObsidianScanRow = {
 export type ObsidianScan = { id: string; rows: ObsidianScanRow[] };
 
 export type WritingSource = { mode: 'copy' | 'relay' | 'shared'; path: string; revision?: string; body?: string; original: string;
-  cairn: string; sourceChanged?: boolean; cairnChanged?: boolean; error?: string; renamed?: string; attachmentChanges?: string[]; previousCairn?: string; previousOriginal?: string };
+  cairn: string; sourceChanged?: boolean; cairnChanged?: boolean; error?: string; projectionError?: string; issues?: string[];
+  renamed?: string; attachmentChanges?: string[]; previousCairn?: string; previousOriginal?: string };
 
 export type MediaReference = { label: string; route?: string };
 export type RemoteMedia = { id: string; url: string; objectKey: string; protectedBy?: string };

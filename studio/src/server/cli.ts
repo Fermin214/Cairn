@@ -32,7 +32,7 @@ const help = `Cairn Studio
   apply 候选提案ID [--indexes JSON] | undo 操作ID
   preview [--proposal ID] [--stop] | selection
   publish login
-  publish prepare --worker 名称 [--url 网址] [--account 名称] [--select JSON] [--full]
+  publish prepare --worker 名称 [--url 网址] [--account 名称] [--select JSON] [--resolutions JSON] [--full]
   publish prepare --worker 名称 --url 网址 --dry-run
   publish apply 候选ID [--dry-run]
   publish adopt --worker 名称 --source 内容仓目录 --content-commit SHA --program-commit SHA --version Worker版本 --run Actions链接 [--account 名称] [--url 网址]
@@ -87,6 +87,7 @@ export async function runCli(args: string[]) {
       url: { type: 'string' }, bilingual: { type: 'boolean' }, video: { type: 'boolean' }, stop: { type: 'boolean' },
       session: { type: 'string' }, target: { type: 'string' }, proposal: { type: 'string' }, input: { type: 'string' }, indexes: { type: 'string' },
       remote: { type: 'string' }, source: { type: 'string' }, worker: { type: 'string' }, account: { type: 'string' }, full: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, select: { type: 'string' },
+      resolutions: { type: 'string' },
       'content-commit': { type: 'string' }, 'program-commit': { type: 'string' }, version: { type: 'string' }, run: { type: 'string' },
     } });
     const [command, operand, id, ...extras] = positionals;
@@ -132,7 +133,7 @@ export async function runCli(args: string[]) {
       return;
     }
     if (command === 'publish' && operand === 'apply') {
-      if (values.worker || values.account || values.url || values.select) {
+      if (values.worker || values.account || values.url || values.select || values.resolutions) {
         throw new StudioError(400, '部署目标与范围须在 publish prepare 时指定');
       }
       if (!process.stdin.isTTY) throw new StudioError(403, '请在交互终端由作者输入候选 ID');
@@ -164,7 +165,8 @@ export async function runCli(args: string[]) {
         if (operand !== 'prepare') throw new StudioError(400, '请选择 publish prepare、publish apply 或 publish adopt');
         const account = values['dry-run'] ? undefined : await publishingAccount(values.account);
         request = { action: 'publish-prepare', input: candidateInput.parse({ worker: values.worker, accountId: account?.id, url: values.url,
-          full: values.full, select: values.select ? parse(values.select, '--select') : [] }) }; break;
+          full: values.full, select: values.select ? parse(values.select, '--select') : [],
+          resolutions: values.resolutions ? parse(values.resolutions, '--resolutions') : undefined }) }; break;
       }
       default: throw new StudioError(400, '未知命令，请查看 --help');
     }
@@ -176,7 +178,14 @@ export async function runCli(args: string[]) {
         const result = await sendLocal(connection, request);
         if (connection.owner === 'cli') await sendLocal(connection, { action: 'shutdown' });
         output(result);
-      } else output(await sendLocal(connection, request));
+      } else {
+        const result = await sendLocal(connection, request);
+        if (request.action === 'publish-prepare' && result.status === 'needs-resolutions') {
+          if (!values.json) console.error('请用 --resolutions 传入各项选择，例如 {"依赖ID":"remove"}');
+          process.exitCode = 1;
+        }
+        output(result);
+      }
     } else if (request.action === 'status') output(siteStatus(store));
     else if (request.action === 'preview-stop') output({ stopped: true });
     else if (request.action === 'selection') output({ selection: null });

@@ -8,9 +8,9 @@ import { Button, Files, Modal, SaveState, Select, TextField } from './ui.tsx';
 type Draft = { text: string; revision: string; overwrite?: boolean };
 const languages = ['zh', 'en'] as const;
 
-export function useWritingSources(id: string, saved: boolean, afterChange: () => Promise<void>) {
+export function useWritingSources(id: string, saved: boolean, afterChange: () => Promise<void>, initiallySaved: boolean) {
   const { overview, notify, refresh } = useStudio();
-  const [sources, setSources] = useState<Partial<Record<Locale, WritingSource | null>>>({});
+  const [sources, setSources] = useState<Partial<Record<Locale, WritingSource | null>>>(initiallySaved ? {} : { zh: null, en: null });
   const sourcesRef = useRef(sources);
   const [draft, setDraft] = useState<Partial<Record<Locale, Draft>>>({});
   const drafts = useRef(draft);
@@ -45,7 +45,7 @@ export function useWritingSources(id: string, saved: boolean, afterChange: () =>
           const source = await api<WritingSource | null>(path(locale));
           if (!active || queued.current) return;
           apply(locale, source);
-          if (source?.mode === 'shared' && source.sourceChanged && !drafts.current[locale] && !source.cairnChanged) {
+          if (source?.mode === 'shared' && source.sourceChanged && !source.projectionError && !drafts.current[locale] && !source.cairnChanged) {
             apply(locale, await api<WritingSource>(path(locale), 'POST', { action: 'pull', revision: source.revision }));
             refresh();
           }
@@ -70,9 +70,9 @@ export function useWritingSources(id: string, saved: boolean, afterChange: () =>
     const task = async () => {
       setSaving(true);
       try {
-        for (const locale of languages) {
-          const value = drafts.current[locale];
-          if (!value) continue;
+        let locale: Locale | undefined;
+        while ((locale = languages.find(language => drafts.current[language]))) {
+          const value = drafts.current[locale]!;
           const next = await api<WritingSource>(path(locale), 'POST', { action: 'save', body: value.text, revision: value.revision, resolution: value.overwrite ? 'cairn' : undefined });
           apply(locale, next);
           if (drafts.current[locale] === value) set(locale);
@@ -95,6 +95,7 @@ export function useWritingSources(id: string, saved: boolean, afterChange: () =>
   const compose = (active: boolean) => { composing.current = active; if (!active) setDraft({ ...drafts.current }); };
   return {
     flush, sources, draft, change, compose, saving, error,
+    async translate(text: string) { change('en', text); await flush(); },
     compare: (locale: Locale, sourcePath: string) => api<WritingSource>(path(locale), 'POST', { action: 'compare', path: sourcePath }),
     async act(locale: Locale, action: string, options = {}) {
       try {
@@ -126,6 +127,7 @@ export function SharedBody({ state, locale }: { state: Sources; locale: Locale }
   return <div className="shared-body form-stack">
     <div className="split"><span className="meta">{source.path}</span>{!conflict && <SaveState status={state.saving ? 'saving' : state.error ? 'error' : draft ? 'pending' : 'saved'} retry={() => void state.flush()} />}</div>
     {source.error && <p role="alert" className="field-error">{source.error}</p>}
+    {!!source.issues?.length && <ul className="rows field-error">{source.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>}
     {source.renamed && <Button className="align-start" onClick={() => void state.act(locale, 'rename')}>重新关联到 {source.renamed}</Button>}
     {conflict && <details className="publication-diff" open><summary>共享稿在另一端修改</summary>
       <div className="columns"><div><span className="meta">Obsidian</span><pre>{source.body?.trimStart()}</pre></div>
@@ -178,6 +180,7 @@ export function WritingSourceControls({ state, locale, slug, save }: { state: So
       <div className="form-stack">
         {source && <p className="meta">{source.mode === 'shared' ? '共享写作' : source.mode === 'relay' ? '接力来源' : '导入副本'}　{source.path}</p>}
         {source?.error && <p role="alert">{source.error}</p>}
+        {source?.mode === 'relay' && source.error && !source.revision && <Button disabled={busy} onClick={() => void act('enable', { path })}>重新开启接力</Button>}
         {source?.previousCairn && <details className="publication-diff"><summary>保留的 Cairn 正文</summary><pre>{source.previousCairn}</pre></details>}
         {source?.previousOriginal && <details className="publication-diff"><summary>保留的 Obsidian 原稿</summary><pre>{source.previousOriginal}</pre></details>}
         {source?.renamed && <Button disabled={busy} onClick={() => void act('rename')}>重新关联到 {source.renamed}</Button>}

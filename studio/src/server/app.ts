@@ -176,7 +176,11 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     const { key } = request.params;
     const input = saveSchema.parse(request.body);
     if (kind === 'articles' && input.body) for (const locale of ['zh', 'en'] as const) {
-      if (originFor(store, key, locale)?.mode === 'shared') delete input.body[locale];
+      if (originFor(store, key, locale)?.mode !== 'shared') continue;
+      if (input.body[locale] !== undefined && input.body[locale] !== store.get('articles', key)?.body?.[locale]) {
+        throw new StudioError(409, '共享正文请从共享稿编辑器保存');
+      }
+      delete input.body[locale];
     }
     if (isWritingCollection(kind)) {
       const status = store.get(kind, key)?.data.status ?? 'draft';
@@ -376,15 +380,20 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   app.get('/api/cloudflare/accounts', () => (options.accounts ?? cfAccounts)());
   app.post('/api/cloudflare/login', () => (options.accounts ?? cfAccounts)(true));
   app.post('/api/publish/plan', async request => {
+    const workspace = library;
     const { worker, accountId } = candidateInput.pick({ worker: true, accountId: true }).parse(request.body);
-    const base = snapshot(store, accountId, worker);
+    const base = snapshot(workspace.store, accountId, worker);
     const online = accountId && !options.deploy ? await cloudVersion(accountId, worker) : base?.receipt.versionId;
     const matches = base && online === base.receipt.versionId;
-    const active = publicationStatus(store).last?.receipt;
+    const active = publicationStatus(workspace.store).last?.receipt;
     if (matches && active && active.accountId === accountId && active.worker === worker) {
-      rmSync(store.path('.cairn/public/verify.json'), { force: true });
+      rmSync(workspace.store.path('.cairn/public/verify.json'), { force: true });
     }
-    return { last: matches ? base.receipt : undefined, replace: !!online && !matches, changes: publicationChanges(store, matches ? base.store : undefined) };
+    const sourceErrors: { id: string; locale: 'zh' | 'en'; message: string }[] = [];
+    await syncWriting(workspace, undefined, false, (record, error) => {
+      sourceErrors.push({ id: record.id, locale: record.locale, message: `${record.path}：${error.message}` });
+    });
+    return { last: matches ? base.receipt : undefined, replace: !!online && !matches, changes: publicationChanges(workspace.store, matches ? base.store : undefined, sourceErrors) };
   });
   app.post('/api/publish/dependencies', request => reviewCandidateDependencies(store, candidateInput.parse(request.body)));
   app.post('/api/publish/prepare', async request => {

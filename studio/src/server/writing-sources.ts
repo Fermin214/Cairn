@@ -8,7 +8,7 @@ import type { LocalSettings, WritingSource } from '../contracts.ts';
 import { assertInsideRoot, hash, lf, StudioError } from './fs-utils.ts';
 import { obsidianVaultRoot, readSettings } from './local-settings.ts';
 import { cachedMediaPath, mediaFile, MediaLibrary } from './media.ts';
-import { markdownReferences, normalizedPath, originalAsset, originFor, origins, portablePath, replaceReference, saveOrigin, vaultFile, vaultFiles } from './migration.ts';
+import { markdownReferences, normalizedPath, originalAsset, originFor, origins, portablePath, replaceReference, saveOrigin, vaultFile, vaultFiles, vaultIdentity } from './migration.ts';
 import type { Origin, Reference } from './migration.ts';
 import { decodeImagePath } from './obsidian.ts';
 import { sharedWriting } from './shared-writing.ts';
@@ -27,11 +27,14 @@ export function writingDirectory(store: ContentStore, settings = readSettings(st
 function location(store: ContentStore, record: Origin) {
   if (record.mode === 'shared') {
     const scope = writingDirectory(store, record.root === 'site' ? {} : readSettings(store.root));
-    if (record.directoryId && record.directoryId !== hash(scope.directory)) throw new StudioError(409, '写作目录已更换，请对照后重新关联原稿');
+    if (record.root === 'writing' && (record.directoryId !== hash(scope.directory) || record.vaultId && record.vaultId !== vaultIdentity(scope.vault))) {
+      throw new StudioError(409, '写作目录已更换，请对照后重新关联原稿');
+    }
     return scope;
   }
   const settings = readSettings(store.root);
   const vault = obsidianVaultRoot(settings.obsidianDirectory ?? '');
+  if (record.vaultId !== vaultIdentity(vault)) throw new StudioError(409, 'Obsidian 仓库已更换或尚未确认，请核对原稿后重新开启接力');
   return { directory: vault, attachments: vault, vault, sourcePath: (source: string) => vaultFile(vault, source) };
 }
 
@@ -39,12 +42,14 @@ function loadOriginal(store: ContentStore, record: Origin, override?: string) {
   const scope = location(store, record);
   const file = scope.sourcePath(record.path);
   const original = override ?? readFileSync(file, 'utf8');
-  const body = splitMarkdown(lf(original)).markdownText;
+  const { frontmatter, markdownText: body } = splitMarkdown(lf(original));
+  const headerLines = frontmatter.split('\n').length - 1;
   const files = vaultFiles(scope.directory);
   const assets = scope.attachments === scope.directory ? files : new Map([...files, ...vaultFiles(scope.attachments)].map(([, file]) =>
     [relative(scope.vault, file).split(sep).join('/'), file]));
   const allowed = new Set(assets.values());
   const selected = new Map<string, Buffer>();
+  let linkedNotes: { item: Origin; path: string }[] | undefined;
   const references = markdownReferences(body).map(ref => {
     const [name, anchor] = decodeImagePath(ref.target).split('#');
     const relativePath = normalizedPath(posix.join(posix.dirname(record.path), name));
@@ -55,23 +60,31 @@ function loadOriginal(store: ContentStore, record: Origin, override?: string) {
     const matches = name.includes('/') ? [] : [...allowed].filter(path => basename(path) === name);
     const target = name.startsWith('/') ? undefined : [direct, nearby, fromRoot, restored].find(path => allowed.has(path)) ?? (matches.length === 1 ? matches[0] : undefined);
     if (ref.kind === 'image') {
-      if (!target) return { ref, error: `第 ${ref.line} 行找不到可用图片「${name}」` };
+      if (!target) return { ref, error: `第 ${ref.line + headerLines} 行找不到可用图片「${name}」` };
       const key = relative(scope.vault, target).split(sep).join('/');
       if (!selected.has(key)) selected.set(key, readFileSync(target));
       return { ref, key };
     }
-    if (ref.kind === 'embed' || anchor?.startsWith('^')) return { ref, error: `第 ${ref.line} 行暂不支持嵌入或块引用「${ref.target}」` };
+    if (ref.kind === 'embed' || anchor?.startsWith('^')) return { ref, error: `第 ${ref.line + headerLines} 行暂不支持嵌入或块引用「${ref.target}」` };
     if (!name && anchor) return { ref, url: `#${encodeURIComponent(anchor.toLowerCase().replace(/\s+/g, '-'))}` };
-    const source = normalizedPath(/\.md$/i.test(relativePath) ? relativePath : `${relativePath}.md`);
     const noteName = /\.md$/i.test(name) ? name : `${name}.md`;
-    const known = origins(store).filter(item => item.root === record.root && (item.path === source || item.path === noteName || !name.includes('/') && posix.basename(item.path) === noteName));
-    const matched = known.find(item => item.path === source) ?? (known.length === 1 ? known[0] : undefined);
-    const entry = matched && store.get('articles', matched.id);
+    const source = normalizedPath(posix.join(record.root === 'writing' ? record.subdirectory ?? '' : '', /\.md$/i.test(relativePath) ? relativePath : `${relativePath}.md`));
+    linkedNotes ??= origins(store).filter(item => record.root === 'site' ? item.root === 'site'
+      : item.root === 'vault' || item.root === 'writing').filter(item => record.root === 'site'
+      || (item.vaultId ? item.vaultId === vaultIdentity(scope.vault) : item.root === 'writing' && item.directoryId === hash(scope.directory)))
+      .map(item => ({ item, path: item.root === 'writing' ? posix.join(item.subdirectory ?? '', item.path) : item.path }));
+    const exact = portablePath(source) && !name.startsWith('/')
+      ? linkedNotes.find(item => item.path === source) ?? linkedNotes.find(item => item.path === noteName) : undefined;
+    const names = !name.includes('/') ? linkedNotes.filter(item => posix.basename(item.path) === noteName) : [];
+    const matched = (exact || (names.length === 1 ? names[0] : undefined))?.item;
+    const entry = matched && store.getValid('articles', matched.id);
     return entry ? { ref, url: `${matched.locale === 'en' && store.site().bilingual ? '/en' : ''}/writing/${entry.data.slug}/${anchor ? `#${encodeURIComponent(anchor.toLowerCase().replace(/\s+/g, '-'))}` : ''}` }
-      : { ref, error: `第 ${ref.line} 行链接尚未关联的笔记「${ref.target}」` };
+      : { ref, error: `第 ${ref.line + headerLines} 行${names.length > 1 ? '链接有同名歧义' : '链接尚未关联的笔记'}「${ref.target}」` };
   });
   const attachments = Object.fromEntries([...selected].map(([path, bytes]) => [path, hash(bytes)]));
-  return { original, body, references, attachments, selected, revision: hash(original + JSON.stringify(attachments)), scope };
+  const links = references.filter(({ ref }) => ref.kind !== 'image');
+  const linkRevision = links.length ? hash(JSON.stringify(links.map(({ url }) => url ?? null))) : undefined;
+  return { original, body, references, attachments, selected, linkRevision, revision: hash(original + JSON.stringify(attachments)), scope };
 }
 
 async function project(library: MediaLibrary, source: ReturnType<typeof loadOriginal>, strict = true) {
@@ -163,7 +176,10 @@ export function readWritingSource(store: ContentStore, id: string, locale: Local
     const source = loadOriginal(store, record);
     const files = new Set([...Object.keys(record.attachments), ...Object.keys(source.attachments)]);
     result.attachmentChanges = [...files].filter(file => record.attachments[file] !== source.attachments[file]);
-    return { ...result, original: source.original, body: source.body, revision: source.revision, sourceChanged: source.original !== record.original || !!result.attachmentChanges.length };
+    return { ...result, original: source.original, body: source.body, revision: source.revision,
+      projectionError: source.references.find(({ ref, error }) => ref.kind === 'image' && error)?.error,
+      issues: source.references.flatMap(({ error }) => error ? [error] : []),
+      sourceChanged: source.original !== record.original || !!result.attachmentChanges.length || record.mode === 'shared' && source.linkRevision !== record.linkRevision };
   } catch (error) {
     let renamed: string | undefined;
     try {
@@ -201,7 +217,8 @@ export async function editWritingSource(library: MediaLibrary, id: string, local
     const next: Origin = { id, locale, path: selected, original: '', cairn, attachments: {}, previousPath: record?.previousPath,
       mode: shared ? 'shared' : 'relay', root: !shared ? 'vault' : settings.sharedWriting?.kind === 'vault' ? 'writing' : 'site',
       subdirectory: scope ? relative(scope.vault, scope.directory).split(sep).join('/') : undefined,
-      directoryId: settings.sharedWriting?.kind === 'vault' && scope ? hash(scope.directory) : undefined };
+      directoryId: settings.sharedWriting?.kind === 'vault' && scope ? hash(scope.directory) : undefined,
+      vaultId: !shared || settings.sharedWriting?.kind === 'vault' ? vaultIdentity(scope?.vault ?? directory) : undefined };
     if (action === 'compare') {
       const source = loadOriginal(store, next);
       return { mode: 'shared', path: selected, cairn, original: source.original, revision: source.revision };
@@ -221,7 +238,7 @@ export async function editWritingSource(library: MediaLibrary, id: string, local
     }
     const { body: projected, attachmentMedia } = await project(library, source);
     if (shared) store.save('articles', id, { data: entry.data, body: { [locale]: projected } });
-    saveOrigin(store, { ...next, original: source.original, attachments: source.attachments, attachmentMedia, cairn: shared ? projected : cairn,
+    saveOrigin(store, { ...next, original: source.original, attachments: source.attachments, attachmentMedia, linkRevision: source.linkRevision, cairn: shared ? projected : cairn,
       previousCairn: shared && existing && cairn !== projected ? cairn : record?.previousCairn,
       previousOriginal: record && record.original !== source.original ? record.original : record?.previousOriginal }, source.selected);
     return readWritingSource(store, id, locale);
@@ -236,7 +253,8 @@ export async function editWritingSource(library: MediaLibrary, id: string, local
     saveOrigin(store, next);
     return readWritingSource(store, id, locale);
   }
-  const next = action === 'enable' ? { ...record, root: 'vault' as const, mode: 'relay' as const, path: normalizedPath(path || record.path) } : record;
+  const next = action === 'enable' ? { ...record, root: 'vault' as const, mode: 'relay' as const, path: normalizedPath(path || record.path),
+    vaultId: vaultIdentity(obsidianVaultRoot(settings.obsidianDirectory ?? '')) } : record;
   if (!['relay', 'shared'].includes(next.mode)) throw new StudioError(400, '请先开启接力');
   if (action === 'save' && next.mode !== 'shared') throw new StudioError(400, '这篇文章使用站内正文');
   let source = loadOriginal(store, next);
@@ -256,10 +274,16 @@ export async function editWritingSource(library: MediaLibrary, id: string, local
     const exported = await exportBody(store, splitMarkdown(cairn).markdownText, file, source.scope.directory, source, record);
     const header = splitMarkdown(source.original).frontmatter;
     const lossy = source.references.some(({ ref, error, key }) => error || key && !exported.value.includes(ref.target));
-    for (const [asset, bytes] of exported.output) { mkdirSync(dirname(asset), { recursive: true }); writeFileSync(asset, bytes); }
-    if (lossy || sourceChanged) writeFileSync(join(dirname(file), `${basename(file, '.md')} (Cairn ${Date.now()}).md`), header + exported.value, { flag: 'wx' });
-    else { replaceFile(file, header + exported.value); source = loadOriginal(store, next); }
-    if (lossy || sourceChanged) return { ...readWritingSource(store, id, locale)!, error: '已在原目录送回并列副本' };
+    for (const [asset, bytes] of exported.output) {
+      mkdirSync(dirname(asset), { recursive: true });
+      if (!existsSync(asset)) writeFileSync(asset, bytes, { flag: 'wx' });
+    }
+    if (lossy || sourceChanged || loadOriginal(store, next).revision !== source.revision) {
+      writeFileSync(join(dirname(file), `${basename(file, '.md')} (Cairn ${Date.now()}).md`), header + exported.value, { flag: 'wx' });
+      return { ...readWritingSource(store, id, locale)!, error: '已在原目录送回并列副本' };
+    }
+    replaceFile(file, header + exported.value);
+    source = loadOriginal(store, next);
   } else if (action === 'save') {
     if (!input.revision || input.body === undefined) throw new StudioError(400, '找不到共享稿版本');
     const file = source.scope.sourcePath(next.path);
@@ -278,24 +302,29 @@ export async function editWritingSource(library: MediaLibrary, id: string, local
   const outcome = action === 'push' ? { body: cairn, attachmentMedia: record.attachmentMedia } : rendered ?? await project(library, source);
   const projected = outcome.body;
   if (action !== 'push') store.save('articles', id, { data: store.get('articles', id)!.data, body: { [locale]: projected } });
-  saveOrigin(store, { ...next, original: source.original, attachments: source.attachments, attachmentMedia: outcome.attachmentMedia, cairn: projected,
+  saveOrigin(store, { ...next, original: source.original, attachments: source.attachments, attachmentMedia: outcome.attachmentMedia, linkRevision: source.linkRevision, cairn: projected,
     previousCairn: action === 'pull' && input.resolution === 'source' ? input.body ?? (cairnChanged ? cairn : record.previousCairn) : record.previousCairn,
     previousOriginal: action === 'save' && input.resolution === 'cairn' ? originalBeforeSave : record.previousOriginal,
   }, source.selected);
   return readWritingSource(store, id, locale);
 }
 
-export async function syncWriting(library: MediaLibrary, selected?: (record: Origin) => boolean, strict = false) {
+export async function syncWriting(library: MediaLibrary, selected?: (record: Origin) => boolean, strict = false,
+  onError?: (record: Origin, error: Error) => void) {
   let changed = false;
   for (const record of origins(library.store)) {
-    if (record.mode !== 'shared' || selected && !selected(record)) continue;
-    const source = readWritingSource(library.store, record.id, record.locale);
-    if (source?.sourceChanged || source?.error) {
-      try {
-        if (source.error) throw new StudioError(409, source.error);
+    if (record.mode !== 'shared' || !library.store.getValid('articles', record.id) || selected && !selected(record)) continue;
+    try {
+      const source = readWritingSource(library.store, record.id, record.locale);
+      const failure = source?.error ?? source?.projectionError;
+      if (failure) throw new StudioError(409, failure);
+      if (source?.sourceChanged) {
         await editWritingSource(library, record.id, record.locale, { action: 'pull', revision: source.revision });
         changed = true;
-      } catch (error) { if (strict) throw error; }
+      }
+    } catch (error) {
+      if (strict) throw new StudioError(409, `${record.path}：${(error as Error).message}`);
+      onError?.(record, error as Error);
     }
   }
   return changed;
@@ -323,6 +352,6 @@ export function restoreWritingSources(store: ContentStore) {
     if (!existsSync(file)) writeFileSync(file, record.original);
     const attachments = Object.fromEntries(Object.entries(record.attachments).map(([name, digest]) => [record.root === 'site' ? name : `writing/${name}`, digest]));
     const attachmentMedia = Object.fromEntries(Object.entries(record.attachmentMedia ?? {}).map(([name, id]) => [record.root === 'site' ? name : `writing/${name}`, id]));
-    saveOrigin(store, { ...record, root: 'site', path, attachments, attachmentMedia, subdirectory: 'writing', directoryId: undefined });
+    saveOrigin(store, { ...record, root: 'site', path, attachments, attachmentMedia, subdirectory: 'writing', directoryId: undefined, vaultId: undefined });
   }
 }

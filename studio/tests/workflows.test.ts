@@ -1,12 +1,14 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { contrast, exampleContentDirectory, loadContent, repositoryRoot, siteAuthor, siteSchema, validateTheme } from '@cairn/shared';
-import { adoptDeployment, applyCandidate, CandidatePreview, checkAssetSizes, prepareCandidate } from '../src/server/candidate.ts';
+import { adoptDeployment, applyCandidate, CandidatePreview, checkAssetSizes, prepareCandidate, reviewCandidateDependencies } from '../src/server/candidate.ts';
 import { backupFiles, restoreBackup } from '../src/server/backup.ts';
+import { createApp } from '../src/server/app.ts';
+import { workspaceHeader } from '../src/contracts.ts';
 import { edit, readField } from '../src/server/edits.ts';
-import { readJson, writeJson } from '../src/server/fs-utils.ts';
+import { hash, readJson, writeJson } from '../src/server/fs-utils.ts';
 import { sharedWriting } from '../src/server/shared-writing.ts';
 import { freezeContent, publicationChanges, publicationStatus, recordReceipt, snapshot, snapshotPath } from '../src/server/publication-state.ts';
 import { ContentStore } from '../src/server/store.ts';
@@ -280,16 +282,25 @@ it('adopts a matching Actions deployment from the exact content commit and leave
   expect(store.get('articles', 'old')?.body?.zh).toBe('晚些上线');
 }, 60_000);
 
-it('omits a link to an unselected draft in the visitor candidate and keeps the working copy', async () => {
+it('requires the CLI to resolve a link to an unselected draft and keeps the working copy', async () => {
   const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://test.example' } }));
   store.save('articles', 'draft-post', { data: { id: 'draft-post', slug: 'draft-post', category: store.site().articleCategories[0].id,
     title: { zh: '草稿标题' }, date: '2026-12-12', status: 'draft' } });
   store.save('now', 'index', { data: [{ id: 'now-1', postId: 'draft-post', text: { zh: '近况正文' } }] });
   store.save('site', 'index', { data: { ...store.site(), umami: { mode: 'cloud', websiteId: '19cf36aa-4536-4afb-8947-84498b449a26' }, artalk: { server: 'https://comments.example' } } });
-  const visitor = new CandidatePreview();
+  const app = await createApp({ directory: root, localOwner: 'studio', ffmpeg: false });
+  await app.listen({ host: '127.0.0.1', port: 0 });
+  const args = [join(repositoryRoot, 'studio/start.ts'), 'publish', 'prepare', '--worker', 'test-site', '--dir', root, '--dry-run', '--json'];
   try {
-    const candidate = await prepareCandidate(store, visitor, { worker: 'test-site', select: [] });
-    expect(candidate.omittedNowLinks).toEqual([{ nowId: 'now-1', postId: 'draft-post' }]);
+    const review = await runFile(process.execPath, args).catch(error => {
+      expect(error.code).toBe(1);
+      return JSON.parse(error.stdout);
+    });
+    expect(review).toMatchObject({ status: 'needs-resolutions', dependencies: [{ label: expect.stringContaining('草稿标题'), choices: ['remove', 'publish'] }] });
+    expect(store.get('now', 'index')!.data[0].postId).toBe('draft-post');
+    const { stdout } = await runFile(process.execPath, [...args, '--resolutions', JSON.stringify({ [review.dependencies[0].id]: 'remove' })]);
+    const candidate = JSON.parse(stdout);
+    expect(candidate.dependencyImpacts).toEqual([expect.stringContaining('解除引用')]);
     const now = readJson(store.path(`.cairn/candidates/${candidate.id}/input/now.json`)) as { postId?: string }[];
     expect(now[0]).not.toHaveProperty('postId');
     expect(store.get('now', 'index')!.data[0].postId).toBe('draft-post');
@@ -303,7 +314,7 @@ it('omits a link to an unselected draft in the visitor candidate and keeps the w
     expect(about).not.toContain('artalk-section');
     expect(html).toContain('近况正文');
     expect(html).not.toContain('draft-post');
-  } finally { await visitor.stop(); }
+  } finally { await app.close(); }
 }, 30_000);
 
 it('checks both color modes and builds two accessible OKLCH palettes from images', async () => {
@@ -424,14 +435,68 @@ it('indexes and imports a hundred bilingual Obsidian notes with stable paths and
   expect(new ObsidianMigration(library, {}, { files }).rows.every(row => row.state === 'existing')).toBe(true);
   const visitor = new CandidatePreview();
   try {
-    const candidate = await prepareCandidate(store, visitor, { worker: 'test-site', select: [{ kind: 'articles', id: first.id }] });
+    const accountId = 'a'.repeat(32);
+    const versionId = '19cf36aa-4536-4afb-8947-84498b449a26';
+    const input = { worker: 'test-site', accountId, select: [{ kind: 'articles' as const, id: first.id }] };
+    const review = await reviewCandidateDependencies(store, input);
+    const candidate = await prepareCandidate(store, visitor, { ...input, resolutions: { [review[0].id]: 'remove' } });
     const target = `/writing/${first.slug}/`;
     expect(readFileSync(store.path(`.cairn/candidates/${candidate.id}/dist/_redirects`), 'utf8')).toContain(`/archive/first/ ${target} 301`);
     const response = await fetch(new URL('/archive/first/', candidate.preview), { redirect: 'manual' });
     expect(response.status).toBe(301);
     expect(response.headers.get('location')).toBe(target);
+    await applyCandidate(store, candidate.id, false, async () => true, async () => ({ stdout: `Current Version ID: ${versionId}\nDeploy complete`, stderr: '' }));
+    const article = store.get('articles', first.id)!;
+    store.save('articles', first.id, { data: { ...article.data, slug: 'new-article-address' } });
+    const renamed = await prepareCandidate(store, visitor, { ...input, select: [{ ...input.select[0], part: 'shared' }] });
+    const redirected = await fetch(new URL('/archive/first/', renamed.preview), { redirect: 'manual' });
+    expect(redirected.status).toBe(301);
+    expect(redirected.headers.get('location')).toBe('/writing/new-article-address/');
   } finally { await visitor.stop(); }
 }, 30_000);
+
+it('keeps identical source paths in different vaults separate and preserves a save during relay export', async () => {
+  initializeWorkspace({ directory: root, site: { name: '纸上', bilingual: false, url: 'https://example.test' } });
+  const store = new ContentStore(root);
+  const library = new MediaLibrary(store, false);
+  const header = '---\nid: same-source-id\nslug: travel\ndate: 2026-12-12\n---\n\n';
+  const path = '日记/旅行.md';
+  const [one, two] = ['旧 库', '新 库'].map(name => join(root, name));
+  for (const [vault, text] of [[one, '旧原文'], [two, '另一篇']]) {
+    mkdirSync(join(vault, '日记'), { recursive: true });
+    writeFileSync(join(vault, path), header + text);
+  }
+  saveSettings(root, { obsidianDirectory: one });
+  const first = new ObsidianMigration(library, { obsidianDirectory: one }, { paths: [path] });
+  await first.apply(first.rows);
+  const id = first.rows[0].id;
+  await editWritingSource(library, id, 'zh', { action: 'enable' });
+  saveSettings(root, { obsidianDirectory: two });
+  const second = new ObsidianMigration(library, { obsidianDirectory: two }, { paths: [path] });
+  expect(second.rows[0].id).not.toBe(id);
+  expect(second.rows[0].slug).not.toBe(first.rows[0].slug);
+  expect((await second.apply(second.rows))[0].error).toBeUndefined();
+  expect(store.get('articles', id)?.body?.zh).toContain('旧原文');
+  await expect(editWritingSource(library, id, 'zh', { action: 'push' })).rejects.toThrow('仓库已更换');
+
+  saveSettings(root, { obsidianDirectory: one });
+  const revision = readWritingSource(store, id, 'zh')?.revision;
+  const media = { id: 'remote-photo', kind: 'image', status: 'published', url: 'https://assets.example.test/photo.webp',
+    objectKey: 'photo.webp', width: 10, height: 10 } as const;
+  store.save('media', media.id, { data: media });
+  store.save('articles', id, { data: store.get('articles', id)!.data, body: { zh: 'Cairn 改稿 ![](media:remote-photo)' } });
+  const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async () => {
+    writeFileSync(join(one, path), header + '等图片时在 Obsidian 保存');
+    return new Response('image bytes');
+  });
+  try {
+    const pushed = await editWritingSource(library, id, 'zh', { action: 'push', revision });
+    expect(pushed?.error).toContain('并列副本');
+    expect(readFileSync(join(one, path), 'utf8')).toContain('等图片时在 Obsidian 保存');
+    const copy = readdirSync(join(one, '日记')).find(name => name.includes('(Cairn '))!;
+    expect(readFileSync(join(one, '日记', copy), 'utf8')).toContain('Cairn 改稿');
+  } finally { fetcher.mockRestore(); }
+});
 
 it('relays a copy, projects shared Markdown, and restores only its necessary original assets', async () => {
   const store = new ContentStore(join(root, 'site'));
@@ -495,6 +560,53 @@ it('relays a copy, projects shared Markdown, and restores only its necessary ori
   expect(store.get('articles', row.id)?.body?.zh).toContain('新库的同名稿');
 });
 
+it('lists external shared edits without a preview and refreshes links when their target becomes associated or changes address', async () => {
+  const store = new ContentStore(root);
+  initializeWorkspace({ directory: root, site: { name: '纸上', bilingual: true, url: 'https://example.test' } });
+  const library = new MediaLibrary(store, false);
+  const worker = 'test-site';
+  const accountId = 'a'.repeat(32);
+  const versionId = '19cf36aa-4536-4afb-8947-84498b449a26';
+  const bind = async (id: string, path: string, body: string) => {
+    store.save('articles', id, { data: { id, slug: id, title: { zh: id }, date: '2026-12-12', category: 'essay', status: 'published' }, body: { zh: '原站内正文' } });
+    writeFileSync(store.path(`writing/${path}`), body);
+    const source = await editWritingSource(library, id, 'zh', { action: 'compare', path });
+    await editWritingSource(library, id, 'zh', { action: 'bind', path, revision: source?.revision });
+  };
+  mkdirSync(store.path('writing'), { recursive: true });
+  await bind('shared-a', '甲.md', '---\nprivateProperty: yes\n---\n\n见 [[乙]]。\n');
+  await bind('shared-c', '丙.md', '第三篇。');
+  expect(readWritingSource(store, 'shared-a', 'zh')?.issues).toEqual(['第 5 行链接尚未关联的笔记「乙」']);
+  const base = new ContentStore(store.path(`${snapshotPath(accountId, worker)}/input`));
+  for (const path of ['articles', 'site.json']) cpSync(store.path(path), base.path(path), { recursive: true });
+  recordReceipt(store, { id: versionId, versionId, accountId, worker, url: store.site().url, program: 'fixture', time: '2026-12-12', routes: [], media: [] });
+  writeFileSync(store.path('writing/甲.md'), 'Obsidian 改过。见 [[乙]]。\n');
+  rmSync(store.path('writing/丙.md'));
+  const app = await createApp({ directory: root, ffmpeg: false, deploy: vi.fn() });
+  const headers = { [workspaceHeader]: hash(root) };
+  try {
+    const response = await app.inject({ method: 'POST', url: '/api/publish/plan', headers, payload: { worker, accountId } });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().changes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'shared-a', part: 'zh', after: expect.stringContaining('Obsidian 改过') }),
+      expect.objectContaining({ id: 'shared-c', part: 'zh', error: expect.stringContaining('丙.md') }),
+    ]));
+    const rejected = await app.inject({ method: 'PUT', url: '/api/entities/articles/shared-a', headers,
+      payload: { data: store.get('articles', 'shared-a')!.data, body: { zh: '走错入口的正文' } } });
+    expect(rejected.statusCode).toBe(409);
+    expect(readFileSync(store.path('writing/甲.md'), 'utf8')).toContain('Obsidian 改过');
+  } finally { await app.close(); }
+  await bind('shared-b', '乙.md', '第二篇。');
+  await syncWriting(library);
+  expect(readWritingSource(store, 'shared-a', 'zh')?.issues).toEqual([]);
+  expect(store.get('articles', 'shared-a')?.body?.zh).toContain('/writing/shared-b/');
+  const b = store.get('articles', 'shared-b')!;
+  store.save('articles', b.key, { data: { ...b.data, slug: 'new-b' } });
+  await syncWriting(library);
+  expect(store.get('articles', 'shared-a')?.body?.zh).toContain('/writing/new-b/');
+  expect(readFileSync(store.path('writing/甲.md'), 'utf8')).toContain('[[乙]]');
+});
+
 it('separates local media removal from R2 and preserves snapshot and candidate objects', async () => {
   initializeWorkspace({ directory: root, site: { name: '纸上', bilingual: false, url: 'https://example.test' } });
   const store = new ContentStore(root);
@@ -517,6 +629,18 @@ it('separates local media removal from R2 and preserves snapshot and candidate o
   expect(send).not.toHaveBeenCalled();
   expect(store.get('media', asset.id)).toBeUndefined();
   await library.removeRemote(asset.objectKey, r2);
+  expect(send).toHaveBeenCalledTimes(1);
+  const backup = new ContentStore(join(root, 'backup'));
+  cpSync(store.path('site.json'), backup.path('site.json'), { recursive: true });
+  writeJson(backup.path('cairn-backup.json'), { version: 1, objectKeys: [asset.objectKey] });
+  const restored = new ContentStore(join(root, 'restored'));
+  restoreBackup(restored, backup.root);
+  restored.save('media', asset.id, { data: asset });
+  const restoredLibrary = new MediaLibrary(restored, false, runFile, () => ({ send, destroy: vi.fn() }) as unknown as ReturnType<typeof r2Client>);
+  expect(restoredLibrary.remoteItems()[0].protectedBy).toBe('私人备份');
+  await expect(restoredLibrary.remove(asset.id, r2, true)).rejects.toThrow('私人备份');
+  expect(restoredLibrary.removeBatch([asset.id]).removed).toEqual([asset.id]);
+  await expect(restoredLibrary.removeRemote(asset.objectKey, r2)).rejects.toThrow('私人备份');
   expect(send).toHaveBeenCalledTimes(1);
 });
 

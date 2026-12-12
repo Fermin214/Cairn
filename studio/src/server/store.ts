@@ -2,7 +2,7 @@ import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import {
-  aboutSchema, albumSchema, articleSchema, extractMarkdownMediaIds, gameSchema, locales, localize,
+  aboutSchema, albumSchema, articleSchema, ContentValidationError, extractMarkdownMediaIds, gameSchema, locales, localize,
   mediaSchema, noteSchema, nowSchema, parseContent, siteSchema, splitMarkdown,
 } from '@cairn/shared';
 import type { Site } from '@cairn/shared';
@@ -62,11 +62,18 @@ export class ContentStore {
     return { kind, key, data, body, saved } as Entry<K>;
   }
 
-  list<K extends Collection>(kind: K): Entry<K>[] {
+  getValid<K extends Collection>(kind: K, key: string) {
+    try { return this.get(kind, key); }
+    catch (error) {
+      if (!(error instanceof SyntaxError || error instanceof ContentValidationError)) throw error;
+    }
+  }
+
+  list<K extends Collection>(kind: K, validOnly = false): Entry<K>[] {
     const entries = list(this.path(kind));
     const keys = isWritingCollection(kind) ? entries.filter(entry => entry.isDirectory()).map(entry => entry.name)
       : entries.filter(entry => entry.isFile() && entry.name.endsWith('.json')).map(entry => entry.name.slice(0, -5));
-    return keys.map(key => this.get(kind, key)).filter((entry): entry is Entry<K> => !!entry);
+    return keys.map(key => validOnly ? this.getValid(kind, key) : this.get(kind, key)).filter((entry): entry is Entry<K> => !!entry);
   }
 
   site() {
@@ -113,7 +120,7 @@ export class ContentStore {
       const site = this.site();
       const categories = kind === 'articles' ? site.articleCategories : site.albumCategories;
       if (!categories.some(category => category.id === data.category)) throw new StudioError(400, '所选分类已不存在，请重新选择');
-      if (this.list(kind).some(entry => entry.key !== key && entry.data.slug === data.slug)) {
+      if (this.list(kind, true).some(entry => entry.key !== key && entry.data.slug === data.slug)) {
         throw new StudioError(400, `自定义链接已被其他${kind === 'articles' ? '文章' : '影集'}使用，请换一个`);
       }
     }

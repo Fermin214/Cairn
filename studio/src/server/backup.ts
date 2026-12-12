@@ -7,7 +7,7 @@ import { contentAssetPath } from '@cairn/shared';
 import { collections, writingPages } from '../contracts.ts';
 import { readJson, StudioError, writeJson } from './fs-utils.ts';
 import { privateDirectory } from './local-settings.ts';
-import { publicationStatus, receiptSchema, recordReceipt, snapshotPath } from './publication-state.ts';
+import { backupMediaKeys, publicationStatus, receiptSchema, recordBackupMedia, recordReceipt, snapshotPath } from './publication-state.ts';
 import { originFiles } from './migration.ts';
 import { restoreWritingSources, syncWriting } from './writing-sources.ts';
 import { MediaLibrary } from './media.ts';
@@ -59,6 +59,10 @@ function copyPaths(source: ContentStore, target: ContentStore) {
   }
 }
 
+function externalMedia(store: ContentStore) {
+  return store.list('media').flatMap(({ data }) => 'url' in data ? [data] : []);
+}
+
 export async function createBackup(store: ContentStore, remote: string) {
   if (!backupRemote.test(remote)) throw new StudioError(400, '请填写私人 GitHub 仓库的 HTTPS 地址');
   privateDirectory(store.root);
@@ -86,12 +90,16 @@ export async function createBackup(store: ContentStore, remote: string) {
     } else await git.checkout(['--orphan', backupBranch]);
     copyPaths(store, target);
     const { last } = publicationStatus(store);
-    const external = store.list('media').filter(item => !('file' in item.data)).map(item => 'url' in item.data && item.data.url);
-    writeJson(target.path('cairn-backup.json'), { version: 1, receipt: last?.receipt, external });
-    if (last) copyPaths(last.store, new ContentStore(target.path('public-baseline')));
+    const baseline = new ContentStore(target.path('public-baseline'));
+    if (last) copyPaths(last.store, baseline);
+    const media = [...externalMedia(target), ...externalMedia(baseline)];
+    const external = [...new Set(media.map(item => item.url))];
+    const objectKeys = [...new Set([...backupMediaKeys(store), ...media.flatMap(item => item.objectKey ? [item.objectKey] : [])])].sort();
+    writeJson(target.path('cairn-backup.json'), { version: 1, receipt: last?.receipt, external, objectKeys });
     await git.raw(['add', '-f', '--all']);
     if ((await git.diff(['--cached', '--name-only'])).trim()) await git.commit('Back up Cairn site');
     await git.push('origin', backupBranch);
+    recordBackupMedia(store, objectKeys);
     const result = { remote, at: new Date().toISOString() };
     writeJson(store.path(backupStatusFile), result);
     return result;
@@ -105,17 +113,20 @@ export async function createBackup(store: ContentStore, remote: string) {
 export function restoreBackup(store: ContentStore, directory: string) {
   const source = new ContentStore(directory);
   if (existsSync(store.path('site.json'))) throw new StudioError(409, '请选择空目录恢复备份');
-  const metadata = readJson(source.path('cairn-backup.json')) as { version?: number; receipt?: unknown };
+  const metadata = readJson(source.path('cairn-backup.json')) as { version?: number; receipt?: unknown; objectKeys?: string[] };
   if (metadata.version !== 1) throw new StudioError(400, '无法识别此备份');
   const receipt = metadata.receipt ? receiptSchema.parse(metadata.receipt) : undefined;
   source.site();
   copyPaths(source, store);
   restoreWritingSources(store);
+  const baseline = new ContentStore(source.path('public-baseline'));
   if (receipt) {
-    const baseline = new ContentStore(source.path('public-baseline'));
     baseline.site();
     copyPaths(baseline, new ContentStore(store.path(`${snapshotPath(receipt.accountId, receipt.worker)}/input`)));
     recordReceipt(store, receipt, true);
   }
+  const media = [...externalMedia(source), ...(receipt ? externalMedia(baseline) : [])];
+  const objectKeys = [...metadata.objectKeys ?? [], ...media.flatMap(item => item.objectKey ? [item.objectKey] : [])];
+  if (objectKeys.length) recordBackupMedia(store, objectKeys);
   return { directory: store.root, url: receipt ? receipt.url : store.site().url };
 }

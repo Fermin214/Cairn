@@ -570,7 +570,7 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .settings-stack { gap: var(--form-section-gap); }
 .settings-stack .paper-section, .inspector .paper-section { border-block-start: 0; }
 .field .auto-textarea, .shared-markdown { field-sizing: content; resize: none; }
-.shared-body { margin-block: 14px; }
+.shared-body { align-content: start; margin-block: 14px; }
 .shared-body > .split { flex-wrap: wrap; overflow-wrap: anywhere; }
 .shared-body .publication-diff { margin-inline-start: 0; }
 .shared-markdown { min-block-size: 200px; inline-size: 100%; padding: 4px 0; border: 0; background: transparent; color: var(--ink); font: var(--text-body)/1.88 var(--font-sans); }

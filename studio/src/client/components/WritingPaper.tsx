@@ -16,7 +16,7 @@ import { AutoTextarea, Button, LanguageSwitch, SaveState, TranslateButton } from
 
 export type PaperHandle = { addMedia(): void; locateMedia(id: string, locale: Locale): void };
 
-export function WritingPaper({ label, back, save, promote, previewPath, reload, status, body, updateBody, title, updateTitle, subtitle, updateSubtitle, meta, properties, onLanguage, uploads, composition, album = false, summary = false, source, ref }: {
+export function WritingPaper({ label, back, save, promote, previewPath, reload, status, body, updateBody, title, updateTitle, subtitle, updateSubtitle, meta, properties, onLanguage, uploads, composition, album = false, summary = false, source, translationSource, ref }: {
   label: string; back?: () => void; save(): Promise<boolean>; promote?: PublishOptions['promote']; previewPath(): string | undefined;
   reload(): Promise<void>; status: SaveStatus;
   uploads: ReturnType<typeof useWritingUploads>;
@@ -29,6 +29,7 @@ export function WritingPaper({ label, back, save, promote, previewPath, reload, 
   album?: boolean;
   summary?: boolean;
   source?(locale: Locale): ReactNode;
+  translationSource?: { zh?: string; en?: string; revision?: string; ready: boolean; save?(text: string): Promise<void> };
   ref?: Ref<PaperHandle>;
 }) {
   const { bilingual, notify, refresh } = useStudio();
@@ -110,8 +111,10 @@ export function WritingPaper({ label, back, save, promote, previewPath, reload, 
           {updateSubtitle && <AutoTextarea className="paper-subtitle" aria-label={summary ? (locale === 'zh' ? '影集摘要' : 'Album summary') : (locale === 'zh' ? '副标题' : 'Subtitle')}
             placeholder={summary ? (locale === 'zh' ? '影集摘要' : 'Album summary') : (locale === 'zh' ? '副标题' : 'Subtitle')} value={subtitle?.[locale] ?? ''} onChange={event => updateSubtitle(locale, event.target.value)} />}
           {(mode === locale || (mode === 'split' && locale === 'zh')) && meta?.(locale)}
-          {locale === 'en' && <TranslateButton text={chinese.markdownText} translation={body.en} track={task => { translation.current = task; }}
-            onResult={text => updateBody('en', (english.frontmatter || chinese.frontmatter) + text)} />}
+          {locale === 'en' && <TranslateButton visible={translationSource?.ready ?? true}
+            text={translationSource?.zh ?? chinese.markdownText} translation={translationSource?.en ?? body.en} revision={translationSource?.revision}
+            track={task => { translation.current = task; }}
+            onResult={text => translationSource?.save ? translationSource.save(text) : updateBody('en', (english.frontmatter || chinese.frontmatter) + text)} />}
           </div>
           {source?.(locale) ?? <MarkdownEditor ref={editor => { if (editor) editors.current[locale] = editor; }} value={body[locale] ?? ''} english={locale === 'en'} video={album}
             pickMedia={insert => setPicker(() => insert)}

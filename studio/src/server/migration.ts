@@ -15,7 +15,8 @@ import { ContentStore } from './store.ts';
 
 export type Origin = { id: string; locale: Locale; path: string; root: 'upload' | 'vault' | 'site' | 'writing'; mode: 'copy' | 'relay' | 'shared';
   original: string; cairn: string; attachments: Record<string, string>; previousPath?: string; subdirectory?: string; directoryId?: string;
-  attachmentMedia?: Record<string, string>; previousCairn?: string; previousOriginal?: string };
+  vaultId?: string; linkRevision?: string; attachmentMedia?: Record<string, string>; previousCairn?: string; previousOriginal?: string };
+export const vaultIdentity = (root: string) => hash(root);
 export const originDirectory = '.cairn/obsidian';
 export const originPath = (id: string, locale: Locale) => `${originDirectory}/sources/${hash(id)}-${locale}.json`;
 export const originalAsset = (digest: string) => `${originDirectory}/attachments/${identifier.parse(digest)}`;
@@ -26,7 +27,7 @@ export function originFor(store: ContentStore, id: string, locale: Locale) {
 export function origins(store: ContentStore) {
   const root = store.path(`${originDirectory}/sources`);
   return existsSync(root) ? readdirSync(root).filter(file => file.endsWith('.json')).map(file => readJson(resolve(root, file)) as Origin)
-    .filter(record => store.get('articles', record.id)) : [];
+    .filter(record => existsSync(store.path(store.files('articles', record.id)[0]))) : [];
 }
 export function saveOrigin(store: ContentStore, record: Origin, assets?: Map<string, Buffer>) {
   privateDirectory(store.root);
@@ -114,6 +115,7 @@ export class ObsidianMigration {
   private notes = new Map<string, { original: string; body: string; metadata: Record<string, unknown>; references: { ref: Reference; path?: string; url?: string }[] }>();
   private busy = false;
   private root: Origin['root'];
+  private readonly vaultId?: string;
   private readonly library: MediaLibrary;
   private readonly settings: LocalSettings;
 
@@ -126,8 +128,16 @@ export class ObsidianMigration {
     const slugs = new Map(articles.map(({ data }) => [data.slug, data.id]));
     const categories = store.site().articleCategories;
     this.root = 'files' in input ? 'upload' : 'vault';
+    const vault = 'paths' in input ? obsidianVaultRoot(settings.obsidianDirectory ?? '') : undefined;
+    this.vaultId = vault && vaultIdentity(vault);
     this.sources = 'files' in input ? new Map(input.files.map(file => [normalizedPath(file.name), file.bytes]).filter(([name]) => scopedPath(name as string)) as [string, Buffer][])
-      : vaultFiles(obsidianVaultRoot(settings.obsidianDirectory ?? ''));
+      : vaultFiles(vault!);
+    const scopedOrigins = known.flatMap(record => {
+      if (record.vaultId !== this.vaultId) return [];
+      if (record.root === this.root) return [record];
+      if (this.root === 'vault' && record.root === 'writing') return [{ ...record, path: posix.join(record.subdirectory ?? '', record.path) }];
+      return [];
+    });
     const selected = 'files' in input ? [...this.sources.keys()] : [...new Set(input.paths)].filter(path => this.sources.has(path));
     const names = new Map<string, string[]>();
     for (const path of this.sources.keys()) {
@@ -153,11 +163,11 @@ export class ObsidianMigration {
       const title = localized(metadata.title, locale) || (heading ? markdownPlainText(markdownText.slice(heading.position?.start.offset, heading.position?.end.offset)) : '') || posix.basename(path, '.md');
       const body = heading?.position && !markdownText.slice(0, heading.position.start.offset).trim() && !localized(metadata.title, locale)
         ? markdownText.slice(heading.position.end.offset).trimStart() : markdownText;
-      const previous = known.find(record => record.path === path && record.root === this.root);
-      const renamed = !previous && known.filter(record => record.root === this.root && record.locale === locale && record.original === original && !this.sources.has(record.path));
+      const previous = scopedOrigins.find(record => record.path === path && record.locale === locale);
+      const renamed = !previous && scopedOrigins.filter(record => record.locale === locale && record.original === original && !this.sources.has(record.path));
       if (renamed && renamed.length === 1 && this.root === 'vault') issues.push(`可能从「${renamed[0].path}」改名，请在原文章中重新关联`);
       const stable = text(metadata.id ?? metadata.translationOf);
-      const id = previous?.id ?? `article-${hash(`${this.root}:${stable || path}`).slice(0, 24)}`;
+      const id = previous?.id ?? `article-${hash(`${this.root}:${this.vaultId ? `${this.vaultId}:` : ''}${stable || path}`).slice(0, 24)}`;
       const existing = articles.find(entry => entry.key === id);
       const requestedSlug = text(metadata.slug);
       let slug = existing?.data.slug ?? this.rows.find(row => row.id === id)?.slug ?? (identifier.safeParse(requestedSlug).success ? requestedSlug : slugify(posix.basename(path, '.md')) || id);
@@ -178,7 +188,7 @@ export class ObsidianMigration {
         previousPath: oldPath(metadata.permalink ?? metadata.oldPath ?? metadata.url), sourceCategory: sourceCategory || undefined, state, issues, locale });
       this.notes.set(path, { original, body, metadata, references: [] });
     }
-    const targets = new Map([...known.filter(record => record.root === this.root && articles.some(article => article.key === record.id)).map(record =>
+    const targets = new Map([...scopedOrigins.filter(record => articles.some(article => article.key === record.id)).map(record =>
       [record.path, { slug: articles.find(article => article.key === record.id)!.data.slug, locale: record.locale }] as const), ...this.rows.map(row => [row.path, row] as const)]);
     for (const row of this.rows) {
       const note = this.notes.get(row.path)!;
@@ -228,7 +238,7 @@ export class ObsidianMigration {
           const previous = originFor(store, row.id, row.locale);
           const entry = store.get('articles', row.id);
           if (previous?.mode === 'shared') throw new StudioError(409, '稿件已转为共享写作，请打开原稿');
-          if (previous && previous.path !== row.path || previous && entry?.body?.[row.locale] !== previous.cairn || !previous && entry?.body?.[row.locale]) {
+          if (previous && (previous.path !== row.path || previous.root !== this.root || previous.vaultId !== this.vaultId || entry?.body?.[row.locale] !== previous.cairn) || !previous && entry?.body?.[row.locale]) {
             throw new StudioError(409, '已有不同正文，请打开文章核对');
           }
           if (row.issues.some(issue => issue.startsWith('可能从'))) throw new StudioError(409, row.issues.find(issue => issue.startsWith('可能从'))!);
@@ -257,7 +267,7 @@ export class ObsidianMigration {
           }
           const data = entry ? { ...entry.data, category, ...(item.date ? { date: item.date } : {}), title: { ...entry.data.title, [row.locale]: entry.data.title[row.locale] || row.title } }
             : { id: row.id, slug: row.slug, date: item.date ?? row.date, category, status: 'draft', title: { [row.locale]: row.title }, description: { [row.locale]: localized(note.metadata.description ?? note.metadata.summary, row.locale) || undefined } };
-          const record: Origin = { id: row.id, locale: row.locale, path: row.path, root: this.root, mode: previous?.mode ?? 'copy', original: note.original,
+          const record: Origin = { id: row.id, locale: row.locale, path: row.path, root: this.root, vaultId: this.vaultId, mode: previous?.mode ?? 'copy', original: note.original,
             cairn: body, attachments, attachmentMedia, previousPath: redirects ? row.previousPath : previous?.previousPath };
           if (entry) store.save('articles', row.id, { data, body: { [row.locale]: body } });
           else {

@@ -39,14 +39,24 @@ function ArticleEditor({ initial, site, articles }: {
   const { navigate, overview } = useStudio();
   const media = useEntries('media');
   const action = useEntryAction();
-  const { entry, setEntry, updateBody, save: saveEntry, uploads, status, reload, saved, lastSaved, composition } = useWritingEntry<'articles'>(initial, prepareArticle);
-  const sources = useWritingSources(initial.key, saved, reload);
+  const { entry, setEntry, updateBody, save: saveEntry, uploads, status, reload, saved, lastSaved, composition } = useWritingEntry<'articles'>(initial, (draft, previous): Entry<'articles'> | undefined => {
+    const next = prepareArticle(draft, previous);
+    if (!next?.body) return next;
+    const body = { ...next.body };
+    for (const language of ['zh', 'en'] as const) {
+      if (sources.sources[language]?.mode === 'shared' || body[language] === previous.body?.[language]) delete body[language];
+    }
+    return { ...next, body };
+  });
+  const sources = useWritingSources(initial.key, saved, reload, initial.saved);
   const save = async () => await sources.flush() && await saveEntry();
   const properties = useWritingProperties('文章属性');
   const [manage, setManage] = useState(false);
   const [locale, setLocale] = useState<Locale>('zh');
   const categories = site.data.articleCategories;
   const data = entry.data;
+  const englishSource = sources.sources.en;
+  const chineseSource = sources.sources.zh;
   const label = overview?.sections?.writing?.label?.zh ?? '文章';
   const update = (value: Partial<Article>) => setEntry(previous => ({ ...previous, data: { ...previous.data, ...value } }));
   const manageCategories = async () => { if (await save()) setManage(true); };
@@ -59,7 +69,7 @@ function ArticleEditor({ initial, site, articles }: {
     <Localized label="摘要" value={data.description} onChange={description => update({ description })} lines={1} />
     <CoverFrame label="文章封面" media={media} value={data.coverMediaId} onChange={coverMediaId => update({ coverMediaId })} trackUpload={uploads.track} />
     <SlugField collection="writing" value={data.slug} previous={lastSaved()?.data.slug} onChange={slug => update({ slug })} />
-    {saved && <WritingSourceControls state={sources} locale={locale} slug={data.slug} save={saveEntry} />}
+    {saved && sources.sources[locale] !== undefined && <WritingSourceControls state={sources} locale={locale} slug={data.slug} save={saveEntry} />}
     {site.data.showReadTime && <small className="meta read-estimate">预计阅读 {minutes} 分钟（按字数自动估算）</small>}
     {saved && <div className="inspector-footer"><DeleteButton title={showText(data.title) || '未命名文章'} published={data.status === 'published'} disabled={action.busy} remove={async () => {
       if (await save()) void action.remove(entry, back);
@@ -71,7 +81,17 @@ function ArticleEditor({ initial, site, articles }: {
       previewPath={() => { const saved = lastSaved(); return saved && `writing/${saved.data.slug}/`; }} title={data.title} subtitle={data.subtitle} body={entry.body ?? {}}
       updateTitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, title: { ...previous.data.title, [locale]: text } } }))}
       updateSubtitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, subtitle: { ...previous.data.subtitle, [locale]: text } } }))}
-      updateBody={updateBody} source={language => sources.sources[language]?.mode === 'shared' ? <SharedBody state={sources} locale={language} /> : undefined} status={status} onLanguage={setLocale}
+      updateBody={updateBody} source={language => sources.sources[language] === undefined
+        ? <p className={sources.error ? 'field-error' : 'meta'} role="status">{sources.error || '正在读取正文…'}</p>
+        : sources.sources[language]?.mode === 'shared' ? <SharedBody state={sources} locale={language} /> : undefined}
+      translationSource={{
+        zh: chineseSource?.mode === 'shared' ? sources.draft.zh?.text ?? chineseSource.body : undefined,
+        en: englishSource?.mode === 'shared' ? sources.draft.en?.text ?? englishSource.body : undefined,
+        revision: englishSource?.revision,
+        ready: englishSource !== undefined && chineseSource !== undefined && !englishSource?.error && !chineseSource?.error,
+        save: englishSource?.mode === 'shared' ? sources.translate : undefined,
+      }}
+      status={sources.error ? 'error' : sources.saving ? 'saving' : sources.draft.zh || sources.draft.en ? 'pending' : status} onLanguage={setLocale}
       meta={language => <WritingCategories locale={language} categories={categories} value={data.category} onChange={category => update({ category })} manage={() => void manageCategories()}>
         <DateField label="发布日期" value={data.date} onChange={date => update({ date })} />
       </WritingCategories>} properties={properties.panel(inspector)} />

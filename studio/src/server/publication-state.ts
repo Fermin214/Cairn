@@ -40,6 +40,16 @@ export function publicationStatus(store: ContentStore) {
   return { state: (pending ? 'unverified' : last ? 'live' : existsSync(store.path('.cairn/new-site.json')) ? 'new' : 'unverified') as 'live' | 'new' | 'unverified', last };
 }
 
+const backupMediaPath = '.cairn/backup-media.json';
+export function backupMediaKeys(store: ContentStore) {
+  return new Set((json(store, backupMediaPath) ?? []) as string[]);
+}
+export function recordBackupMedia(store: ContentStore, keys: Iterable<string>) {
+  const saved = backupMediaKeys(store);
+  for (const key of keys) saved.add(key);
+  privateDirectory(store.root);
+  writeJson(store.path(backupMediaPath), [...saved].sort());
+}
 export function publishedMediaUsage(store: ContentStore, objectKey: string) {
   for (const [directory, manifest, usage] of [
     ['.cairn/public', 'receipt.json', '已上线版本'],
@@ -54,6 +64,7 @@ export function publishedMediaUsage(store: ContentStore, objectKey: string) {
       if (input.list('media').some(({ data }) => data.objectKey === objectKey)) return usage;
     }
   }
+  if (backupMediaKeys(store).has(objectKey)) return '私人备份';
 }
 
 type Work = { meta?: Record<string, unknown>; zh?: string; en?: string };
@@ -132,7 +143,8 @@ export function selectionRevision(store: ContentStore, items: Selection[], depen
   })]));
 }
 
-export function publicationChanges(store: ContentStore, base?: ContentStore): Change[] {
+export function publicationChanges(store: ContentStore, base?: ContentStore,
+  sourceErrors: { id: string; locale: 'zh' | 'en'; message: string }[] = []): Change[] {
   const changes: Change[] = [];
   const invalid = (item: Selection, label: string, cause: unknown, draft = false) => {
     const message = validationMessage(cause, store.root) ?? (cause instanceof StudioError ? cause.message : '请检查文件格式');
@@ -192,6 +204,16 @@ export function publicationChanges(store: ContentStore, base?: ContentStore): Ch
         }
       } else if (!equal(local, before)) changes.push(item);
     }
+  }
+  for (const { id, locale, message } of sourceErrors) {
+    if (locale === 'en' && !site.bilingual) continue;
+    const article = store.getValid('articles', id);
+    if (!article) continue;
+    const change = changes.find(item => item.kind === 'articles' && item.id === id && (!item.part || item.part === locale));
+    if (change) change.error = change.impact = [change.error, message].filter(Boolean).join('；');
+    else changes.push({ kind: 'articles', id, part: base?.get('articles', id) ? locale : undefined, action: 'update',
+      label: article.data.title[locale] || article.data.title.zh || article.data.title.en || id,
+      draft: article.data.status === 'draft', error: message, impact: message });
   }
   return changes;
 }

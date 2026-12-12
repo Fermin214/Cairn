@@ -45,7 +45,7 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
     const result = await api<Plan>('/publish/plan', 'POST', { worker, accountId });
     setPlan(result); resetDependencies();
     setFull(!result.last && (!!result.replace || overview?.publication?.state !== 'new'));
-    setSelected(result.changes.filter(item => promote ? item.kind === promote.kind && item.id === promote.key : articles ? item.kind === 'articles' && articles.includes(item.id) : !item.draft && (!!result.last || item.kind === 'site' && item.id === 'identity')).map(key));
+    setSelected(result.changes.filter(item => !item.error && (promote ? item.kind === promote.kind && item.id === promote.key : articles ? item.kind === 'articles' && articles.includes(item.id) : !item.draft && (!!result.last || item.kind === 'site' && item.id === 'identity'))).map(key));
   }
   async function prepare() {
     if (!beforePublish && !await flushEdits()) return;
@@ -72,7 +72,7 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
         {plan.replace && <p className="meta">此 Worker 的线上版本与本地记录不同。整站发布将替换访客看到的内容。</p>}
         {<label className="actions"><input type="checkbox" checked={full} onChange={event => { setFull(event.target.checked); resetDependencies(); }} />整站发布并建立线上基线</label>}
         <ul className="rows publish-list">{plan.changes.map(item => <li key={key(item)}><label className="publish-choice">
-          <input type="checkbox" checked={(full && !item.draft) || selected.includes(key(item))} disabled={full && !item.draft}
+          <input type="checkbox" checked={(full && !item.draft) || selected.includes(key(item))} disabled={!!item.error || full && !item.draft}
             onChange={event => { const checked = event.target.checked; setSelected(current => checked ? [...current, key(item)] : current.filter(value => value !== key(item))); resetDependencies(); }} />
           <span>{changeName(item)}{item.impact && <span className="meta publish-impact">{item.impact}</span>}</span>
         </label>{item.before !== undefined && <details className="publication-diff"><summary>查看差异</summary>

@@ -19,13 +19,14 @@ export function editingPreview(directory, refresh) {
       const roots = new Set(['site.json', 'now.json', 'theme.json', 'theme.css', 'writing', 'articles', 'gallery', 'games', 'notes', 'pages', 'media', 'assets']);
       server.watcher.add(directory);
       server.watcher.add(writingPaths);
+      server.watcher.add(resolve(directory, '.cairn/obsidian/sources'));
       let timer;
       let writingTimer;
       server.watcher.add(resolve(directory, '.cairn/media-staging'));
       server.watcher.on('all', (event, file) => {
         if (!['add', 'change', 'unlink'].includes(event)) return;
         const path = relative(directory, file).split(sep).join('/');
-        if (writingPaths.some(root => {
+        if (path.startsWith('.cairn/obsidian/sources/') || /^articles\/[^/]+\/meta\.json$/.test(path) || writingPaths.some(root => {
           const child = relative(root, file).split(sep).join('/');
           return child && !child.startsWith('..') && !child.split('/').some(part => part.startsWith('.'));
         })) {
