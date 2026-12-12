@@ -6,22 +6,24 @@ import { hash, readJson, StudioError } from './fs-utils.ts';
 import { MediaLibrary } from './media.ts';
 import { syncWriting, writingPaths } from './writing-sources.ts';
 import { CandidatePreview, candidateInput, prepareCandidate, UnresolvedPublishDependencies } from './candidate.ts';
-import { discardSession, editsInput, readField, readProposal, runEdit } from './edits.ts';
+import { discardSession, editsInput, cleanupStaleProposals, listProposals, readField, readProposal, runEdit } from './edits.ts';
+import { preferenceCommandInput, runPreferenceCommand } from './preferences.ts';
 import { publicationStatus } from './publication-state.ts';
 import { privateDirectory } from './local-settings.ts';
 import type { Preview } from './preview.ts';
 import type { ContentStore } from './store.ts';
 import { isExampleWorkspace } from './workspace.ts';
-import { operationId, sessionSchema } from '@cairn/shared';
+import { operationId, sessionSchema, targetLabel } from '@cairn/shared';
 
 export const connectionSchema = z.object({ port: z.number().int().min(1).max(65535), token: z.string().regex(/^[a-f\d]{64}$/),
   pid: z.number().int().positive(), owner: z.enum(['studio', 'cli', 'plugin']) });
 export type Connection = z.infer<typeof connectionSchema>;
 export const localCommand = z.union([editsInput, z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('status') }),
-  z.strictObject({ action: z.literal('preview'), session: sessionSchema.default('local'), proposal: operationId.optional() }),
+  z.strictObject({ action: z.literal('preview'), session: sessionSchema.default('local'), proposal: operationId.optional(), route: z.string().max(400).optional(), scrollY: z.number().min(0).optional() }),
   z.strictObject({ action: z.literal('preview-stop') }),
   z.strictObject({ action: z.literal('publish-prepare'), input: candidateInput }),
+  z.strictObject({ action: z.literal('preferences'), input: preferenceCommandInput }),
   z.strictObject({ action: z.literal('shutdown') }),
 ])]);
 export type LocalCommand = z.input<typeof localCommand>;
@@ -63,6 +65,7 @@ export class LocalCommands {
   bind(store: ContentStore, port: number, owner: Connection['owner']) {
     this.unbind();
     if (isExampleWorkspace(store.root)) return;
+    cleanupStaleProposals(store);
     const connection = { port, owner, token: randomBytes(32).toString('hex'), pid: process.pid };
     privateDirectory(store.root);
     writeFileSync(connectionFile(store), JSON.stringify(connection), { mode: 0o600 });
@@ -92,26 +95,49 @@ export class LocalCommands {
         const proposal = command.proposal && readProposal(store, command.proposal);
         if (proposal && (proposal.session !== command.session || proposal.siteId !== hash(store.root))) throw new StudioError(403, '提案属于另一个站点或会话');
         await syncWriting(new MediaLibrary(store, false));
-        const address = new URL(await preview.start(store.root, writingPaths(store)));
+        const base = await preview.start(store.root, writingPaths(store));
+        const address = new URL(command.route ? command.route.replace(/^\/+/, '') : '', base);
         if (proposal) {
           address.searchParams.set('cairn-proposal', proposal.id);
           address.searchParams.set('cairn-session', command.session);
         }
-        address.hash = `cairn-session=${command.session}`;
+        const hashParams = new URLSearchParams({ 'cairn-session': command.session });
+        if (command.scrollY !== undefined && command.scrollY > 0) hashParams.set('cairn-scroll', String(Math.round(command.scrollY)));
+        address.hash = hashParams.toString();
         if (this.binding !== binding) throw new StudioError(403, '工作台的站点连接已失效，请重新连接');
         this.sessions.add(command.session);
-        return { url: address.href, studioUrl: `http://127.0.0.1:${binding.connection.port}/`, siteId: hash(store.root), session: command.session };
+        return {
+          url: address.href,
+          studioUrl: `http://127.0.0.1:${binding.connection.port}/`,
+          siteId: hash(store.root),
+          session: command.session,
+          proposals: listProposals(store, command.session).map(item => ({ id: item.id, label: item.label, count: item.changes.length })),
+          viewState: preview.viewState(command.session) ?? null,
+        };
       }
       case 'preview-stop': await preview.stop(); await this.visitor.stop(); return { stopped: true };
       case 'selection': {
+        if (command.clear) {
+          preview.clearSelection(command.session);
+          return { selection: null, viewState: preview.viewState(command.session) ?? null };
+        }
         const selection = preview.selection(command.session);
-        if (!selection) return { selection: null };
-        return { selection, current: readField(store, selection.target), siteId: hash(store.root) };
+        if (!selection) return { selection: null, viewState: preview.viewState(command.session) ?? null };
+        return {
+          selection: { ...selection, label: selection.label ?? targetLabel(selection.target, selection.displayedLocale) },
+          current: readField(store, selection.target),
+          siteId: hash(store.root),
+          viewState: preview.viewState(command.session) ?? null,
+        };
       }
       case 'end-session': {
         this.sessions.delete(command.session);
         preview.clearSelection(command.session);
         return runEdit(store, command);
+      }
+      case 'preferences': {
+        if (isExampleWorkspace(store.root) && command.input.subaction !== 'get') throw new StudioError(403, '请先建立自己的站点');
+        return runPreferenceCommand(store, command.input);
       }
       case 'publish-prepare': {
         try { return await prepareCandidate(store, this.visitor, command.input, cloudVersion); }

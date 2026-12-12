@@ -14,11 +14,28 @@ Cairn 官方项目是 `https://github.com/Fermin214/Cairn`。用户只有建站�
 - 沿用用户提供的身份、原稿和联系方式。简介缺失时保留空白。可先预览只含站名的名片。
 - 让作者用 `preview` 返回的本机地址看实景。在 DSH 可调用 `cairn_site`，分享页面选区后读 `selection`，用返回的语义字段和版本继续编辑。
 
-## 字段修改
+## 字段修改与多方案提案
 
-在仓库目录运行 `npm run studio -- <命令> --json`。`read --target` 接收 JSON，例如 `{"kind":"site","field":"author","locale":"zh"}`。
+在仓库目录运行 `npm run studio -- <命令> --json`。`read --target` 接收 JSON：
+- 站点文案：`{"kind":"site","field":"author"|"greeting"|"description"|"homeRecentWriting"|"homeRecentGames"|"homeFeaturedAlbums","locale":"zh"|"en"}`
+- 文章文字：`{"kind":"articles","id":"文章ID","field":"title"|"subtitle"|"description","locale":"zh"|"en"}`
+- 全站外观：`{"kind":"theme","field":"appearance"}`
 
-`propose --input` 接收 `{"changes":[{"target":{...},"baseRevision":"来自 read 的值","value":"新文字"}]}`。每项都有被改对象、原版本和影响范围。可用 `preview --proposal <ID>` 看提案。用 `apply <提案ID>` 采纳，可加 `--indexes` 传要采纳的零起始序号数组，`undo <操作ID>` 撤销仍与采纳值一致的字段。手动接手可在 Studio 的「首页」编辑作者署名。切换语言时留意显示文字是否来自另一语言。
+`propose --input` 接收 `{"label":"可选名称","changes":[{"target":{...},"baseRevision":"来自 read 的值","value":"新值"}]}`。每站最多同时保留 3 份未采纳提案、单份上限 1 MiB、超过 24 小时的孤儿提案会在启动或新提案时清理。可用 `preview --proposal <ID>`（可加 `--route`）查看提案效果，用 `propose list` 查看当前会话提案，用 `propose discard <ID>` 放弃提案；用 `apply <提案ID>` 采纳（`--indexes` 指定零起始序号局部采纳），用 `undo <操作ID>` 撤销。
+
+`selection` 可读取作者在预览中点选分享的对象与版本，加 `--clear` 可清除当前选区。在 DSH 可通过 `cairn_site` 的 `status` / `preview` / `selection` / `read` / `propose` / `proposals` / `discard` / `apply` / `undo` / `preferences` 对等操作。
+
+## 个人偏好（.cairn/preferences.md）
+
+每座站点独立维护 `.cairn/preferences.md`，按 `视觉审美` / `写作口吻` / `翻译` / `禁忌` 四个二级标题分区、每条一行。硬上限 60 行或 4,000 Unicode 字符，达到 48 行或 3,200 字符时优先压缩合并同类条目；外部手动改超限时保留原文供作者整理并暂停自动注入，严禁静默截断。
+
+- 读取状态与待确认跨作品建议：`npm run studio -- preferences get --json`
+- 预检合并/冲突差异：`npm run studio -- preferences propose --partition 翻译 --text "..." --json`
+- 写入偏好规则（同范围冲突须先向作者展示前后差异并加 `--confirmed`）：`npm run studio -- preferences apply --partition 翻译 --text "..." [--confirmed] --json`
+- 处理跨作品学习建议：`npm run studio -- preferences suggestion --decision <adopt|rewrite|ignore|disable|enable> [--signature ID] [--text "..."] --json`
+- 删除规则：`npm run studio -- preferences delete --partition 翻译 --text "..." --json`
+
+只有 `.cairn/preferences.md` 中已确认的规则可随 `cairn-backup` 私人备份迁移；所有偏好与本地学习线索严格排除在公开构建、RSS、Sitemap 与诊断输出之外。
 
 ## 访客候选
 

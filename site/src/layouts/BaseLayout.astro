@@ -13,7 +13,7 @@ import { href, otherLocale, translated } from '../lib/i18n.ts';
 import Icon from '../components/Icon.astro';
 import StudioCanvas from '../components/StudioCanvas.astro';
 import EditSelection from '../components/EditSelection.astro';
-import { editable, previewAuthor } from '../lib/editable.ts';
+import { editable, previewAppearance, previewAuthor } from '../lib/editable.ts';
 
 interface Props {
   locale: Locale;
@@ -50,7 +50,7 @@ const siteUrl = site.url || Astro.url.origin;
       document.documentElement.dataset.theme = theme === 'light' || theme === 'dark'
         ? theme : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     </script>
-    <style is:inline set:html={content.appearance}></style>
+    <style is:inline set:html={previewAppearance(content.appearance)}></style>
     <title>{title ? `${title} · ${site.name}` : site.name}</title>
     <meta name="description" content={description || localize(site.description, locale) || site.name} />
     <meta name="author" content={author} />
@@ -112,9 +112,9 @@ const siteUrl = site.url || Astro.url.origin;
           <a class="footer-link" href={feedPath}>RSS</a>
         </div>
       </div>
-      {includeDrafts && <EditSelection locale={locale} />}
     </footer>
     {includeDrafts && <StudioCanvas />}
+    {includeDrafts && <EditSelection locale={locale} route={route} />}
   </body>
 </html>
 <script>

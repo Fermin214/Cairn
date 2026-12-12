@@ -6,3 +6,4 @@ export * from './signal.ts';
 export * from './artalk.ts';
 export * from './operations.ts';
 export * from './theme.ts';
+export * from './preferences.ts';

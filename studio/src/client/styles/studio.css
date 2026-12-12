@@ -588,3 +588,16 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 
 .row-with-delete:has(> .check) { grid-template-columns: minmax(24px, auto) minmax(0, 1fr) auto; }
 .row-with-delete > .check:has(input[aria-label]) { justify-self: start; }
+
+.pref-add { display: grid; grid-template-columns: minmax(112px, auto) minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.pref-groups { display: grid; gap: 12px; }
+.pref-group h3 { margin: 0 0 6px; }
+.pref-rule-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.pref-suggestions { display: grid; gap: 10px; border-top: 1px solid var(--border); padding-top: 12px; }
+.pref-suggestion { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+.pref-diff { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+@media (max-width: 640px) {
+  .pref-add { grid-template-columns: minmax(0, 1fr); }
+  .pref-add > .button { justify-self: start; }
+  .pref-suggestion { flex-direction: column; align-items: stretch; }
+}

@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { parse } from 'yaml';
@@ -7,6 +7,7 @@ import { contentAssetPath } from '@cairn/shared';
 import { collections, writingPages } from '../contracts.ts';
 import { readJson, StudioError, writeJson } from './fs-utils.ts';
 import { privateDirectory } from './local-settings.ts';
+import { confirmedBackupPreferences, preferencesFile } from './preferences.ts';
 import { backupMediaKeys, publicationStatus, receiptSchema, recordBackupMedia, recordReceipt, snapshotPath } from './publication-state.ts';
 import { originFiles } from './migration.ts';
 import { restoreWritingSources, syncWriting } from './writing-sources.ts';
@@ -41,6 +42,7 @@ function matches(glob: string) { return new RegExp(`^${glob.split('*').map(part 
 
 export function backupFiles(store: ContentStore) {
   const paths = [...originFiles(store), 'site.json', 'now.json', 'redirects.json', 'theme.json', 'theme.css', '.cairn/theme-history.json'];
+  if (confirmedBackupPreferences(store)) paths.push(preferencesFile);
   for (const page of writingPages) paths.push(...store.files(page, 'index'));
   for (const kind of collections) for (const entry of store.list(kind)) {
     paths.push(...store.files(kind, entry.key));
@@ -53,9 +55,11 @@ export function backupFiles(store: ContentStore) {
 }
 
 function copyPaths(source: ContentStore, target: ContentStore) {
+  const confirmedPrefs = confirmedBackupPreferences(source);
   for (const path of backupFiles(source)) {
     mkdirSync(dirname(target.path(path)), { recursive: true });
-    cpSync(source.path(path), target.path(path));
+    if (path === preferencesFile && confirmedPrefs) writeFileSync(target.path(path), confirmedPrefs);
+    else cpSync(source.path(path), target.path(path));
   }
 }
 

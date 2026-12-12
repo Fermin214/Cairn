@@ -8,7 +8,8 @@
     "./markdown": "./src/markdown.ts",
     "./signal": "./src/signal.ts",
     "./theme": "./src/theme.ts",
-    "./schemas": "./src/schemas.ts"
+    "./schemas": "./src/schemas.ts",
+    "./preferences": "./src/preferences.ts"
   },
   "dependencies": {
     "culori": "4.0.2",

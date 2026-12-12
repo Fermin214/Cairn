@@ -1,31 +1,75 @@
 import { randomUUID } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { z } from 'zod';
-import { changeSchema, fieldRevision, homeCopyFields, operationId, sessionSchema, targetSchema } from '@cairn/shared';
+import {
+  changeSchema, fieldRevision, homeCopyFields, operationId, safeThemeCss, sessionSchema,
+  targetSchema, themeCss, themeSchema, validateTheme,
+} from '@cairn/shared';
 import type { EditTarget } from '@cairn/shared';
 import { hash, readJson, StudioError, writeJson } from './fs-utils.ts';
 import { privateDirectory } from './local-settings.ts';
+import { appearance, saveAppearance } from './theme-history.ts';
 import type { ContentStore } from './store.ts';
 
-export const proposalInput = z.strictObject({ session: sessionSchema.default('local'), changes: z.array(changeSchema).min(1), replace: operationId.optional() });
+export const proposalInput = z.strictObject({
+  session: sessionSchema.default('local'),
+  label: z.string().trim().max(80).optional(),
+  changes: z.array(changeSchema).min(1),
+  replace: operationId.optional(),
+});
 const recordedChange = changeSchema.extend({ before: z.string(), affected: z.array(z.string()).optional() });
-const proposalSchema = z.object({ id: operationId, session: sessionSchema, siteId: z.string(), changes: z.array(recordedChange) });
+const proposalSchema = z.object({
+  id: operationId,
+  session: sessionSchema,
+  siteId: z.string(),
+  label: z.string().optional(),
+  createdAt: z.string().optional(),
+  changes: z.array(recordedChange),
+});
 const undoSchema = z.object({ id: operationId, changes: z.array(recordedChange) });
 export const editsInput = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('read'), target: targetSchema }),
   z.strictObject({ action: z.literal('propose'), input: proposalInput }),
+  z.strictObject({ action: z.literal('proposals'), session: sessionSchema.default('local') }),
+  z.strictObject({ action: z.literal('discard'), id: operationId, session: sessionSchema.default('local') }),
   z.strictObject({ action: z.literal('apply'), id: operationId, session: sessionSchema.default('local'), indexes: z.array(z.number().int().nonnegative()).min(1).optional() }),
   z.strictObject({ action: z.literal('undo'), id: operationId }),
-  z.strictObject({ action: z.literal('selection'), session: sessionSchema.default('local') }),
+  z.strictObject({ action: z.literal('selection'), session: sessionSchema.default('local'), clear: z.boolean().optional() }),
   z.strictObject({ action: z.literal('end-session'), session: sessionSchema }),
 ]);
 
+const appearanceInputSchema = z.strictObject({ theme: themeSchema, css: z.string().max(100_000) });
+
+function parseAppearanceChange(value: string) {
+  let parsed: unknown;
+  try { parsed = JSON.parse(value); } catch { throw new StudioError(400, '外观提案须为包含 theme 与 css 的 JSON'); }
+  const data = appearanceInputSchema.parse(parsed);
+  try {
+    themeCss(data.theme);
+    if (data.theme.customCss !== false) safeThemeCss(data.css);
+  } catch (error) {
+    throw new StudioError(400, (error as Error).message);
+  }
+  const check = validateTheme(data.theme);
+  if (check.issues.length) {
+    throw new StudioError(400, check.issues.map(issue =>
+      `${issue.mode} ${issue.use}：${issue.ratio.toFixed(2)}:1，最低 ${issue.minimum}:1`).join('；'));
+  }
+  return data;
+}
+
 export function readField(store: ContentStore, target: EditTarget) {
+  if (target.kind === 'theme') {
+    const current = appearance(store);
+    const value = JSON.stringify({ theme: current.theme, css: current.css });
+    return { target, value, baseRevision: fieldRevision(target, value), affected: ['全站外观与主题样式'] };
+  }
   const { locale, field } = target;
   if (target.kind === 'articles') {
     const entry = store.get('articles', target.id);
     if (!entry) throw new StudioError(404, `找不到文章 ${target.id}`);
-    const value = entry.data.title[locale] ?? '';
+    const fieldName = field as 'title' | 'subtitle' | 'description';
+    const value = entry.data[fieldName]?.[locale] ?? '';
     const section = locale === 'en' ? '/en/' : '/';
     return { target, value, baseRevision: fieldRevision(target, value), affected: [section, `${section}writing/`,
       `${section}writing/${entry.data.slug}/`, `${section}rss.xml`] };
@@ -48,11 +92,23 @@ function writeFields(store: ContentStore, changes: z.infer<typeof changeSchema>[
     return updated;
   };
   for (const { target, value } of changes) {
+    if (target.kind === 'theme') {
+      saveAppearance(store, parseAppearanceChange(value));
+      continue;
+    }
     const { field, locale } = target;
     if (target.kind === 'articles') {
       const entry = articles.get(target.id) ?? readArticle(target.id)!;
-      entry.data.title = localized(entry.data.title, locale, value);
-      if (entry.data.status === 'published' && !Object.keys(entry.data.title).length) throw new StudioError(400, '已公开文章至少保留一种语言的标题');
+      const fieldName = field as 'title' | 'subtitle' | 'description';
+      const next = localized(entry.data[fieldName] ?? {}, locale, value);
+      if (fieldName === 'title') {
+        entry.data.title = next;
+        if (entry.data.status === 'published' && !Object.keys(entry.data.title).length) throw new StudioError(400, '已公开文章至少保留一种语言的标题');
+      } else if (fieldName === 'subtitle') {
+        entry.data.subtitle = Object.keys(next).length ? next : undefined;
+      } else {
+        entry.data.description = next;
+      }
       articles.set(target.id, entry);
     } else if (field === 'author' || field === 'greeting' || field === 'description') {
       site.data[field] = localized(site.data[field], locale, value);
@@ -76,39 +132,93 @@ export function readProposal(store: ContentStore, id: string) {
   catch { throw new StudioError(404, '提案已结束，请重新生成差异'); }
 }
 
+export function cleanupStaleProposals(store: ContentStore, maxAgeMs = 24 * 60 * 60_000) {
+  const folder = store.path(proposals);
+  if (!readdirSyncSafe(folder).length) return 0;
+  let removed = 0;
+  for (const file of readdirSync(folder)) {
+    const path = store.path(`${proposals}/${file}`);
+    if (file.endsWith('.json') && Date.now() - statSync(path).mtimeMs > maxAgeMs) {
+      rmSync(path, { force: true });
+      removed++;
+    }
+  }
+  return removed;
+}
+
+function readdirSyncSafe(folder: string) {
+  try { return readdirSync(folder); } catch { return []; }
+}
+
+export function listProposals(store: ContentStore, session: string) {
+  cleanupStaleProposals(store);
+  const siteId = hash(store.root);
+  const folder = store.path(proposals);
+  return readdirSyncSafe(folder)
+    .filter(file => file.endsWith('.json'))
+    .flatMap(file => {
+      const id = operationId.safeParse(file.replace(/\.json$/, ''));
+      if (!id.success) return [];
+      try {
+        const item = readProposal(store, id.data);
+        return item.session === session && item.siteId === siteId ? [item] : [];
+      } catch {
+        return [];
+      }
+    });
+}
+
 export function discardSession(store: ContentStore, session: string) {
   mkdirSync(store.path(proposals), { recursive: true });
   for (const file of readdirSync(store.path(proposals))) {
     const id = operationId.safeParse(file.replace(/\.json$/, ''));
-    if (id.success && file.endsWith('.json') && readProposal(store, id.data).session === session) rmSync(proposalPath(store, id.data));
+    if (id.success && file.endsWith('.json')) {
+      try {
+        if (readProposal(store, id.data).session === session) rmSync(proposalPath(store, id.data), { force: true });
+      } catch {
+        rmSync(proposalPath(store, id.data), { force: true });
+      }
+    }
   }
 }
 
 export function edit(store: ContentStore, request: z.infer<typeof editsInput>) {
   if (request.action === 'read') return readField(store, request.target);
+  if (request.action === 'proposals') return listProposals(store, request.session);
   if (request.action === 'selection') return;
   if (request.action === 'end-session') { discardSession(store, request.session); return { ended: true }; }
+  if (request.action === 'discard') {
+    const proposal = readProposal(store, request.id);
+    if (proposal.session !== request.session || proposal.siteId !== hash(store.root)) throw new StudioError(403, '提案属于另一个站点或会话');
+    rmSync(proposalPath(store, request.id), { force: true });
+    return { discarded: request.id };
+  }
   if (request.action === 'propose') {
     const input = request.input;
     const seen = new Set<string>();
     const changes = input.changes.map(change => {
+      if (change.target.kind === 'theme') parseAppearanceChange(change.value);
       const current = readField(store, change.target);
       if (current.baseRevision !== change.baseRevision) throw new StudioError(409, '字段已变化，请重新读取后生成差异');
       if (seen.has(current.baseRevision)) throw new StudioError(400, '同一字段只可提出一项改动');
       seen.add(current.baseRevision);
       return { ...change, before: current.value, affected: current.affected };
     });
-    const proposal = { siteId: hash(store.root), id: randomUUID(), session: input.session, changes };
+    const proposal = {
+      siteId: hash(store.root),
+      id: randomUUID(),
+      session: input.session,
+      ...(input.label ? { label: input.label } : {}),
+      createdAt: new Date().toISOString(),
+      changes,
+    };
     if (Buffer.byteLength(JSON.stringify(proposal)) > 1024 * 1024) throw new StudioError(400, '提案超过 1 MiB，请拆分作品');
     mkdirSync(store.path(proposals), { recursive: true });
-    for (const file of readdirSync(store.path(proposals))) {
-      const path = store.path(`${proposals}/${file}`);
-      if (file.endsWith('.json') && Date.now() - statSync(path).mtimeMs > 24 * 60 * 60_000) rmSync(path);
-    }
+    cleanupStaleProposals(store);
     if (input.replace && readProposal(store, input.replace).session !== input.session) throw new StudioError(403, '提案属于另一个会话');
     if (!input.replace && readdirSync(store.path(proposals)).length >= 3) throw new StudioError(409, '已有三份提案，请放弃或替换一份');
     writeJson(proposalPath(store, proposal.id), proposal);
-    if (input.replace) rmSync(proposalPath(store, input.replace));
+    if (input.replace) rmSync(proposalPath(store, input.replace), { force: true });
     return proposal;
   }
   if (request.action === 'undo') {

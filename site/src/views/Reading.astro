@@ -18,6 +18,8 @@ const { Content, headings } = await render(entry);
 const category = articleCategory(post.category);
 const target = { kind: 'articles', id: post.id, field: 'title', locale } as const;
 const title = previewValue(target, post.title[locale], localize(post.title, locale), post.title[locale === 'zh' ? 'en' : 'zh'] || '');
+const subtitleTarget = { kind: 'articles', id: post.id, field: 'subtitle', locale } as const;
+const subtitle = previewValue(subtitleTarget, post.subtitle?.[locale], post.subtitle ? localize(post.subtitle, locale) : '', '');
 const linkedGame = content.games.some(game => game.postId === post.id);
 ---
 <BaseLayout locale={locale} route={`writing/${post.slug}`} title={title} description={localize(post.description, locale)} fallback={fallback}>
@@ -32,7 +34,7 @@ const linkedGame = content.games.some(game => game.postId === post.id);
           {content.site.showReadTime && <span>{readTime(post.body, locale)}</span>}
         </div>
         <h1 class="article-title" {...editable(target, post.title[locale], post.title[locale] ? locale : post.title.zh ? 'zh' : 'en')}>{title}</h1>
-        {post.subtitle && <p class="article-subtitle">{localize(post.subtitle, locale)}</p>}
+        {(post.subtitle || subtitle) && <p class="article-subtitle" {...editable(subtitleTarget, post.subtitle?.[locale], post.subtitle?.[locale] ? locale : post.subtitle?.zh ? 'zh' : 'en')}>{subtitle}</p>}
         {fallback && <p class="translation-note">{translated(locale, '此文暂提供英文原文。', 'This article is available in Chinese.')}</p>}
       </header>
       <div class="prose" lang={bodyLocale} data-lightbox-group

@@ -10,7 +10,20 @@ const site = join(repositoryRoot, 'site');
 const require = createRequire(join(site, 'package.json'));
 
 const clearedSelection = z.object({ session: sessionSchema, clear: z.literal(true) });
-const selectionSchema = z.object({ session: sessionSchema, target: targetSchema, baseRevision: z.string(), displayedLocale: z.enum(['zh', 'en']) });
+const viewStateSchema = z.object({
+  session: sessionSchema,
+  route: z.string().max(400).optional(),
+  locale: z.enum(['zh', 'en']).optional(),
+  scrollY: z.number().min(0).optional(),
+  proposal: z.string().optional(),
+});
+const selectionSchema = z.object({
+  session: sessionSchema,
+  target: targetSchema,
+  baseRevision: z.string(),
+  displayedLocale: z.enum(['zh', 'en']),
+  label: z.string().max(120).optional(),
+});
 
 export class Preview {
   private readonly writingChanged?: () => void;
@@ -19,12 +32,15 @@ export class Preview {
   private directory?: string;
   private writingPaths: string[] = [];
   private selections = new Map<string, { data: z.infer<typeof selectionSchema>; expires: number }>();
+  private viewStates = new Map<string, { route?: string; locale?: 'zh' | 'en'; scrollY?: number; proposal?: string }>();
 
   selection(session: string) {
     const selection = this.selections.get(session);
     if (selection && selection.expires > Date.now()) return selection.data;
     this.selections.delete(session);
   }
+
+  viewState(session: string) { return this.viewStates.get(session); }
 
   clearSelection(session: string) { this.selections.delete(session); }
   private changing: Promise<unknown> = Promise.resolve();
@@ -53,6 +69,16 @@ export class Preview {
       if (child !== this.child) return;
       if (message?.type === 'writing-change') { this.writingChanged?.(); return; }
       if (message?.type !== 'selection') return;
+      const view = viewStateSchema.safeParse(message.data);
+      if (view.success && (view.data.route !== undefined || view.data.locale !== undefined || view.data.scrollY !== undefined || view.data.proposal !== undefined)) {
+        const previous = this.viewStates.get(view.data.session);
+        this.viewStates.set(view.data.session, {
+          route: view.data.route ?? previous?.route,
+          locale: view.data.locale ?? previous?.locale,
+          scrollY: view.data.scrollY ?? previous?.scrollY,
+          proposal: view.data.proposal,
+        });
+      }
       const cleared = clearedSelection.safeParse(message.data);
       if (cleared.success) { this.clearSelection(cleared.data.session); return; }
       const selection = selectionSchema.safeParse(message.data);
@@ -89,6 +115,7 @@ export class Preview {
 
   private async close() {
     this.selections.clear();
+    this.viewStates.clear();
     const child = this.child;
     if (!child) return;
     child.kill();

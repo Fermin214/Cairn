@@ -41,8 +41,27 @@ type Notice = { message: string; error: boolean };
 type UndoAction = { undo: () => void; commit?: () => void };
 type UndoNotice = { message: string; actions: UndoAction[]; remaining: number };
 
+function mapSiteRouteToHash(siteRoute: string) {
+  const clean = siteRoute.replace(/^\/+|\/+$/g, '').replace(/^en(?:\/|$)/, '');
+  if (!clean) return 'home';
+  if (clean === 'writing') return 'articles';
+  if (clean.startsWith('writing/')) return `articles/${clean.slice('writing/'.length)}`;
+  if (clean.startsWith('gallery/')) return 'gallery';
+  const section = clean.split('/')[0];
+  return items.some(item => item.id === section) ? section : 'overview';
+}
+
 export function App() {
-  const [route, setRoute] = useState(() => location.hash.slice(1));
+  const [route, setRoute] = useState(() => {
+    if (location.hash.slice(1)) return location.hash.slice(1);
+    const params = new URLSearchParams(location.search);
+    const mapped = params.has('siteRoute') ? mapSiteRouteToHash(params.get('siteRoute')!) : '';
+    if (mapped) {
+      history.replaceState(null, '', `#${mapped}`);
+      return mapped;
+    }
+    return '';
+  });
   const [section, entryKey] = route.split('/');
   const mediaTab = section === 'media';
   const view = mediaTab ? 'gallery' : items.find(item => item.id === section)?.id ?? 'overview';

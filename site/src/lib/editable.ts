@@ -1,11 +1,19 @@
-import { fieldRevision, locales, siteAuthor } from '@cairn/shared';
+import { fieldRevision, locales, safeThemeCss, siteAuthor, targetLabel, themeCss, themeSchema } from '@cairn/shared';
 import type { EditTarget, Locale, Site } from '@cairn/shared';
 import { includeDrafts } from './content.ts';
 import { previewRequest } from './preview-request.ts';
 
-export function editable(target: EditTarget, value = '', displayedLocale = target.locale) {
+export function editable(target: EditTarget, value = '', displayedLocale: Locale = 'locale' in target ? target.locale : 'zh') {
   if (!includeDrafts) return {};
-  return { 'data-cairn-field': JSON.stringify({ target, baseRevision: fieldRevision(target, value), displayedLocale }) };
+  return {
+    'data-cairn-field': JSON.stringify({
+      target,
+      baseRevision: fieldRevision(target, value),
+      displayedLocale,
+      label: targetLabel(target, displayedLocale),
+      labels: { zh: targetLabel(target, 'zh'), en: targetLabel(target, 'en') },
+    }),
+  };
 }
 
 function proposedValue(target: EditTarget, rawValue: string | undefined) {
@@ -18,6 +26,20 @@ function proposedValue(target: EditTarget, rawValue: string | undefined) {
 export function previewValue(target: EditTarget, rawValue: string | undefined, displayed: string, fallback: string) {
   const proposed = proposedValue(target, rawValue);
   return proposed === undefined ? displayed : proposed || fallback;
+}
+
+export function previewAppearance(defaultCss: string) {
+  const changes = includeDrafts ? previewRequest.getStore() : undefined;
+  const entry = changes?.find(item => item.target.kind === 'theme' && item.target.field === 'appearance');
+  if (!entry) return defaultCss;
+  try {
+    const parsed = JSON.parse(entry.value) as { theme?: unknown; css?: unknown };
+    const theme = themeSchema.parse(parsed.theme);
+    const custom = theme.customCss === false || typeof parsed.css !== 'string' ? '' : safeThemeCss(parsed.css);
+    return [themeCss(theme), custom].filter(Boolean).join('\n');
+  } catch {
+    return defaultCss;
+  }
 }
 
 export function previewAuthor(site: Site, locale: Locale) {

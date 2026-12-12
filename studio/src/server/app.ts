@@ -6,10 +6,11 @@ import multipart from '@fastify/multipart';
 import serveStatic from '@fastify/static';
 import { lookup } from 'mrmime';
 import { z } from 'zod';
-import { artalkBaseUrl, operationId, siteSchema, themeSchema, themeModes } from '@cairn/shared';
+import { artalkBaseUrl, operationId, preferencePartitionSchema, siteSchema, themeSchema, themeModes } from '@cairn/shared';
 import { collections, isWritingCollection, workspaceHeader, writingPages } from '../contracts.ts';
 import type { Collection, Entry, MediaImportResult, Overview } from '../contracts.ts';
 import { homeFieldLabel, homeFieldNames, homeFieldValue, setHomeField } from '../home-fields.ts';
+import { cleanupStaleProposals } from './edits.ts';
 import { hash, StudioError } from './fs-utils.ts';
 import { importMoerise, moeriseConfigured, moeriseNotes, translate } from './external.ts';
 import { integrations, overviewStats, sitePulse, testIntegration } from './insights.ts';
@@ -18,6 +19,10 @@ import { cachedMediaPath, hasFfmpeg, MediaLibrary, mediaFile, r2Client } from '.
 import { importObsidian } from './obsidian.ts';
 import type { ImportFile } from './obsidian.ts';
 import { ObsidianMigration, originFor, vaultFiles } from './migration.ts';
+import {
+  applyPreferenceRule, confirmedPreferenceRules, deletePreferenceRule, getPreferencesState,
+  preferenceRuleInput, proposePreferenceRule, recordPreferenceClue, resolvePreferenceSuggestion, savePreferencesRaw,
+} from './preferences.ts';
 import { editWritingSource, readWritingSource, syncWriting, writingActionNames, writingDirectory, writingPaths } from './writing-sources.ts';
 import { LocalCommands } from './local-commands.ts';
 import type { Connection } from './local-commands.ts';
@@ -51,6 +56,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   const app = Fastify({ bodyLimit: 8 * 1024 * 1024 });
   let store = new ContentStore(options.directory);
   let workspaceId = hash(store.root);
+  cleanupStaleProposals(store);
   const ffmpeg = options.ffmpeg ?? await hasFfmpeg();
   const mediaLibrary = (content: ContentStore) => new MediaLibrary(content, ffmpeg, undefined, options.makeR2);
   let library = mediaLibrary(store);
@@ -309,8 +315,48 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   });
   app.post('/api/moerise/import', request => importMoerise(z.array(z.string()).parse(request.body), settings(), library, fetcher));
   app.post('/api/translate', async request => ({
-    text: await translate(z.string().trim().min(1).parse(request.body), settings().translation, fetcher),
+    text: await translate(z.string().trim().min(1).parse(request.body), settings().translation, fetcher,
+      confirmedPreferenceRules(store, '翻译').map(rule => rule.text)),
   }));
+  app.get('/api/preferences', () => getPreferencesState(store));
+  app.post('/api/preferences/propose', request =>
+    proposePreferenceRule(store, preferenceRuleInput.pick({ partition: true, text: true, scope: true }).parse(request.body)));
+  app.post('/api/preferences/apply', request => {
+    if (usingExampleContent) throw new StudioError(403, '请先创建自己的站点');
+    return applyPreferenceRule(store, preferenceRuleInput.parse(request.body));
+  });
+  app.put('/api/preferences/raw', request => {
+    if (usingExampleContent) throw new StudioError(403, '请先创建自己的站点');
+    return savePreferencesRaw(store, z.strictObject({ raw: z.string().max(20_000) }).parse(request.body).raw);
+  });
+  app.delete('/api/preferences/rule', request => {
+    if (usingExampleContent) throw new StudioError(403, '请先创建自己的站点');
+    const body = z.strictObject({ partition: preferencePartitionSchema, text: z.string().trim().min(1) }).parse(request.body);
+    return deletePreferenceRule(store, body.partition, body.text);
+  });
+  app.post('/api/preferences/clue', request => {
+    if (usingExampleContent) throw new StudioError(403, '请先创建自己的站点');
+    const body = z.strictObject({
+      signature: z.string().trim().min(1).max(80),
+      partition: preferencePartitionSchema,
+      statement: z.string().trim().min(1).max(300),
+      workKey: z.string().trim().min(1).max(160),
+      scope: z.string().trim().max(40).optional(),
+    }).parse(request.body);
+    return recordPreferenceClue(store, body);
+  });
+  app.post('/api/preferences/suggestion', request => {
+    if (usingExampleContent) throw new StudioError(403, '请先创建自己的站点');
+    const body = z.strictObject({
+      signature: z.string().trim().min(1).max(80).optional(),
+      decision: z.enum(['adopt', 'rewrite', 'ignore', 'disable', 'enable']),
+      text: z.string().trim().max(300).optional(),
+      partition: preferencePartitionSchema.optional(),
+      scope: z.string().trim().max(40).optional(),
+      confirmedReplace: z.boolean().optional(),
+    }).parse(request.body);
+    return resolvePreferenceSuggestion(store, body);
+  });
   app.get('/api/settings', settings);
   app.put('/api/settings', request => saveSettings(store.root, request.body));
   app.put('/api/settings/obsidian', async request => {
@@ -425,6 +471,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     if (options.envFile) saveWorkspaceDirectory(options.envFile, directory);
     local?.unbind();
     store = new ContentStore(directory);
+    cleanupStaleProposals(store);
     const id = workspaceId = hash(directory);
     library = mediaLibrary(store);
     migration = undefined;

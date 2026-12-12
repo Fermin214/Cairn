@@ -71,12 +71,15 @@ cairn
 ## 目录结构
 
 ```text
-packages/shared/   共享数据结构、Markdown 解析与校验规则
-site/              Astro 7 静态公开站
-studio/            本地写作工作台（React + Vite + Fastify）
-examples/content/  内置中英双语示例内容（零私人数据）
-docs/              设计规范（DESIGN-SYSTEM.md）与部署指南（DEPLOYMENT.md）
+packages/shared/      共享数据结构、Markdown 解析、偏好与校验规则
+packages/dsh-plugin/  DeepSeek Harness 正式插件（侧栏预览、提案对照、选区分享）
+site/                 Astro 7 静态公开站
+studio/               本地写作工作台（React + Vite + Fastify）与统一 CLI
+examples/content/     内置中英双语示例内容（零私人数据）
+docs/                 设计规范（DESIGN-SYSTEM.md）与部署指南（DEPLOYMENT.md）
 ```
+
+> Cairn 的全部建站、写作、外观调整与发布能力均可在无 AI 助手、无 Git 环境的本机纯目录中通过 `studio/` 或 `npm run studio` 独立完成。
 
 ## 常用开发命令
 

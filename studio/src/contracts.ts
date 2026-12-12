@@ -146,3 +146,23 @@ export type RemoteMedia = { id: string; url: string; objectKey: string; protecte
 
 export type DependencyChoice = 'keep' | 'remove' | 'publish';
 export type PublishDependency = { id: string; label: string; choices: DependencyChoice[] };
+
+export interface PreferencesOverview {
+  rules: Array<{ partition: '视觉审美' | '写作口吻' | '翻译' | '禁忌'; text: string }>;
+  raw: string;
+  lines: number;
+  chars: number;
+  nearLimit: boolean;
+  overLimit: boolean;
+  injectionPaused: boolean;
+  revision: string;
+  learningEnabled: boolean;
+  invalidReason?: string;
+  suggestions: Array<{
+    signature: string;
+    partition: '视觉审美' | '写作口吻' | '翻译' | '禁忌';
+    statement: string;
+    scope?: string;
+    works: string[];
+  }>;
+}

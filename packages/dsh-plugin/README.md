@@ -1,10 +1,20 @@
 # Cairn for DeepSeek Harness
 
-插件把 Cairn 的本机编辑预览放到 DSH 侧栏，并将作者主动分享的字段交给同一会话。程序与插件分别安装，插件包无需打入 Studio 或 Astro。
+官方 Cairn DSH 插件，兼容 **DeepSeek Harness `0.2.2-rc.5` 及以上版本**。将 Cairn 本机预览、多提案对比、完整工作台切换与页面选区分享接入 DSH 侧栏和对话流。
 
 ## 构建与安装
 
-从 `packages/dsh-plugin` 运行 `npm ci`、`npm run check`、`npm test`、`npm pack`。包内含宿主和侧栏两个入口。目标 DSH 接口版本为 `0.3.0-alpha.1`，对应官方源码提交 `741a7ae`。将构建包加入该 DSH 安装可读取的插件源，或在 DSH 开发环境中按下面的 profile 行加载构建包。
+在 `packages/dsh-plugin` 运行：
+
+```bash
+npm ci
+npm run build
+npm run check
+npm test
+npm pack
+```
+
+产物包含 Node 宿主入口（`dist/host.js`）、浏览器侧栏/设置入口（`dist/client.js`）、`icon.svg` 与 `locale/*.json`。将插件包加入 DSH 可读取的插件源并在插件页启用即可，也可在 DSH profile patch 中按需固定路径：
 
 ```yaml
 - id: cairn
@@ -14,12 +24,11 @@
     contentDirectory: 'D:\Sites\松间'
 ```
 
-程序目录先按 Cairn 部署指南完成安装，运行 `npm run build:studio` 生成手动编辑界面。`node` 配置可指向已安装的 Node 24。插件会接续已有工作台，或在同一台机器上启动预览服务。
+## 启用、配置与入口
 
-## 打开与点选
+1. **自动发现与图形配置**：插件会自动扫描 `CAIRN_PROGRAM_DIR` / `CAIRN_CONTENT_DIR`、仓库 `.env`、`~/Cairn Site` 与活动中的 `.cairn/studio-session.json`。在 DSH 插件详情页可直接填入程序目录、站点目录或从发现列表一键选中。
+2. **可见入口**：启用插件后会弹出引导提示；在右侧栏指南页点击「打开 Cairn 站点预览」，或按快捷键 `Ctrl+Alt+C`（macOS 为 `Cmd+Alt+C`）即可打开 Cairn 侧栏视图。
+3. **侧栏与工作台联动**：侧栏顶部工具条支持「站点预览 ↔ 完整工作台」切换（保留当前路由、语言、滚动位置与选区）、多方案提案切换（`.cairn/proposals/`，最多 3 份）及「引用到聊天 / 清除」。
+4. **独立选区控件**：预览页选区控制条独立悬浮在视口边缘（不混入网页页脚）；点选对象后点「交给助手」，工具条与侧栏均会持续显示「已交给助手：<对象名> [× 清除]」，并自动向当前对话输入框填入引用标签（若宿主未处于可写对话状态则通过状态条明示）。
 
-1. 在 DSH 用户会话让助手用 `cairn_site` 打开预览。返回地址可通过聊天的浏览器侧栏打开，也可运行「打开 Cairn 预览」命令并粘贴完整地址。
-2. 在页面底部点「点选内容」，点目标后选择「交给助手」。助手调用 `selection` 取得对象、语言、版本和当前字段。
-3. 在侧栏核对提案效果，或使用返回的工作台地址接着手动编辑。会话退出时释放分享的选区。插件卸载时只关闭自身启动且会话已释放的服务。
-
-Desktop 使用官方 Browser tab。Web 须在宿主 profile 启用 `ui-sidebar-browser`，浏览器受限时可在系统浏览器打开返回的同机地址。工具提供状态、预览、选区、字段读取、提案、采纳和撤销。
+插件只停止自己启动且所有会话及界面均已关闭的本机 Cairn 进程，不会误关由用户自行启动的工作台。`cairn_site` 工具支持 `status`、`preview`、`selection`、`read`、`propose`、`proposals`、`discard`、`apply`、`undo` 与 `preferences`。

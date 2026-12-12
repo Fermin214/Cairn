@@ -49,11 +49,21 @@ npm run studio -- publish adopt --dir 站点目录 --source 内容仓目录 --wo
 
 多账号时加 `--account` 指定账号名称。旧内容提交漏写公开网址时，可用 `--url` 补上该次部署的实际网址。Cairn 核对线上 Worker 版本，在临时目录按部署时的程序与内容提交安装依赖并构建，从产物恢复网址和媒体清单，再把 Actions 运行链接一同存档。接管完成后停用该 Worker 的旧部署工作流。
 
-## 私有备份
+## 私有备份与换机恢复
 
-已有站点继续放在原目录。准备 GitHub 私人仓库并通过 `gh auth login` 登录，在工作台「设置 → 私人备份」填写仓库网址，也可运行 `npm run studio -- backup save --remote https://github.com/OWNER/REPO`。工作稿、主题、必要媒体与最近的公开基线保存到 `cairn-backup`。如果旧工作流会在备份分支运行，将其触发范围限制到专用发布分支或停用后再试。备份与公开部署可以分别重试。
+已有站点继续放在原目录。如果本机或站点暂不接入 GitHub，只保留内容文件夹本身的备份即可正常使用 Cairn 全部分功能（`studio/` 与 `npm run build` 均不依赖 Git）。
 
-检出备份分支后，在新的空目录用 `npm run studio -- backup restore --dir 新目录 --source 备份目录` 恢复。重新连接 Cloudflare、配置服务密钥并核对线上版本。只存于 R2 的媒体仍依赖原存储桶。
+需要远程版本备份时，准备 GitHub 私人仓库并通过 `gh auth login` 登录，在工作台「设置 → 私人备份」填写仓库网址，也可运行 `npm run studio -- backup save --remote https://github.com/OWNER/REPO`。工作稿、主题、必要媒体、已确认的 `.cairn/preferences.md` 偏好规则与最近的公开基线会保存到 `cairn-backup` 分支（未确认的本地学习线索、提案缓存与运行日志不会随备份外传）。如果旧工作流会在备份分支运行，将其触发范围限制到专用发布分支或停用后再试。备份与公开部署可以分别重试。
+
+换机或重装恢复步骤：
+1. 在新电脑安装 Node 24 LTS 与 Cairn 程序仓并执行 `npm ci && npm run build:studio`。
+2. 检出私人仓库的 `cairn-backup` 分支，向空目录运行 `npm run studio -- backup restore --dir 新内容目录 --source 备份目录`（同时恢复内容、主题、`site.json`、写作源与已确认的 `.cairn/preferences.md`）。
+3. 重新运行 `npm run studio -- publish login` 连接 Cloudflare，并在工作台设置页补回 R2 密钥、翻译密钥或 Moerise 令牌；只存于 R2 的媒体依赖原存储桶。
+
+## 旧站升级与无 AI 运行
+
+- **旧站升级**：Cairn 程序代码与站点内容目录分离。升级到新版本 Cairn 时只需更新程序目录（重新 `npm ci && npm run build:studio`），再用工作台或 `--dir` 打开原有内容目录即可；旧站点首次接管线上 Cloudflare Worker 可按上文 `publish adopt` 补建基线。
+- **无 AI 运行**：不配置翻译密钥、不安装 DSH 插件、不调用 `skills/cairn/SKILL.md` 时，仍可在工作台直接完成写作、外观调试、个人偏好手写编辑与静默发布全流程。
 
 ## 使用 GitHub Actions 实际上线
 

@@ -1577,6 +1577,117 @@ try {
   await updated.locator('pre').filter({ hasText: 'Obsidian 在预览关闭时保存。' }).scrollIntoViewIfNeeded();
   await capture(overviewReview, 'review-390-dark-shared-publication');
   await overviewReview.context().close();
+
+  const stageEHeaders = { 'Content-Type': 'application/json', host: new URL(address).host, origin: new URL(address).origin, [workspaceHeader]: hash(directory) };
+  for (const [label, viewport, colorScheme] of [
+    ['1920-light', { width: 1920, height: 1080 }, 'light'],
+    ['1440-dark', { width: 1440, height: 900 }, 'dark'],
+    ['440-dark', { width: 440, height: 844 }, 'dark'],
+    ['390-light', { width: 390, height: 844 }, 'light'],
+  ] as const) {
+    const prefPage = await open({ viewport, colorScheme });
+    if (label === '1920-light') {
+      await fetch(`${address}/api/preferences/clue`, {
+        method: 'POST', headers: stageEHeaders,
+        body: JSON.stringify({ signature: 'calm-spacing', partition: '视觉审美', statement: '全站保持大白纸留白', workKey: 'site:a' }),
+      });
+      await fetch(`${address}/api/preferences/clue`, {
+        method: 'POST', headers: stageEHeaders,
+        body: JSON.stringify({ signature: 'calm-spacing', partition: '视觉审美', statement: '全站保持大白纸留白', workKey: 'site:b' }),
+      });
+    }
+    await view(prefPage, 'settings');
+    const prefSection = prefPage.locator('[data-preferences-section]');
+    await prefSection.waitFor();
+    await prefSection.scrollIntoViewIfNeeded();
+    if (label === '1920-light') {
+      await field(prefSection, '新增规则').fill('技术专有名词保留英文原文');
+      await button(prefSection, '添加').click();
+      await prefSection.getByText('技术专有名词保留英文原文', { exact: true }).waitFor();
+      await field(prefSection, '新增规则').fill('技术专有名词全部音译成中文');
+      await button(prefSection, '添加').click();
+      const modal = prefPage.getByRole('dialog', { name: '确认替换同范围冲突规则' });
+      await modal.waitFor();
+      await capture(prefPage, 'stage-e-1920-light-pref-diff');
+      await button(modal, '确认替换').click();
+      await modal.waitFor({ state: 'hidden' });
+      await button(prefSection, '采纳').click();
+      await prefSection.getByText('全站保持大白纸留白', { exact: true }).waitFor();
+    }
+    await capture(prefPage, `stage-e-${label}-settings-preferences`);
+    await prefPage.context().close();
+  }
+
+  const previewStart = await fetch(`${address}/api/preview`, {
+    method: 'POST', headers: stageEHeaders, body: JSON.stringify({}),
+  });
+  assert(previewStart.ok);
+  const { url: stageEPreviewUrl } = await previewStart.json() as { url: string };
+  const storeForProposal = new ContentStore(directory);
+  const { edit: editStageE, readField: readStageE, discardSession: discardStageE } = await import('../src/server/edits.ts');
+  const greetingRead = readStageE(storeForProposal, { kind: 'site', field: 'greeting', locale: 'zh' });
+  const themeRead = readStageE(storeForProposal, { kind: 'theme', field: 'appearance' });
+  const stageEProposal = editStageE(storeForProposal, {
+    action: 'propose',
+    input: {
+      session: 'local',
+      label: '松青主题提案',
+      changes: [
+        { ...greetingRead, value: '欢迎来到松青预览' },
+        { ...themeRead, value: JSON.stringify({ theme: { version: 1, colors: { light: { accent: '#1F4B3B' } } }, css: '' }) },
+      ],
+    },
+  }) as { id: string };
+
+  for (const [label, viewport, colorScheme] of [
+    ['1440-light', { width: 1440, height: 900 }, 'light'],
+    ['440-dark', { width: 440, height: 844 }, 'dark'],
+    ['390-light', { width: 390, height: 844 }, 'light'],
+  ] as const) {
+    const pv = await open({ viewport, colorScheme });
+    await pv.goto(stageEPreviewUrl);
+    await pv.locator('.cairn-selection').waitFor({ timeout: 30_000 });
+    assert.equal(await pv.locator('footer .cairn-selection').count(), 0);
+    const barBox = await pv.locator('.cairn-selection').boundingBox();
+    assert(barBox && barBox.y >= 0 && barBox.y + barBox.height <= viewport.height);
+    if (label === '440-dark' || label === '1440-light') {
+      await pv.locator('#cairnPick').click();
+      await pv.locator('.hero-greeting').click();
+      await pv.locator('#cairnShare').waitFor();
+      await capture(pv, `stage-e-${label}-preview-picking`);
+      await pv.locator('#cairnShare').click();
+      await pv.locator('#cairnSharedChip').waitFor();
+      assert((await pv.locator('#cairnSharedLabel').textContent())?.includes('已交给助手：'));
+      await capture(pv, `stage-e-${label}-preview-shared`);
+      if (label === '1440-light') {
+        await pv.locator('#langToggle').click();
+        await pv.getByRole('button', { name: 'Select content' }).waitFor();
+        await capture(pv, 'stage-e-1440-light-preview-en');
+        const proposalUrl = new URL(pv.url());
+        proposalUrl.searchParams.set('cairn-proposal', stageEProposal.id);
+        proposalUrl.searchParams.set('cairn-session', 'local');
+        await pv.goto(proposalUrl.href);
+        await pv.locator('#cairnProposalChip').waitFor();
+        await capture(pv, 'stage-e-1440-light-preview-proposal');
+      } else {
+        const proposalUrl = new URL(pv.url());
+        proposalUrl.searchParams.set('cairn-proposal', stageEProposal.id);
+        proposalUrl.searchParams.set('cairn-session', 'local');
+        await pv.goto(proposalUrl.href);
+        await pv.getByRole('heading', { name: '欢迎来到松青预览' }).waitFor();
+        await capture(pv, 'stage-e-440-dark-preview-proposal');
+        await pv.locator('#cairnExitProposal').click();
+      }
+      await pv.locator('#cairnClearShare').click();
+      await pv.locator('#cairnSharedChip').waitFor({ state: 'hidden' });
+    } else {
+      await capture(pv, `stage-e-${label}-preview-selection`);
+    }
+    await pv.context().close();
+  }
+  discardStageE(storeForProposal, 'local');
+  await fetch(`${address}/api/preview`, { method: 'DELETE', headers: stageEHeaders, body: JSON.stringify({}) });
+
   await app.close();
   app = undefined;
 

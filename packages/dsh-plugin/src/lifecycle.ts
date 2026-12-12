@@ -14,10 +14,18 @@ export class LocalStudio {
 
   private async connect() {
     const existing = await this.options.find();
-    if (existing) return existing;
+    if (existing) {
+      this.owned = existing.owner === 'plugin' ? existing.pid : undefined;
+      return existing;
+    }
     const started = await this.options.start();
     this.owned = started.pid;
     return started;
+  }
+
+  reset() {
+    this.connection = undefined;
+    this.owned = undefined;
   }
 
   async call(session: string, command: Record<string, unknown>) {
@@ -28,19 +36,32 @@ export class LocalStudio {
     catch (error) { if (disconnected(error) && this.connection === pending) this.connection = undefined; throw error; }
   }
 
-  async end(session: string) {
+  async end(session: string, shutdownIfLast = true) {
     if (!this.sessions.delete(session)) return;
     const connection = await this.connection;
-    if (connection) await this.options.call(connection, { action: 'end-session', session }).catch(error => {
-      if (!disconnected(error)) throw error;
-    });
+    if (connection) {
+      await this.options.call(connection, { action: 'end-session', session }).catch(error => {
+        if (!disconnected(error)) throw error;
+      });
+      if (shutdownIfLast && !this.sessions.size && connection.pid === this.owned) {
+        const reply = await this.options.call(connection, { action: 'shutdown' }).catch(error => {
+          if (!disconnected(error)) throw error;
+        }) as { shutdown?: boolean } | undefined;
+        if (!reply || reply.shutdown !== false) {
+          this.connection = undefined;
+          this.owned = undefined;
+        }
+      }
+    }
   }
 
   async dispose() {
     const connection = await this.connection;
-    for (const session of this.sessions) await this.end(session);
+    for (const session of [...this.sessions]) await this.end(session, false);
     this.connection = undefined;
-    if (connection && connection.pid === this.owned) await this.options.call(connection, { action: 'shutdown' }).catch(error => {
+    const owned = this.owned;
+    this.owned = undefined;
+    if (connection && connection.pid === owned) await this.options.call(connection, { action: 'shutdown' }).catch(error => {
       if (!disconnected(error)) throw error;
     });
   }
