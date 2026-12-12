@@ -17,6 +17,23 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
   <button type="button" id="cairnShare" hidden>{label('交给助手', 'Share with assistant')}</button>
   <output id="cairnSelectionStatus"></output>
 </div>
+<script is:inline type="module">
+  import { createHotContext } from '/@vite/client';
+  const scrollKey = 'cairn-preview-scroll';
+  const stored = sessionStorage.getItem(scrollKey);
+  if (stored) {
+    sessionStorage.removeItem(scrollKey);
+    const { url, x, y } = JSON.parse(stored);
+    if (url === location.href) {
+      await document.fonts.ready;
+      requestAnimationFrame(() => scrollTo(x, y));
+    }
+  }
+  createHotContext('/cairn-editing-preview').on('cairn:author-changed', () => {
+    sessionStorage.setItem(scrollKey, JSON.stringify({ url: location.href, x: scrollX, y: scrollY }));
+    location.reload();
+  });
+</script>
 <script is:inline define:vars={{ messages: {
   picked: label('已选中', 'Selected'), shared: label('已交给助手', 'Shared with assistant'),
   failed: label('选区未送达，请从工作台重新打开预览。', 'Reopen the preview from Studio to share this selection.'),
@@ -31,9 +48,9 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
     history.replaceState(null, '', location.pathname + location.search);
   } else key = sessionStorage.getItem('cairn-session') || 'local';
   const proposalParams = new URLSearchParams(location.search);
-  if (proposalParams.has('cairn-proposal')) for (const anchor of document.querySelectorAll('a[href]')) {
+  if (proposalParams.has('cairn-proposal')) for (const anchor of document.querySelectorAll('a[href], link[type="application/rss+xml"]')) {
     const url = new URL(anchor.href);
-    if (url.origin !== location.origin || anchor.hasAttribute('data-lightbox') || /\.[a-z]+$/i.test(url.pathname)) continue;
+    if (url.origin !== location.origin || anchor.hasAttribute('data-lightbox') || (/\.[a-z]+$/i.test(url.pathname) && !url.pathname.endsWith('/rss.xml'))) continue;
     for (const name of ['cairn-proposal', 'cairn-session']) url.searchParams.set(name, proposalParams.get(name));
     anchor.href = url.href;
   }

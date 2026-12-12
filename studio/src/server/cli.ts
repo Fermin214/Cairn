@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { inspect, parseArgs } from 'node:util';
 import { z } from 'zod';
 import { contentDirectory, operationId, repositoryRoot, sessionSchema, targetSchema } from '@cairn/shared';
-import { dryRunCandidate, candidateInput } from './candidate.ts';
+import { applyCandidate, candidateInput } from './candidate.ts';
 import { editsInput, proposalInput, runEdit } from './edits.ts';
 import { StudioError } from './fs-utils.ts';
 import { connectionFile, connectionFor, sendLocal, siteStatus } from './local-commands.ts';
@@ -29,7 +29,7 @@ const help = `Cairn Studio
   apply 候选提案ID [--indexes JSON] | undo 操作ID
   preview [--proposal ID] [--stop] | selection
   publish prepare --worker 名称 [--url 网址] [--account-id ID] [--select JSON]
-  publish apply 候选ID --dry-run
+  publish apply 候选ID [--dry-run]
   通用参数 --dir 目录、--json，编辑会话可加 --session ID`;
 
 async function activeConnection(store: ContentStore) {
@@ -110,10 +110,13 @@ export async function runCli(args: string[]) {
       output({ valid: true }); return;
     }
     if (command === 'publish' && operand === 'apply') {
-      if (!values['dry-run']) throw new StudioError(400, '使用 publish apply 候选ID --dry-run 验证静态部署');
+      if (values.worker || values['account-id'] || values.url || values.select) {
+        throw new StudioError(400, '部署目标与范围须在 publish prepare 时指定');
+      }
       if (!process.stdin.isTTY) throw new StudioError(403, '请在交互终端由作者输入候选 ID');
-      output(await dryRunCandidate(store, operationId.parse(id), async summary => {
-        console.error(inspect(summary, { colors: false, maxArrayLength: Infinity }));
+      const dryRun = !!values['dry-run'];
+      output(await applyCandidate(store, operationId.parse(id), dryRun, async summary => {
+        console.error(inspect({ operation: dryRun ? '部署演练' : '公开部署', ...summary }, { depth: null, colors: false, maxArrayLength: Infinity }));
         const terminal = createInterface({ input: process.stdin, output: process.stderr });
         try { return (await terminal.question('确认目标与范围后，输入完整候选 ID：')).trim() === summary.id; }
         finally { terminal.close(); }

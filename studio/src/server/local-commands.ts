@@ -49,11 +49,9 @@ export function siteStatus(store: ContentStore) {
 }
 
 export class LocalCommands {
-  readonly token = randomBytes(32).toString('hex');
   readonly visitor = new CandidatePreview();
   private binding?: { store: ContentStore; connection: Connection };
   private sessions = new Set<string>();
-  private preparing = false;
   private manualStudio = false;
 
   openedStudio() { this.manualStudio = true; }
@@ -61,24 +59,28 @@ export class LocalCommands {
   bind(store: ContentStore, port: number, owner: Connection['owner']) {
     this.unbind();
     if (isExampleWorkspace(store.root)) return;
-    const connection = { port, owner, token: this.token, pid: process.pid };
+    const connection = { port, owner, token: randomBytes(32).toString('hex'), pid: process.pid };
     privateDirectory(store.root);
     writeFileSync(connectionFile(store), JSON.stringify(connection), { mode: 0o600 });
     this.binding = { store, connection };
   }
 
   unbind() {
-    if (this.binding) {
-      const { store } = this.binding;
-      if (connectionFor(store)?.token === this.token) rmSync(connectionFile(store), { force: true });
+    const binding = this.binding;
+    this.binding = undefined;
+    if (binding) {
+      const { store, connection } = binding;
+      if (connectionFor(store)?.token === connection.token) rmSync(connectionFile(store), { force: true });
       for (const session of this.sessions) discardSession(store, session);
     }
-    this.binding = undefined;
     this.sessions.clear();
   }
 
   async run(store: ContentStore, preview: Preview, header: string | undefined, input: unknown) {
-    if (header !== `Bearer ${this.token}`) throw new StudioError(403, '请使用本机工作台进程凭据');
+    const binding = this.binding;
+    if (binding?.store !== store || header !== `Bearer ${binding.connection.token}`) {
+      throw new StudioError(403, '工作台的站点连接已失效，请重新连接');
+    }
     const command = localCommand.parse(input);
     switch (command.action) {
       case 'status': return siteStatus(store);
@@ -91,8 +93,9 @@ export class LocalCommands {
           address.searchParams.set('cairn-session', command.session);
         }
         address.hash = `cairn-session=${command.session}`;
+        if (this.binding !== binding) throw new StudioError(403, '工作台的站点连接已失效，请重新连接');
         this.sessions.add(command.session);
-        return { url: address.href, studioUrl: this.binding ? `http://127.0.0.1:${this.binding.connection.port}/` : undefined, siteId: hash(store.root), session: command.session };
+        return { url: address.href, studioUrl: `http://127.0.0.1:${binding.connection.port}/`, siteId: hash(store.root), session: command.session };
       }
       case 'preview-stop': await preview.stop(); await this.visitor.stop(); return { stopped: true };
       case 'selection': {
@@ -106,11 +109,7 @@ export class LocalCommands {
         return runEdit(store, command);
       }
       case 'publish-prepare': {
-        if (isExampleWorkspace(store.root)) throw new StudioError(403, '请先建立自己的站点');
-        if (this.preparing) throw new StudioError(409, '正在准备访客版，请稍后继续');
-        this.preparing = true;
-        try { return await prepareCandidate(store, this.visitor, command.input); }
-        finally { this.preparing = false; }
+        return prepareCandidate(store, this.visitor, command.input);
       }
       case 'shutdown': {
         if (!this.binding || this.binding.connection.owner === 'studio') throw new StudioError(403, '请从工作台关闭此进程');

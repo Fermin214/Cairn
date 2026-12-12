@@ -4,6 +4,13 @@ import { previewRequest } from './src/lib/preview-request.ts';
 import { relative, resolve, sep } from 'node:path';
 
 export function editingPreview(directory, refresh) {
+  const authorKey = () => {
+    try {
+      const { name, author } = JSON.parse(readFileSync(resolve(directory, 'site.json'), 'utf8').replace(/^\uFEFF/, ''));
+      return JSON.stringify([name, author?.zh, author?.en]);
+    } catch { return undefined; }
+  };
+  let author = authorKey();
   return {
     name: 'cairn-editing-preview',
     configureServer(server) {
@@ -12,6 +19,7 @@ export function editingPreview(directory, refresh) {
       server.watcher.add([...roots].map(name => resolve(directory, name)));
       server.watcher.add(resolve(directory, '.cairn/media-staging'));
       server.watcher.on('all', (event, file) => {
+        if (!['add', 'change', 'unlink'].includes(event)) return;
         const path = relative(directory, file).split(sep).join('/');
         if (!roots.has(path.split('/')[0]) && !path.startsWith('.cairn/media-staging/')) return;
         refresh();
@@ -19,6 +27,11 @@ export function editingPreview(directory, refresh) {
           const graph = environment.moduleGraph;
           for (const module of graph.getModulesByFile(contentFile) ?? []) graph.invalidateModule(module);
           environment.hot.send({ type: 'custom', event: 'astro:content-changed' });
+        }
+        if (path === 'site.json') {
+          const next = authorKey();
+          if (next && next !== author) server.environments.client.hot.send('cairn:author-changed');
+          author = next;
         }
       });
       server.middlewares.use((req, _res, next) => {

@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { defineTool } from '@deepseek-ai/dsh-tools';
-import { LocalStudio } from './lifecycle.ts';
+import { ConnectionRejected, disconnected, LocalStudio } from './lifecycle.ts';
 import type { Connection } from './lifecycle.ts';
 
 export const inject = ['tools'];
@@ -16,6 +16,7 @@ const sessionKey = (id: string) => createHash('sha256').update(id).digest('hex')
 
 export function apply(ctx: Context, config: Configuration = {}) {
   const { programDirectory = process.env.CAIRN_PROGRAM_DIR ?? '', contentDirectory = process.env.CAIRN_CONTENT_DIR ?? '', node = 'node' } = config;
+  const expectedSite = createHash('sha256').update(resolve(contentDirectory.trim())).digest('hex');
   function location() {
     const entry = join(programDirectory, 'studio', 'start.ts');
     if (!isAbsolute(programDirectory) || !isAbsolute(contentDirectory) || !existsSync(entry) || !existsSync(join(contentDirectory, 'site.json'))) {
@@ -33,17 +34,24 @@ export function apply(ctx: Context, config: Configuration = {}) {
     const reply = await fetch(`http://127.0.0.1:${connection.port}/local/cairn`, { method: 'POST',
       headers: { Authorization: `Bearer ${connection.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(command) });
     const result = await reply.json();
+    if (reply.status === 403) throw new ConnectionRejected(result.message);
     if (!reply.ok) throw new Error(result.message);
     return result;
   };
+  async function checkSite(connection: Connection) {
+    if ((await call(connection, { action: 'status' })).id !== expectedSite) {
+      throw new ConnectionRejected('工作台连接指向其他站点，请检查插件配置的站点目录。');
+    }
+    return connection;
+  }
   const studio = new LocalStudio({
     call,
     async find() {
       location();
       const connection = readConnection();
       if (connection) {
-        try { await call(connection, { action: 'status' }); return connection; }
-        catch (error) { if (!(error instanceof TypeError)) throw error; }
+        try { return await checkSite(connection); }
+        catch (error) { if (!disconnected(error)) throw error; }
       }
     },
     async start() {
@@ -54,7 +62,10 @@ export function apply(ctx: Context, config: Configuration = {}) {
       child.on('error', error => { failure = error; });
       for (let i = 0; i < 100 && !failure && child.exitCode === null; i++) {
         const connection = readConnection();
-        if (connection && connection.pid === child.pid) { child.unref(); return connection; }
+        if (connection && connection.pid === child.pid) {
+          try { await checkSite(connection); child.unref(); return connection; }
+          catch (error) { child.kill(); throw error; }
+        }
         await delay(100);
       }
       if (child.pid && child.exitCode === null) child.kill();

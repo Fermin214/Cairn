@@ -2,7 +2,8 @@ import type { NowItem, Site } from '@cairn/shared';
 import { Trash2 } from 'lucide-react';
 import { socialIcons, socialIconPaths } from '@cairn/shared/icons';
 import type { Entry } from '../../contracts.ts';
-import { getEntry } from '../api.ts';
+import { homeFieldNames, homeFieldValue } from '../../home-fields.ts';
+import { api, getEntry } from '../api.ts';
 import { useData, useEntries, useNavigationGuard, useStudio } from '../context.ts';
 import { CoverFrame } from '../components/CoverFrame.tsx';
 import { useWritingUploads } from '../components/useWritingUploads.ts';
@@ -43,11 +44,21 @@ function prepareNow(entry: Entry<'now'>, previous: Entry<'now'>): Entry<'now'> {
   }) };
 }
 
+async function saveHome(entry: Entry<'site'>, previous: Entry<'site'>) {
+  const changes = homeFieldNames.flatMap(field => {
+    const before = homeFieldValue(previous.data, field);
+    const value = homeFieldValue(entry.data, field);
+    return JSON.stringify(before) === JSON.stringify(value) ? [] : [{ field, before, value }];
+  });
+  if (changes.length) await api('/home', 'PATCH', changes);
+  return entry;
+}
+
 function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNow: Entry<'now'> }) {
   const { bilingual, notifyUndo } = useStudio();
   const [locale, language] = useLanguageChoice(bilingual);
   const enqueue = useSaveQueue();
-  const site = useAutosave(initial, prepareHome, enqueue);
+  const site = useAutosave(initial, prepareHome, enqueue, saveHome);
   const now = useAutosave(initialNow, prepareNow, enqueue);
   const media = useEntries('media');
   const articles = useEntries('articles');
@@ -68,10 +79,14 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const status = uploads.busy ? 'saving' : (['error', 'saving', 'pending'] as const).find(state => states.includes(state)) ?? 'saved';
 
   return <Language.Provider value={locale}>
-    <Header title="首页" actions={<>{language}<SaveState status={status} retry={() => void save()} /></>} />
+    <Header title="首页" actions={<>{language}{(!site.conflict || now.status === 'error') && <SaveState status={status} retry={() => void save()} />}</>} />
     <div className="settings-stack home-editor">
       <section className="form-stack">
         <h2>站点名片</h2>
+        {site.conflict && <div role="alert">
+          <p>{site.conflict}</p>
+          <Button onClick={() => void site.reload()}>放弃首页输入并载入已保存版本</Button>
+        </div>}
         <Localized label="作者署名" value={data.author} onChange={author => update({ author })} placeholder={data.author[locale === 'zh' ? 'en' : 'zh'] || data.name} />
         <Localized label="首屏问候" value={data.greeting} onChange={greeting => update({ greeting })} />
         <Localized label="站点简介" value={data.description} onChange={description => update({ description })} lines={3} />

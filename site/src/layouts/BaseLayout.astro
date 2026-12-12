@@ -6,13 +6,13 @@ import '@fontsource-variable/newsreader/opsz-italic.css';
 import '@fontsource-variable/noto-serif-sc';
 import '@fontsource/jetbrains-mono/latin-400.css';
 import '../styles/site.css';
-import { localize, siteAuthor } from '@cairn/shared';
+import { localize } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
 import { content, imageFor, includeDrafts, mediaUrl, sectionLabel } from '../lib/content.ts';
 import { href, otherLocale, translated } from '../lib/i18n.ts';
 import Icon from '../components/Icon.astro';
 import EditSelection from '../components/EditSelection.astro';
-import { editable, previewValue } from '../lib/editable.ts';
+import { editable, previewAuthor } from '../lib/editable.ts';
 
 interface Props {
   locale: Locale;
@@ -34,7 +34,7 @@ const activeSection = route.split('/')[0];
 const feedPath = `${href(locale)}rss.xml`;
 const analytics = site.umami;
 const authorTarget = { kind: 'site', field: 'author', locale } as const;
-const author = previewValue(authorTarget, site.author[locale], siteAuthor(site, locale), site.author[locale === 'zh' ? 'en' : 'zh'] || site.name);
+const author = previewAuthor(site, locale);
 const siteUrl = site.url || Astro.url.origin;
 ---
 <!doctype html>

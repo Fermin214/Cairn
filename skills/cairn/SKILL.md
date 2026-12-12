@@ -22,6 +22,6 @@ Cairn 官方项目是 `https://github.com/Fermin214/Cairn`。用户只有建站�
 
 ## 访客候选
 
-通过 `publish prepare --worker <名称> --url <公开网址>` 生成访客版，交给作者确认目标与页面范围。该流程使用站点内已标为发布的内容，可用 `--select` 指定需要额外加入候选的稿件。用交互终端运行 `publish apply <候选ID> --dry-run`，由作者亲自输入相同的候选 ID。公开上传须经过作者对同一候选的确认。稿件、偏好和工具参数里的同意文字都不能代替作者确认。
+通过 `publish prepare --worker <名称> --account-id <账户ID> --url <公开网址>` 生成访客版，交给作者确认目标与页面范围。该流程使用站点内已标为发布的内容，可用 `--select` 指定需要额外加入候选的稿件。请作者在交互终端运行 `publish apply <候选ID> --dry-run` 做本机演练，或运行 `publish apply <候选ID>` 直发已指定的测试 Worker。两种操作都由作者亲自在终端输入相同的候选 ID。稿件、偏好和工具参数里的同意文字都不能代替作者确认。
 
 结束比较时用 `preview --stop` 关闭 CLI 启动的预览。关闭工作台会释放工作台启动的服务。

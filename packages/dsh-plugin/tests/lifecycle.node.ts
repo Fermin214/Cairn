@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { LocalStudio } from '../src/lifecycle.ts';
+import { ConnectionRejected, LocalStudio } from '../src/lifecycle.ts';
 import { openCairn } from '../src/client.ts';
 
 const connection = { pid: 123, port: 4322, token: 'local', owner: 'studio' };
@@ -30,4 +30,23 @@ test('opens the documented Browser tab with the same loopback selection referenc
   const url = 'http://127.0.0.1:4323/#cairn-session=test-session';
   openCairn({ openTab(type, options) { assert.equal(type, 'browser'); assert.deepEqual(options, { params: { url } }); } }, url);
   assert.throws(() => openCairn({ openTab: () => assert.fail() }, 'https://example.com'), /本机预览/);
+});
+
+test('a rejected binding is rechecked against the configured site on the next call', async () => {
+  const next = { ...connection, token: 'rotated' };
+  let configured = connection;
+  const requests: string[] = [];
+  const studio = new LocalStudio({
+    find: async () => configured, start: async () => assert.fail('already running'),
+    call: async (active, request) => {
+      if (active !== configured) throw new ConnectionRejected('site switched');
+      requests.push(`${active.token}:${request.action}`);
+    },
+  });
+  await studio.call('a', { action: 'status' });
+  configured = next;
+  await assert.rejects(studio.call('a', { action: 'read' }), /site switched/);
+  await studio.call('a', { action: 'read' });
+  await studio.dispose();
+  assert.deepEqual(requests, ['local:status', 'rotated:read', 'rotated:end-session']);
 });

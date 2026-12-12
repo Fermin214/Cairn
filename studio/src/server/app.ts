@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { artalkBaseUrl, ContentValidationError, siteSchema } from '@cairn/shared';
 import { collections, isWritingCollection, workspaceHeader, writingPages } from '../contracts.ts';
 import type { Collection, Entry, MediaImportResult, Overview } from '../contracts.ts';
+import { homeFieldLabel, homeFieldNames, homeFieldValue, setHomeField } from '../home-fields.ts';
 import { hash, StudioError } from './fs-utils.ts';
 import { importMoerise, moeriseConfigured, moeriseNotes, translate } from './external.ts';
 import { integrations, overviewStats, sitePulse, testIntegration } from './insights.ts';
@@ -109,7 +110,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     '/api/system/pick-directory', '/api/workspace/inspect']);
 
   app.addHook('onRoute', route => {
-    if (![route.method].flat().some(method => ['POST', 'PUT', 'DELETE'].includes(method)) ||
+    if (![route.method].flat().some(method => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) ||
         !route.url.startsWith('/api/') || readOnly.has(route.url)) return;
     const handler = route.handler;
     const exclusive = route.url === '/api/publish' || route.url === '/api/push';
@@ -241,6 +242,20 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     }
     return store.save(kind, key, input);
   });
+  app.patch('/api/home', request => {
+    const changes = z.array(z.strictObject({ field: z.enum(homeFieldNames), before: z.json(), value: z.json() })).parse(request.body);
+    const site = store.site();
+    for (const { field, before, value } of changes) {
+      const current = JSON.stringify(homeFieldValue(site, field));
+      if (current !== JSON.stringify(before) && current !== JSON.stringify(value)) {
+        throw new StudioError(409, `「${homeFieldLabel(field)}」已在别处修改。你的输入已保留。`);
+      }
+    }
+    const heroMediaId = site.heroMediaId;
+    for (const { field, value } of changes) setHomeField(site, field, value);
+    if (site.heroMediaId !== heroMediaId) delete site.heroAlt;
+    return store.save('site', 'index', { data: site });
+  });
   app.delete<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key', async request => {
     const kind = z.enum(collections).parse(request.params.kind);
     if (kind === 'media') {
@@ -348,6 +363,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   app.post('/api/workspace/switch', async request => {
     const directory = initializeWorkspace(switchInput.parse(request.body));
     if (options.envFile) saveWorkspaceDirectory(options.envFile, directory);
+    local?.unbind();
     store = new ContentStore(directory);
     const id = workspaceId = hash(directory);
     library = mediaLibrary(store);

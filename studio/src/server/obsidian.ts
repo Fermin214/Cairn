@@ -9,6 +9,20 @@ import type { MediaLibrary } from './media.ts';
 
 export interface ImportFile { name: string; bytes: Buffer }
 
+export const obsidianEmbed = /(?<!\\)!\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/;
+const imageExtension = /\.(avif|gif|heic|heif|jpe?g|png|svg|tiff?|webp)$/i;
+
+export function decodeImagePath(path: string) {
+  try { return decodeURIComponent(path).replaceAll('\\', '/'); }
+  catch { return path.replaceAll('%20', ' ').replaceAll('\\', '/'); }
+}
+
+export function obsidianImage(path: string) {
+  if (/^(?:[\w+-]+:|\/\/|#)/i.test(path)) return;
+  const decoded = decodeImagePath(path);
+  if (imageExtension.test(decoded)) return decoded;
+}
+
 function vaultAttachments(root: string) {
   let files: Map<string, string[]> | undefined;
   const sameName = (name: string) => {
@@ -69,14 +83,13 @@ export async function importObsidian(files: ImportFile[], library: MediaLibrary,
     const output = [frontmatter];
     let readFromVault: ((image: string) => Buffer | undefined) | undefined;
     let cursor = 0;
-    const matches = body.matchAll(/!\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|!\[([^\]]*)\]\((<[^>]+>|[^\n)]+?)([ \t]+"[^"\n]*")?\)/g);
+    const matches = body.matchAll(new RegExp(`${obsidianEmbed.source}|${/!\[([^\]]*)\]\((<[^>]+>|[^\n)]+?)([ \t]+"[^"\n]*")?\)/.source}`, 'g'));
     for (const match of matches) {
       const [, wiki, alias, alt, destination, imageTitle = ''] = match;
-      let image = wiki ?? destination.replace(/^<(.+)>$/, '$1');
-      if (/^(?:[\w+-]+:|\/\/|#)/i.test(image)) continue;
-      try { image = decodeURIComponent(image); } catch { image = image.replaceAll("%20", " "); }
-      image = image.replaceAll('\\', '/');
-      if (wiki && !/\.(avif|gif|heic|heif|jpe?g|png|svg|tiff?|webp)$/i.test(image)) continue;
+      const raw = wiki ?? destination.replace(/^<(.+)>$/, '$1');
+      if (/^(?:[\w+-]+:|\/\/|#)/i.test(raw)) continue;
+      const image = wiki ? obsidianImage(wiki) : decodeImagePath(raw);
+      if (!image) continue;
       const relative = posix.normalize(posix.join(posix.dirname(path), image));
       let attachment = paths.get(relative) ?? paths.get(posix.normalize(image));
       if (!attachment && !image.includes('/')) {

@@ -27,8 +27,9 @@ npm run studio -- preview
 
 1. 在程序目录登录 Cloudflare 时运行 `npm exec -- wrangler login`，在浏览器确认账号。首次使用 `workers.dev` 时，先在 Cloudflare 账户中选定子域。
 2. 选定专用 Worker 名称和最终网址。已有同名 Worker 时先核对归属。
-3. 运行 `npm run studio -- publish prepare --worker my-cairn-site --url https://my-cairn-site.example.workers.dev`。打开返回的访客网址，核对首页、详情、语言切换、订阅和 404。候选以站内标为已发布的内容为起点，也接受 `--select` 指定要在候选中加入的文章或影集。
-4. 用 `npm run studio -- publish apply 候选ID --dry-run` 做部署演练。终端会列出目标、网址和页面，作者输入完整候选 ID 后才运行 Wrangler 演练。候选不上传内容，适合在没有 Cloudflare 登录的电脑核对配置。
+3. 运行 `npm run studio -- publish prepare --worker my-cairn-site --account-id 账户ID --url https://my-cairn-site.example.workers.dev`。打开返回的访客网址，核对首页、详情、语言切换、订阅和 404。候选以站内标为已发布的内容为起点，也接受 `--select` 指定要加入候选的文章或影集。`omittedNowLinks` 列出访客版省略的草稿链接。
+4. 用 `npm run studio -- publish apply 候选ID --dry-run` 做本机部署演练。终端会列出目标、网址和页面，作者输入完整候选 ID 后运行 Wrangler 演练。演练可省略账户 ID 和 Cloudflare 登录。
+5. 用 `npm run studio -- publish apply 候选ID` 直发到已确认的测试 Worker。作者再次输入完整候选 ID 后，Wrangler 会使用访客版的同一份静态产物，并返回版本 ID 和部署地址。打开返回的地址核对首页和文章详情。
 
 访客预览会屏蔽本机对 Umami 和 Artalk 的请求。静态素材单文件上限 25 MiB，超限时换用小文件或 R2。
 

@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import sharp from 'sharp';
 import { parseMarkdown, splitMarkdown } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
 import { visit } from 'unist-util-visit';
 import { assertInsideRoot, hash, StudioError, writeJson, writeText } from './fs-utils.ts';
+import { decodeImagePath, obsidianEmbed, obsidianImage } from './obsidian.ts';
 import type { ContentStore } from './store.ts';
 
 export type WritingRoot = { kind: 'vault'; vault: string; subdirectory: string; attachments?: string } | { kind: 'site'; directory: string };
@@ -50,22 +51,46 @@ export function sharedWriting(root: WritingRoot) {
     },
     async project(link: SharedArticle, destination: ContentStore) {
       const { markdownText } = read(link.source);
-      const images: { start: number; end: number; url: string; alt: string; title?: string | null }[] = [];
-      visit(parseMarkdown(markdownText), 'image', node => {
+      const images: { start: number; end: number; url: string; alt: string; title?: string | null; wiki?: boolean }[] = [];
+      const tree = parseMarkdown(markdownText);
+      visit(tree, 'image', node => {
         if (node.position?.start.offset === undefined || node.position.end.offset === undefined || /^(?:[a-z][\w+.-]*:|\/)/i.test(node.url)) return;
-        images.push({ start: node.position.start.offset, end: node.position.end.offset, url: node.url, alt: node.alt ?? '', title: node.title });
+        images.push({ start: node.position.start.offset, end: node.position.end.offset, url: decodeImagePath(node.url), alt: node.alt ?? '', title: node.title });
+      });
+      visit(tree, 'text', node => {
+        const start = node.position?.start.offset;
+        const end = node.position?.end.offset;
+        if (start === undefined || end === undefined) return;
+        for (const match of markdownText.slice(start, end).matchAll(new RegExp(obsidianEmbed, 'g'))) {
+          const url = obsidianImage(match[1]);
+          if (url) images.push({ start: start + match.index, end: start + match.index + match[0].length, url, alt: match[2] ?? '', wiki: true });
+        }
       });
       const files = new Map<string, { bytes: Buffer; file: string; width: number; height: number; kind: 'image' | 'gif' }>();
-      let projected = markdownText;
-      for (const image of images.reverse()) {
-        const decoded = decodeURIComponent(image.url);
-        const near = join(dirname(sourcePath(link.source)), decoded);
-        const candidate = existsSync(near) ? near : join(attachments, decoded);
-        if (!existsSync(candidate)) throw new StudioError(400, `${link.source}：找不到图片 ${image.url}`);
-        const file = realpathSync(candidate);
-        if (!within(directory, relative(directory, file)) && !within(attachments, relative(attachments, file))) {
-          throw new StudioError(400, `${link.source}：图片超出写作及附件目录 ${image.url}`);
+      const sourceDirectory = dirname(sourcePath(link.source));
+      const assetRoots = [...new Set([directory, attachments])];
+      const allowed = (file: string) => assetRoots.some(root => within(root, relative(root, file)));
+      let attachmentsByName: Map<string, Set<string>> | undefined;
+      function findEmbed(name: string) {
+        if (!attachmentsByName) {
+          attachmentsByName = new Map();
+          for (const root of assetRoots) for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
+            if (!entry.isFile()) continue;
+            const matches = attachmentsByName.get(entry.name) ?? new Set<string>();
+            matches.add(join(entry.parentPath, entry.name));
+            attachmentsByName.set(entry.name, matches);
+          }
         }
+        const matches = attachmentsByName.get(name);
+        if (matches?.size === 1) return [...matches][0];
+      }
+      let projected = markdownText;
+      for (const image of images.sort((a, b) => b.start - a.start)) {
+        const paths = [join(sourceDirectory, image.url), join(attachments, image.url)];
+        if (image.wiki) paths.push(join(vault, image.url));
+        const existing = paths.filter(path => existsSync(path)).map(path => realpathSync(path));
+        const file = existing.find(allowed) ?? (image.wiki && !image.url.includes('/') ? findEmbed(image.url) : undefined);
+        if (!file) throw new StudioError(400, `${link.source}：${existing.length ? '图片超出写作及附件目录' : '找不到图片'} ${image.url}`);
         const bytes = readFileSync(file);
         const digest = hash(bytes);
         const id = `shared-${digest.slice(0, 24)}`;

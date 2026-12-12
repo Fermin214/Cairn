@@ -14,6 +14,7 @@ import { createApp } from '../src/server/app.ts';
 import { importMoerise, moeriseNotes, translate } from '../src/server/external.ts';
 import { assertInsideRoot, hash } from '../src/server/fs-utils.ts';
 import { readSettings, saveSettings } from '../src/server/local-settings.ts';
+import { connectionFor, sendLocal } from '../src/server/local-commands.ts';
 import { hasFfmpeg, MediaLibrary, mediaFile, runFile } from '../src/server/media.ts';
 import { importObsidian } from '../src/server/obsidian.ts';
 import { overviewStats } from '../src/server/insights.ts';
@@ -84,6 +85,51 @@ function draftArticle(id: string, body: string) {
 }
 
 describe('本机 API 与内容文件', () => {
+  it('切站时撤销旧凭据，返回原站后也须使用新凭据', async () => {
+    const app = await createApp({ directory, localOwner: 'studio', ffmpeg: false });
+    const other = join(directory, '另一站');
+    const target = { kind: 'site', field: 'author', locale: 'zh' } as const;
+    try {
+      await app.listen({ host: '127.0.0.1', port: 0 });
+      const original = connectionFor(store)!;
+      expect(await sendLocal(original, { action: 'status' })).toMatchObject({ id: hash(directory) });
+      const change = await sendLocal(original, { action: 'read', target });
+      const switchTo = (from: string, to: string) => app.inject({ method: 'POST', url: '/api/workspace/switch',
+        headers: workspaceHeaders(from), payload: { directory: to, site: { name: '另一站', url: '', bilingual: false } } });
+      expect((await switchTo(directory, other)).statusCode).toBe(200);
+      expect(connectionFor(store)).toBeUndefined();
+      for (const command of [{ action: 'read', target }, { action: 'preview' },
+        { action: 'propose', input: { changes: [{ target, baseRevision: change.baseRevision, value: '不应写入' }] } }] as const) {
+        await expect(sendLocal(original, command.action === 'propose' ? { ...command, input: { changes: [...command.input.changes] } } : command))
+          .rejects.toMatchObject({ statusCode: 403 });
+      }
+      const next = connectionFor(new ContentStore(other))!;
+      expect(next.token).not.toBe(original.token);
+      expect(await sendLocal(next, { action: 'status' })).toMatchObject({ id: hash(other) });
+      expect((await switchTo(other, directory)).statusCode).toBe(200);
+      await expect(sendLocal(original, { action: 'status' })).rejects.toMatchObject({ statusCode: 403 });
+      expect(await sendLocal(connectionFor(store)!, { action: 'status' })).toMatchObject({ id: hash(directory) });
+    } finally { await app.close(); }
+  });
+
+  it('首页只写修改字段，遇同字段冲突时保留磁盘中的较新值', async () => {
+    const app = await createApp({ directory, ffmpeg: false });
+    try {
+      const original = store.site();
+      store.save('site', 'index', { data: { ...original, author: { zh: '助手的新署名' } } });
+      const patch = (payload: unknown[]) => app.inject({ method: 'PATCH', url: '/api/home', headers: workspaceHeaders(), payload });
+      const updated = await patch([{ field: 'description.zh', before: original.description.zh ?? null, value: '手动改简介' }]);
+      expect(updated.statusCode).toBe(200);
+      expect(store.site()).toMatchObject({ author: { zh: '助手的新署名' }, description: { zh: '手动改简介' } });
+      const conflict = await patch([{ field: 'author.zh', before: original.author.zh ?? null, value: '手动改署名' }]);
+      expect(conflict.statusCode).toBe(409);
+      expect(conflict.json().message).toContain('中文作者署名');
+      const english = await patch([{ field: 'author.en', before: original.author.en ?? null, value: 'New pen name' }]);
+      expect(english.statusCode).toBe(200);
+      expect(store.site().author).toEqual({ zh: '助手的新署名', en: 'New pen name' });
+    } finally { await app.close(); }
+  });
+
   it('从示例初始化空白站、保留环境配置并热切换内容和媒体库', async () => {
     const envFile = join(directory, 'test.env');
     const original = '# 配置\r\nCAIRN_CONTENT_DIR=old\r\nCAIRN_STUDIO_PORT=4322\r\n';

@@ -28,6 +28,7 @@ const navigation = ['概览', '文章', '游戏', '相册', '动态', '首页', 
 const button = (page: Page | Locator, name: string) => page.getByRole('button', { name, exact: true });
 const field = (page: Page | Locator, label: string) => page.getByLabel(label, { exact: true });
 const put = (page: Page) => page.waitForResponse(response => response.request().method() === 'PUT' && response.ok());
+const saveHome = (page: Page) => page.waitForResponse(response => response.request().method() === 'PATCH' && response.url().endsWith('/api/home') && response.ok());
 
 async function open(options: BrowserContextOptions) {
   const context = await browser!.newContext({ baseURL: address, reducedMotion: 'reduce', locale: 'zh-CN', ...options });
@@ -767,7 +768,7 @@ try {
   await view(page, 'home');
   await button(page, 'EN').click();
   await field(page, '首屏问候').fill('Hello from Studio');
-  let save = put(page);
+  let save = saveHome(page);
   await field(page, '首屏问候').press('Control+s');
   await save;
   await button(page, '中文').click();
@@ -798,7 +799,7 @@ try {
   store.save('site', 'index', { data: { ...previousHero.data, heroAlt: { zh: '旧图描述', en: 'Previous image' } } });
   await view(page, 'home');
   const hero = page.locator('.hero-fields .cover-frame');
-  const savedHero = put(page);
+  const savedHero = saveHome(page);
   await hero.dispatchEvent('drop', { dataTransfer: image });
   await hero.locator('img[src^="/api/media/media-"]').waitFor();
   await hero.hover();
