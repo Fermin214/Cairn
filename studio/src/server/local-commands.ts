@@ -3,6 +3,8 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
 import { hash, readJson, StudioError } from './fs-utils.ts';
+import { MediaLibrary } from './media.ts';
+import { syncWriting, writingPaths } from './writing-sources.ts';
 import { CandidatePreview, candidateInput, prepareCandidate } from './candidate.ts';
 import { discardSession, editsInput, readField, readProposal, runEdit } from './edits.ts';
 import { publicationStatus } from './publication-state.ts';
@@ -89,7 +91,8 @@ export class LocalCommands {
       case 'preview': {
         const proposal = command.proposal && readProposal(store, command.proposal);
         if (proposal && (proposal.session !== command.session || proposal.siteId !== hash(store.root))) throw new StudioError(403, '提案属于另一个站点或会话');
-        const address = new URL(await preview.start(store.root));
+        await syncWriting(new MediaLibrary(store, false));
+        const address = new URL(await preview.start(store.root, writingPaths(store)));
         if (proposal) {
           address.searchParams.set('cairn-proposal', proposal.id);
           address.searchParams.set('cairn-session', command.session);

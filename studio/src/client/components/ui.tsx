@@ -1,5 +1,5 @@
 import { createContext, createElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from 'react';
+import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react';
 import { GripVertical, Languages, X } from 'lucide-react';
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
@@ -79,12 +79,17 @@ export function Modal({ title, close, children, wide = false, className = '', to
   </dialog>;
 }
 
+export function AutoTextarea({ className = '', ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  return <textarea {...props} rows={1} className={`auto-textarea ${className}`} />;
+}
+
 export function TextField({ label, value, onChange, lines, prefix, hideLabel, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'value'> & {
   label: string; value?: string | number; onChange(value: string): void; lines?: number; prefix?: string; hideLabel?: boolean;
 }) {
   const id = useId();
-  const field = lines
-    ? <textarea id={id} name={props.name ?? label} rows={lines} placeholder={props.placeholder} value={value ?? ''} onChange={event => onChange(event.target.value)} required={props.required} />
+  const field = lines === 1
+    ? <AutoTextarea id={id} name={props.name ?? label} placeholder={props.placeholder} value={value ?? ''} onChange={event => onChange(event.target.value)} required={props.required} />
+    : lines ? <textarea id={id} name={props.name ?? label} rows={lines} placeholder={props.placeholder} value={value ?? ''} onChange={event => onChange(event.target.value)} required={props.required} />
     : <input {...props} id={id} name={props.name ?? label} value={value ?? ''} onChange={event => onChange(event.target.value)} />;
   return <div className="field"><label htmlFor={id} className={hideLabel ? 'visually-hidden' : undefined}>{label}</label>
     {prefix ? <div className="prefixed-input"><span>{prefix}</span>{field}</div> : field}</div>;

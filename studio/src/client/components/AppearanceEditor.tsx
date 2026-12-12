@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { defaultColors, themeKeys } from '@cairn/shared/theme';
+import { defaultColors, safeThemeCss, themeCss, themeKeys, themeSchema } from '@cairn/shared/theme';
 import type { ColorMode, Theme } from '@cairn/shared/theme';
 import { api } from '../api.ts';
 import { useData, useNavigationGuard, useStudio } from '../context.ts';
@@ -11,7 +11,7 @@ type History = Appearance & { at: string };
 const colorNames = ['背景', '纸面', '标题', '正文', '摘要', '日期与图注', '强调色'];
 const groups = [['all', '整套'], ['colors', '配色'], ['typography', '字体'], ['density', '间距'], ['css', '自定义样式']] as const;
 
-function Editor({ initial }: { initial: Appearance & { history: History[] } }) {
+function Editor({ initial, onPreview }: { initial: Appearance & { history: History[] }; onPreview?(css: string): void }) {
   const { refresh } = useStudio();
   const [value, setValue] = useState<Appearance>(initial);
   const [mode, setMode] = useState<ColorMode>('light');
@@ -42,7 +42,13 @@ function Editor({ initial }: { initial: Appearance & { history: History[] } }) {
     const timer = setTimeout(() => void flush(), 750);
     return () => clearTimeout(timer);
   }, [value]);
-  const update = (next: Appearance) => { setStatus('pending'); setValue(next); };
+  const update = (next: Appearance) => {
+    setStatus('pending'); setValue(next);
+    const parsed = themeSchema.safeParse(next.theme);
+    if (parsed.success) {
+      try { onPreview?.(themeCss(parsed.data) + (next.theme.customCss === false ? '' : safeThemeCss(next.css))); } catch {}
+    }
+  };
   const theme = (patch: Partial<Theme>) => update({ ...value, theme: { ...value.theme, ...patch } });
   return <section className="paper-section form-stack" aria-label="外观" onCompositionStart={() => { composing.current = true; }}
     onCompositionEnd={() => { composing.current = false; void flush(); }}>
@@ -75,7 +81,7 @@ function Editor({ initial }: { initial: Appearance & { history: History[] } }) {
   </section>;
 }
 
-export function AppearanceEditor() {
+export function AppearanceEditor({ onPreview }: { onPreview?(css: string): void }) {
   const value = useData(() => api<Appearance & { history: History[] }>('/appearance'));
-  return value && <Editor initial={value} />;
+  return value && <Editor initial={value} onPreview={onPreview} />;
 }

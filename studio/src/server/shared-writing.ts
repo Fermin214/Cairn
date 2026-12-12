@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { parseMarkdown, splitMarkdown } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
@@ -35,10 +36,10 @@ export function sharedWriting(root: WritingRoot) {
   }
   function read(source: string) {
     const text = readFileSync(sourcePath(source), 'utf8');
-    return { ...splitMarkdown(text), revision: hash(text) };
+    return { ...splitMarkdown(text), revision: hash(text), text };
   }
   return {
-    read,
+    directory, attachments, vault, sourcePath, read,
     save(source: string, revision: string, markdownText: string) {
       const original = read(source);
       if (revision !== original.revision) throw new StudioError(409, '共享稿已在另一端保存，请重新读取并合并修改');
@@ -46,7 +47,9 @@ export function sharedWriting(root: WritingRoot) {
       const ending = original.frontmatter.includes('\r\n') ? '\r\n' : '\n';
       const prefix = original.frontmatter.endsWith('---') ? `${original.frontmatter}${ending}` : original.frontmatter;
       const value = prefix + markdownText;
-      writeFileSync(path, value, 'utf8');
+      const temp = `${path}.${randomUUID()}.tmp`;
+      try { writeFileSync(temp, value, 'utf8'); renameSync(temp, path); }
+      finally { rmSync(temp, { force: true }); }
       return hash(value);
     },
     async project(link: SharedArticle, destination: ContentStore) {

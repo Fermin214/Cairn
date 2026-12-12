@@ -1,18 +1,20 @@
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, extname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { DeleteObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { contentAssetPath } from '@cairn/shared';
+import { contentAssetPath, extractMarkdownMediaIds }  from '@cairn/shared';
 import type { Media } from '@cairn/shared';
 import exifr from 'exifr';
 import sharp from 'sharp';
-import type { LocalSettings } from '../contracts.ts';
-import { hash, StudioError } from './fs-utils.ts';
+import type { LocalSettings, RemoteMedia } from '../contracts.ts';
+import { hash, identifier, readJson, StudioError, writeJson } from './fs-utils.ts';
 import { privateDirectory } from './local-settings.ts';
 import { publishedMediaUsage } from './publication-state.ts';
+import { themeHistory } from './theme-history.ts';
+import { readProposal } from './edits.ts';
 import type { ContentStore } from './store.ts';
 
 export const runFile = promisify(execFile);
@@ -27,6 +29,8 @@ export function r2Client(config: NonNullable<LocalSettings['r2']>) {
   return new S3Client({ region: 'auto', endpoint: `https://${config.accountId}.r2.cloudflarestorage.com`,
     credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey } });
 }
+
+export const cachedMediaPath = (store: ContentStore, id: string, objectKey: string) => store.path(`.cairn/media-cache/${identifier.parse(id)}/${hash(objectKey)}/${basename(objectKey)}`);
 
 export function mediaFile(store: ContentStore, file: string) {
   return contentAssetPath(store.root, file, true);
@@ -104,6 +108,76 @@ export class MediaLibrary {
     } finally { await rm(directory, { recursive: true, force: true }); }
   }
 
+  references() {
+    const references = this.store.references();
+    const collect = (text: string) => new Set([...extractMarkdownMediaIds(text), ...Array.from(text.matchAll(/media:([a-z0-9-]+)/g), item => item[1])]);
+    for (const { css } of themeHistory(this.store)) references.set('主题历史', collect(css));
+    const directory = this.store.path('.cairn/proposals');
+    if (existsSync(directory)) for (const file of readdirSync(directory)) {
+      if (!file.endsWith('.json') || Date.now() - statSync(join(directory, file)).mtimeMs > 24 * 60 * 60_000) continue;
+      references.set(file, collect(readProposal(this.store, file.slice(0, -5)).changes.map(change => change.value).join('\n')));
+    }
+    return references;
+  }
+
+  private removeLocal(key: string, media: Media) {
+    if ('file' in media && !this.store.list('media').some(item => item.key !== key && 'file' in item.data && item.data.file === media.file)) {
+      rmSync(mediaFile(this.store, media.file), { force: true });
+    }
+    this.store.remove('media', key);
+  }
+
+  private remotePath(objectKey: string) { return this.store.path(`.cairn/remote-media/${hash(objectKey)}.json`); }
+
+  remoteItems(): RemoteMedia[] {
+    const path = this.store.path('.cairn/remote-media');
+    const removed = existsSync(path) ? readdirSync(path).map(file => readJson(join(path, file)) as RemoteMedia) : [];
+    const present = this.store.list('media').flatMap(({ data }) => data.objectKey && 'url' in data ? [{ id: data.id, url: data.url, objectKey: data.objectKey }] : []);
+    const items = new Map([...removed, ...present].map(item => [item.objectKey, item]));
+    const references = this.references();
+    return [...items.values()].map(item => ({ ...item, protectedBy: publishedMediaUsage(this.store, item.objectKey) ||
+      this.store.mediaReferenceLocations(item.id, references).map(item => item.label).join('、') || undefined }));
+  }
+
+  async removeRemote(objectKey: string, r2: LocalSettings['r2']) {
+    const item = this.remoteItems().find(item => item.objectKey === objectKey);
+    if (!item) throw new StudioError(404, '找不到 R2 对象');
+    if (item.protectedBy) throw new StudioError(409, `${item.protectedBy}仍在使用这项媒体`);
+    if (!r2) throw new StudioError(400, '请先在设置中启用 R2');
+    if (!item.url.startsWith(`${r2.publicBaseUrl.replace(/\/$/, '')}/`)) throw new StudioError(400, '此对象属于其他 R2 公开地址');
+    const client = this.makeR2(r2);
+    try { await client.send(new DeleteObjectCommand({ Bucket: r2.bucket, Key: objectKey })); }
+    finally { client.destroy(); }
+    const entry = this.store.list('media').find(({ data }) => data.objectKey === objectKey);
+    if (entry) this.removeLocal(entry.key, entry.data);
+    rmSync(this.remotePath(objectKey), { force: true });
+    return { removed: true };
+  }
+
+  removeBatch(keys: string[]) {
+    const removed: string[] = [];
+    const kept: { id: string; references: string[] }[] = [];
+    const selected = [...new Set(keys)].map(key => this.store.get('media', key)).filter(item => item !== undefined);
+    const remove = ({ key, data }: typeof selected[number], poster = false) => {
+      const references = this.store.mediaReferenceLocations(data.id, this.references()).map(item => item.label);
+      if (references.length) { if (!poster) kept.push({ id: data.id, references }); return; }
+      if (data.objectKey && 'url' in data) {
+        privateDirectory(this.store.root);
+        writeJson(this.remotePath(data.objectKey), { id: data.id, objectKey: data.objectKey, url: data.url });
+      }
+      this.removeLocal(key, data);
+      removed.push(key);
+    };
+    for (const item of selected.filter(item => item.data.kind === 'video')) {
+      remove(item);
+      if (item.data.kind !== 'video' || !removed.includes(item.key)) continue;
+      const poster = this.store.get('media', item.data.posterMediaId);
+      if (poster) remove(poster, true);
+    }
+    for (const item of selected.filter(item => item.data.kind !== 'video' && !removed.includes(item.key))) remove(item);
+    return { removed, kept };
+  }
+
   async remove(key: string, r2?: LocalSettings['r2'], referencesRemovedOnline = false) {
     const entry = this.store.get('media', key);
     if (!entry) throw new StudioError(404, '媒体不存在');
@@ -120,10 +194,7 @@ export class MediaLibrary {
       try { await client.send(new DeleteObjectCommand({ Bucket: r2.bucket, Key: media.objectKey })); }
       finally { client.destroy(); }
     }
-    if ('file' in media && !this.store.list('media').some(item => item.key !== key && 'file' in item.data && item.data.file === media.file)) {
-      rmSync(mediaFile(this.store, media.file), { force: true });
-    }
-    this.store.remove('media', key);
+    this.removeLocal(key, media);
   }
 }
 

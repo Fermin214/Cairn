@@ -12,11 +12,11 @@ import { MediaPickerModal } from './MediaPickerModal.tsx';
 import { MarkdownEditor } from './MarkdownEditor.tsx';
 import type { EditorHandle, MediaInsert } from './MarkdownEditor.tsx';
 import { usePublication } from './PublishDialog.tsx';
-import { Button, LanguageSwitch, SaveState, TranslateButton } from './ui.tsx';
+import { AutoTextarea, Button, LanguageSwitch, SaveState, TranslateButton } from './ui.tsx';
 
 export type PaperHandle = { addMedia(): void; locateMedia(id: string, locale: Locale): void };
 
-export function WritingPaper({ label, back, save, promote, previewPath, reload, status, body, updateBody, title, updateTitle, subtitle, updateSubtitle, meta, properties, onLanguage, uploads, composition, album = false, ref }: {
+export function WritingPaper({ label, back, save, promote, previewPath, reload, status, body, updateBody, title, updateTitle, subtitle, updateSubtitle, meta, properties, onLanguage, uploads, composition, album = false, summary = false, source, ref }: {
   label: string; back?: () => void; save(): Promise<boolean>; promote?: PublishOptions['promote']; previewPath(): string | undefined;
   reload(): Promise<void>; status: SaveStatus;
   uploads: ReturnType<typeof useWritingUploads>;
@@ -27,6 +27,8 @@ export function WritingPaper({ label, back, save, promote, previewPath, reload, 
   properties?: { open: boolean; toggle(): void; content: ReactNode };
   composition: ReturnType<typeof import('./useAutosave.ts').useAutosave>['composition'];
   album?: boolean;
+  summary?: boolean;
+  source?(locale: Locale): ReactNode;
   ref?: Ref<PaperHandle>;
 }) {
   const { bilingual, notify, refresh } = useStudio();
@@ -105,15 +107,15 @@ export function WritingPaper({ label, back, save, promote, previewPath, reload, 
           {mode === 'split' && <div className="compare-caption">{locale === 'zh' ? '中文' : 'English'}</div>}
           {title && <textarea className="paper-title" rows={1} aria-label={locale === 'zh' ? titleLabel : album ? 'Album title' : 'Article title'}
             placeholder={locale === 'zh' ? titleLabel : album ? 'Album title' : 'Article title'} value={title[locale] ?? ''} onChange={event => updateTitle?.(locale, event.target.value.replace(/\n/g, ' '))} />}
-          {updateSubtitle && <textarea className="paper-subtitle" rows={1} aria-label={locale === 'zh' ? '副标题' : 'Subtitle'}
-            placeholder={locale === 'zh' ? '副标题' : 'Subtitle'} value={subtitle?.[locale] ?? ''} onChange={event => updateSubtitle(locale, event.target.value.replace(/\n/g, ' '))} />}
+          {updateSubtitle && <AutoTextarea className="paper-subtitle" aria-label={summary ? (locale === 'zh' ? '影集摘要' : 'Album summary') : (locale === 'zh' ? '副标题' : 'Subtitle')}
+            placeholder={summary ? (locale === 'zh' ? '影集摘要' : 'Album summary') : (locale === 'zh' ? '副标题' : 'Subtitle')} value={subtitle?.[locale] ?? ''} onChange={event => updateSubtitle(locale, event.target.value)} />}
           {(mode === locale || (mode === 'split' && locale === 'zh')) && meta?.(locale)}
           {locale === 'en' && <TranslateButton text={chinese.markdownText} translation={body.en} track={task => { translation.current = task; }}
             onResult={text => updateBody('en', (english.frontmatter || chinese.frontmatter) + text)} />}
           </div>
-          <MarkdownEditor ref={editor => { if (editor) editors.current[locale] = editor; }} value={body[locale] ?? ''} english={locale === 'en'} video={album}
+          {source?.(locale) ?? <MarkdownEditor ref={editor => { if (editor) editors.current[locale] = editor; }} value={body[locale] ?? ''} english={locale === 'en'} video={album}
             pickMedia={insert => setPicker(() => insert)}
-            onChange={text => updateBody(locale, text)} trackUpload={uploads.track} />
+            onChange={text => updateBody(locale, text)} trackUpload={uploads.track} />}
         </div>)}
         </div>
       </div>

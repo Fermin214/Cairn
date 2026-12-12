@@ -11,6 +11,7 @@ import type { Locale } from '@cairn/shared';
 import { content, imageFor, includeDrafts, mediaUrl, sectionLabel } from '../lib/content.ts';
 import { href, otherLocale, translated } from '../lib/i18n.ts';
 import Icon from '../components/Icon.astro';
+import StudioCanvas from '../components/StudioCanvas.astro';
 import EditSelection from '../components/EditSelection.astro';
 import { editable, previewAuthor } from '../lib/editable.ts';
 
@@ -98,7 +99,7 @@ const siteUrl = site.url || Astro.url.origin;
     <footer class="site-footer">
       <div class="footer-row">
         <div class="footer-brand">
-          <span class="footer-brand-title" {...editable(authorTarget, site.author[locale], site.author[locale] ? locale : site.author.zh ? 'zh' : site.author.en ? 'en' : locale)}>{author}</span>
+          <span class="footer-brand-title" data-cairn-inline={includeDrafts ? 'author' : undefined} data-cairn-raw={includeDrafts ? site.author[locale] : undefined} {...editable(authorTarget, site.author[locale], site.author[locale] ? locale : site.author.zh ? 'zh' : site.author.en ? 'en' : locale)}>{author}</span>
           <span class="footer-brand-year tabular">{new Date().getUTCFullYear()}</span>
         </div>
         <div class="footer-links">
@@ -113,6 +114,7 @@ const siteUrl = site.url || Astro.url.origin;
       </div>
       {includeDrafts && <EditSelection locale={locale} />}
     </footer>
+    {includeDrafts && <StudioCanvas />}
   </body>
 </html>
 <script>

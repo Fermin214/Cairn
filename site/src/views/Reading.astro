@@ -55,7 +55,11 @@ const linkedGame = content.games.some(game => game.postId === post.id);
     games?.setAttribute('aria-current', 'location');
     games?.classList.add('active');
     const language = document.querySelector<HTMLAnchorElement>('#langToggle');
-    if (language) language.search = '?from=games';
+    if (language) {
+      const target = new URL(language.href);
+      target.searchParams.set('from', 'games');
+      language.href = target.href;
+    }
   }
   const prose = document.querySelector<HTMLElement>('.prose[data-copy]')!;
   for (const button of prose.querySelectorAll<HTMLButtonElement>('.expressive-code .copy button')) {

@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import { unified } from '@astrojs/markdown-remark';
@@ -21,6 +22,16 @@ export default defineConfig({
     {
       name: 'cairn-content',
       hooks: {
+        'astro:build:done': ({ dir, pages }) => {
+          const table = join(directory, 'redirects.json');
+          if (!existsSync(table)) return;
+          const paths = new Set(pages.map(({ pathname }) => `/${pathname.replace(/\/$/, '')}/`));
+          const redirects = Object.entries(JSON.parse(readFileSync(table, 'utf8'))).flatMap(([from, to]) => {
+            if (!/^\/(?:[\p{L}\p{N}_%.-]+\/)+$/u.test(from) || from.split('/').some(part => part === '.' || part === '..') || paths.has(from) || !paths.has(to)) return [];
+            return [`${encodeURI(from).replace(/%25(?=[0-9a-f]{2})/gi, '%')} ${to} 301`];
+          });
+          if (redirects.length) writeFileSync(new URL('_redirects', dir), `${redirects.join('\n')}\n`);
+        },
         'astro:config:setup': ({ command, updateConfig }) => {
           const includeDrafts = command === 'dev' && previewDrafts;
           let snapshot = loadContent(directory, { includeDrafts });

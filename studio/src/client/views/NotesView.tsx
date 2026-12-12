@@ -7,7 +7,9 @@ import { useData, useDataState, useEntries, useEntrySelection, useStudio } from 
 import { DateField } from '../components/DateField.tsx';
 import { Publication } from '../components/EntryControls.tsx';
 import { MediaPickerModal, MediaThumb } from '../components/MediaPickerModal.tsx';
-import { Button, Check, Header, Language, Localized, newKey, optionalText, showText, today, TranslateButton, useLanguageChoice } from '../components/ui.tsx';
+import { Button, Check, Header, Language, Localized, newKey, optionalText, SaveState, showText, today, TranslateButton, useLanguageChoice } from '../components/ui.tsx';
+import { useAutosave } from '../components/useAutosave.ts';
+import { useNavigationGuard } from '../context.ts';
 import { useEntryAction } from '../components/useEntryAction.ts';
 
 function newNote(): Entry<'notes'> {
@@ -16,7 +18,13 @@ function newNote(): Entry<'notes'> {
 }
 
 function NoteEditor({ initial, close, quick = false }: { initial: Entry<'notes'>; close(): void; quick?: boolean }) {
-  const [entry, setEntry] = useState(initial);
+  const prepare = (entry: Entry<'notes'>) => {
+    const text = optionalText(entry.data.text);
+    const image = entry.data.image && { ...entry.data.image, title: optionalText(entry.data.image.title) ?? {} };
+    return { ...entry, data: { ...entry.data, status: entry.data.status, text: text ?? {}, image } };
+  };
+  const pending = useAutosave(initial, value => quick ? undefined : prepare(value));
+  const { entry, setEntry } = pending;
   const media = useEntries('media');
   const { notify, bilingual, refresh } = useStudio();
   const [locale, language] = useLanguageChoice(bilingual);
@@ -25,15 +33,12 @@ function NoteEditor({ initial, close, quick = false }: { initial: Entry<'notes'>
   const action = useEntryAction();
   const { data } = entry;
   const update = (value: Partial<Note>) => setEntry(previous => ({ ...previous, data: { ...previous.data, ...value } }));
-  const save = () => {
-    const text = optionalText(data.text);
-    if (!text || action.busy || uploading) return;
-    const image = data.image && { ...data.image, title: optionalText(data.image.title) ?? {} };
-    void action.save<'notes'>({ ...entry, data: { ...data, status: 'published', text, image } }, () => {
-      if (quick) setEntry(newNote());
-      else close();
-    });
+  const save = async () => {
+    if (!quick) { if (!uploading && await pending.flush()) close(); return; }
+    if (!optionalText(data.text) || action.busy || uploading) return;
+    void action.save<'notes'>(prepare(entry), () => setEntry(() => newNote()));
   };
+  useNavigationGuard(() => quick ? Promise.resolve(true) : pending.flush());
   const image = data.image && media?.find(({ data: item }) => item.id === data.image?.mediaId)?.data;
   const setImage = (mediaId: string) => update({ image: { mediaId, title: data.image?.title ?? {} } });
   return <section className={`quick-composer${quick ? '' : ' composer-inline'}`}
@@ -48,7 +53,7 @@ function NoteEditor({ initial, close, quick = false }: { initial: Entry<'notes'>
       finally { setUploading(false); }
     }}>
     <Language.Provider value={locale}>
-      <form className="form-stack" onSubmit={event => { event.preventDefault(); save(); }} onKeyDown={event => {
+      <form className="form-stack" {...pending.composition} onSubmit={event => { event.preventDefault(); void save(); }} onKeyDown={event => {
         if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); event.currentTarget.requestSubmit(); }
       }}>
         <textarea className="composer-text" aria-label="动态内容" rows={2} placeholder={quick ? '写点此刻的想法……' : undefined}
@@ -62,8 +67,9 @@ function NoteEditor({ initial, close, quick = false }: { initial: Entry<'notes'>
           <Button className="text-button icon-button" title="配图" aria-label="配图" onClick={() => setPicker(true)} disabled={uploading}><ImagePlus size={19} aria-hidden="true" /></Button>
           <DateField label="日期" value={data.date} onChange={date => update({ date })} />
           <div className="composer-actions">{language}
-            {!quick && <Button className="text-button" onClick={close}>取消</Button>}
-            <Button type="submit" primary disabled={!optionalText(data.text) || action.busy || uploading}>保存</Button>
+            {quick ? <Button type="submit" primary disabled={!optionalText(data.text) || action.busy || uploading}>保存</Button> : <>
+              <SaveState status={uploading ? 'saving' : pending.status} retry={() => void pending.flush()} />
+              <Button type="submit" disabled={uploading}>完成</Button></>}
           </div>
         </div>
       </form>

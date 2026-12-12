@@ -8,6 +8,8 @@ const url = z.url({ protocol: /^https?$/ });
 const text = z.string().trim().min(1);
 export const settingsSchema = z.object({
   obsidianDirectory: text.optional(),
+  sharedWriting: z.discriminatedUnion('kind', [z.object({ kind: z.literal('site') }),
+    z.object({ kind: z.literal('vault'), subdirectory: text, attachments: text.optional() })]).optional(),
   r2: z.object({ accountId: text, bucket: text, accessKeyId: text, secretAccessKey: text, publicBaseUrl: url }).optional(),
   moerise: z.object({ enabled: z.boolean(), baseUrl: z.union([url, z.literal('')]), token: z.string(), tag: z.string().trim().default('公开') })
     .refine(value => !value.enabled || (value.baseUrl && value.token), '启用 Moerise 时须填写服务地址和令牌').optional(),

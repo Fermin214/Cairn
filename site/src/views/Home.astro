@@ -5,7 +5,7 @@ import PostRow from '../components/PostRow.astro';
 import GameCard from '../components/GameCard.astro';
 import AlbumCard from '../components/AlbumCard.astro';
 import Icon from '../components/Icon.astro';
-import { articleFor, content, imageFor, mediaUrl } from '../lib/content.ts';
+import { articleFor, content, imageFor, includeDrafts, mediaUrl } from '../lib/content.ts';
 import { editable, previewValue } from '../lib/editable.ts';
 import { copy, href, translated } from '../lib/i18n.ts';
 const { locale } = Astro.props as { locale: Locale };
@@ -43,8 +43,8 @@ const siteField = (field: 'greeting' | 'description') => editable({ kind: 'site'
 {key === 'intro' && <div data-home-block="intro" class:list={['home-hero', { 'home-name-card': nameCard }]}>
   <div class:list={['home-hero-grid', { 'without-portrait': !hero || nameCard }]}>
     <div class="hero-copy">
-      <h1 class="hero-greeting" {...siteField('greeting')}>{greeting}</h1>
-      {description && <p class="hero-signature" {...siteField('description')}>{description}</p>}
+      <h1 class="hero-greeting" data-cairn-inline={includeDrafts ? 'greeting' : undefined} data-cairn-raw={includeDrafts ? site.greeting[locale] : undefined} {...siteField('greeting')}>{greeting}</h1>
+      {(description || includeDrafts) && <p class="hero-signature" data-cairn-inline={includeDrafts ? 'description' : undefined} data-cairn-raw={includeDrafts ? site.description[locale] : undefined} {...siteField('description')}>{description}</p>}
       {(site.social.length > 0 || site.email) && <div class="hero-socials">
         {site.social.map(link => <a class="social-icon-btn" href={link.url} data-label={localize(link.label, locale)} aria-label={localize(link.label, locale)}><Icon name={link.icon} /></a>)}
         {site.email && <>

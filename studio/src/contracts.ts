@@ -37,6 +37,7 @@ export type SaveEntry<K extends Kind> = Omit<Entry<K>, 'saved'>;
 
 export interface LocalSettings {
   obsidianDirectory?: string;
+  sharedWriting?: { kind: 'site' } | { kind: 'vault'; subdirectory: string; attachments?: string };
   r2?: { accountId: string; bucket: string; accessKeyId: string; secretAccessKey: string; publicBaseUrl: string };
   moerise?: { enabled: boolean; baseUrl: string; token: string; tag: string };
   translation?: { baseUrl: string; apiKey: string; model: string };
@@ -86,6 +87,7 @@ export interface Overview {
 }
 
 export interface PublishOptions {
+  articles?: string[];
   promote?: { kind: 'articles' | 'gallery'; key: string };
 }
 
@@ -127,3 +129,18 @@ export interface PublishChange extends PublishSelection {
   after?: string;
 }
 export interface PublicationReceipt { accountId: string; worker: string; url: string; time: string }
+
+export type ObsidianScanRow = {
+  path: string; id: string; title: string; slug: string; previousPath?: string; date: string; category?: string;
+  sourceCategory?: string; state: 'ready' | 'existing' | 'review'; issues: string[]; locale: Locale;
+};
+export type ObsidianScan = { id: string; rows: ObsidianScanRow[] };
+
+export type WritingSource = { mode: 'copy' | 'relay' | 'shared'; path: string; revision?: string; body?: string; original: string;
+  cairn: string; sourceChanged?: boolean; cairnChanged?: boolean; error?: string; renamed?: string; attachmentChanges?: string[]; previousCairn?: string; previousOriginal?: string };
+
+export type MediaReference = { label: string; route?: string };
+export type RemoteMedia = { id: string; url: string; objectKey: string; protectedBy?: string };
+
+export type DependencyChoice = 'keep' | 'remove' | 'publish';
+export type PublishDependency = { id: string; label: string; choices: DependencyChoice[] };

@@ -7,7 +7,7 @@ import {
 } from '@cairn/shared';
 import type { Site } from '@cairn/shared';
 import { collections, isWritingCollection, isWritingPage, writingPages } from '../contracts.ts';
-import type { Bilingual, Collection, Entry, Kind } from '../contracts.ts';
+import type { Bilingual, Collection, Entry, Kind, MediaReference } from '../contracts.ts';
 import { assertInsideRoot, identifier, readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
 
 const schemas = {
@@ -158,23 +158,29 @@ export class ContentStore {
     });
   }
 
-  mediaReferences(id: string) {
-    const locations = new Set<string>();
-    for (const [path, ids] of this.references()) {
+  mediaReferences(id: string) { return this.mediaReferenceLocations(id).map(item => item.label); }
+
+  mediaReferenceLocations(id: string, references = this.references()) {
+    const locations = new Map<string, MediaReference>();
+    for (const [path, ids] of references) {
       if (!ids.has(id)) continue;
       const [kind, file] = path.split('/');
-      if (kind === 'site.json' || kind === 'now.json') locations.add('首页');
-      else if (kind === 'pages') locations.add(file === 'about' ? '关于页' : file === 'projects' ? '项目页' : '页面');
+      let label: string;
+      let route: string | undefined;
+      if (kind === 'site.json' || kind === 'now.json') { label = '首页'; route = 'home'; }
+      else if (kind === 'pages') { label = file === 'about' ? '关于页' : file === 'projects' ? '项目页' : '页面'; route = file; }
       else if (kind === 'articles' || kind === 'gallery' || kind === 'games' || kind === 'notes') {
         const entry = this.get(kind, isWritingCollection(kind) ? file : file.replace(/\.json$/, ''));
         if (!entry) continue;
         const title = 'title' in entry.data ? localize(entry.data.title, 'zh') : localize(entry.data.text, 'zh');
         const type = { articles: '文章', gallery: '影集', games: '游戏', notes: '动态' }[kind];
-        locations.add(`${type} · 《${title.trim().slice(0, 48) || '未命名'}》`);
-      } else if (kind === 'media') locations.add('视频封面');
-      else locations.add('其他内容');
+        label = `${type} · 《${title.trim().slice(0, 48) || '未命名'}》`;
+        route = `${kind}/${encodeURIComponent(entry.key)}`;
+      } else if (kind === 'media') label = '视频封面';
+      else label = '其他内容';
+      locations.set(route ?? label, { route, label });
     }
-    return [...locations];
+    return [...locations.values()];
   }
 
   referencedMedia(kind: Kind, key: string, references: ReturnType<ContentStore['references']>, media: ReadonlyMap<string, Entry<'media'>>) {
@@ -206,7 +212,7 @@ export class ContentStore {
     };
     const visit = (directory: string) => {
       for (const file of list(directory)) {
-        if (file.name.startsWith('.') || file.name === 'node_modules' || (directory === this.root && ['assets', 'projects'].includes(file.name))) continue;
+        if (file.name.startsWith('.') || file.name === 'node_modules' || (directory === this.root && ['assets', 'projects', 'writing'].includes(file.name))) continue;
         const path = join(directory, file.name);
         if (file.isDirectory()) { visit(path); continue; }
         if (!file.isFile() || !/\.(json|md)$/i.test(file.name)) continue;

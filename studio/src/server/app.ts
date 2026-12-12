@@ -13,13 +13,15 @@ import { homeFieldLabel, homeFieldNames, homeFieldValue, setHomeField } from '..
 import { hash, StudioError } from './fs-utils.ts';
 import { importMoerise, moeriseConfigured, moeriseNotes, translate } from './external.ts';
 import { integrations, overviewStats, sitePulse, testIntegration } from './insights.ts';
-import { readSettings, saveSettings, settingsSchema } from './local-settings.ts';
-import { hasFfmpeg, MediaLibrary, mediaFile, r2Client } from './media.ts';
+import { obsidianVaultRoot, readSettings, saveSettings, settingsSchema } from './local-settings.ts';
+import { cachedMediaPath, hasFfmpeg, MediaLibrary, mediaFile, r2Client } from './media.ts';
 import { importObsidian } from './obsidian.ts';
 import type { ImportFile } from './obsidian.ts';
+import { ObsidianMigration, originFor, vaultFiles } from './migration.ts';
+import { editWritingSource, readWritingSource, syncWriting, writingActionNames, writingDirectory, writingPaths } from './writing-sources.ts';
 import { LocalCommands } from './local-commands.ts';
 import type { Connection } from './local-commands.ts';
-import { applyCandidate, CandidatePreview, cachedMediaPath, discardCandidate, candidateInput, prepareCandidate, publicationLock } from './candidate.ts';
+import { applyCandidate, CandidatePreview, discardCandidate, candidateInput, prepareCandidate, publicationLock, reviewCandidateDependencies } from './candidate.ts';
 import { backupStatus, createBackup } from './backup.ts';
 import { cloudVersion, cfAccounts } from './cloudflare.ts';
 import { publicationChanges, publicationStatus, snapshot } from './publication-state.ts';
@@ -53,7 +55,8 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   const mediaLibrary = (content: ContentStore) => new MediaLibrary(content, ffmpeg, undefined, options.makeR2);
   let library = mediaLibrary(store);
   let usingExampleContent = !options.configuredDirectory && isExampleWorkspace(store.root);
-  const preview = new Preview();
+  let migration: ObsidianMigration | undefined;
+  const preview = new Preview(() => { void syncWriting(library); });
   const visitor = new CandidatePreview();
   const local = options.localOwner && new LocalCommands();
   const bindLocal = () => {
@@ -172,6 +175,9 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     if (kind === 'media') throw new StudioError(400, '请使用媒体库导入媒体');
     const { key } = request.params;
     const input = saveSchema.parse(request.body);
+    if (kind === 'articles' && input.body) for (const locale of ['zh', 'en'] as const) {
+      if (originFor(store, key, locale)?.mode === 'shared') delete input.body[locale];
+    }
     if (isWritingCollection(kind)) {
       const status = store.get(kind, key)?.data.status ?? 'draft';
       input.data = { ...z.looseObject({}).parse(input.data), status };
@@ -216,7 +222,16 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     if (!existsSync(file)) throw new StudioError(404, '媒体文件不存在');
     return reply.type(lookup(entry.data.file) ?? 'application/octet-stream').send(createReadStream(file));
   });
-  app.get('/api/media/referenced', () => [...new Set([...store.references().values()].flatMap(ids => [...ids]))]);
+  app.get('/api/media/referenced', () => [...new Set([...library.references().values()].flatMap(ids => [...ids]))]);
+  app.get<{ Params: { id: string } }>('/api/media/:id/locations', request =>
+    store.mediaReferenceLocations(request.params.id, library.references()));
+  app.post('/api/media/remove-local', request => library.removeBatch(z.array(z.string()).min(1).parse(request.body)));
+  app.get('/api/media/remote', () => library.remoteItems());
+  app.delete('/api/media/remote', request => {
+    const { objectKey } = z.object({ objectKey: z.string(), confirmed: z.literal(true) }).parse(request.body);
+    if (publicationLock(store)) throw new StudioError(409, '请等访客版处理完成后再清理 R2');
+    return library.removeRemote(objectKey, settings().r2);
+  });
   app.get<{ Params: { id: string } }>('/api/media/:id/references', request =>
     store.mediaReferences(request.params.id));
   app.post('/api/media/import', async (request): Promise<MediaImportResult> => {
@@ -242,6 +257,47 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     const config = settings();
     return importObsidian(await uploaded(request), target, config);
   });
+  const pathsInput = z.object({ paths: z.array(z.string()).min(1) });
+  app.get('/api/obsidian/paths', () => [...vaultFiles(obsidianVaultRoot(settings().obsidianDirectory ?? '')).keys()]
+    .filter(path => /\.md$/i.test(path)).sort());
+  app.post('/api/obsidian/scan', async request => {
+    const target = library;
+    const config = settings();
+    const input = request.isMultipart() ? { files: await uploaded(request) } : pathsInput.parse(request.body);
+    if (target !== library) throw new StudioError(409, '内容目录已切换，请重新扫描');
+    migration = new ObsidianMigration(target, config, input);
+    return { id: migration.id, rows: migration.rows };
+  });
+  app.post('/api/obsidian/apply', request => {
+    const input = z.object({ id: operationId, rows: z.array(z.object({ path: z.string(), category: z.string().optional(), date: z.iso.date().optional() })), redirects: z.boolean().optional() }).parse(request.body);
+    if (migration?.id !== input.id) throw new StudioError(409, '导入清单已更新，请重新扫描');
+    return migration.apply(input.rows, input.redirects);
+  });
+  app.delete('/api/obsidian/scan', () => { migration = undefined; return { closed: true }; });
+  app.post('/api/articles/categories', request => {
+    const { ids, category } = z.object({ ids: z.array(z.string()), category: z.string() }).parse(request.body);
+    if (!store.site().articleCategories.some(item => item.id === category)) throw new StudioError(400, '请选择已有分类');
+    for (const id of ids) {
+      const article = store.get('articles', id);
+      if (article) store.save('articles', id, { data: { ...article.data, category } });
+    }
+    return { count: ids.length };
+  });
+  app.get('/api/writing/paths', () => [...vaultFiles(writingDirectory(store, settings(), true).directory).keys()].filter(path => /\.md$/i.test(path)).sort());
+  app.get<{ Params: { id: string; locale: string } }>('/api/writing/:id/:locale', request =>
+    readWritingSource(store, request.params.id, z.enum(['zh', 'en']).parse(request.params.locale)));
+  app.post<{ Params: { id: string; locale: string } }>('/api/writing/:id/:locale', request => {
+    const input = z.object({ action: z.enum(writingActionNames), path: z.string().optional(), body: z.string().optional(), revision: z.string().optional(),
+      resolution: z.enum(['source', 'cairn']).optional() }).parse(request.body);
+    return editWritingSource(library, request.params.id, z.enum(['zh', 'en']).parse(request.params.locale), input);
+  });
+  app.put('/api/settings/writing', async request => {
+    const sharedWriting = settingsSchema.shape.sharedWriting.parse(request.body);
+    const next = { ...settings(), sharedWriting };
+    writingDirectory(store, next, true);
+    await preview.stop();
+    return saveSettings(store.root, next);
+  });
   app.get('/api/moerise', () => {
     const config = settings().moerise;
     if (!config) throw new StudioError(400, '请先在设置中启用 Moerise');
@@ -253,7 +309,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   }));
   app.get('/api/settings', settings);
   app.put('/api/settings', request => saveSettings(store.root, request.body));
-  app.put('/api/settings/obsidian', request => {
+  app.put('/api/settings/obsidian', async request => {
     const { obsidianDirectory } = z.object({ obsidianDirectory: z.string().trim().optional() }).parse(request.body);
     return saveSettings(store.root, { ...settings(), obsidianDirectory: obsidianDirectory || undefined }, { verifyObsidian: true });
   });
@@ -283,8 +339,8 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     }
   });
   app.post('/api/categories/reassign', request => {
-    const { site, moves } = z.object({ site: saveSchema, moves: z.record(z.string(), z.record(z.string(), z.string())) }).parse(request.body);
-    return store.save('site', 'index', site, moves);
+    const { site, moves, field } = z.object({ site: saveSchema, field: z.enum(['articleCategories', 'albumCategories']).optional(), moves: z.record(z.string(), z.record(z.string(), z.string())) }).parse(request.body);
+    return store.save('site', 'index', field ? { data: { ...store.site(), [field]: siteSchema.parse(site.data)[field] } } : site, moves);
   });
   app.post('/api/integrations/test', request => {
     const { service, config, umami } = z.object({ service: z.enum(integrations), config: settingsSchema,
@@ -330,7 +386,11 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     }
     return { last: matches ? base.receipt : undefined, replace: !!online && !matches, changes: publicationChanges(store, matches ? base.store : undefined) };
   });
-  app.post('/api/publish/prepare', request => prepareCandidate(store, visitor, candidateInput.parse(request.body), options.deploy ? undefined : cloudVersion));
+  app.post('/api/publish/dependencies', request => reviewCandidateDependencies(store, candidateInput.parse(request.body)));
+  app.post('/api/publish/prepare', async request => {
+    const input = candidateInput.parse(request.body);
+    return prepareCandidate(store, visitor, input, options.deploy ? undefined : cloudVersion);
+  });
   app.delete<{ Params: { id: string } }>('/api/publish/candidate/:id', request => discardCandidate(store, visitor, request.params.id));
   app.post('/api/publish', request => {
     if (request.headers.origin !== `http://${request.headers.host}`) throw new StudioError(403, '请在工作台确认这次发布');
@@ -339,7 +399,8 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   });
   app.post('/api/preview', async request => {
     parseAction(emptyInput, request);
-    return { url: await preview.start(store.root) };
+    await syncWriting(library);
+    return { url: await preview.start(store.root, writingPaths(store)) };
   });
   app.delete('/api/preview', async request => {
     parseAction(emptyInput, request);
@@ -357,6 +418,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     store = new ContentStore(directory);
     const id = workspaceId = hash(directory);
     library = mediaLibrary(store);
+    migration = undefined;
     usingExampleContent = false;
     await preview.stop();
     if (local) { await local.visitor.stop(); bindLocal(); }

@@ -29,7 +29,7 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
       requestAnimationFrame(() => scrollTo(x, y));
     }
   }
-  createHotContext('/cairn-editing-preview').on('cairn:author-changed', () => {
+  if (!document.documentElement.classList.contains('cairn-canvas')) createHotContext('/cairn-editing-preview').on('cairn:author-changed', () => {
     sessionStorage.setItem(scrollKey, JSON.stringify({ url: location.href, x: scrollX, y: scrollY }));
     location.reload();
   });

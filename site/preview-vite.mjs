@@ -15,19 +15,35 @@ export function editingPreview(directory, refresh) {
     name: 'cairn-editing-preview',
     configureServer(server) {
       const contentFile = resolve(import.meta.dirname, 'src/lib/content.ts');
-      const roots = new Set(['site.json', 'now.json', 'articles', 'gallery', 'games', 'notes', 'pages', 'media', 'assets']);
-      server.watcher.add([...roots].map(name => resolve(directory, name)));
+      const writingPaths = JSON.parse(process.env.CAIRN_PREVIEW_WRITING || '[]');
+      const roots = new Set(['site.json', 'now.json', 'theme.json', 'theme.css', 'writing', 'articles', 'gallery', 'games', 'notes', 'pages', 'media', 'assets']);
+      server.watcher.add(directory);
+      server.watcher.add(writingPaths);
+      let timer;
+      let writingTimer;
       server.watcher.add(resolve(directory, '.cairn/media-staging'));
       server.watcher.on('all', (event, file) => {
         if (!['add', 'change', 'unlink'].includes(event)) return;
         const path = relative(directory, file).split(sep).join('/');
+        if (writingPaths.some(root => {
+          const child = relative(root, file).split(sep).join('/');
+          return child && !child.startsWith('..') && !child.split('/').some(part => part.startsWith('.'));
+        })) {
+          clearTimeout(writingTimer);
+          writingTimer = setTimeout(() => process.send?.({ type: 'writing-change' }), 240);
+        }
         if (!roots.has(path.split('/')[0]) && !path.startsWith('.cairn/media-staging/')) return;
         refresh();
         for (const environment of Object.values(server.environments)) {
           const graph = environment.moduleGraph;
           for (const module of graph.getModulesByFile(contentFile) ?? []) graph.invalidateModule(module);
-          environment.hot.send({ type: 'custom', event: 'astro:content-changed' });
+
         }
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          server.environments.client.hot.send('cairn:canvas-changed');
+          for (const environment of Object.values(server.environments)) environment.hot.send({ type: 'custom', event: 'astro:content-changed' });
+        }, 200);
         if (path === 'site.json') {
           const next = authorKey();
           if (next && next !== author) server.environments.client.hot.send('cairn:author-changed');

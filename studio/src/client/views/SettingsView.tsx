@@ -1,3 +1,4 @@
+import { SharedWritingSettings } from '../components/WritingSource.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Camera, FileText, Folder, Gamepad2, MessageSquare } from 'lucide-react';
 import { sectionVisibility } from '@cairn/shared/schemas';
@@ -221,6 +222,11 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
           <TextField label="模型名称" value={translation.model} onChange={model => setConfig({ ...config, translation: { ...translation, model } })} />
         </div>{connection('translation')}</>}
       </ServiceToggle>}
+      <SharedWritingSettings settings={config} onSaved={local => {
+        setConfig(previous => ({ ...previous, sharedWriting: local.sharedWriting }));
+        setBase(previous => ({ ...previous, local: { ...previous.local, sharedWriting: local.sharedWriting } }));
+        notify('已应用写作目录');
+      }} />
       <BackupSettings />
       <WorkspacePaths open={async () => { if (await canLeave(true)) openWorkspace(); }} obsidian={config.obsidianDirectory}
         onObsidian={obsidianDirectory => { void api<LocalSettings>('/settings/obsidian', 'PUT', { obsidianDirectory: obsidianDirectory ?? '' }).then(local => {

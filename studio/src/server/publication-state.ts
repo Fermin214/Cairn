@@ -233,7 +233,7 @@ function writeWork(destination: ContentStore, kind: Selection['kind'], id: strin
     else rmSync(file, { force: true });
   }
 }
-export function freezeContent(store: ContentStore, destination: ContentStore, base: ContentStore | undefined, items: Selection[], full: boolean, url: string) {
+export function freezeContent(store: ContentStore, destination: ContentStore, base: ContentStore | undefined, items: Selection[], full: boolean, url: string, reviewCategories = false) {
   const source = store.site();
   let site = full ? source : base?.site() ?? siteSchema.parse({ name: source.name, bilingual: source.bilingual });
   writeJson(destination.path('now.json'), []);
@@ -277,7 +277,7 @@ export function freezeContent(store: ContentStore, destination: ContentStore, ba
       const category = work(destination, kind, id).meta?.category;
       if (site[field].some(item => item.id === category)) continue;
       const dependency = source[field].find(item => item.id === category) ?? base?.site()[field].find(item => item.id === category);
-      if (!dependency || items.some(item => item.kind === 'site' && item.id === 'categories')) {
+      if (!dependency || !reviewCategories && items.some(item => item.kind === 'site' && item.id === 'categories')) {
         throw new StudioError(400, `${id} 仍使用分类「${category}」。请保留该分类，或把改用其他分类的作品一起选上。`);
       }
       site = { ...site, [field]: [...site[field], dependency] };

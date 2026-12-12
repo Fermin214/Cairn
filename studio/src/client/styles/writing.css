@@ -10,7 +10,7 @@
 .writing-left { position: relative; min-width: 0; }
 .writing-left > .button { color: var(--ink); padding-inline: 8px; }
 .writing-label { font: 500 var(--text-body)/1.3 var(--font-serif); }
-.writing .save-state { position: absolute; inset-inline-start: calc(100% + 12px); }
+.writing-top .save-state { position: absolute; inset-inline-start: calc(100% + 12px); }
 .writing-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
 .writing-desk { display: grid; justify-items: center; min-block-size: calc(100dvb - var(--writing-bar-height) - var(--top-offset));
   padding: 28px clamp(12px, 3vw, 52px) 0; background: var(--bg); }
@@ -54,7 +54,7 @@
 @media (max-width: 640px) {
   .writing { --writing-pad: 10px; }
   .writing-top { gap: 4px; }
-  .writing .save-state { inset-block-start: calc(100% + 12px); inset-inline-start: 0; padding: 2px 6px; background: var(--bg); border-radius: var(--radius-xs); }
+  .writing-top .save-state { inset-block-start: calc(100% + 12px); inset-inline-start: 0; padding: 2px 6px; background: var(--bg); border-radius: var(--radius-xs); }
   .writing-left > .button { padding-inline: 4px; }
   .writing-right { gap: 4px; }
   .writing-right > .button { padding-inline: 7px; gap: 4px; }

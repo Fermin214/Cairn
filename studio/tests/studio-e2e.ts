@@ -6,8 +6,10 @@ import { exampleContentDirectory, loadContent, repositoryRoot } from '@cairn/sha
 import { chromium } from 'playwright';
 import type { Browser, BrowserContextOptions, Locator, Page } from 'playwright';
 import { simpleGit } from 'simple-git';
+import { workspaceHeader } from '../src/contracts.ts';
 import type { MediaImportResult } from '../src/contracts.ts';
 import { createApp } from '../src/server/app.ts';
+import { hash } from '../src/server/fs-utils.ts';
 import { recordReceipt, snapshotPath } from '../src/server/publication-state.ts';
 import { ContentStore } from '../src/server/store.ts';
 
@@ -53,6 +55,7 @@ async function open(options: BrowserContextOptions) {
     const url = message.location().url;
     const expected = (text.includes('422') && url.endsWith('/api/media/import')) ||
       ((text.includes('503') && url.endsWith('/api/entities/about/index')) || (text.includes('409') && url.endsWith('/api/publish'))) ||
+      (text.includes('409') && url.includes('/api/writing/')) ||
       (text.includes('412') && url.includes('/api/entities/notes/')) || (text.includes('404') && url.endsWith('/api/entities/site/index'));
     if (message.type() === 'error' && !expected) errors.push(text);
   });
@@ -65,16 +68,26 @@ async function view(page: Page, route: string) {
   await page.waitForURL(`**/#${route}`);
 }
 
+const canvas = (page: Page) => page.frameLocator('iframe[title="网站编辑预览"]');
+async function homePanel(page: Page, panel: string) {
+  const properties = button(page, '属性');
+  await properties.waitFor();
+  if (await properties.getAttribute('aria-expanded') === 'false') await properties.click();
+  await field(page, '属性分区').selectOption({ label: panel });
+}
+
 async function capture(page: Page, name: string) {
-  await page.locator('html').evaluate(async root => {
-    await document.fonts.ready;
-    for (const image of root.querySelectorAll<HTMLImageElement>('img[src]')) image.loading = 'eager';
-  }).catch(error => {
-    if (!String(error).includes('Execution context was destroyed')) throw error;
+  const layout = await page.waitForFunction(() => {
+    const images = [...document.querySelectorAll<HTMLImageElement>('img[src]')];
+    for (const image of images) image.loading = 'eager';
+    if (document.readyState === 'loading' || document.fonts.status === 'loading' ||
+        images.some(image => !image.complete || image.naturalWidth === 0)) return;
+    return {
+      fits: document.documentElement.scrollWidth <= innerWidth &&
+        [...document.querySelectorAll('dialog[open]')].every(dialog => dialog.scrollWidth <= dialog.clientWidth + 1),
+    };
   });
-  await page.waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>('img[src]')].every(image => image.complete && image.naturalWidth > 0));
-  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
-    [...document.querySelectorAll('dialog[open]')].every(dialog => dialog.scrollWidth <= dialog.clientWidth + 1)), `横向溢出：${name}`);
+  assert((await layout.jsonValue())!.fits, `横向溢出：${name}`);
   if (screenshots && (!screenshotFilter || screenshotFilter.test(name))) await page.screenshot({ path: join(screenshots, `${name}.jpg`), quality: 87, animations: 'disabled' });
   captureCount++;
 }
@@ -179,6 +192,69 @@ try {
   address = await app.listen({ host: '127.0.0.1', port: 0 });
   browser = await chromium.launch({ executablePath: executable });
 
+  const beforeVisual = store.site();
+  for (const [width, height] of [[2560, 1440], [1920, 1080], [1440, 900], [390, 844]]) {
+    for (const colorScheme of ['light', 'dark'] as const) {
+      const shot = await open({ viewport: { width, height }, colorScheme, hasTouch: width === 390 });
+      const tag = `${width}-${colorScheme}-home`;
+      await view(shot, 'home');
+      const greeting = canvas(shot).getByRole('textbox', { name: '首屏问候' });
+      await greeting.waitFor({ timeout: 30_000 });
+      assert.equal((await shot.locator('.home-canvas').boundingBox())!.width, width);
+      assert.equal(await greeting.evaluate(node => getComputedStyle(node.ownerDocument.documentElement).scrollbarWidth), 'thin');
+      await greeting.focus();
+      await capture(shot, `${tag}-full`);
+      await homePanel(shot, '联系与外链');
+      const inspector = (await shot.getByRole('complementary', { name: '首页属性' }).boundingBox())!;
+      if (width === 390) assert.equal(inspector.y + inspector.height, height);
+      else { assert.equal(inspector.width, 344); assert.equal(inspector.x + inspector.width, width); }
+      await capture(shot, `${tag}-links`);
+      await button(shot, '收起属性').click();
+      if (colorScheme === 'dark') {
+        await canvas(shot).locator('#langToggle').click();
+        await canvas(shot).getByRole('textbox', { name: 'Greeting' }).waitFor();
+        await capture(shot, `${tag}-english`);
+      }
+      if (width === 2560 && colorScheme === 'light') {
+        const description = canvas(shot).getByRole('textbox', { name: '站点简介' });
+        const oneLine = (await description.boundingBox())!.height;
+        const saved = saveHome(shot);
+        await description.fill('第一行。\n第二行。\n第三行。');
+        assert((await description.boundingBox())!.height > oneLine);
+        await saved;
+        await capture(shot, `${tag}-autogrow`);
+        const reverted = saveHome(shot);
+        await description.fill(beforeVisual.description.zh ?? '');
+        await reverted;
+      }
+      await shot.context().close();
+    }
+  }
+  const originalNow = store.get('now', 'index')!.data;
+  const source = store.get('articles', 'quiet-web-reading')!;
+  store.save('articles', 'dependency-fixture', { data: { ...source.data, id: 'dependency-fixture', slug: 'dependency-fixture', title: { zh: '尚未公开的手记' }, status: 'draft' }, body: { zh: '正文' } });
+  store.save('now', 'index', { data: [{ id: 'dependency-update', active: false, status: 'published', text: { zh: '下一篇手记' }, postId: 'dependency-fixture' }, ...originalNow] });
+  const dependency = await open({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
+  await view(dependency, 'overview');
+  await button(dependency, '发布').click();
+  await button(dependency, '查看清单').click();
+  await button(dependency, '生成访客版').click();
+  const decision = dependency.getByLabel(/下一篇手记 引用/);
+  await decision.waitFor();
+  await decision.selectOption('remove');
+  await capture(dependency, '1440-dark-dependency-choice');
+  await button(dependency, '生成访客版').click();
+  await button(dependency, '确认发布').waitFor({ timeout: 45_000 });
+  await dependency.getByText(/下一篇手记.*解除引用/).waitFor();
+  await capture(dependency, '1440-dark-dependency-candidate');
+  const discarded = dependency.waitForResponse(response => response.request().method() === 'DELETE' && response.url().includes('/publish/candidate/'));
+  await button(dependency, '关闭').click();
+  await discarded;
+  await dependency.context().close();
+  store.remove('articles', 'dependency-fixture');
+  store.save('now', 'index', { data: originalNow });
+  await app.inject({ method: 'DELETE', url: '/api/preview', headers: { [workspaceHeader]: hash(directory) } });
+
   for (const colorScheme of ['light', 'dark'] as const) {
     const page = await open({ viewport: { width: 1920, height: 1080 }, colorScheme });
     await view(page, 'overview');
@@ -281,7 +357,7 @@ try {
   assert.equal(await page.getByRole('group', { name: '筛选动态' }).count(), 0);
   await field(page.locator('.composer-inline'), '动态内容').press('Control+Enter');
   await page.locator('.composer-inline').waitFor({ state: 'hidden' });
-  assert.equal(JSON.parse(await readFile(pendingNote, 'utf8')).status, 'published');
+  assert.equal(JSON.parse(await readFile(pendingNote, 'utf8')).status, 'draft');
   await capture(page, '1440-notes-ready');
   const previewTab = page.waitForEvent('popup');
   await button(page, '本地预览').click();
@@ -513,6 +589,7 @@ try {
   await draftPreview.locator(`img[src*="${pasted.id}"]`).waitFor();
   const pastedMarkdown = await readFile(join(draftPath, 'zh.md'), 'utf8');
   assert(pastedMarkdown.includes(`![](media:${pasted.id})`) && !pastedMarkdown.includes('data:image/'));
+  await draftPreview.waitForLoadState('networkidle');
   await capture(draftPreview, '1440-draft-preview');
   await draftPreview.locator(`img[src*="${pasted.id}"]`).scrollIntoViewIfNeeded();
   await capture(draftPreview, '1440-draft-preview-pasted-image');
@@ -573,7 +650,7 @@ try {
   await body.press('End');
   await body.press('Enter');
   await page.keyboard.insertText('工作台修改。');
-  const image = await uploadEvent(page, picture, '松枝.jpg');
+  let image = await uploadEvent(page, picture, '松枝.jpg');
   let releaseImage!: () => void;
   const slowImage = new Promise<void>(resolve => { releaseImage = resolve; });
   const imageRequest = page.waitForRequest(request => request.url().endsWith('/api/media/import'));
@@ -628,12 +705,21 @@ try {
   await mkdir(importDir, { recursive: true });
   await writeFile(join(temp, 'Obsidian', '散步.md'), `# 散步手记\n\n${table}\n\n![[Attachments/松枝.jpg]]\n\n![[缺失.png]]`);
   await writeFile(join(importDir, '松枝.jpg'), picture);
-  await button(page, '导入').click();
+  const overview = await (await page.request.get(`${address}/api/overview`)).json();
+  const imported = await page.request.put(`${address}/api/settings/obsidian`, { headers: { [workspaceHeader]: overview.workspaceId }, data: { obsidianDirectory: join(temp, 'Obsidian') } });
+  assert(imported.ok(), await imported.text());
+  await page.reload();
+  image = await uploadEvent(page, picture, '松枝.jpg');
+  await button(page, '从 Obsidian 选择').click();
+  const vault = page.getByRole('dialog', { name: '选择 Obsidian 稿件' });
+  await vault.getByRole('checkbox', { name: '散步.md', exact: true }).check();
+  await button(vault, '扫描 1 篇').click();
+  const importing = page.getByRole('dialog', { name: 'Obsidian 导入清单' });
+  await importing.getByText(/找不到图片「缺失.png」/).waitFor();
   await capture(page, '1440-import-dialog');
-  const importing = page.getByRole('dialog', { name: '导入文章' });
-  await field(importing, 'Obsidian 仓库目录').fill(join(temp, 'Obsidian'));
-  await importing.locator('input[type=file]').setInputFiles(join(temp, 'Obsidian', '散步.md'));
-  await page.getByText('散步手记：缺失.png', { exact: true }).waitFor();
+  await importing.getByRole('checkbox', { name: '散步手记', exact: true }).check();
+  await button(importing, '导入 1 篇').click();
+  await button(importing, '查看导入的文章').click();
   await page.locator('.content-row').filter({ hasText: '散步手记' }).click();
   await field(page, '正文').locator('.milkdown-table-block table.children').waitFor();
   await field(page, '正文').locator('img[src^="/api/media/media-"][alt=""]').waitFor();
@@ -694,6 +780,18 @@ try {
   await button(page.getByRole('group', { name: '筛选媒体' }), '全部').click();
   await page.locator('.media-tile img[src*="spare-photo"]').waitFor();
   await capture(page, '1440-media-unused');
+  const unusedPhotos = page.locator('.media-quick');
+  await unusedPhotos.first().hover();
+  await unusedPhotos.first().getByRole('checkbox').click();
+  await unusedPhotos.last().hover();
+  await unusedPhotos.last().getByRole('checkbox').click({ modifiers: ['Shift'] });
+  assert.equal(await page.locator('.media-quick[data-selected]').count(), await unusedPhotos.count());
+  await capture(page, '1440-media-shift');
+  await page.getByRole('button', { name: /^从本机移除 \d+ 项$/ }).click();
+  await capture(page, '1440-media-undo');
+  await button(page, '撤销').click();
+  await page.locator('.media-tile img[src*="spare-photo"]').waitFor();
+  assert(store.get('media', 'spare-photo'));
   await unused.uncheck();
   await page.locator('.media-tile').first().hover();
   await capture(page, '1440-media-library');
@@ -781,12 +879,16 @@ try {
   await button(page, '停止预览').click();
 
   await view(page, 'home');
-  await button(page, 'EN').click();
-  await field(page, '首屏问候').fill('Hello from Studio');
+  await canvas(page).locator('#langToggle').click({ timeout: 30_000 });
+  const englishGreeting = canvas(page).getByRole('textbox', { name: 'Greeting' });
+  await englishGreeting.waitFor({ timeout: 30_000 });
   let save = saveHome(page);
-  await field(page, '首屏问候').press('Control+s');
+  await englishGreeting.fill('Hello from Studio');
   await save;
-  await button(page, '中文').click();
+  await capture(page, '1440-home-inline-en');
+  await canvas(page).locator('#langToggle').click();
+  await canvas(page).getByRole('textbox', { name: '首屏问候' }).waitFor();
+  await homePanel(page, '首页近况');
   await field(page, '近况').first().fill('最近在读《山与海》');
   save = put(page);
   await field(page, '近况').first().press('Control+s');
@@ -813,6 +915,7 @@ try {
   const previousHero = store.get('site', 'index')!;
   store.save('site', 'index', { data: { ...previousHero.data, heroAlt: { zh: '旧图描述', en: 'Previous image' } } });
   await view(page, 'home');
+  await homePanel(page, '主图');
   const hero = page.locator('.hero-fields .cover-frame').first();
   const savedHero = saveHome(page);
   await hero.dispatchEvent('drop', { dataTransfer: image });
@@ -822,8 +925,10 @@ try {
   assert.notEqual(store.get('site', 'index')?.data.hero?.light?.mediaId, previousHero.data.heroMediaId);
   assert.equal(store.get('site', 'index')?.data.heroAlt, undefined);
   await capture(page, '1440-home');
+  await homePanel(page, '首页组合');
   await page.getByRole('heading', { name: '区块标题' }).scrollIntoViewIfNeeded();
   await capture(page, '1440-home-section-titles');
+  await homePanel(page, '联系与外链');
   await page.getByRole('heading', { name: '社交外链' }).scrollIntoViewIfNeeded();
   await capture(page, '1440-home-links');
 
@@ -832,6 +937,7 @@ try {
   await field(page, '文章显示名').fill('案头随记');
   await nav.getByRole('link', { name: '案头随记' }).click();
   await page.waitForURL('**/#articles');
+  await button(page, '写新文章').waitFor();
   await view(page, 'settings');
   await field(page, '文章显示名').fill('');
   await button(page, 'EN').click();
@@ -876,9 +982,12 @@ try {
   assert.equal(await field(page, '翻译密钥').inputValue(), 'unapplied-fixture-key');
   await nav.getByRole('link', { name: '首页', exact: true }).click();
   await button(leave, '放弃并离开').click();
-  await page.getByRole('heading', { name: '首页', exact: true }).waitFor();
+  await button(page, '属性').waitFor();
   assert.equal(JSON.parse(await readFile(join(directory, 'site.json'), 'utf8')).sections.writing.label.en, 'Field Journal');
-  assert.equal(await nav.getByRole('link', { name: '动态' }).getAttribute('data-disabled'), 'true');
+  await button(page, '打开导航').click();
+  const drawer = page.getByRole('dialog', { name: '工作台导航' });
+  assert.equal(await drawer.getByRole('link', { name: '动态' }).getAttribute('data-disabled'), 'true');
+  await page.keyboard.press('Escape');
 
   await view(page, 'notes');
   const noteRow = page.locator('.row-with-delete').filter({ hasText: note.text.zh });
@@ -1083,7 +1192,9 @@ try {
   for (const colorScheme of ['light', 'dark'] as const) {
     const wide = await open({ viewport: { width: 1920, height: 1080 }, colorScheme });
     await view(wide, 'home');
-    await field(wide, '近况').first().waitFor();
+    await canvas(wide).getByRole('textbox', { name: '首屏问候' }).waitFor({ timeout: 30_000 });
+    await capture(wide, `1920-${colorScheme}-home-closed`);
+    await homePanel(wide, '首页近况');
     await capture(wide, `1920-${colorScheme}-home`);
     await button(wide, '移除近况').first().click();
     await button(wide, '撤销').hover();
@@ -1108,6 +1219,10 @@ try {
     await wide.locator('.album-card').filter({ hasText: '星际拓荒' }).click();
     await field(wide, '影集标题').waitFor();
     await capture(wide, `1920-${colorScheme}-album-properties`);
+    const albumSummary = field(wide, '影集摘要');
+    await albumSummary.fill('第一行摘要\n第二行摘要\n第三行摘要');
+    await albumSummary.scrollIntoViewIfNeeded();
+    await capture(wide, `1920-${colorScheme}-album-autogrow`);
     await button(wide, '对照').click();
     await assertBook(wide, true);
     await capture(wide, `1920-${colorScheme}-album-compare`);
@@ -1218,7 +1333,9 @@ try {
   await mobile.getByText(`${notesBeforeReload.length - 1} 条`, { exact: true }).waitFor();
   assert.equal((await readdir(join(directory, 'notes'))).length, notesBeforeReload.length - 1);
   await view(mobile, 'home');
-  await field(mobile, '近况').first().waitFor();
+  await canvas(mobile).getByRole('textbox', { name: '首屏问候' }).waitFor({ timeout: 30_000 });
+  await capture(mobile, '390-home-closed');
+  await homePanel(mobile, '首页近况');
   await capture(mobile, '390-home');
   await field(mobile, '链接到').first().click();
   await capture(mobile, '390-home-target-picker');
@@ -1250,11 +1367,14 @@ try {
   await capture(mobile, '390-single-publish');
   await button(mobile.getByRole('dialog'), '关闭').click();
   await view(mobile, 'home');
-  await field(mobile, '首屏问候').fill('欢迎回来');
-  assert.equal(await mobile.locator('.save-state').innerText(), '保存中…');
+  const greeting = canvas(mobile).getByRole('textbox', { name: '首屏问候' });
+  await greeting.waitFor({ timeout: 30_000 });
+  const savedGreeting = saveHome(mobile);
+  await greeting.fill('欢迎回来');
+  await savedGreeting;
   await capture(mobile, '390-home-pending');
   await mobile.reload();
-  assert.equal(await field(mobile, '首屏问候').inputValue(), '欢迎回来');
+  assert.equal(await greeting.inputValue({ timeout: 30_000 }), '欢迎回来');
 
   await mobile.context().close();
   const closed = await open({ viewport: { width: 1440, height: 900 } });
@@ -1282,7 +1402,7 @@ try {
   const finalArticle = store.get('articles', 'quiet-web-reading')!;
   await writeFile(article, `${finalArticle.body?.zh ?? ''}\n\n最后一段只准备中文。`);
   store.save('site', 'index', { data: { ...store.site(), bilingual: true } });
-  for (const [width, height] of [[1920, 1080], [1440, 900], [390, 844]]) {
+  for (const [width, height] of [[2560, 1440], [1920, 1080], [1440, 900], [390, 844]]) {
     for (const colorScheme of ['light', 'dark'] as const) {
       const shot = await open({ viewport: { width, height }, colorScheme });
       const tag = `${width}-${colorScheme}-stage-c`;
@@ -1301,17 +1421,25 @@ try {
       await capture(shot, `${tag}-candidate`);
       await button(shot, '关闭').click();
       await view(shot, 'home');
+      const inline = canvas(shot).getByRole('textbox', { name: '站点简介' });
+      await inline.waitFor({ timeout: 30_000 });
+      await inline.focus();
+      await capture(shot, `${tag}-home-inline`);
+      assert.equal((await shot.locator('.home-canvas').boundingBox())!.width, width);
+      await homePanel(shot, '主图');
       const hero = shot.locator('.hero-fields').last();
       await hero.scrollIntoViewIfNeeded();
       await capture(shot, `${tag}-hero`);
       if (width === 390) {
+        await homePanel(shot, '首页近况');
         await button(shot, '新增一条').click();
         const invalid = shot.getByText('请填写近况正文，或移除这条近况。');
         await invalid.scrollIntoViewIfNeeded();
         await capture(shot, `${tag}-unsaved-now`);
-        await button(shot, '移除近况').last().click();
+        await button(shot.locator('.now-edit-row').filter({ has: invalid }), '移除近况').click();
         await invalid.waitFor({ state: 'hidden' });
       }
+      await homePanel(shot, '外观');
       const colors = shot.getByText('昼夜配色', { exact: true });
       await colors.click();
       await field(shot, '配色模式').selectOption(colorScheme);
@@ -1340,6 +1468,42 @@ try {
       await shot.context().close();
     }
   }
+
+  const sharedView = await open({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
+  const sharedPath = '案头.md';
+  const sharedFile = join(directory, 'writing', sharedPath);
+  await mkdir(join(directory, 'writing'), { recursive: true });
+  await writeFile(sharedFile, '---\nprivate: 仅留在原稿\n---\n\nObsidian 原稿。\n');
+  await view(sharedView, 'articles/quiet-web-reading');
+  const articleProperties = button(sharedView, '属性');
+  if (await articleProperties.getAttribute('aria-expanded') === 'false') await articleProperties.click();
+  const articleSummary = field(sharedView, '摘要');
+  await articleSummary.fill('第一行摘要\n第二行摘要\n第三行摘要');
+  await articleSummary.scrollIntoViewIfNeeded();
+  await capture(sharedView, '1440-dark-article-autogrow');
+  await button(sharedView, 'Obsidian 接力与共享').click();
+  await field(sharedView, '相对 Markdown 路径').fill(sharedPath);
+  await button(sharedView, '选择共享稿').click();
+  await field(sharedView, '共享目录内的稿件').selectOption(sharedPath);
+  await button(sharedView, '对照原稿').click();
+  await button(sharedView, '关联所选原稿').waitFor();
+  await capture(sharedView, '1440-dark-shared-compare');
+  await button(sharedView, '关联所选原稿').click();
+  const sharedBody = field(sharedView, '共享稿正文');
+  await sharedBody.waitFor();
+  assert.match(await sharedBody.inputValue(), /Obsidian 原稿/);
+  await sharedBody.fill('Cairn 未保存正文。');
+  await writeFile(sharedFile, '---\nprivate: 仅留在原稿\n---\n\nObsidian 外部修改。\n');
+  await sharedView.getByText('共享稿在另一端修改', { exact: true }).waitFor();
+  await capture(sharedView, '1440-dark-shared-conflict');
+  const sharedSaved = sharedView.waitForResponse(response => new URL(response.url()).pathname.startsWith('/api/writing/') && response.request().method() !== 'GET' && response.ok());
+  await button(sharedView, '保留我的编辑并保存').click();
+  await sharedSaved;
+  await sharedView.getByText('共享稿在另一端修改', { exact: true }).waitFor({ state: 'hidden' });
+  assert.match(await readFile(sharedFile, 'utf8'), /Cairn 未保存正文/);
+  await sharedView.context().close();
+  await app.close();
+  app = undefined;
 
   const envFile = join(temp, 'studio.env');
   exampleApp = await createApp({ directory: exampleContentDirectory, envFile, clientDirectory: join(repositoryRoot, 'studio/dist/client'), ffmpeg: false });
@@ -1391,6 +1555,9 @@ try {
   assert.equal(await setup.getByRole('group', { name: '筛选媒体' }).count(), 0);
   assert.equal(await setup.getByRole('checkbox', { name: /^未使用 / }).count(), 0);
   await assert.rejects(() => fetch(oldPreviewUrl));
+  await view(setup, 'home');
+  await canvas(setup).getByRole('textbox', { name: '首屏问候' }).waitFor({ timeout: 30_000 });
+  await capture(setup, '390-light-home-empty');
   assert((await readFile(envFile, 'utf8')).includes(newDirectory));
   const oldWrite = stale.waitForResponse(response => response.request().method() === 'PUT' && response.status() === 412);
   await button(stale, '保存').click();

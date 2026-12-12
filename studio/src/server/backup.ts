@@ -8,6 +8,9 @@ import { collections, writingPages } from '../contracts.ts';
 import { readJson, StudioError, writeJson } from './fs-utils.ts';
 import { privateDirectory } from './local-settings.ts';
 import { publicationStatus, receiptSchema, recordReceipt, snapshotPath } from './publication-state.ts';
+import { originFiles } from './migration.ts';
+import { restoreWritingSources, syncWriting } from './writing-sources.ts';
+import { MediaLibrary } from './media.ts';
 import { ContentStore } from './store.ts';
 
 export const backupBranch = 'cairn-backup';
@@ -37,7 +40,7 @@ export function blocksBackup(workflow: string) {
 function matches(glob: string) { return new RegExp(`^${glob.split('*').map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`).test(backupBranch); }
 
 export function backupFiles(store: ContentStore) {
-  const paths = ['site.json', 'now.json', 'theme.json', 'theme.css', '.cairn/theme-history.json'];
+  const paths = [...originFiles(store), 'site.json', 'now.json', 'redirects.json', 'theme.json', 'theme.css', '.cairn/theme-history.json'];
   for (const page of writingPages) paths.push(...store.files(page, 'index'));
   for (const kind of collections) for (const entry of store.list(kind)) {
     paths.push(...store.files(kind, entry.key));
@@ -59,6 +62,7 @@ function copyPaths(source: ContentStore, target: ContentStore) {
 export async function createBackup(store: ContentStore, remote: string) {
   if (!backupRemote.test(remote)) throw new StudioError(400, '请填写私人 GitHub 仓库的 HTTPS 地址');
   privateDirectory(store.root);
+  await syncWriting(new MediaLibrary(store, false));
   const location = mkdtempSync(join(tmpdir(), 'cairn-backup-'));
   const target = new ContentStore(location);
   const git = simpleGit(location);
@@ -106,6 +110,7 @@ export function restoreBackup(store: ContentStore, directory: string) {
   const receipt = metadata.receipt ? receiptSchema.parse(metadata.receipt) : undefined;
   source.site();
   copyPaths(source, store);
+  restoreWritingSources(store);
   if (receipt) {
     const baseline = new ContentStore(source.path('public-baseline'));
     baseline.site();

@@ -1,8 +1,8 @@
 import { useMemo, useRef, useState } from 'react';
-import { ImagePlus, Star } from 'lucide-react';
+import { ImagePlus, Star, Trash2 } from 'lucide-react';
 import type { Album, Locale } from '@cairn/shared';
 import { albumFramesFromMarkdown, extractMarkdownMediaIds, markdownBodies } from '@cairn/shared/markdown';
-import type { Entry, MediaListEntry } from '../../contracts.ts';
+import type { Entry, MediaListEntry, MediaReference, RemoteMedia } from '../../contracts.ts';
 import { api, getEntry, importSingleMedia, mediaUrl } from '../api.ts';
 import { useData, useEntries, useEntryOrder, useEntrySelection, useStudio } from '../context.ts';
 import { CategoryDialog, categoryOptions } from '../components/CategoryDialog.tsx';
@@ -75,7 +75,7 @@ function AlbumWriting({ initial, site, albums, media }: { initial: Entry<'galler
       remove={async () => { if (await save()) void action.remove(entry, back); }} /></div>}
   </>;
   return <>
-    <WritingPaper composition={composition} ref={paper} album label={label} back={back} uploads={uploads} save={save} reload={reload} promote={{ kind: 'gallery', key: entry.key }}
+    <WritingPaper composition={composition} ref={paper} album summary label={label} back={back} uploads={uploads} save={save} reload={reload} promote={{ kind: 'gallery', key: entry.key }}
       previewPath={() => { const saved = lastSaved(); return saved && `gallery/${saved.data.slug}/`; }} title={data.title} subtitle={data.subtitle} body={body}
       updateTitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, title: { ...previous.data.title, [locale]: text } } }))}
       updateSubtitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, subtitle: { ...previous.data.subtitle, [locale]: text } } }))}
@@ -91,26 +91,42 @@ function AlbumWriting({ initial, site, albums, media }: { initial: Entry<'galler
   </>;
 }
 
-function MediaDetails({ initial, close }: { initial: Entry<'media'>; close(): void }) {
+function MediaDetails({ initial, close, remove }: { initial: Entry<'media'>; close(): void; remove(id: string): void }) {
   const { data } = initial;
-  const references = useData(() => api<string[]>(`/media/${encodeURIComponent(data.id)}/references`));
-  const action = useEntryAction();
+  const references = useData(() => api<MediaReference[]>(`/media/${encodeURIComponent(data.id)}/locations`));
   return <Modal title="媒体详情" close={close} wide>
     {data.kind === 'video' ? <video className="media-detail-image" src={mediaUrl(data.id)} poster={mediaUrl(data.posterMediaId)} controls preload="metadata" />
       : <img className="media-detail-image" src={mediaUrl(data.id)} alt="" />}
     <p className="meta media-detail-meta"><Publication status={data.status} /><span>{data.width} × {data.height}</span>{data.exif && <code>{data.exif}</code>}
       {data.kind === 'video' && <span>{Math.round(data.duration)} 秒</span>}</p>
     <section className="paper-section"><h2>引用位置</h2>
-      {references?.length ? <ul className="rows reference-list">{references.map(label => <li key={label}>{label}</li>)}</ul>
+      {references?.length ? <ul className="rows reference-list">{references.map(({ label, route }) => <li key={route ?? label}>{route ? <a href={`#${route}`} onClick={close}>{label}</a> : label}</li>)}</ul>
         : references && <p className="meta">暂无引用</p>}
     </section>
-    <div className="actions modal-actions"><DeleteButton title={mediaType(data)} disabled={action.busy || !references || !!references.length}
-      r2={!!data.objectKey} remove={() => void action.remove(initial, close, !!data.objectKey)} /></div>
+    <div className="actions modal-actions"><Button disabled={!references || !!references.length} onClick={() => { close(); remove(initial.key); }}>从本机移除</Button></div>
+  </Modal>;
+}
+
+function RemoteCleanup({ close }: { close(): void }) {
+  const { notify, refresh } = useStudio();
+  const items = useData(() => api<RemoteMedia[]>('/media/remote'));
+  const [target, setTarget] = useState<RemoteMedia>();
+  const [busy, setBusy] = useState(false);
+  return <Modal title="R2 线上媒体" close={close} closeDisabled={busy} wide>
+    {target ? <div className="form-stack"><p>删除后，使用此网址的旧链接将无法打开。</p><code>{target.url}</code>
+      <div className="actions"><Button disabled={busy} onClick={() => setTarget(undefined)}>返回</Button><Button primary disabled={busy} onClick={async () => {
+        setBusy(true);
+        try { await api('/media/remote', 'DELETE', { objectKey: target.objectKey, confirmed: true }); setTarget(undefined); refresh(); }
+        catch (error) { notify((error as Error).message, true); }
+        finally { setBusy(false); }
+      }}>删除线上对象</Button></div></div> : items?.length ? <ul className="rows content-rows">{items.map(item => <li className="remote-media-row" key={item.objectKey}>
+      <code>{item.url}</code>{item.protectedBy ? <span className="meta">{item.protectedBy}仍在使用</span> : <Button onClick={() => setTarget(item)}>查看删除影响</Button>}</li>)}</ul>
+      : items && <p className="empty">没有 R2 对象</p>}
   </Modal>;
 }
 
 function MediaView({ media }: { media?: MediaListEntry[] }) {
-  const { notify, refresh, overview } = useStudio();
+  const { notify, notifyUndo, refresh, overview } = useStudio();
   const [filter, setFilter] = useState<typeof mediaFilters[number][0]>('all');
   const { mediaTab } = useStudio();
   const [selected, setSelected] = useEntrySelection(mediaTab ? media : undefined);
@@ -118,11 +134,37 @@ function MediaView({ media }: { media?: MediaListEntry[] }) {
   const [over, setOver] = useState(false);
   const used = useData(() => api<string[]>('/media/referenced'));
   const [unusedOnly, setUnusedOnly] = useState(false);
+  const [selection, setSelection] = useState<string[]>([]);
+  const [hidden, setHidden] = useState<string[]>([]);
+  const [remote, setRemote] = useState(false);
+  const anchor = useRef<string>(undefined);
+  const workingMedia = media?.filter(item => !hidden.includes(item.key));
   const hasVideo = media?.some(({ data }) => data.kind === 'video');
-  const unused = new Set(used ? media?.filter(({ data }) => !used.includes(data.id)).map(({ data }) => data.id) : []);
+  const unused = new Set(used ? workingMedia?.filter(({ data }) => !used.includes(data.id)).map(({ data }) => data.id) : []);
   const effectiveFilter = hasVideo ? filter : 'all';
-  const filtered = media?.filter(({ data }) => (effectiveFilter === 'all' || (effectiveFilter === 'video' ? data.kind === 'video' : data.kind !== 'video')) &&
-    (!unusedOnly || !unused.size || unused.has(data.id)));
+  const filtered = workingMedia?.filter(({ data }) => (effectiveFilter === 'all' || (effectiveFilter === 'video' ? data.kind === 'video' : data.kind !== 'video')) &&
+    (!unusedOnly || unused.has(data.id)));
+
+  function toggle(id: string, shift: boolean) {
+    const order = (filtered ?? []).map(item => item.key);
+    const start = anchor.current ? order.indexOf(anchor.current) : -1;
+    const end = order.indexOf(id);
+    if (shift && start >= 0) setSelection(current => [...new Set([...current, ...order.slice(Math.min(start, end), Math.max(start, end) + 1)])]);
+    else setSelection(current => current.includes(id) ? current.filter(key => key !== id) : [...current, id]);
+    anchor.current = id;
+  }
+  function remove(keys: string[]) {
+    const restore = () => setHidden(current => current.filter(key => !keys.includes(key)));
+    setHidden(current => [...current, ...keys]);
+    setSelection(current => current.filter(key => !keys.includes(key)));
+    notifyUndo(`已从本机移除 ${keys.length} 项媒体`, restore, () => {
+      void api<{ removed: string[]; kept: { id: string; references: string[] }[] }>('/media/remove-local', 'POST', keys, true).then(({ kept }) => {
+        if (kept.length) notify(kept.map(item => `${item.id}：${item.references.join('、')}`).join('\n'), true);
+        if (kept.length) setHidden(current => current.filter(key => !kept.some(item => key === item.id)));
+        refresh();
+      }, error => { restore(); notify(error.message, true); });
+    });
+  }
 
   async function importFiles(files: File[]) {
     const errors: string[] = [];
@@ -138,8 +180,13 @@ function MediaView({ media }: { media?: MediaListEntry[] }) {
   }
 
   return <>
-    {(hasVideo || unused.size > 0) && <div className="split list-bar media-filters">{hasVideo && <Tabs items={mediaFilters} label="筛选媒体" value={filter} onChange={setFilter} />}
-      {!!unused.size && <Check label={`未使用 ${unused.size}`} value={unusedOnly} onChange={setUnusedOnly} />}</div>}
+    <div className="split list-bar media-filters">{hasVideo && <Tabs items={mediaFilters} label="筛选媒体" value={filter} onChange={setFilter} />}
+      <div className="actions">{!!workingMedia?.length && <Check label={`未使用 ${unused.size}`} value={unusedOnly} onChange={setUnusedOnly} />}
+        {unusedOnly && <Button disabled={!filtered?.length} onClick={() => setSelection(filtered?.map(item => item.key) ?? [])}>全选未使用</Button>}
+        {!!selection.length && <Button onClick={() => remove(selection)}>从本机移除 {selection.length} 项</Button>}
+        {(overview?.r2 || media?.some(item => item.data.objectKey)) && <Button className="text-button" onClick={() => setRemote(true)}>清理 R2</Button>}
+      </div>
+    </div>
     <div className="drop-zone" data-over={over || undefined} onDragOver={event => { event.preventDefault(); if (event.dataTransfer.types.includes('Files')) setOver(true); }}
       onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false); }} onDrop={event => {
       event.preventDefault(); setOver(false);
@@ -149,10 +196,18 @@ function MediaView({ media }: { media?: MediaListEntry[] }) {
       <ImagePlus size={24} /><div><strong>{progress || '拖入照片、截图或视频'}</strong>{overview && !overview.ffmpeg && <p className="meta">视频需要 FFmpeg</p>}</div>
       <Files label="选择本地文件" accept={mediaFiles} onFiles={importFiles} disabled={!!progress} />
     </div>
-    <MediaMonthGrid entries={filtered ?? []} render={entry => <button type="button" className="media-tile" aria-label={mediaType(entry.data)} key={entry.key}
-      onClick={() => setSelected(entry)}><MediaThumb media={entry.data} /></button>} />
+    <MediaMonthGrid entries={filtered ?? []} render={entry => <div className="media-quick" data-selected={selection.includes(entry.key) || undefined} key={entry.key}>
+      <button type="button" className="media-tile" aria-label={mediaType(entry.data)} onClick={event => {
+        if (event.shiftKey) toggle(entry.key, true); else setSelected(entry);
+      }}><MediaThumb media={entry.data} /></button>
+      <div className="media-quick-actions"><label className="media-select"><input type="checkbox" aria-label={`选择${mediaType(entry.data)}`}
+        checked={selection.includes(entry.key)} onClick={event => toggle(entry.key, event.shiftKey)} readOnly /></label>
+        {unused.has(entry.data.id) && <Button className="icon-button" aria-label="从本机移除此媒体" title="从本机移除" onClick={() => remove([entry.key])}><Trash2 size={16} /></Button>}</div>
+    </div>} />
     {filtered?.length === 0 && <p className="empty">没有匹配的媒体</p>}
-    {selected && <MediaDetails initial={selected} close={() => setSelected(undefined)} />}
+    {selected && <MediaDetails initial={selected} close={() => setSelected(undefined)} remove={key => remove([key])} />}
+    {remote && <RemoteCleanup close={() => setRemote(false)} />}
+
   </>;
 }
 

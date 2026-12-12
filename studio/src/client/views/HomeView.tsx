@@ -1,5 +1,7 @@
-import { homeBlocks, siteSchema } from '@cairn/shared/schemas';
-import type { NowItem, Site } from '@cairn/shared';
+import { useEffect, useRef, useState } from 'react';
+import { PanelRight, X } from 'lucide-react';
+import { homeBlocks, sectionVisibility, siteSchema } from '@cairn/shared/schemas';
+import type { Locale, NowItem, Site } from '@cairn/shared';
 import { Trash2 } from 'lucide-react';
 import { socialIcons, socialIconPaths } from '@cairn/shared/icons';
 import type { Entry } from '../../contracts.ts';
@@ -9,7 +11,7 @@ import { useData, useEntries, useNavigationGuard, useStudio } from '../context.t
 import { AppearanceEditor } from '../components/AppearanceEditor.tsx';
 import { CoverFrame } from '../components/CoverFrame.tsx';
 import { useWritingUploads } from '../components/useWritingUploads.ts';
-import { Button, Check, Header, Language, Localized, newKey, optionalText, SaveState, Select, showText, SortableList, TextField, useLanguageChoice } from '../components/ui.tsx';
+import { Button, Check, Header, Language, Localized, newKey, optionalText, SaveState, Select, showText, SortableList, TextField } from '../components/ui.tsx';
 import { useAutosave, useSaveQueue, useSaveShortcut } from '../components/useAutosave.ts';
 
 const homeCopy = [
@@ -67,8 +69,29 @@ async function saveHome(entry: Entry<'site'>, previous: Entry<'site'>) {
 }
 
 function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNow: Entry<'now'> }) {
-  const { bilingual, notifyUndo } = useStudio();
-  const [locale, language] = useLanguageChoice(bilingual);
+  const { bilingual, notifyUndo, refresh } = useStudio();
+  const [locale, setLocale] = useState<Locale>('zh');
+  const [panel, setPanel] = useState<string>();
+  const [preview, setPreview] = useState<string>();
+  const [previewError, setPreviewError] = useState('');
+  const frame = useRef<HTMLIFrameElement>(null);
+  const packet = useRef<(event: MessageEvent) => void>(() => {});
+  function startPreview() {
+    setPreviewError('');
+    return api<{ url: string }>('/preview', 'POST').then(({ url }) => {
+      const target = new URL(url);
+      target.searchParams.set('cairn-studio', location.origin);
+      target.searchParams.set('cairn-theme', document.documentElement.dataset.theme ?? 'light');
+      setPreview(target.href);
+      refresh();
+    }, error => setPreviewError(error.message));
+  }
+  useEffect(() => { void startPreview(); }, []);
+  useEffect(() => {
+    const listener = (event: MessageEvent) => packet.current(event);
+    addEventListener('message', listener);
+    return () => removeEventListener('message', listener);
+  }, []);
   const enqueue = useSaveQueue();
   const site = useAutosave(initial, prepareHome, enqueue, saveHome, entry => invalidHome(entry).size > 0);
   const now = useAutosave(initialNow, prepareNow, enqueue, undefined, entry => entry.data.some(item => !optionalText(item.text)));
@@ -93,20 +116,34 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const invalid = invalidHome(site.entry);
   const status = invalid.size ? 'error' : uploads.busy ? 'saving' : (['error', 'saving', 'pending'] as const).find(state => states.includes(state)) ?? 'saved';
 
+  const panels = [['hero', '主图'], ['home', '首页组合'], ['now', '首页近况'], ['links', '联系与外链'], ['nav', '导航'], ['appearance', '外观']] as const;
+  packet.current = event => {
+    if (!preview || event.origin !== new URL(preview).origin || event.source !== frame.current?.contentWindow) return;
+    const message = event.data;
+    if (!message || (message.locale !== 'zh' && message.locale !== 'en')) return;
+    if (message.type === 'cairn:ready') setLocale(message.locale);
+    if (message.type === 'cairn:panel' && panels.some(([key]) => key === message.panel)) setPanel(message.panel);
+    if (message.type === 'cairn:copy' && ['author', 'greeting', 'description'].includes(message.field) && typeof message.value === 'string') {
+      const field = message.field as 'author' | 'greeting' | 'description';
+      const language = message.locale as Locale;
+      site.setEntry(previous => ({ ...previous, data: { ...previous.data, [field]: { ...previous.data[field], [language]: message.value } } }));
+    }
+  };
   return <Language.Provider value={locale}>
-    <Header title="首页" actions={<>{language}{(!site.conflict || now.status === 'error') && <SaveState status={status} retry={() => void save()} />}</>} />
-    <div className="settings-stack home-editor" onCompositionStart={() => { site.composition.onCompositionStart(); now.composition.onCompositionStart(); }} onCompositionEnd={() => { site.composition.onCompositionEnd(); now.composition.onCompositionEnd(); }} onBlur={() => { site.composition.onBlur(); now.composition.onBlur(); }}>
-      <section className="form-stack">
-        <h2>站点名片</h2>
-        {site.conflict && <div role="alert">
-          <p>{site.conflict}</p>
-          <Button onClick={() => void site.reload()}>放弃首页输入并载入已保存版本</Button>
-        </div>}
-        <Localized label="作者署名" value={data.author} onChange={author => update({ author })} placeholder={data.author[locale === 'zh' ? 'en' : 'zh'] || data.name} />
-        <Localized label="首屏问候" value={data.greeting} onChange={greeting => update({ greeting })} />
-        <Localized label="站点简介" value={data.description} onChange={description => update({ description })} lines={3} />
-      </section>
-      <section className="paper-section">
+    <div className="home-workbench" data-inspector={panel ? 'open' : undefined}>
+    <div className="home-canvas">
+      <div className="home-tools"><SaveState status={status} retry={() => void save()} />
+        <Button aria-expanded={!!panel} onClick={() => setPanel(panel ? undefined : 'home')}><PanelRight size={17} />属性</Button></div>
+      {preview ? <iframe ref={frame} title="网站编辑预览" src={preview} /> : <div className="canvas-message">
+        {previewError ? <><p role="alert">{previewError}</p><Button onClick={() => void startPreview()}>重新打开预览</Button></> : <p role="status">正在打开网站预览…</p>}</div>}
+      {site.conflict && <div className="canvas-message" role="alert"><p>{site.conflict}</p><Button onClick={() => void site.reload()}>载入已保存版本</Button></div>}
+    </div>
+    <aside className="home-inspector" aria-label="首页属性" hidden={!panel}>
+      <div className="home-inspector-head"><Select label="属性分区" hideLabel value={panel ?? 'home'} options={panels} onChange={setPanel} />
+        <Button className="icon-button" aria-label="收起属性" onClick={() => setPanel(undefined)}><X size={18} /></Button></div>
+    <div className="settings-stack home-editor" onCompositionStart={() => { site.composition.onCompositionStart(); now.composition.onCompositionStart(); }} onCompositionEnd={() => { site.composition.onCompositionEnd(); now.composition.onCompositionEnd(); }}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) { site.composition.onBlur(); now.composition.onBlur(); } }}>
+      <section hidden={panel !== 'now'} className="paper-section">
         <div className="split section-head"><h2>首页近况</h2><Button onClick={() => updateNow([...now.entry.data, { id: newKey('now'), active: false, text: {}, status: 'published' }])}>新增一条</Button></div>
         <SortableList items={now.entry.data} identify={item => item.id} onChange={updateNow} render={(item, index, handle) => <div className="now-edit-row">
           {handle}
@@ -118,7 +155,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
           }}>
             <Trash2 size={17} />
           </Button>
-          {now.status === 'error' && !optionalText(item.text) && <p className="field-error" role="alert">请填写近况正文，或移除这条近况。</p>}
+          {!optionalText(item.text) && <p className="field-error" role="alert">请填写近况正文，或移除这条近况。</p>}
           <div className="now-options"><Check label="进行中" value={item.active} onChange={active => setItem(item.id, { active })} />
             <Select label="链接到" inline value={item.postId ? `post/${item.postId}` : item.gameId ? `game/${item.gameId}` : ''}
               onChange={target => {
@@ -128,7 +165,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
                 ...(games ?? []).map(({ data }) => [`game/${data.id}`, showText(data.title)] as const)]} /></div>
         </div>} />
       </section>
-      <section className="paper-section form-stack">
+      <section hidden={panel !== 'home'} className="paper-section form-stack">
         <h2>首页组合</h2>
         <Select label="首页版式" value={home.mode} options={[[ 'auto', '自动'], ['card', '固定名片'], ['manual', '手动组合']]} onChange={mode => update({ home: { ...home, mode } })} />
         {home.mode === 'manual' && <>
@@ -144,7 +181,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
         <div className="home-copy">{homeCopy.map(([key, zh, en]) => <Localized key={key} label={zh} placeholder={locale === 'en' ? en : zh}
           value={data.copy?.[key]} onChange={value => update({ copy: { ...data.copy, [key]: value } })} />)}</div>
       </section>
-      <section className="paper-section form-stack">
+      <section hidden={panel !== 'hero'} className="paper-section form-stack">
         <h2>头像、主视觉与耳语</h2>
         <div className="columns">
           <CoverFrame ratio="square" label="头像" trackUpload={uploads.track} media={media} value={data.avatarMediaId} onChange={avatarMediaId => update({ avatarMediaId })} />
@@ -167,9 +204,8 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
         </div>)}
         <Button className="align-start" onClick={() => update({ whispers: [...data.whispers, {}] })}>新增耳语</Button>
       </section>
-      <section className="paper-section form-stack">
-        <h2>联系与外链</h2>
-        <div className="link-group"><h3>联系邮箱</h3><TextField label="联系邮箱" hideLabel type="email" value={data.email} onChange={email => update({ email: email || undefined })} />{invalid.has('email') && <p className="field-error" role="alert">请输入有效的邮箱地址。</p>}</div>
+      <section hidden={panel !== 'links'} className="paper-section form-stack">
+        <div className="link-group"><TextField label="联系邮箱" type="email" value={data.email} onChange={email => update({ email: email || undefined })} />{invalid.has('email') && <p className="field-error" role="alert">请输入有效的邮箱地址。</p>}</div>
         <div className="link-group"><h3>社交外链</h3>{invalid.has('social') && <p className="field-error" role="alert">请填写社交链接的名称和完整网址。</p>}
         {data.social.map((link, index) => <div className="link-edit-row social-edit-row" data-custom={link.icon === 'link' || undefined} key={index}>
           <svg className="platform-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -194,8 +230,17 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
         </div>)}
         <Button className="align-start" onClick={() => update({ footer: [...data.footer, { label: '', url: '' }] })}>新增页脚链接</Button></div>
       </section>
-      <AppearanceEditor />
-    </div>
+      <section hidden={panel !== 'nav'} className="paper-section form-stack">
+        <h2>导航</h2>
+        {([['writing', '文章'], ['games', '游戏'], ['gallery', '相册'], ['notes', '动态'], ['projects', '项目'], ['about', '关于']] as const).map(([key, label]) =>
+          <Check key={key} label={label} value={sectionVisibility(data, key).nav} onChange={nav =>
+            site.setEntry(previous => ({ ...previous, data: { ...previous.data, sections: { ...previous.data.sections,
+              [key]: { ...previous.data.sections?.[key], nav } } } }))} />)}
+      </section>
+      <div hidden={panel !== 'appearance'}><AppearanceEditor onPreview={css => {
+        if (preview) frame.current?.contentWindow?.postMessage({ type: 'cairn:appearance', css }, new URL(preview).origin);
+      }} /></div>
+    </div></aside></div>
   </Language.Provider>;
 }
 

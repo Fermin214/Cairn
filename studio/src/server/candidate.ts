@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { z } from 'zod';
@@ -19,10 +20,13 @@ import { commitIdSchema, freezeContent, publicationChanges, publicationSelection
 import type { Receipt, Selection } from './publication-state.ts';
 import { assertInsideRoot, hash, identifier, readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
 import { privateDirectory, readSettings } from './local-settings.ts';
-import { r2Client, runFile } from './media.ts';
+import { cachedMediaPath, MediaLibrary, r2Client, runFile } from './media.ts';
 import { ContentStore } from './store.ts';
 import { validate } from './publish.ts';
 import { validationMessage } from './validation.ts';
+import { originPath, origins } from './migration.ts';
+import { syncWriting } from './writing-sources.ts';
+import { resolvePublishDependencies } from './publish-dependencies.ts';
 import { validateThemeFile } from './theme-colors.ts';
 
 const root = join(repositoryRoot, 'site');
@@ -30,7 +34,7 @@ const require = createRequire(join(root, 'package.json'));
 const maxAssetBytes = 25 * 1024 * 1024;
 const candidateDir = '.cairn/candidates';
 export const candidateInput = z.strictObject({ worker: identifier.max(63), accountId: accountIdSchema.optional(),
-  url: z.url({ protocol: /^https?$/ }).optional(), select: z.array(publicationSelection).default([]), full: z.boolean().optional() });
+  url: z.url({ protocol: /^https?$/ }).optional(), select: z.array(publicationSelection).default([]), full: z.boolean().optional(), resolutions: z.record(z.string(), z.enum(['keep', 'remove', 'publish'])).optional() });
 export type CandidateInput = z.infer<typeof candidateInput>;
 export const adoptionInput = candidateInput.pick({ worker: true, url: true }).extend({
   accountId: accountIdSchema, directory: z.string().min(1), contentCommit: commitIdSchema, programCommit: commitIdSchema,
@@ -43,12 +47,12 @@ const manifestSchema = z.object({ id: operationId, siteId: z.string(), worker: i
   localMedia: z.record(z.string(), z.string()), remoteMediaOrigins: z.array(z.url()).default([]), program: z.string(), scope: z.enum(['full', 'selected']),
   changes: z.array(publicationSelection.extend({ label: z.string(), action: z.enum(['add', 'update', 'remove']), impact: z.string().optional() })),
   removedRoutes: z.array(z.string()), addedRoutes: z.array(z.string()),
+  dependencyImpacts: z.array(z.string()).default([]),
   omittedNowLinks: z.array(z.object({ nowId: z.string(), postId: z.string() })),
   r2: z.object({ accountId: z.string(), bucket: z.string(), publicBaseUrl: z.string(),
     uploads: z.array(z.object({ file: z.string(), objectKey: z.string(), id: z.string() })) }).optional() });
 type Manifest = z.infer<typeof manifestSchema>;
 const blobDir = '.cairn/public/blobs';
-export const cachedMediaPath = (store: ContentStore, id: string, objectKey: string) => store.path(`.cairn/media-cache/${identifier.parse(id)}/${hash(objectKey)}/${basename(objectKey)}`);
 
 const lockPath = (store: ContentStore) => store.path(`${candidateDir}/operation`);
 export function publicationLock(store: ContentStore) {
@@ -146,12 +150,18 @@ export class CandidatePreview {
     const dist = store.path(`${candidateDir}/${manifest.id}/dist`);
     const r2 = store.path(`${candidateDir}/${manifest.id}/r2`);
     const origins = manifest.remoteMediaOrigins.join(' ');
+    const redirects = new Map((readText(join(dist, '_redirects')) ?? '').trim().split('\n').filter(Boolean).map(line => {
+      const [from, to] = line.split(' ');
+      return [from.replace(/\/$/, ''), to];
+    }));
     const server = createServer((request, response) => {
       try {
         if (!/^127\.0\.0\.1:\d+$/.test(request.headers.host ?? '') || !['GET', 'HEAD'].includes(request.method ?? '')) {
           response.writeHead(403).end(); return;
         }
         const pathname = decodeURIComponent(new URL(request.url!, 'http://127.0.0.1').pathname);
+        const redirect = redirects.get(new URL(request.url!, 'http://127.0.0.1').pathname.replace(/\/$/, ''));
+        if (redirect) { response.writeHead(301, { Location: redirect }).end(); return; }
         const mapped = pathname.startsWith('/__cairn_media/');
         let file = assertInsideRoot(mapped ? r2 : dist, mapped ? pathname.slice('/__cairn_media/'.length) : `.${pathname}`);
         if (statSync(file, { throwIfNoEntry: false })?.isDirectory()) {
@@ -179,6 +189,29 @@ export class CandidatePreview {
   }
 }
 
+export async function reviewCandidateDependencies(store: ContentStore, input: CandidateInput) {
+  const base = snapshot(store, input.accountId, input.worker)?.store;
+  const full = input.full ?? (!base && !input.select.length);
+  await syncWriting(new MediaLibrary(store, false), record => full && store.get('articles', record.id)?.data.status === 'published' ||
+    input.select.some(item => item.kind === 'articles' && item.id === record.id && (!item.part || item.part === record.locale)), true);
+  const temporary = mkdtempSync(join(tmpdir(), 'cairn-dependencies-'));
+  try {
+    return (await resolveSharedDependencies(store, new ContentStore(temporary), base, input, full, input.url ?? store.site().url)).review;
+  } finally { rmSync(temporary, { recursive: true, force: true }); }
+}
+
+async function resolveSharedDependencies(store: ContentStore, frozen: ContentStore, base: ContentStore | undefined, input: CandidateInput, full: boolean, url: string) {
+  const synced = new Set<string>();
+  const library = new MediaLibrary(store, false);
+  let result = resolvePublishDependencies(store, frozen, base, input.select, full, url, input.resolutions ?? {});
+  for (;;) {
+    const extra = new Set(result.select.slice(input.select.length).filter(item => item.kind === 'articles' && !synced.has(item.id)).map(item => item.id));
+    if (!extra.size || !await syncWriting(library, record => extra.has(record.id), true)) return result;
+    for (const id of extra) synced.add(id);
+    result = resolvePublishDependencies(store, frozen, base, input.select, full, url, input.resolutions ?? {});
+  }
+}
+
 export function prepareCandidate(store: ContentStore, preview: CandidatePreview, input: CandidateInput, online?: typeof cloudVersion) {
   if (isExampleWorkspace(store.root)) throw new StudioError(403, '请先创建自己的站点');
   privateDirectory(store.root);
@@ -196,8 +229,10 @@ async function buildCandidate(store: ContentStore, preview: CandidatePreview, in
   const url = input.url ?? (configuredAddress || (input.accountId ? await workersAddress(input.accountId, input.worker) : undefined));
   if (!url) throw new StudioError(400, '请先连接 Cloudflare，或为本机演练填写一个公开网址。');
   if (!base && !full && publicationStatus(store).state !== 'new') throw new StudioError(409, '缺少该目标的上线快照，请先整站发布建立基线');
+  await syncWriting(new MediaLibrary(store, false), record => full && store.get('articles', record.id)?.data.status === 'published' ||
+    input.select.some(item => item.kind === 'articles' && item.id === record.id && (!item.part || item.part === record.locale)), true);
   const allChanges = publicationChanges(store, base?.store);
-  const selections = input.select;
+  let selections = input.select;
   const tracked = full ? allChanges.filter(item => !item.draft || selections.some(selected => selected.kind === item.kind && selected.id === item.id))
     .map(({ kind, id, part }) => ({ kind, id, part })) : [...selections];
   const changes = full ? allChanges.filter(item => !item.draft || selections.some(selected => selected.kind === item.kind && selected.id === item.id))
@@ -221,7 +256,36 @@ async function buildCandidate(store: ContentStore, preview: CandidatePreview, in
   const omittedNowLinks: Manifest['omittedNowLinks'] = [];
   const uploads: NonNullable<Manifest['r2']>['uploads'] = [];
   try {
-    freezeContent(store, frozen, base?.store, selections, full, url);
+    let dependencyImpacts: string[] = [];
+    let replacementMedia = new Set<string>();
+    let keptMedia = new Set<string>();
+    if (input.resolutions) {
+      const resolved = await resolveSharedDependencies(store, frozen, base?.store, input, full, url);
+      if (resolved.review.some(item => !item.choices.includes(input.resolutions![item.id]))) throw new StudioError(409, '发布依赖已变化，请重新查看并处理清单');
+      const relatedChanges = resolved.select.length > selections.length ? publicationChanges(store, base?.store) : [];
+      for (const item of resolved.select.slice(selections.length)) {
+        tracked.push(item);
+        changes.push(...relatedChanges.filter(change => change.kind === item.kind && change.id === item.id));
+      }
+      selections = resolved.select;
+      replacementMedia = resolved.media;
+      keptMedia = resolved.keptMedia;
+      for (const file of resolved.files) dependencies.add(file);
+      dependencyImpacts = resolved.impacts;
+    } else freezeContent(store, frozen, base?.store, selections, full, url);
+    const redirects = new Map<string, string>(base ? Object.entries((readText(base.store.path('redirects.json')) ? readJson(base.store.path('redirects.json')) : {}) as Record<string, string>) : []);
+    for (const record of origins(store)) {
+      if (!record.previousPath || !full && !selections.some(item => item.kind === 'articles' && item.id === record.id)) continue;
+      const target = frozen.get('articles', record.id);
+      if (!target) continue;
+      const destination = `${record.locale === 'en' && frozen.site().bilingual ? '/en' : ''}/writing/${target.data.slug}/`;
+      if (record.previousPath !== destination && !redirects.has(record.previousPath)) redirects.set(record.previousPath, destination);
+      dependencies.add(originPath(record.id, record.locale));
+    }
+    for (const record of origins(store)) if (record.mode === 'shared' && (full && store.get('articles', record.id)?.data.status === 'published' || selections.some(item => item.kind === 'articles' && item.id === record.id && (!item.part || item.part === record.locale)))) {
+      dependencies.add(originPath(record.id, record.locale));
+    }
+    if (redirects.size) writeJson(frozen.path('redirects.json'), Object.fromEntries(redirects));
     if (!frozen.site().bilingual && selections.some(item => item.part === 'en')) {
       if (!store.site().bilingual) throw new StudioError(400, '请先在设置中启用英文版，再选发英文稿');
       writeJson(frozen.path('site.json'), { ...frozen.site(), bilingual: true });
@@ -259,7 +323,7 @@ async function buildCandidate(store: ContentStore, preview: CandidatePreview, in
       }
     }
     for (const mediaId of references) {
-      const old = !full ? base?.store.get('media', mediaId) : undefined;
+      const old = (keptMedia.has(mediaId) || !full && !replacementMedia.has(mediaId)) ? base?.store.get('media', mediaId) : undefined;
       const entry = old ?? store.get('media', mediaId);
       if (!entry) throw new StudioError(400, `找不到媒体 ${mediaId}`);
       const sourceStore = old ? base!.store : store;
@@ -364,7 +428,7 @@ async function buildCandidate(store: ContentStore, preview: CandidatePreview, in
       baseline: saved?.receipt.versionId, onlineVersion, changes, removedRoutes: earlierRoutes.filter(route => !routes.includes(route)),
       addedRoutes: routes.filter(route => !earlierRoutes.includes(route)), blobs: [...fingerprints],
       r2: r2 && uploads.length ? { accountId: r2.accountId, bucket: r2.bucket, publicBaseUrl: r2.publicBaseUrl, uploads } : undefined,
-      program, scope: full ? 'full' : 'selected' };
+      dependencyImpacts, program, scope: full ? 'full' : 'selected' };
     writeJson(join(location, 'candidate.json'), manifest);
     const address = await preview.start(store, manifest);
     for (const name of readdirSync(store.path(candidateDir))) if (name !== id && operationId.safeParse(name).success) {
@@ -480,6 +544,8 @@ export async function applyCandidate(store: ContentStore, id: string, dryRun: bo
       throw new StudioError(409, '线上版本已变化，请重新准备访客版并核对目标。');
     }
     let unchanged = false;
+    await syncWriting(new MediaLibrary(store, false), record => manifest.scope === 'full' && store.get('articles', record.id)?.data.status === 'published' ||
+      manifest.select.some(item => item.kind === 'articles' && item.id === record.id && (!item.part || item.part === record.locale)), true);
     try { unchanged = manifest.revision === selectedRevision(store, manifest.select, manifest.dependencies, manifest.scope === 'full'); }
     catch (error) { if (!recovered) throw error; }
     if (!recovered && !unchanged) throw new StudioError(409, '候选引用的内容已变化，请重新准备并确认');

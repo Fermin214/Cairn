@@ -13,8 +13,11 @@ const clearedSelection = z.object({ session: sessionSchema, clear: z.literal(tru
 const selectionSchema = z.object({ session: sessionSchema, target: targetSchema, baseRevision: z.string(), displayedLocale: z.enum(['zh', 'en']) });
 
 export class Preview {
+  private readonly writingChanged?: () => void;
+  constructor(writingChanged?: () => void) { this.writingChanged = writingChanged; }
   private child?: ChildProcess;
   private directory?: string;
+  private writingPaths: string[] = [];
   private selections = new Map<string, { data: z.infer<typeof selectionSchema>; expires: number }>();
 
   selection(session: string) {
@@ -27,26 +30,29 @@ export class Preview {
   private changing: Promise<unknown> = Promise.resolve();
   url?: string;
 
-  start(contentDirectory: string) {
-    const task = this.changing.catch(() => {}).then(() => this.open(contentDirectory));
+  start(contentDirectory: string, writingPaths: string[] = []) {
+    const task = this.changing.catch(() => {}).then(() => this.open(contentDirectory, writingPaths));
     this.changing = task;
     return task;
   }
 
-  private async open(contentDirectory: string) {
-    if (this.url && this.directory === contentDirectory) return this.url;
+  private async open(contentDirectory: string, writingPaths: string[]) {
+    if (this.url && this.directory === contentDirectory && JSON.stringify(this.writingPaths) === JSON.stringify(writingPaths)) return this.url;
     await this.close();
     const astroPackage = require.resolve('astro/package.json');
     const astro = join(dirname(astroPackage), require(astroPackage).bin.astro);
     const child = spawn(process.execPath, [astro, 'dev', '--host', '127.0.0.1', '--port', process.env.CAIRN_PREVIEW_PORT || '4323'], {
-      cwd: site, env: { ...process.env, CAIRN_CONTENT_DIR: contentDirectory, CAIRN_PREVIEW_DRAFTS: '1',
+      cwd: site, env: { ...process.env, CAIRN_CONTENT_DIR: contentDirectory, CAIRN_PREVIEW_DRAFTS: '1', CAIRN_PREVIEW_WRITING: JSON.stringify(writingPaths),
         ASTRO_DEV_BACKGROUND: '0', ASTRO_TELEMETRY_DISABLED: '1', NO_COLOR: '1' },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true,
     });
     this.child = child;
     this.directory = contentDirectory;
+    this.writingPaths = writingPaths;
     child.on('message', (message: { type?: string; data?: unknown }) => {
-      if (child !== this.child || message?.type !== 'selection') return;
+      if (child !== this.child) return;
+      if (message?.type === 'writing-change') { this.writingChanged?.(); return; }
+      if (message?.type !== 'selection') return;
       const cleared = clearedSelection.safeParse(message.data);
       if (cleared.success) { this.clearSelection(cleared.data.session); return; }
       const selection = selectionSchema.safeParse(message.data);
