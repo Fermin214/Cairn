@@ -1,18 +1,19 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { contrast, exampleContentDirectory, loadContent, siteAuthor, siteSchema, validateTheme } from '@cairn/shared';
-import { applyCandidate, CandidatePreview, checkAssetSizes, prepareCandidate } from '../src/server/candidate.ts';
+import { contrast, exampleContentDirectory, loadContent, repositoryRoot, siteAuthor, siteSchema, validateTheme } from '@cairn/shared';
+import { adoptDeployment, applyCandidate, CandidatePreview, checkAssetSizes, prepareCandidate } from '../src/server/candidate.ts';
 import { backupFiles, restoreBackup } from '../src/server/backup.ts';
 import { edit, readField } from '../src/server/edits.ts';
 import { readJson, writeJson } from '../src/server/fs-utils.ts';
 import { sharedWriting } from '../src/server/shared-writing.ts';
-import { publicationChanges, publicationStatus, snapshot } from '../src/server/publication-state.ts';
+import { freezeContent, publicationChanges, publicationStatus, recordReceipt, snapshot, snapshotPath } from '../src/server/publication-state.ts';
 import { ContentStore } from '../src/server/store.ts';
 import { colorsFromHero } from '../src/server/theme-colors.ts';
 import { saveSettings } from '../src/server/local-settings.ts';
 import { appearance, restoreAppearance, saveAppearance, themeHistory } from '../src/server/theme-history.ts';
+import { runFile } from '../src/server/media.ts';
 import type { r2Client } from '../src/server/media.ts';
 import { initializeWorkspace } from '../src/server/workspace.ts';
 import type { WritingRoot } from '../src/server/shared-writing.ts';
@@ -131,6 +132,149 @@ it('advances the snapshot only after a deployment receipt and keeps edits made d
     expect(store.get('articles', b.key)?.body?.zh).toBe('乙部署时继续编辑');
     expect(publicationChanges(store, online).map(change => change.id)).toEqual(expect.arrayContaining([a.key, b.key, 'article-c']));
   } finally { await visitor.stop(); }
+}, 60_000);
+
+it('isolates invalid work and counts only media that visitors can use, including legacy R2 media', async () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://test.example' } }));
+  const worker = 'test-site';
+  const accountId = '0123456789abcdef'.repeat(2);
+  const versionId = '19cf36aa-4536-4afb-8947-84498b449a26';
+  const edit = (id: string, zh: string, en?: string) => store.save('articles', id, { data: {
+    id, slug: id, status: 'published', category: 'essay', title: { zh: id }, date: '2026-12-12',
+  }, body: { zh, en } });
+  const remote = store.save('media', 'legacy-photo', { data: { id: 'legacy-photo', kind: 'image', status: 'published',
+    width: 10, height: 10, url: 'https://old-media.example/photo.webp', objectKey: 'photo.webp' } });
+  mkdirSync(store.path('assets'), { recursive: true });
+  for (const id of ['english-local', 'english-r2']) {
+    cpSync(join(exampleContentDirectory, 'assets/pine.jpg'), store.path(`assets/${id}.jpg`));
+    store.save('media', id, { data: { id, kind: 'image', status: id === 'english-local' ? 'published' : 'draft', file: `${id}.jpg`, width: 10, height: 10 } });
+  }
+  const english = 'Original translation\n\n![](media:english-local) ![](media:english-r2)';
+  edit('post-a', '旧版甲');
+  edit('post-b', `乙的旧版\n\n![](media:${remote.key})`, english);
+  const base = new ContentStore(store.path(`${snapshotPath(accountId, worker)}/input`));
+  for (const path of ['articles', 'media', 'assets', 'site.json']) cpSync(store.path(path), base.path(path), { recursive: true });
+  recordReceipt(store, { id: versionId, versionId, accountId, worker, url: store.site().url, program: 'fixture',
+    time: '2026-12-12T00:00:00Z', routes: [], media: [remote.key] });
+  store.save('site', 'index', { data: { ...store.site(), bilingual: true, showReadTime: false } });
+  saveSettings(store.root, { r2: { accountId, bucket: 'media', accessKeyId: 'test', secretAccessKey: 'test', publicBaseUrl: 'https://media.example' } });
+  edit('post-b', `乙改好了\n\n![](media:${remote.key})`, english.replace('Original', 'New'));
+  writeFileSync(store.path('articles/post-a/meta.json'), '{');
+  writeJson(store.path('theme.json'), { version: 99 });
+  const visitor = new CandidatePreview();
+  const run = vi.fn<NonNullable<Parameters<typeof applyCandidate>[4]>>().mockResolvedValue({ stdout: `Current Version ID: ${versionId}\nDeploy complete` });
+  const upload = vi.fn();
+  const r2 = (() => ({ send: upload, destroy() {} })) as unknown as typeof r2Client;
+  try {
+    const plan = publicationChanges(store, base);
+    expect(plan).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'post-a', error: expect.any(String) }),
+      expect.objectContaining({ kind: 'theme', id: 'appearance', error: expect.any(String) }),
+    ]));
+    for (const select of [{ kind: 'articles', id: 'post-a', part: 'zh' }, { kind: 'theme', id: 'appearance' }] as const) {
+      await expect(prepareCandidate(store, visitor, { worker, accountId, select: [select] })).rejects.toThrow(/post-a|主题配色/);
+    }
+    const chinese = await prepareCandidate(store, visitor, { worker, accountId, select: [{ kind: 'articles', id: 'post-b', part: 'zh' }] });
+    expect(chinese.media).toEqual([remote.key]);
+    expect(chinese.r2).toBeUndefined();
+    expect(chinese.routes.some(route => route.startsWith('/en/'))).toBe(false);
+    expect(existsSync(store.path(`.cairn/candidates/${chinese.id}/dist/assets/english-local.jpg`))).toBe(false);
+    const response = await fetch(new URL('/writing/post-b/', chinese.preview));
+    expect(response.headers.get('content-security-policy')).toContain("img-src 'self' data: https://old-media.example");
+    expect(response.headers.get('content-security-policy')).toContain("connect-src 'self'");
+    expect(await response.text()).toContain('https://old-media.example/photo.webp');
+    expect(await fetch(new URL('/writing/post-a/', chinese.preview)).then(result => result.text())).toContain('旧版甲');
+    await applyCandidate(store, chinese.id, false, async () => true, run, r2);
+    expect(upload).not.toHaveBeenCalled();
+    const translated = await prepareCandidate(store, visitor, { worker, accountId, select: [{ kind: 'articles', id: 'post-b', part: 'en' }] });
+    expect(translated.changes).toContainEqual(expect.objectContaining({ label: '启用英文版' }));
+    expect(translated.media).toEqual(expect.arrayContaining(['english-local', 'english-r2']));
+    expect(translated.r2?.uploads.map(item => item.id)).toEqual(['english-local', 'english-r2']);
+    expect(await fetch(new URL('/en/writing/post-b/', translated.preview)).then(result => result.text())).toContain('New translation');
+    expect(new ContentStore(store.path(`.cairn/candidates/${translated.id}/input`)).site().showReadTime).toBe(true);
+  } finally { await visitor.stop(); }
+}, 60_000);
+
+it('recovers the original candidate by its deployed message even after the working body changed', async () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://test.example' } }));
+  const worker = 'test-site';
+  const accountId = '0123456789abcdef'.repeat(2);
+  const versionId = '19cf36aa-4536-4afb-8947-84498b449a26';
+  saveSettings(store.root, { r2: { accountId, bucket: 'media', accessKeyId: 'test', secretAccessKey: 'test', publicBaseUrl: 'https://media.example' } });
+  mkdirSync(store.path('.cairn/media-staging'), { recursive: true });
+  cpSync(join(exampleContentDirectory, 'assets/pine.jpg'), store.path('.cairn/media-staging/photo.jpg'));
+  store.save('media', 'photo', { data: { id: 'photo', kind: 'image', file: 'photo.jpg', status: 'draft', width: 10, height: 10 } });
+  const post = store.save('articles', 'published-post', { data: { id: 'published-post', slug: 'published-post',
+    status: 'published', category: 'essay', title: { zh: '上线稿' }, date: '2026-12-12' }, body: { zh: '已确认的正文\n\n![](media:photo)' } });
+  const visitor = new CandidatePreview();
+  const run = vi.fn<NonNullable<Parameters<typeof applyCandidate>[4]>>().mockRejectedValue(new Error('connection lost'));
+  const deployed = vi.fn<typeof import('../src/server/cloudflare.ts').cloudDeployment>().mockResolvedValueOnce(undefined);
+  const upload = vi.fn();
+  const r2 = (() => ({ send: upload, destroy() {} })) as unknown as typeof r2Client;
+  try {
+    const candidate = await prepareCandidate(store, visitor, { worker, accountId, full: true, select: [] });
+    await expect(applyCandidate(store, candidate.id, false, async () => true, run, r2, deployed)).rejects.toThrow(/Cloudflare/);
+    expect(publicationStatus(store).last).toBeUndefined();
+    store.save('articles', post.key, { data: post.data, body: { zh: '新的未发布正文' } });
+    deployed.mockResolvedValueOnce({ versionId, message: 'Other deployment', time: undefined });
+    await expect(applyCandidate(store, candidate.id, false, async () => true, run, r2, deployed)).rejects.toThrow(/线上版本已变化/);
+    deployed.mockResolvedValueOnce({ versionId, message: `Cairn ${candidate.id}`, time: '2026-12-12T00:01:00Z' });
+    const receipt = await applyCandidate(store, candidate.id, false, async () => true, run, r2, deployed);
+    expect(receipt).toMatchObject({ id: candidate.id, versionId, time: '2026-12-12T00:01:00Z' });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(snapshot(store, accountId, worker)?.store.get('articles', post.key)?.body?.zh).toBe(post.body?.zh);
+    expect(store.get('articles', post.key)?.body?.zh).toBe('新的未发布正文');
+    expect(store.get('media', 'photo')?.data).toMatchObject({ status: 'published', url: expect.stringContaining('https://media.example/') });
+  } finally { await visitor.stop(); }
+}, 60_000);
+
+it('selects near-term order independently of edited, added and deleted entries', () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://test.example' } }));
+  const entries = ['one', 'two', 'three'].map(id => ({ id, text: { zh: id } }));
+  store.save('now', 'index', { data: entries });
+  const base = new ContentStore(store.path('.cairn/base'));
+  cpSync(store.path('site.json'), base.path('site.json'), { recursive: true });
+  cpSync(store.path('now.json'), base.path('now.json'));
+  store.save('now', 'index', { data: [{ id: 'four', text: { zh: 'new' } }, entries[2], { ...entries[0], text: { zh: 'unfinished' } }] });
+  const order = publicationChanges(store, base).find(item => item.kind === 'now-order');
+  expect(order?.label).toBe('首页近况顺序');
+  const frozen = new ContentStore(store.path('.cairn/frozen'));
+  freezeContent(store, frozen, base, [order!], false, store.site().url);
+  expect(frozen.get('now', 'index')?.data.map(item => [item.id, item.text.zh])).toEqual([['three', 'three'], ['two', 'two'], ['one', 'one']]);
+});
+
+it('adopts a matching Actions deployment from the exact content commit and leaves the working copy alone', async () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://test.example' } }));
+  const git = (args: string[], cwd = root) => runFile('git', args, { cwd });
+  await git(['init']);
+  const post = store.save('articles', 'old', { data: { id: 'old', slug: 'old', status: 'published',
+    category: 'essay', title: { zh: '线上稿' }, date: '2026-12-12' }, body: { zh: '在线正文' } });
+  await git(['add', '.']);
+  await git(['-c', 'user.name=Cairn', '-c', 'user.email=cairn@example.test', 'commit', '-m', 'Deployed content']);
+  const contentCommit = (await git(['rev-parse', 'HEAD'])).stdout.trim();
+  const programCommit = (await git(['rev-parse', 'HEAD'], repositoryRoot)).stdout.trim();
+  store.save('articles', post.key, { data: post.data, body: { zh: '晚些上线' } });
+  const input = { directory: root, worker: 'test-site', accountId: '0123456789abcdef'.repeat(2), versionId: '19cf36aa-4536-4afb-8947-84498b449a26',
+    contentCommit, programCommit, run: 'https://github.com/example/site/actions/runs/1234' };
+  await expect(adoptDeployment(store, input, async () => ({ versionId: 'different' }))).rejects.toThrow(/版本和部署记录不同/);
+  expect(publicationStatus(store).last).toBeUndefined();
+  const build = vi.fn<NonNullable<Parameters<typeof adoptDeployment>[3]>>().mockImplementation(async (_file, [_npm, command], { cwd, env }) => {
+    expect((await git(['rev-parse', 'HEAD'], cwd)).stdout.trim()).toBe(programCommit);
+    const historical = new ContentStore(env.CAIRN_CONTENT_DIR!);
+    expect(historical.get('articles', 'old')?.body?.zh).toBe('在线正文');
+    if (command === 'run') {
+      const page = join(cwd, 'site', 'dist', 'writing', 'old', 'index.html');
+      mkdirSync(join(page, '..'), { recursive: true });
+      writeFileSync(page, '<h1>线上稿</h1>');
+    }
+  });
+  const receipt = await adoptDeployment(store, input, async () => ({ versionId: input.versionId, time: '2026-12-12T00:01:00Z', message: undefined }), build);
+  expect(build.mock.calls.map(([, args]) => args.slice(1))).toEqual([['ci', '--no-audit', '--no-fund'], ['run', 'build']]);
+  expect(receipt).toMatchObject({ actions: { contentCommit, run: input.run }, program: programCommit, routes: ['/writing/old/'] });
+  expect(publicationStatus(store).state).toBe('live');
+  expect(snapshot(store, input.accountId, input.worker)?.store.get('articles', 'old')?.body?.zh).toBe('在线正文');
+  expect(store.get('articles', 'old')?.body?.zh).toBe('晚些上线');
 }, 60_000);
 
 it('omits a link to an unselected draft in the visitor candidate and keeps the working copy', async () => {

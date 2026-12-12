@@ -114,7 +114,7 @@ export interface Pulse {
 }
 
 export interface PublishSelection {
-  kind: 'articles' | 'gallery' | 'games' | 'notes' | 'now' | 'about' | 'projects' | 'site' | 'theme';
+  kind: 'articles' | 'gallery' | 'games' | 'notes' | 'now' | 'now-order' | 'about' | 'projects' | 'site' | 'theme';
   id: string;
   part?: 'zh' | 'en' | 'shared';
 }

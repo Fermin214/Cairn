@@ -12,6 +12,7 @@ import sharp from 'sharp';
 import type { LocalSettings } from '../contracts.ts';
 import { hash, StudioError } from './fs-utils.ts';
 import { privateDirectory } from './local-settings.ts';
+import { publishedMediaUsage } from './publication-state.ts';
 import type { ContentStore } from './store.ts';
 
 export const runFile = promisify(execFile);
@@ -110,6 +111,9 @@ export class MediaLibrary {
     if (references.length) throw new StudioError(400, `媒体仍被引用\n${references.join('\n')}`);
     const media = entry.data;
     if (media.objectKey) {
+      const usage = publishedMediaUsage(this.store, media.objectKey);
+      if (usage === '已上线版本') throw new StudioError(409, '已上线版本仍在使用这项媒体。请先发布移除引用的版本。');
+      if (usage) throw new StudioError(409, '待发布的访客版仍在使用这项媒体。请先撤下或重新生成访客版。');
       if (!r2) throw new StudioError(400, '请先在设置中启用 R2');
       if (!referencesRemovedOnline) throw new StudioError(400, '请确认线上已移除引用，再删除 R2 媒体');
       const client = this.makeR2(r2);

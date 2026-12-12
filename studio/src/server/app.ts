@@ -106,7 +106,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     const entries = publication?.entries.filter((entry): entry is Entry<Collection> => collections.some(kind => kind === entry.kind))
       ?? collections.flatMap(kind => read(() => store.list(kind), []));
     const changes = read(() => publicationChanges(store, publicationState.last?.store), []);
-    const pending = publicationState.state === 'live' ? changes.map(change => ({ kind: change.kind === 'theme' ? 'site' as const : change.kind,
+    const pending = publicationState.state === 'live' ? changes.map(change => ({ kind: change.kind === 'theme' ? 'site' as const : change.kind === 'now-order' ? 'now' as const : change.kind,
       key: `${change.id}${change.part ? `/${change.part}` : ''}`, label: change.label, draft: !!change.draft, deleted: change.action === 'remove' })) : [];
     let config: ReturnType<typeof readSettings> = {};
     try { config = readSettings(store.root); } catch (error) { issues.push(validationMessage(error, store.root) ?? (error as Error).message); }

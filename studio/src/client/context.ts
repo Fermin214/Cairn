@@ -14,7 +14,7 @@ export interface StudioContext {
   setSavedBilingual(value: boolean): void;
   setSectionDraft(sections: Overview['sections']): void;
   flushEdits(): Promise<boolean>;
-  guardNavigation(guard: () => Promise<boolean>): () => void;
+  guardNavigation(guard: (leaving: boolean) => Promise<boolean>): () => void;
   notify(message: string, error?: boolean): void;
   notifyUndo(message: string, undo: () => void, commit?: () => void): void;
 }
@@ -46,11 +46,11 @@ export function useEntrySelection<K extends Collection>(entries?: Entry<K>[]) {
   return [selected, (entry?: Entry<K>) => setSelection(entry ?? null)] as const;
 }
 
-export function useNavigationGuard(guard: () => Promise<boolean>) {
+export function useNavigationGuard(guard: (leaving: boolean) => Promise<boolean>) {
   const { guardNavigation } = useStudio();
   const latest = useRef(guard);
   useLayoutEffect(() => { latest.current = guard; });
-  useLayoutEffect(() => guardNavigation(() => latest.current()), [guardNavigation]);
+  useLayoutEffect(() => guardNavigation(leaving => latest.current(leaving)), [guardNavigation]);
 }
 
 export function useEntryOrder<K extends 'games' | 'gallery'>(kind: K, entries?: Entry<K>[]) {

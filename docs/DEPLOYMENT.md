@@ -28,7 +28,7 @@ Cairn 使用锁定的 `cf` 1.1.0，`cloudflare.config.ts` 定义公开路由，`
 1. 在工作台打开「发布」，连接 Cloudflare。授权保存在独立的 `cairn` 登录档案，单账号直接选中，多账号从列表选择。终端也可运行 `npm run studio -- publish login`。
 2. 填写专用 Worker 名称。留空公开主站域名时，Cairn 按账号补齐 `workers.dev` 网址。新账号先到 Cloudflare 控制台 **Compute → Workers & Pages** 开通子域，再返回重试。
 3. 按作品、语言或设置勾选要发的改动，生成并打开访客版。核对中英文详情、撤下的旧址和媒体后，确认发布。上次上线的内容会留作下次选发的基线。
-4. 已有站点缺少基线时，按清单确认整站上线以建档，或从含基线的私人备份恢复并核对线上版本。
+4. 已有站点缺少基线时，可以从含基线的私人备份恢复、按旧 Actions 部署记录接管，或按清单确认整站上线以建档。
 
 本机访客版屏蔽 Umami 和 Artalk 请求，待上传的 R2 媒体由本机提供，正式产物保留公开地址。直传静态素材单文件上限 25 MiB，超限时换用小文件或使用 R2。
 
@@ -38,6 +38,16 @@ npm exec -- cf deploy ./site/dist --profile cairn --dry-run
 ```
 
 命令行选发使用 `publish prepare --worker my-cairn-site`。指定账号用 `--account` 加账号名称。演练可加 `--url https://example.test --dry-run` 以跳过登录。执行 `npm run studio -- publish apply 候选ID` 时，终端会列出范围并要求输入完整候选 ID，追加 `--dry-run` 只演练部署。
+
+### 按旧 Actions 部署记录接管
+
+打开最后一次成功部署的 Actions 记录，核对内容仓和 Cairn 程序实际 checkout 的两个完整提交 SHA，以及部署输出中的 Worker 版本 ID。两个提交须在本机可读。`--source` 指向内容仓的本地 Git 仓库，`--dir` 指向工作台使用的目录，可以是同一个目录。先连接 Cloudflare，再运行以下命令。
+
+```powershell
+npm run studio -- publish adopt --dir 站点目录 --source 内容仓目录 --worker Worker名称 --content-commit 内容提交SHA --program-commit 程序提交SHA --version Worker版本ID --run Actions运行链接
+```
+
+多账号时加 `--account` 指定账号名称。旧内容提交漏写公开网址时，可用 `--url` 补上该次部署的实际网址。Cairn 核对线上 Worker 版本，在临时目录按部署时的程序与内容提交安装依赖并构建，从产物恢复网址和媒体清单，再把 Actions 运行链接一同存档。接管完成后停用该 Worker 的旧部署工作流。
 
 ## 私有备份
 

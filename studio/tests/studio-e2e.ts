@@ -861,6 +861,22 @@ try {
   await capture(page, '1440-settings-services');
   await page.getByText('本机路径', { exact: true }).scrollIntoViewIfNeeded();
   await capture(page, '1440-settings-paths');
+  await field(page, '翻译密钥').fill('unapplied-fixture-key');
+  await button(page, '修改 Obsidian 仓库目录').click();
+  const obsidian = page.getByRole('dialog', { name: 'Obsidian 仓库目录' });
+  await field(obsidian, '路径').fill(directory);
+  const savedDirectory = put(page);
+  await button(obsidian, '保存').click();
+  await savedDirectory;
+  assert.equal(await field(page, '翻译密钥').inputValue(), 'unapplied-fixture-key');
+  await nav.getByRole('link', { name: '首页', exact: true }).click();
+  const leave = page.getByRole('dialog', { name: '服务设置尚未应用' });
+  await button(leave, '留在设置').click();
+  await page.waitForURL('**/#settings');
+  assert.equal(await field(page, '翻译密钥').inputValue(), 'unapplied-fixture-key');
+  await nav.getByRole('link', { name: '首页', exact: true }).click();
+  await button(leave, '放弃并离开').click();
+  await page.getByRole('heading', { name: '首页', exact: true }).waitFor();
   assert.equal(JSON.parse(await readFile(join(directory, 'site.json'), 'utf8')).sections.writing.label.en, 'Field Journal');
   assert.equal(await nav.getByRole('link', { name: '动态' }).getAttribute('data-disabled'), 'true');
 
@@ -1312,6 +1328,15 @@ try {
       await button(stop, '停止公开').hover();
       await capture(shot, `${tag}-visibility`);
       await button(stop, '取消').click();
+      await field(shot, '翻译密钥').fill('unapplied-visual-fixture');
+      await shot.evaluate(() => { location.hash = 'home'; });
+      const leave = shot.getByRole('dialog', { name: '服务设置尚未应用' });
+      await button(leave, '放弃并离开').hover();
+      await capture(shot, `${tag}-unapplied-services`);
+      await button(leave, '留在设置').click();
+      await shot.waitForURL('**/#settings');
+      assert.equal(await field(shot, '翻译密钥').inputValue(), 'unapplied-visual-fixture');
+      await field(shot, '翻译密钥').fill('');
       await shot.context().close();
     }
   }

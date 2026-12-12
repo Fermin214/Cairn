@@ -1,10 +1,12 @@
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { z } from 'zod';
-import { sectionVisibility, sectionKeys, siteSchema, splitMarkdown, themeSchema } from '@cairn/shared';
+import { ContentValidationError, safeThemeCss, sectionVisibility, sectionKeys, siteSchema, splitMarkdown, themeSchema } from '@cairn/shared';
 import type { Site } from '@cairn/shared';
 import { hash, identifier, readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
 import { privateDirectory } from './local-settings.ts';
 import { ContentStore } from './store.ts';
+import { validationMessage } from './validation.ts';
+import { validateThemeFile } from './theme-colors.ts';
 
 const siteGroups = {
   identity: ['name', 'greeting', 'description', 'email', 'avatarMediaId', 'social', 'footer'],
@@ -13,12 +15,14 @@ const siteGroups = {
 } as const satisfies Record<string, readonly (keyof Site)[]>;
 const groupLabels = { identity: '站点名片', address: '公开网址', author: '作者署名', home: '首页组合和主图', navigation: '导航入口', visibility: '栏目公开范围',
   categories: '分类', services: '公开服务', display: '语言和页面文案' };
-const kinds = ['articles', 'gallery', 'games', 'notes', 'now', 'about', 'projects', 'site', 'theme'] as const;
+const kinds = ['articles', 'gallery', 'games', 'notes', 'now', 'now-order', 'about', 'projects', 'site', 'theme'] as const;
 export const publicationSelection = z.object({ kind: z.enum(kinds), id: identifier, part: z.enum(['zh', 'en', 'shared']).optional() });
 export type Selection = z.infer<typeof publicationSelection>;
-export type Change = Selection & { label: string; action: 'add' | 'update' | 'remove'; draft?: boolean; impact?: string; before?: string; after?: string };
+export type Change = Selection & { label: string; action: 'add' | 'update' | 'remove'; draft?: boolean; error?: string; impact?: string; before?: string; after?: string };
+export const commitIdSchema = z.string().regex(/^[a-f0-9]{40}$/i);
 export const receiptSchema = z.object({ id: z.uuid(), accountId: z.string(), worker: identifier, url: z.url(), versionId: z.string().min(1),
-  program: z.string(), time: z.string(), routes: z.array(z.string()), media: z.array(z.string()) });
+  program: z.string(), time: z.string(), routes: z.array(z.string()), media: z.array(z.string()),
+  actions: z.object({ contentCommit: commitIdSchema, run: z.url() }).optional() });
 export type Receipt = z.infer<typeof receiptSchema>;
 const targetKey = (accountId: string | undefined, worker: string) => `${accountId ?? 'local'}-${worker}`;
 export const snapshotPath = (accountId: string | undefined, worker: string) => `.cairn/public/${targetKey(accountId, worker)}`;
@@ -36,6 +40,22 @@ export function publicationStatus(store: ContentStore) {
   return { state: (pending ? 'unverified' : last ? 'live' : existsSync(store.path('.cairn/new-site.json')) ? 'new' : 'unverified') as 'live' | 'new' | 'unverified', last };
 }
 
+export function publishedMediaUsage(store: ContentStore, objectKey: string) {
+  for (const [directory, manifest, usage] of [
+    ['.cairn/public', 'receipt.json', '已上线版本'],
+    ['.cairn/candidates', 'candidate.json', '待发布的访客版'],
+  ]) {
+    if (!existsSync(store.path(directory))) continue;
+    for (const entry of readdirSync(store.path(directory), { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const root = `${directory}/${entry.name}`;
+      if (!existsSync(store.path(`${root}/${manifest}`))) continue;
+      const input = new ContentStore(store.path(`${root}/input`));
+      if (input.list('media').some(({ data }) => data.objectKey === objectKey)) return usage;
+    }
+  }
+}
+
 type Work = { meta?: Record<string, unknown>; zh?: string; en?: string };
 const writing = (kind: Selection['kind']) => ['articles', 'gallery', 'about', 'projects'].includes(kind);
 const pages = (kind: Selection['kind']) => kind === 'about' || kind === 'projects';
@@ -44,11 +64,13 @@ const plain = (body?: string) => body && splitMarkdown(body).markdownText.trimEn
 const now = (store: ContentStore) => store.get('now', 'index')!.data;
 function work(store: ContentStore, kind: Selection['kind'], id: string): Work {
   if (kind === 'now') return { meta: now(store).find(item => item.id === id) };
-  if (kind === 'games' || kind === 'notes') return { meta: json(store, `${kind}/${id}.json`) as Work['meta'] };
+  if (kind === 'games' || kind === 'notes') return { meta: store.get(kind, id)?.data };
   if (!writing(kind)) return {};
   const folder = pages(kind) ? `pages/${kind}` : `${kind}/${id}`;
-  const meta = pages(kind) ? undefined : json(store, `${folder}/meta.json`) as Work['meta'];
-  return { meta, zh: plain(readText(store.path(`${folder}/zh.md`))), en: plain(readText(store.path(`${folder}/en.md`))) };
+  const meta = kind === 'articles' || kind === 'gallery' ? store.get(kind, id)?.data : undefined;
+  const value = { meta, zh: plain(readText(store.path(`${folder}/zh.md`))), en: plain(readText(store.path(`${folder}/en.md`))) };
+  if (meta?.status === 'published' && !value.zh && !value.en) throw new StudioError(400, '至少填写一种语言的正文');
+  return value;
 }
 function workKeys(store: ContentStore, kind: Selection['kind']) {
   if (pages(kind)) return ['index'];
@@ -90,6 +112,8 @@ function canonical(value: unknown): string {
 const equal = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 const exists = (value: Work) => !!(value.meta || value.zh || value.en);
 function selectionValue(store: ContentStore, item: Selection) {
+  if (item.kind === 'now-order') return now(store).map(item => item.id);
+  if (item.kind === 'site' && item.id === 'bilingual') return store.site().bilingual;
   if (item.kind === 'site') return siteGroup(store.site(), item.id);
   if (item.kind === 'theme') {
     const [theme, css] = themeValue(store);
@@ -110,6 +134,11 @@ export function selectionRevision(store: ContentStore, items: Selection[], depen
 
 export function publicationChanges(store: ContentStore, base?: ContentStore): Change[] {
   const changes: Change[] = [];
+  const invalid = (item: Selection, label: string, cause: unknown, draft = false) => {
+    const message = validationMessage(cause, store.root) ?? (cause instanceof StudioError ? cause.message : '请检查文件格式');
+    const error = cause instanceof ContentValidationError ? message : `${label}：${message}`;
+    changes.push({ ...item, label, action: 'update', error, impact: error, draft });
+  };
   for (const id of Object.keys(siteGroups) as (keyof typeof siteGroups)[]) {
     const site = store.site();
     const earlier = base?.site() ?? siteSchema.parse({ name: site.name, bilingual: site.bilingual });
@@ -117,14 +146,39 @@ export function publicationChanges(store: ContentStore, base?: ContentStore): Ch
     if ((!base && id === 'identity') || !equal(siteGroup(site, id), siteGroup(earlier, id))) changes.push({ kind: 'site', id, label: groupLabels[id], action: 'update',
       impact: id === 'author' ? '页脚、网页作者信息和订阅' : id === 'display' || id === 'address' ? '影响全站' : undefined });
   }
+  let themeError: unknown;
+  try { validateThemeFile(store.root); } catch (error) { themeError = error; }
   for (const [id, label, fallback] of [['appearance', '主题配色与排版', { version: 1 }], ['css', '自定义样式', [undefined, '']]] as const) {
     const item = { kind: 'theme', id } as const;
-    if (!equal(selectionValue(store, item), base ? selectionValue(base, item) : fallback)) changes.push({ ...item, label, action: 'update' });
+    if (themeError) { invalid(item, label, themeError); continue; }
+    const value = selectionValue(store, item);
+    if (id === 'css' && Array.isArray(value) && value[0] !== false && typeof value[1] === 'string') {
+      try { safeThemeCss(value[1]); } catch (error) {
+        invalid(item, label, new StudioError(400, (error as Error).message));
+        continue;
+      }
+    }
+    if (!equal(value, base ? selectionValue(base, item) : fallback)) changes.push({ ...item, label, action: 'update' });
   }
   const site = store.site();
   for (const kind of ['articles', 'gallery', 'games', 'notes', 'now', 'about', 'projects'] as const) {
-    for (const id of new Set([...workKeys(store, kind), ...(base ? workKeys(base, kind) : [])])) {
-      const local = work(store, kind, id);
+    let keys: string[];
+    try { keys = workKeys(store, kind); } catch (error) {
+      invalid({ kind, id: 'index' }, '首页近况', error);
+      continue;
+    }
+    const previousKeys = base ? workKeys(base, kind) : [];
+    if (kind === 'now' && base && !equal(keys.filter(id => previousKeys.includes(id)), previousKeys.filter(id => keys.includes(id)))) {
+      changes.push({ kind: 'now-order', id: 'index', label: '首页近况顺序', action: 'update' });
+    }
+    for (const id of new Set([...keys, ...previousKeys])) {
+      let local: Work;
+      try { local = work(store, kind, id); } catch (error) {
+        let draft = false;
+        try { draft = (readJson(store.path(store.files(kind, id)[0])) as Work['meta'])?.status === 'draft'; } catch {}
+        invalid({ kind, id }, `${kind}/${id}`, error, draft);
+        continue;
+      }
       const before = base ? work(base, kind, id) : {};
       if (!exists(local) && !exists(before)) continue;
       const meta = local.meta ?? before.meta;
@@ -187,6 +241,7 @@ export function freezeContent(store: ContentStore, destination: ContentStore, ba
     const copy = full ? store : base;
     if (!copy) continue;
     for (const id of workKeys(copy, kind)) {
+      if (full && kind !== 'now' && !pages(kind) && (json(copy, copy.files(kind, id)[0]) as Work['meta'])?.status === 'draft') continue;
       const value = work(copy, kind, id);
       if (value.meta?.status !== 'draft' && exists(value)) writeWork(destination, kind, id, value);
     }
@@ -195,6 +250,7 @@ export function freezeContent(store: ContentStore, destination: ContentStore, ba
   let paletteSource = themeSource;
   let cssSource = themeSource;
   for (const item of items) {
+    if (item.kind === 'now-order') continue;
     if (item.kind === 'site') { site = mergeSite(site, source, item.id); continue; }
     if (item.kind === 'theme') {
       if (item.id === 'css') cssSource = store;
@@ -202,6 +258,12 @@ export function freezeContent(store: ContentStore, destination: ContentStore, ba
       continue;
     }
     writeWork(destination, item.kind, item.id, mergeWork(work(destination, item.kind, item.id), work(store, item.kind, item.id), item.part));
+  }
+  if (items.some(item => item.kind === 'now-order')) {
+    const entries = now(destination);
+    const order = new Map(now(store).map((item, index) => [item.id, index]));
+    const sorted = entries.filter(item => order.has(item.id)).sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+    writeJson(destination.path('now.json'), entries.map(item => order.has(item.id) ? sorted.shift()! : item));
   }
   const [rawTheme] = paletteSource ? themeValue(paletteSource) : [];
   const [rawCssTheme, css] = cssSource ? themeValue(cssSource) : [];

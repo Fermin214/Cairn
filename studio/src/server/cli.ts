@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { inspect, parseArgs } from 'node:util';
 import { z } from 'zod';
 import { contentDirectory, operationId, repositoryRoot, sessionSchema, targetSchema } from '@cairn/shared';
-import { applyCandidate, candidateInput } from './candidate.ts';
+import { adoptDeployment, adoptionInput, applyCandidate, candidateInput } from './candidate.ts';
 import { editsInput, proposalInput, runEdit } from './edits.ts';
 import { StudioError } from './fs-utils.ts';
 import { connectionFile, connectionFor, sendLocal, siteStatus } from './local-commands.ts';
@@ -35,6 +35,7 @@ const help = `Cairn Studio
   publish prepare --worker 名称 [--url 网址] [--account 名称] [--select JSON] [--full]
   publish prepare --worker 名称 --url 网址 --dry-run
   publish apply 候选ID [--dry-run]
+  publish adopt --worker 名称 --source 内容仓目录 --content-commit SHA --program-commit SHA --version Worker版本 --run Actions链接 [--account 名称] [--url 网址]
   backup save --remote 仓库网址 | backup restore --source 备份目录 --dir 新目录
   通用参数 --dir 目录、--json，编辑会话可加 --session ID`;
 
@@ -46,6 +47,13 @@ async function activeConnection(store: ContentStore) {
     if (!(error instanceof TypeError)) throw error;
     rmSync(connectionFile(store), { force: true });
   }
+}
+
+async function publishingAccount(name?: string) {
+  const accounts = await cfAccounts();
+  const account = name ? accounts.find(account => account.name === name) : accounts.length === 1 ? accounts[0] : undefined;
+  if (!account) throw new StudioError(400, accounts.length ? `请用 --account 选择账号：${accounts.map(account => account.name).join('、')}` : '请先运行 publish login 连接 Cloudflare');
+  return account;
 }
 
 async function startService(store: ContentStore): Promise<Connection> {
@@ -79,6 +87,7 @@ export async function runCli(args: string[]) {
       url: { type: 'string' }, bilingual: { type: 'boolean' }, video: { type: 'boolean' }, stop: { type: 'boolean' },
       session: { type: 'string' }, target: { type: 'string' }, proposal: { type: 'string' }, input: { type: 'string' }, indexes: { type: 'string' },
       remote: { type: 'string' }, source: { type: 'string' }, worker: { type: 'string' }, account: { type: 'string' }, full: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, select: { type: 'string' },
+      'content-commit': { type: 'string' }, 'program-commit': { type: 'string' }, version: { type: 'string' }, run: { type: 'string' },
     } });
     const [command, operand, id, ...extras] = positionals;
     if (values.help) { show(help, !!values.json); return; }
@@ -136,6 +145,12 @@ export async function runCli(args: string[]) {
       }));
       return;
     }
+    if (command === 'publish' && operand === 'adopt') {
+      const account = await publishingAccount(values.account);
+      output(await adoptDeployment(store, adoptionInput.parse({ accountId: account.id, worker: values.worker, url: values.url,
+        directory: values.source, contentCommit: values['content-commit'], programCommit: values['program-commit'], versionId: values.version, run: values.run })));
+      return;
+    }
     let request: LocalCommand;
     switch (command) {
       case 'status': request = { action: 'status' }; break;
@@ -146,10 +161,8 @@ export async function runCli(args: string[]) {
       case 'selection': request = { action: 'selection', session }; break;
       case 'preview': request = values.stop ? { action: 'preview-stop' } : { action: 'preview', session, proposal: values.proposal ? operationId.parse(values.proposal) : undefined }; break;
       case 'publish': {
-        if (operand !== 'prepare') throw new StudioError(400, '请选择 publish prepare 或 publish apply');
-        const accounts = values['dry-run'] ? [] : await cfAccounts();
-        const account = values.account ? accounts.find(account => account.name === values.account) : accounts.length === 1 ? accounts[0] : undefined;
-        if (!values['dry-run'] && !account) throw new StudioError(400, accounts.length ? `请用 --account 选择账号：${accounts.map(account => account.name).join('、')}` : '请先运行 publish login 连接 Cloudflare');
+        if (operand !== 'prepare') throw new StudioError(400, '请选择 publish prepare、publish apply 或 publish adopt');
+        const account = values['dry-run'] ? undefined : await publishingAccount(values.account);
         request = { action: 'publish-prepare', input: candidateInput.parse({ worker: values.worker, accountId: account?.id, url: values.url,
           full: values.full, select: values.select ? parse(values.select, '--select') : [] }) }; break;
       }

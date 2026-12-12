@@ -12,7 +12,7 @@ import type { LocalSettings, MediaImportResult, Overview } from '../src/contract
 import { workspaceHeader } from '../src/contracts.ts';
 import { createApp } from '../src/server/app.ts';
 import { importMoerise, moeriseNotes, translate } from '../src/server/external.ts';
-import { assertInsideRoot, hash } from '../src/server/fs-utils.ts';
+import { assertInsideRoot, hash, writeJson } from '../src/server/fs-utils.ts';
 import { readSettings, saveSettings } from '../src/server/local-settings.ts';
 import { connectionFor, sendLocal } from '../src/server/local-commands.ts';
 import { hasFfmpeg, MediaLibrary, mediaFile, runFile } from '../src/server/media.ts';
@@ -694,6 +694,18 @@ describe('本地媒体与 Obsidian', () => {
       expect((await remove(true)).json().message).toContain('媒体仍被引用');
       store.remove('articles', reference.key);
       expect((await remove()).json().message).toContain('确认线上已移除引用');
+      for (const [slot, record, message] of [
+        ['public/other-account-other-worker', 'receipt.json', '已上线版本'],
+        ['candidates/f4607eb3-77e1-441b-b466-34f549ef7c28', 'candidate.json', '待发布的访客版'],
+      ]) {
+        const path = store.path(`.cairn/${slot}`);
+        writeJson(join(path, record), { media: ['older-id'] });
+        writeJson(join(path, 'input/media/older-id.json'), { ...media.data, id: 'older-id' });
+        const blocked = await remove(true);
+        expect(blocked.statusCode).toBe(409);
+        expect(blocked.json().message).toContain(message);
+        rmSync(path, { recursive: true });
+      }
       expect(send).not.toHaveBeenCalled();
       expect(store.get('media', media.key)).toBeDefined();
       expect((await remove(true)).statusCode).toBe(200);

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, createReadStream, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, createReadStream, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
-import { basename, dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
@@ -14,8 +14,8 @@ import { lookup } from 'mrmime';
 import { visit } from 'unist-util-visit';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { isExampleWorkspace } from './workspace.ts';
-import { accountIdSchema, cfEntrypoint, cfEnvironment, cfError, cfProfile, cloudVersion, workersAddress } from './cloudflare.ts';
-import { freezeContent, publicationChanges, publicationSelection, publicationStatus, recordReceipt, selectionRevision, snapshot, snapshotPath } from './publication-state.ts';
+import { accountIdSchema, cfEntrypoint, cfEnvironment, cfError, cfProfile, cloudDeployment, cloudVersion, workersAddress } from './cloudflare.ts';
+import { commitIdSchema, freezeContent, publicationChanges, publicationSelection, publicationStatus, recordReceipt, selectionRevision, snapshot, snapshotPath } from './publication-state.ts';
 import type { Receipt, Selection } from './publication-state.ts';
 import { assertInsideRoot, hash, identifier, readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
 import { privateDirectory, readSettings } from './local-settings.ts';
@@ -32,10 +32,15 @@ const candidateDir = '.cairn/candidates';
 export const candidateInput = z.strictObject({ worker: identifier.max(63), accountId: accountIdSchema.optional(),
   url: z.url({ protocol: /^https?$/ }).optional(), select: z.array(publicationSelection).default([]), full: z.boolean().optional() });
 export type CandidateInput = z.infer<typeof candidateInput>;
+export const adoptionInput = candidateInput.pick({ worker: true, url: true }).extend({
+  accountId: accountIdSchema, directory: z.string().min(1), contentCommit: commitIdSchema, programCommit: commitIdSchema,
+  versionId: operationId, run: z.url().refine(url => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+(?:\/attempts\/\d+)?\/?$/.test(url)),
+});
 const manifestSchema = z.object({ id: operationId, siteId: z.string(), worker: identifier, accountId: accountIdSchema.optional(),
   revision: z.string(), url: z.string(), dependencies: z.array(z.string()), select: z.array(publicationSelection),
   baseline: z.string().optional(), onlineVersion: z.string().optional(), routes: z.array(z.string()), media: z.array(z.string()), blobs: z.array(z.string()),
-  localMedia: z.record(z.string(), z.string()), program: z.string(), scope: z.enum(['full', 'selected']),
+  mediaDependencies: z.record(z.string(), z.object({ files: z.array(z.string()), revision: z.string() })).default({}),
+  localMedia: z.record(z.string(), z.string()), remoteMediaOrigins: z.array(z.url()).default([]), program: z.string(), scope: z.enum(['full', 'selected']),
   changes: z.array(publicationSelection.extend({ label: z.string(), action: z.enum(['add', 'update', 'remove']), impact: z.string().optional() })),
   removedRoutes: z.array(z.string()), addedRoutes: z.array(z.string()),
   omittedNowLinks: z.array(z.object({ nowId: z.string(), postId: z.string() })),
@@ -95,6 +100,11 @@ export function checkAssetSizes(directory: string) {
   return files.map(file => relative(directory, join(file.parentPath, file.name)).split(sep).join('/'));
 }
 
+function publicRoutesIn(dist: string) {
+  return checkAssetSizes(dist).filter(file => file.endsWith('.html') || file.endsWith('.xml'))
+    .map(file => `/${file.replace(/index\.html$/, '')}`).sort();
+}
+
 function visitorHtml(text: string, localMedia: Manifest['localMedia']) {
   const html = parse(text);
   const walk = (node: Html.ParentNode) => {
@@ -110,12 +120,32 @@ function visitorHtml(text: string, localMedia: Manifest['localMedia']) {
   return serialize(html);
 }
 
+function renderedMedia(dist: string) {
+  const urls = new Set<string>();
+  const walk = (node: Html.ParentNode) => {
+    for (const child of node.childNodes) {
+      if ('attrs' in child) for (const { name, value } of child.attrs) {
+        if (['src', 'href', 'poster', 'data-video'].includes(name)) urls.add(value);
+        if (name === 'data-hero-light' || name === 'data-hero-dark') {
+          try { const { src } = JSON.parse(value); if (typeof src === 'string') urls.add(src); } catch {}
+        }
+      }
+      if ('childNodes' in child) walk(child);
+    }
+  };
+  for (const file of readdirSync(dist, { recursive: true, withFileTypes: true })) {
+    if (file.isFile() && file.name.endsWith('.html')) walk(parse(readFileSync(join(file.parentPath, file.name), 'utf8')));
+  }
+  return urls;
+}
+
 export class CandidatePreview {
   private server?: Server;
   async start(store: ContentStore, manifest: Manifest) {
     await this.stop();
     const dist = store.path(`${candidateDir}/${manifest.id}/dist`);
     const r2 = store.path(`${candidateDir}/${manifest.id}/r2`);
+    const origins = manifest.remoteMediaOrigins.join(' ');
     const server = createServer((request, response) => {
       try {
         if (!/^127\.0\.0\.1:\d+$/.test(request.headers.host ?? '') || !['GET', 'HEAD'].includes(request.method ?? '')) {
@@ -130,7 +160,7 @@ export class CandidatePreview {
         }
         const found = statSync(file, { throwIfNoEntry: false })?.isFile();
         if (!found) file = join(dist, '404.html');
-        response.setHeader('Content-Security-Policy', "script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:");
+        response.setHeader('Content-Security-Policy', `script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'none'; img-src 'self' data: ${origins}; media-src 'self' ${origins}; style-src 'self' 'unsafe-inline'; font-src 'self' data:`);
         response.writeHead(found ? 200 : 404, { 'Content-Type': lookup(file) ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
         if (request.method === 'HEAD') response.end();
         else if (file.endsWith('.html')) response.end(visitorHtml(readFileSync(file, 'utf8'), manifest.localMedia));
@@ -168,9 +198,14 @@ async function buildCandidate(store: ContentStore, preview: CandidatePreview, in
   if (!base && !full && publicationStatus(store).state !== 'new') throw new StudioError(409, '缺少该目标的上线快照，请先整站发布建立基线');
   const allChanges = publicationChanges(store, base?.store);
   const selections = input.select;
-  const tracked = full ? allChanges.map(({ kind, id, part }) => ({ kind, id, part })) : selections;
+  const tracked = full ? allChanges.filter(item => !item.draft || selections.some(selected => selected.kind === item.kind && selected.id === item.id))
+    .map(({ kind, id, part }) => ({ kind, id, part })) : [...selections];
   const changes = full ? allChanges.filter(item => !item.draft || selections.some(selected => selected.kind === item.kind && selected.id === item.id))
     : selections.flatMap(selected => allChanges.filter(item => item.kind === selected.kind && item.id === selected.id && (!selected.part || item.part === selected.part)));
+  const invalid = allChanges.find(item => item.error && ((full && !item.draft) ||
+    selections.some(selected => selected.kind === item.kind && (selected.id === item.id || item.kind === 'now' && item.id === 'index')) ||
+    item.kind === 'now' && selections.some(selected => selected.kind === 'now-order')));
+  if (invalid) throw new StudioError(400, invalid.error!);
   if (full && !base) changes.unshift({ kind: 'site', id: 'identity', label: '整站首发与建档', action: 'add' });
   if (base && url !== base.receipt.url && !changes.some(item => item.kind === 'site' && item.id === 'address')) changes.push({ kind: 'site', id: 'address', label: '公开网址', action: 'update', impact: '所有页面、订阅和站点地图' });
   if (input.accountId && online && !full && onlineVersion !== base?.receipt.versionId) {
@@ -180,12 +215,19 @@ async function buildCandidate(store: ContentStore, preview: CandidatePreview, in
   const location = store.path(`${candidateDir}/${id}`);
   const frozen = new ContentStore(join(location, 'input'));
   const dependencies = new Set<string>();
+  const mediaDependencies: Manifest['mediaDependencies'] = {};
   const fingerprints = new Set<string>();
   const localMedia: Manifest['localMedia'] = {};
   const omittedNowLinks: Manifest['omittedNowLinks'] = [];
   const uploads: NonNullable<Manifest['r2']>['uploads'] = [];
   try {
     freezeContent(store, frozen, base?.store, selections, full, url);
+    if (!frozen.site().bilingual && selections.some(item => item.part === 'en')) {
+      if (!store.site().bilingual) throw new StudioError(400, '请先在设置中启用英文版，再选发英文稿');
+      writeJson(frozen.path('site.json'), { ...frozen.site(), bilingual: true });
+      tracked.push({ kind: 'site', id: 'bilingual' });
+      changes.push({ kind: 'site', id: 'display', label: '启用英文版', action: 'update', impact: '选发英文稿需要公开全站英文页面，缺少英文的页面沿用中文' });
+    }
     const articleIds = new Set(frozen.list('articles').map(({ data }) => data.id));
     const gameIds = new Set(frozen.list('games').map(({ data }) => data.id));
     const now = frozen.get('now', 'index')!.data;
@@ -209,15 +251,7 @@ async function buildCandidate(store: ContentStore, preview: CandidatePreview, in
     }
     const sources = frozen.references();
     const references = new Set([...sources.values()].flatMap(ids => [...ids]));
-    const publicMedia = new Set([...sources].flatMap(([path, ids]) => {
-      const [folder, page] = path.split('/');
-      const section = sections[(folder === 'pages' ? page : folder) as keyof typeof sections];
-      return section && !sectionVisibility(site, section).public ? [] : [...ids];
-    }));
-    for (const mediaId of publicMedia) {
-      const media = (!full ? base?.store.get('media', mediaId) : undefined) ?? store.get('media', mediaId);
-      if (media?.data.kind === 'video') publicMedia.add(media.data.posterMediaId);
-    }
+    const plannedUploads = new Map<string, { file: string; objectKey: string; id: string; original: object; source: string }>();
     for (const field of ['articleCategories', 'albumCategories'] as const) {
       for (const category of site[field]) if (baseSite && !baseSite[field].some(item => item.id === category.id) &&
           !selections.some(item => item.kind === 'site' && item.id === 'categories') && !full) {
@@ -248,13 +282,15 @@ async function buildCandidate(store: ContentStore, preview: CandidatePreview, in
       const source = contentAssetPath(sourceStore.root, file, item.status === 'draft');
       if (!old) dependencies.add(relative(store.root, source));
       if (!existsSync(source)) throw new StudioError(400, `找不到媒体文件 ${file}`);
-      if (r2 && publicMedia.has(mediaId) && (item.status === 'draft' || old && !base?.receipt.media.includes(mediaId))) {
+      if (!old && item.status === 'draft') {
+        const files = [`media/${mediaId}.json`, relative(store.root, source)];
+        mediaDependencies[mediaId] = { files, revision: selectionRevision(store, [], files) };
+      }
+      if (r2 && (item.status === 'draft' || old && !base?.receipt.media.includes(mediaId))) {
         const objectKey = `media/${hash(readFileSync(source))}/${file}`;
         const url = `${r2.publicBaseUrl.replace(/\/$/, '')}/${objectKey.split('/').map(encodeURIComponent).join('/')}`;
         const staged = `${mediaId}/${file}`;
-        localMedia[url] = `/__cairn_media/${mediaId}/${encodeURIComponent(file)}`;
-        uploads.push({ file: staged, objectKey, id: mediaId });
-        fingerprints.add(placeBlob(store, source, join(location, 'r2', staged)));
+        plannedUploads.set(mediaId, { file: staged, objectKey, id: mediaId, original: item, source });
         writeJson(frozen.path(`media/${mediaId}.json`), { ...metadata, url, objectKey, status: 'published' });
       } else {
         fingerprints.add(placeBlob(store, source, frozen.path(`assets/${file}`)));
@@ -274,16 +310,34 @@ async function buildCandidate(store: ContentStore, preview: CandidatePreview, in
     await runFile(process.execPath, [join(repositoryRoot, 'scripts/build-site.ts'), '--outDir', dist], {
       cwd: root, env: { ...process.env, CAIRN_CONTENT_DIR: frozen.root, CAIRN_PREVIEW_DRAFTS: '0' },
     });
-    const visibleFiles = new Set([...publicMedia].flatMap(id => {
-      const item = frozen.get('media', id)?.data;
-      return item && 'file' in item ? [item.file] : [];
-    }));
-    for (const id of references) {
-      const item = frozen.get('media', id)?.data;
-      if (item && 'file' in item && !visibleFiles.has(item.file)) rmSync(join(dist, 'assets', item.file), { force: true });
+    const urls = renderedMedia(dist);
+    const publicMedia = new Set<string>();
+    const visibleFiles = new Set<string>();
+    const remoteMediaOrigins = new Set<string>();
+    const media = frozen.list('media');
+    for (const { data: item } of media) {
+      if (!urls.has('file' in item ? `/assets/${encodeURIComponent(item.file)}` : item.url)) continue;
+      publicMedia.add(item.id);
+      const planned = plannedUploads.get(item.id);
+      if ('file' in item) visibleFiles.add(item.file);
+      else if (planned) {
+        const { id, file, objectKey, source } = planned;
+        localMedia[item.url] = `/__cairn_media/${id}/${encodeURIComponent(basename(file))}`;
+        uploads.push({ id, file, objectKey });
+        fingerprints.add(placeBlob(store, source, join(location, 'r2', file)));
+      } else if (!localMedia[item.url]) {
+        remoteMediaOrigins.add(new URL(item.url).origin);
+      }
     }
-    const routes = checkAssetSizes(dist).filter(file => file.endsWith('.html') || file.endsWith('.xml'))
-      .map(file => `/${file.replace(/index\.html$/, '')}`).sort();
+    for (const { data: item } of media) {
+      if ('file' in item && !visibleFiles.has(item.file)) rmSync(join(dist, 'assets', item.file), { force: true });
+      const planned = plannedUploads.get(item.id);
+      if (planned && !publicMedia.has(item.id)) {
+        fingerprints.add(placeBlob(store, planned.source, frozen.path(`assets/${basename(planned.file)}`)));
+        writeJson(frozen.path(`media/${item.id}.json`), { ...planned.original, status: 'published' });
+      }
+    }
+    const routes = publicRoutesIn(dist);
     const publicRoutes = new Set(routes);
     for (const kind of ['articles', 'gallery', 'about', 'projects'] as const) {
       if (!sectionVisibility(site, sections[kind]).public) continue;
@@ -306,7 +360,7 @@ async function buildCandidate(store: ContentStore, preview: CandidatePreview, in
     }
     const earlierRoutes = saved?.receipt.routes ?? [];
     const manifest: Manifest = { id, siteId: hash(store.root), worker: input.worker, accountId: input.accountId, url,
-      select: tracked, dependencies: [...dependencies], revision, routes, media: [...publicMedia], localMedia, omittedNowLinks,
+      select: tracked, dependencies: [...dependencies], revision, routes, media: [...publicMedia], mediaDependencies, localMedia, remoteMediaOrigins: [...remoteMediaOrigins], omittedNowLinks,
       baseline: saved?.receipt.versionId, onlineVersion, changes, removedRoutes: earlierRoutes.filter(route => !routes.includes(route)),
       addedRoutes: routes.filter(route => !earlierRoutes.includes(route)), blobs: [...fingerprints],
       r2: r2 && uploads.length ? { accountId: r2.accountId, bucket: r2.bucket, publicBaseUrl: r2.publicBaseUrl, uploads } : undefined,
@@ -324,10 +378,10 @@ async function buildCandidate(store: ContentStore, preview: CandidatePreview, in
 function selectedRevision(store: ContentStore, select: Selection[], dependencies: string[], full: boolean) {
   return selectionRevision(store, full ? [...select, ...publicationChanges(store).filter(item => !item.draft),
     ...['identity', 'address', 'author', 'home', 'navigation', 'visibility', 'categories', 'services', 'display'].map(id => ({ kind: 'site' as const, id })),
-    { kind: 'theme', id: 'appearance' }, { kind: 'theme', id: 'css' }] : select, dependencies);
+    { kind: 'theme', id: 'appearance' }, { kind: 'theme', id: 'css' }, { kind: 'now-order', id: 'index' }] : select, dependencies);
 }
 
-function candidateSummary({ dependencies, select, blobs, localMedia, ...summary }: Manifest) { return summary; }
+function candidateSummary({ dependencies, select, blobs, localMedia, remoteMediaOrigins, mediaDependencies, ...summary }: Manifest) { return summary; }
 
 export async function discardCandidate(store: ContentStore, preview: CandidatePreview, id: string) {
   return withCandidateOperation(store, async () => {
@@ -344,10 +398,72 @@ export function candidateFor(store: ContentStore, id: string) {
   return manifestSchema.parse(readJson(path));
 }
 
+function saveSnapshot(store: ContentStore, frozen: ContentStore, receipt: Receipt) {
+  const path = store.path(snapshotPath(receipt.accountId, receipt.worker));
+  mkdirSync(path, { recursive: true });
+  rmSync(join(path, 'input'), { recursive: true, force: true });
+  renameSync(frozen.root, join(path, 'input'));
+  recordReceipt(store, receipt);
+  return new ContentStore(join(path, 'input'));
+}
+
+export async function adoptDeployment(store: ContentStore, input: z.infer<typeof adoptionInput>, deployment = cloudDeployment,
+  runNpm: (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => Promise<unknown> = runFile) {
+  if (isExampleWorkspace(store.root)) throw new StudioError(403, '请先打开自己的站点');
+  store.site();
+  const directory = privateDirectory(store.root);
+  return withCandidateOperation(store, async () => {
+    const { worker, accountId, contentCommit, programCommit, versionId, run } = input;
+    const online = await deployment(accountId, worker);
+    if (online?.versionId !== versionId) throw new StudioError(409, '这个 Worker 正在提供的版本和部署记录不同，请核对后重试');
+    const npm = process.env.npm_execpath;
+    if (!npm) throw new StudioError(400, '请通过 npm run studio -- publish adopt 运行接管');
+    const temp = mkdtempSync(join(directory, 'adopt-'));
+    const checkout = join(temp, 'content');
+    const program = join(temp, 'program');
+    try {
+      try {
+        await runFile('git', ['clone', '--shared', '--no-checkout', '--', resolve(input.directory), checkout]);
+        await runFile('git', ['checkout', '--detach', contentCommit], { cwd: checkout });
+        await runFile('git', ['clone', '--shared', '--no-checkout', '--', repositoryRoot, program]);
+        await runFile('git', ['checkout', '--detach', programCommit], { cwd: program });
+      } catch { throw new StudioError(400, '找不到内容或 Cairn 程序的部署提交，请核对 Actions 记录并在本机取回对应提交'); }
+      const history = new ContentStore(checkout);
+      const url = input.url ?? history.site().url;
+      if (!url) throw new StudioError(400, '历史内容未填写公开网址，请加 --url 指定该次部署的实际网址');
+      if (input.url) writeJson(history.path('site.json'), { ...(readJson(history.path('site.json')) as object), url });
+      const env = { ...process.env, CAIRN_CONTENT_DIR: checkout, CAIRN_PREVIEW_DRAFTS: '0', ASTRO_TELEMETRY_DISABLED: '1' };
+      try {
+        await runNpm(process.execPath, [npm, 'ci', '--no-audit', '--no-fund'], { cwd: program, env });
+        await runNpm(process.execPath, [npm, 'run', 'build'], { cwd: program, env });
+      } catch { throw new StudioError(400, '历史版本构建失败，请核对部署记录中的 Node 版本、依赖和内容提交'); }
+      const dist = join(program, 'site', 'dist');
+      const routes = publicRoutesIn(dist);
+      const urls = renderedMedia(dist);
+      const frozen = new ContentStore(join(temp, 'input'));
+      freezeContent(history, frozen, undefined, [], true, url);
+      const media: string[] = [];
+      for (const { data: item } of history.list('media')) {
+        if (item.status === 'draft') continue;
+        writeJson(frozen.path(`media/${item.id}.json`), item);
+        if ('file' in item) {
+          mkdirSync(frozen.path('assets'), { recursive: true });
+          copyFileSync(history.path(`assets/${item.file}`), frozen.path(`assets/${item.file}`));
+          if (existsSync(join(dist, 'assets', item.file))) media.push(item.id);
+        } else if (urls.has(item.url)) media.push(item.id);
+      }
+      const receipt: Receipt = { id: randomUUID(), accountId, worker, url, versionId, program: programCommit,
+        time: online.time ?? new Date().toISOString(), routes, media, actions: { contentCommit, run } };
+      saveSnapshot(store, frozen, receipt);
+      return receipt;
+    } finally { rmSync(temp, { recursive: true, force: true }); }
+  });
+}
+
 export async function applyCandidate(store: ContentStore, id: string, dryRun: boolean,
   confirm: (summary: ReturnType<typeof candidateSummary>) => Promise<boolean>,
   run: (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => Promise<{ stdout: string }> = runFile,
-  makeR2 = r2Client, version: typeof cloudVersion = cloudVersion) {
+  makeR2 = r2Client, deployment: typeof cloudDeployment | undefined = run === runFile ? cloudDeployment : undefined) {
   const manifest = candidateFor(store, id);
   if (!dryRun && !manifest.accountId) throw new StudioError(400, '请先连接 Cloudflare，再准备访客版');
   if (!await confirm(candidateSummary(manifest))) throw new StudioError(403, '需要作者输入这次候选的完整 ID');
@@ -355,63 +471,67 @@ export async function applyCandidate(store: ContentStore, id: string, dryRun: bo
     const location = store.path(`${candidateDir}/${id}`);
     const dist = join(location, 'dist');
     const base = snapshot(store, manifest.accountId, manifest.worker);
-    if (manifest.siteId !== hash(store.root) || manifest.baseline !== base?.receipt.versionId ||
-        manifest.revision !== selectedRevision(store, manifest.select, manifest.dependencies, manifest.scope === 'full') || !existsSync(dist)) {
+    if (manifest.siteId !== hash(store.root) || manifest.baseline !== base?.receipt.versionId || !existsSync(dist)) {
       throw new StudioError(409, '候选引用的内容已变化，请重新准备并确认');
     }
-    if (!dryRun && run === runFile) {
-      const online = await version(manifest.accountId!, manifest.worker);
-      if (online !== manifest.onlineVersion) throw new StudioError(409, '线上版本已变化，请重新准备访客版并核对目标。');
+    const online = !dryRun && deployment ? await deployment(manifest.accountId!, manifest.worker, { id, previous: manifest.onlineVersion }) : undefined;
+    const recovered = online?.versionId !== 'split' && online?.message === `Cairn ${id}` ? online : undefined;
+    if (!dryRun && deployment && !recovered && online?.versionId !== manifest.onlineVersion) {
+      throw new StudioError(409, '线上版本已变化，请重新准备访客版并核对目标。');
     }
+    let unchanged = false;
+    try { unchanged = manifest.revision === selectedRevision(store, manifest.select, manifest.dependencies, manifest.scope === 'full'); }
+    catch (error) { if (!recovered) throw error; }
+    if (!recovered && !unchanged) throw new StudioError(409, '候选引用的内容已变化，请重新准备并确认');
     const frozen = new ContentStore(join(location, 'input'));
     const mediaBefore = new Map(manifest.media.map(id => [id, readText(store.path(`media/${id}.json`))]));
-    if (!dryRun && manifest.r2) {
-      const r2 = readSettings(store.root).r2;
-      if (!r2 || r2.accountId !== manifest.r2.accountId || r2.bucket !== manifest.r2.bucket || r2.publicBaseUrl !== manifest.r2.publicBaseUrl) {
-        throw new StudioError(409, '候选的 R2 目标需要重新确认，请重新准备');
-      }
-      const uploadedPath = join(location, 'uploaded.json');
-      const uploaded = new Set<string>(existsSync(uploadedPath) ? z.array(z.string()).parse(readJson(uploadedPath)) : []);
-      const client = makeR2(r2);
-      try {
-        for (const { file, objectKey } of manifest.r2.uploads) {
-          if (uploaded.has(objectKey)) continue;
-          await client.send(new PutObjectCommand({ Bucket: r2.bucket, Key: objectKey,
-            Body: readFileSync(assertInsideRoot(join(location, 'r2'), file)), ContentType: lookup(file) }));
-          uploaded.add(objectKey);
-          writeJson(uploadedPath, [...uploaded]);
-        }
-      } catch { throw new StudioError(502, 'R2 媒体上传失败，请检查存储设置后重试'); }
-      finally { client.destroy(); }
-    }
-    for (const config of ['cloudflare.config.ts', 'wrangler.config.ts']) {
-      writeText(join(location, config), `export { default } from ${JSON.stringify(pathToFileURL(join(repositoryRoot, config)).href)};\n`);
-    }
-    let stdout: string;
-    try {
-      ({ stdout } = await run(process.execPath, [cfEntrypoint, 'deploy', dist, '--profile', cfProfile,
-        '--message', `Cairn ${id}`, ...(dryRun ? ['--dry-run'] : [])], {
-        cwd: location, env: cfEnvironment(manifest.accountId, manifest.worker),
-      }));
-    } catch (error) { throw cfError(error); }
     const result = { id, worker: manifest.worker, dryRun, url: manifest.url };
-    if (dryRun) return { ...result, summary: stdout.trim() };
-    const versionId = stdout.match(/Current Version ID:\s*([a-f0-9-]{36})/i)?.[1];
-    if (!versionId || !/Deploy complete/.test(stdout)) throw new StudioError(502, 'Cloudflare 未返回成功部署回执，请先到控制台核对这个 Worker 的部署记录。');
-    const receipt: Receipt = { id, worker: manifest.worker, accountId: manifest.accountId!, url: manifest.url, versionId,
-      program: manifest.program, time: new Date().toISOString(), routes: manifest.routes, media: manifest.media };
-    const path = store.path(snapshotPath(receipt.accountId, receipt.worker));
-    mkdirSync(path, { recursive: true });
-    rmSync(join(path, 'input'), { recursive: true, force: true });
-    renameSync(frozen.root, join(path, 'input'));
-    recordReceipt(store, receipt);
+    let versionId = recovered?.versionId;
+    if (!recovered) {
+      if (!dryRun && manifest.r2) {
+        const r2 = readSettings(store.root).r2;
+        if (!r2 || r2.accountId !== manifest.r2.accountId || r2.bucket !== manifest.r2.bucket || r2.publicBaseUrl !== manifest.r2.publicBaseUrl) {
+          throw new StudioError(409, '候选的 R2 目标需要重新确认，请重新准备');
+        }
+        const uploadedPath = join(location, 'uploaded.json');
+        const uploaded = new Set<string>(existsSync(uploadedPath) ? z.array(z.string()).parse(readJson(uploadedPath)) : []);
+        const client = makeR2(r2);
+        try {
+          for (const { file, objectKey } of manifest.r2.uploads) {
+            if (uploaded.has(objectKey)) continue;
+            await client.send(new PutObjectCommand({ Bucket: r2.bucket, Key: objectKey,
+              Body: readFileSync(assertInsideRoot(join(location, 'r2'), file)), ContentType: lookup(file) }));
+            uploaded.add(objectKey);
+            writeJson(uploadedPath, [...uploaded]);
+          }
+        } catch { throw new StudioError(502, 'R2 媒体上传失败，请检查存储设置后重试'); }
+        finally { client.destroy(); }
+      }
+      for (const config of ['cloudflare.config.ts', 'wrangler.config.ts']) {
+        writeText(join(location, config), `export { default } from ${JSON.stringify(pathToFileURL(join(repositoryRoot, config)).href)};\n`);
+      }
+      let stdout: string;
+      try {
+        ({ stdout } = await run(process.execPath, [cfEntrypoint, 'deploy', dist, '--profile', cfProfile,
+          '--message', `Cairn ${id}`, ...(dryRun ? ['--dry-run'] : [])], {
+          cwd: location, env: cfEnvironment(manifest.accountId, manifest.worker),
+        }));
+      } catch (error) { throw cfError(error); }
+      if (dryRun) return { ...result, summary: stdout.trim() };
+      versionId = stdout.match(/Current Version ID:\s*([a-f0-9-]{36})/i)?.[1];
+      if (!versionId || !/Deploy complete/.test(stdout)) throw new StudioError(502, 'Cloudflare 未返回成功部署回执，请先到控制台核对这个 Worker 的部署记录。');
+    }
+    const receipt: Receipt = { id, worker: manifest.worker, accountId: manifest.accountId!, url: manifest.url, versionId: versionId!,
+      program: manifest.program, time: recovered?.time ?? new Date().toISOString(), routes: manifest.routes, media: manifest.media };
+    const published = saveSnapshot(store, frozen, receipt);
     for (const { file, objectKey, id } of manifest.r2?.uploads ?? []) {
       const cache = cachedMediaPath(store, id, objectKey);
       mkdirSync(dirname(cache), { recursive: true });
       if (!existsSync(cache)) linkSync(join(location, 'r2', file), cache);
     }
-    const published = new ContentStore(join(path, 'input'));
     for (const id of manifest.media) {
+      const dependency = manifest.mediaDependencies[id];
+      if (!unchanged && (!dependency || dependency.revision !== selectionRevision(store, [], dependency.files))) continue;
       const before = store.get('media', id)?.data;
       if (!before || before.status !== 'draft' || (manifest.scope !== 'full' && !manifest.dependencies.includes(`media/${id}.json`) && !manifest.r2?.uploads.some(upload => upload.id === id)) || readText(store.path(`media/${id}.json`)) !== mediaBefore.get(id)) continue;
       const after = published.get('media', id)!.data;
@@ -422,13 +542,13 @@ export async function applyCandidate(store: ContentStore, id: string, dryRun: bo
       }
       store.save('media', id, { data: after });
     }
-    for (const item of manifest.select) {
+    for (const item of unchanged ? manifest.select : []) {
       if (item.part || (item.kind !== 'articles' && item.kind !== 'gallery')) continue;
       const current = store.get(item.kind, item.id);
       const online = published.get(item.kind, item.id);
       if (current?.data.status === 'draft' && online && JSON.stringify({ ...current.data, status: 'published' }) === JSON.stringify(online.data) &&
           Object.entries(current.body ?? {}).every(([locale, body]) => splitMarkdown(body ?? '').markdownText.trimEnd() === (online.body?.[locale as 'zh' | 'en'] ?? '').trimEnd())) {
-        store.save(item.kind, item.id, { data: online.data });
+        writeJson(store.path(store.files(item.kind, item.id)[0]), online.data);
       }
     }
     const files = new Set(store.list('media').flatMap(({ data }) => 'file' in data ? [data.file] : []));

@@ -61,16 +61,37 @@ export async function workersAddress(id: string, worker: string) {
   return `https://${worker}.${result.subdomain}.workers.dev`;
 }
 
-export async function cloudVersion(accountId: string, worker: string) {
+async function workerRecord(accountId: string, worker: string, command: string[]) {
+  const { stdout } = await runFile(process.execPath, [cfEntrypoint, 'workers', ...command, '--worker', worker, '--profile', cfProfile, '--quiet'],
+    { cwd: repositoryRoot, env: cfEnvironment(accountId) });
+  return JSON.parse(stdout) as unknown;
+}
+
+const annotations = z.object({ 'workers/message': z.string().optional() }).optional();
+
+export async function cloudDeployment(accountId: string, worker: string, candidate?: { id: string; previous?: string }) {
   try {
-    const { stdout } = await runFile(process.execPath, [cfEntrypoint, 'workers', 'deployments', 'list', '--worker', worker, '--profile', cfProfile, '--quiet'], { cwd: repositoryRoot, env: cfEnvironment(accountId) });
-    const parsed = z.object({ deployments: z.array(z.object({ versions: z.array(z.object({ version_id: z.string(), percentage: z.number() })) })) });
-    const raw = JSON.parse(stdout);
-    const versions = parsed.parse(Array.isArray(raw) ? { deployments: raw } : raw).deployments[0]?.versions;
-    return versions?.length === 1 && versions[0].percentage === 100 ? versions[0].version_id : versions?.length ? 'split' : undefined;
+    const parsed = z.object({ deployments: z.array(z.object({ created_on: z.string().optional(), annotations,
+      versions: z.array(z.object({ version_id: z.string(), percentage: z.number() })) })) });
+    const raw = await workerRecord(accountId, worker, ['deployments', 'list']);
+    const deployed = parsed.parse(Array.isArray(raw) ? { deployments: raw } : raw).deployments[0];
+    if (!deployed?.versions.length) return;
+    const { versions } = deployed;
+    if (versions.length !== 1 || versions[0].percentage !== 100) return { versionId: 'split' };
+    const versionId = versions[0].version_id;
+    let message = deployed.annotations?.['workers/message'];
+    if (candidate && versionId !== candidate.previous && message !== `Cairn ${candidate.id}`) {
+      const version = z.object({ annotations }).parse(await workerRecord(accountId, worker, ['versions', 'get', versionId]));
+      message = version.annotations?.['workers/message'];
+    }
+    return { versionId, message, time: deployed.created_on };
   } catch (error) {
     const text = String((error as { stderr?: string }).stderr ?? (error as Error).message);
     if (/no such worker|worker.*does not exist|script.*not found|10007/i.test(text)) return;
     throw cfError(error);
   }
+}
+
+export async function cloudVersion(accountId: string, worker: string) {
+  return (await cloudDeployment(accountId, worker))?.versionId;
 }

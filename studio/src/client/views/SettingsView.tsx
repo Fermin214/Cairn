@@ -18,6 +18,7 @@ const sections = [
 const emptyR2 = { accountId: '', bucket: '', accessKeyId: '', secretAccessKey: '', publicBaseUrl: '' };
 const emptyMoerise = { enabled: false, baseUrl: '', token: '', tag: '公开' };
 const emptyTranslation = { baseUrl: '', apiKey: '', model: '' };
+const autoFields = ['name', 'url', 'bilingual', 'showReadTime', 'sections'] as const;
 type Service = 'r2' | 'moerise' | 'translation' | 'umami';
 
 function WorkspacePaths({ open, obsidian, onObsidian }: { open(): void; obsidian?: string; onObsidian?(value?: string): void }) {
@@ -43,6 +44,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
   const [data, setData] = useState(initial.data);
   const [config, setConfig] = useState(initialLocal);
   const [busy, setBusy] = useState(false);
+  const [leave, setLeave] = useState<(allow: boolean) => void>();
   const [stopping, setStopping] = useState<Section>();
   const [errors, setErrors] = useState<Partial<Record<'name' | 'url' | 'bilingual' | 'showReadTime' | 'sections', string>>>({});
   const [applied, setApplied] = useState<Partial<Record<Service | 'artalk', { text: string; error?: boolean }>>>({});
@@ -52,7 +54,11 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
   const [locale, language] = useLanguageChoice(data.bilingual);
   const { r2, moerise, translation, dashboards } = config;
   const umami = data.umami;
-  const dirty = JSON.stringify([data, config]) !== JSON.stringify([base.site.data, base.local]);
+  const services = (site: Site, local: LocalSettings) =>
+    [site.artalk, site.umami, local.r2, local.translation, local.moerise, local.umamiToken,
+      local.dashboards?.artalk, local.dashboards?.umami, local.dashboards?.r2];
+  const unapplied = JSON.stringify(services(data, config)) !== JSON.stringify(services(base.site.data, base.local));
+  const dirty = unapplied || autoFields.some(key => JSON.stringify(data[key]) !== JSON.stringify(base.site.data[key]));
   const update = (value: Partial<Site>) => setData(current => ({ ...current, ...value }));
   const updateSection = (key: Section, change: NonNullable<Site['sections']>[Section]) =>
     update({ sections: { ...data.sections, [key]: { ...data.sections?.[key], ...change } } });
@@ -67,8 +73,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
     if (inFlight.current) await inFlight.current;
     if (composing.current) return false;
     const snapshot = latest.current;
-    const fields = ['name', 'url', 'bilingual', 'showReadTime', 'sections'] as const;
-    const patch = Object.fromEntries(fields.filter(key => JSON.stringify(snapshot[key]) !== JSON.stringify(written.current[key]))
+    const patch = Object.fromEntries(autoFields.filter(key => JSON.stringify(snapshot[key]) !== JSON.stringify(written.current[key]))
       .map(key => [key, key === 'sections' ? Object.fromEntries(Object.entries(snapshot.sections ?? {}).map(([id, value]) => [id, { ...value, label: optionalText(value.label) }])) : snapshot[key]]));
     if (!Object.keys(patch).length) return true;
     inFlight.current = (async () => {
@@ -78,7 +83,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
           const site = await api<Entry<'site'>>('/settings/site', 'PATCH', { [field]: value });
           if (field === 'bilingual') setSavedBilingual(site.data.bilingual);
           written.current = { ...written.current, [field]: snapshot[field as keyof Site] };
-          setBase(previous => ({ ...previous, site: { ...site, data: { ...site.data, [field]: snapshot[field as keyof Site] } } }));
+          setBase(previous => ({ ...previous, site: { ...site, data: { ...previous.site.data, [field]: snapshot[field as keyof Site] } } }));
           refresh();
         } catch (error) { failures[field as keyof typeof failures] = (error as Error).message; }
       }
@@ -91,7 +96,14 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
     const timer = setTimeout(() => void save(), 650);
     return () => clearTimeout(timer);
   }, [data]);
-  useNavigationGuard(save);
+  async function canLeave(leaving: boolean) {
+    if (!await save()) return false;
+    if (!leaving) return true;
+    if (busy) return false;
+    return !unapplied || new Promise<boolean>(resolve => setLeave(() => resolve));
+  }
+  useNavigationGuard(canLeave);
+  const finishLeave = (allow: boolean) => { setLeave(undefined); leave?.(allow); };
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -104,8 +116,16 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
       const sitePatch = service === 'artalk' || service === 'umami' ? { [service]: data[service] ?? null } : {};
       const localPatch = service === 'artalk' || service === 'umami' || service === 'r2' ? { ...(service === 'artalk' ? {} : { [service === 'umami' ? 'umamiToken' : service]: (service === 'umami' ? config.umamiToken : config.r2) ?? null }), dashboards: { [service]: dashboards?.[service] ?? null } }
         : { [service]: config[service] ?? null };
-      const result = await api<typeof base>('/settings/service', 'PATCH', { site: sitePatch, local: localPatch });
-      setBase(result); refresh();
+      await api<typeof base>('/settings/service', 'PATCH', { site: sitePatch, local: localPatch });
+      setBase(previous => ({
+        site: { ...previous.site, data: service === 'artalk' || service === 'umami' ? { ...previous.site.data, [service]: data[service] } : previous.site.data },
+        local: {
+          ...previous.local,
+          ...(service === 'umami' ? { umamiToken: config.umamiToken } : service === 'artalk' ? {} : { [service]: config[service] }),
+          ...((service === 'artalk' || service === 'umami' || service === 'r2') && { dashboards: { ...previous.local.dashboards, [service]: dashboards?.[service] } }),
+        },
+      }));
+      refresh();
       setApplied(current => ({ ...current, [service]: { text: '已应用' } }));
     } catch (error) { setApplied(current => ({ ...current, [service]: { text: (error as Error).message, error: true } })); }
     finally { setBusy(false); }
@@ -202,8 +222,16 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
         </div>{connection('translation')}</>}
       </ServiceToggle>}
       <BackupSettings />
-      <WorkspacePaths open={async () => { if (await save()) openWorkspace(); }} obsidian={config.obsidianDirectory}
-        onObsidian={obsidianDirectory => { void api<LocalSettings>('/settings/obsidian', 'PUT', { obsidianDirectory: obsidianDirectory ?? '' }).then(local => { setConfig(local); setBase(previous => ({ ...previous, local })); refresh(); }, error => notify(error.message, true)); }} />
+      <WorkspacePaths open={async () => { if (await canLeave(true)) openWorkspace(); }} obsidian={config.obsidianDirectory}
+        onObsidian={obsidianDirectory => { void api<LocalSettings>('/settings/obsidian', 'PUT', { obsidianDirectory: obsidianDirectory ?? '' }).then(local => {
+          setConfig(previous => ({ ...previous, obsidianDirectory: local.obsidianDirectory }));
+          setBase(previous => ({ ...previous, local: { ...previous.local, obsidianDirectory: local.obsidianDirectory } }));
+          refresh();
+        }, error => notify(error.message, true)); }} />
+      {leave && <Modal title="服务设置尚未应用" showClose={false} close={() => finishLeave(false)}>
+        <div className="actions modal-actions"><Button primary autoFocus onClick={() => finishLeave(false)}>留在设置</Button>
+          <Button onClick={() => finishLeave(true)}>放弃并离开</Button></div>
+      </Modal>}
       {stopping && <Modal title={`停止公开${sections.find(([key]) => key === stopping)?.[1]}`} close={() => setStopping(undefined)}>
         <p>发布后，栏目与详情的原网址将无法访问。稿件仍保存在本机。</p>
         <div className="actions modal-actions"><Button onClick={() => setStopping(undefined)}>取消</Button>

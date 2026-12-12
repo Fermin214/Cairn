@@ -50,9 +50,9 @@ export function App() {
   const [revision, setRevision] = useState(0);
   const [drawer, setDrawer] = useState(false);
   const [theme, setTheme] = useState(initialTheme);
-  const guards = useRef(new Set<() => Promise<boolean>>());
+  const guards = useRef(new Set<(leaving: boolean) => Promise<boolean>>());
   const [sectionDraft, setSectionDraft] = useState<Overview['sections']>();
-  const guardNavigation = useCallback((handler: () => Promise<boolean>) => {
+  const guardNavigation = useCallback((handler: (leaving: boolean) => Promise<boolean>) => {
     guards.current.add(handler);
     return () => { guards.current.delete(handler); };
   }, []);
@@ -107,7 +107,7 @@ export function App() {
       moving = true;
       let allowed = true;
       for (const guard of [...guards.current].reverse()) {
-        if (!await guard()) { allowed = false; break; }
+        if (!await guard(true)) { allowed = false; break; }
       }
       if (!allowed) { moving = false; history.replaceState(null, '', route ? `#${route}` : `${location.pathname}${location.search}`); return; }
       finishUndo();
@@ -145,7 +145,7 @@ export function App() {
   }, []);
 
   async function flushEdits() {
-    for (const guard of [...guards.current].reverse()) if (!await guard()) return false;
+    for (const guard of [...guards.current].reverse()) if (!await guard(false)) return false;
     return true;
   }
 
