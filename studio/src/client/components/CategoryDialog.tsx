@@ -66,7 +66,13 @@ export function CategoryDialog({ initial, field, entries, close, onSaved }: {
     setBusy(true); setFailed(false);
     try {
       const result = await api<Entry<'site'>>('/categories/reassign', 'POST', {
-        site: { data: { ...commit.current.data, [field]: categories } }, field, moves: { [field]: migrations },
+        site: {
+          data: { ...commit.current.data, [field]: categories },
+          baseRevision: commit.current.revision,
+          before: { data: commit.current.data },
+        },
+        field,
+        moves: { [field]: migrations },
       });
       commit.current = result; refresh(); onSaved?.(result, migrations); if (confirmed) close();
       return true;

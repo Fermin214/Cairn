@@ -26,7 +26,7 @@ npm run studio -- preview
 Cairn 使用锁定的 `cf` 1.1.0，`cloudflare.config.ts` 定义公开路由，`wrangler.config.ts` 提供静态资源构建设置。Wrangler 由 cf 调用。
 
 1. 在工作台打开「发布」，连接 Cloudflare。默认通过本机浏览器回调完成授权，授权保存在独立的 `cairn` 登录档案；若本机回调不可用可切换设备码。单账号直接选中，多账号从列表选择。终端也可运行 `npm run studio -- publish login`。
-2. 填写专用 Worker 名称。留空公开主站域名时，Cairn 按账号补齐 `workers.dev` 网址。新账号先到 Cloudflare 控制台 **Compute → Workers & Pages** 开通子域，再返回重试。
+2. 填写专用站点标识（默认网址前缀，仅限小写英文字母、数字和横杠 `-`，对应 Cloudflare Worker 名称）。留空公开主站域名时，Cairn 按账号补齐 `workers.dev` 网址。新账号先到 Cloudflare 控制台 **Compute → Workers & Pages** 开通子域，再返回重试。
 3. 按作品、语言或设置勾选要发的改动，生成并打开访客版。核对中英文详情、撤下的旧址和媒体后，确认发布。上次上线的内容会留作下次选发的基线。
 4. 已有站点缺少基线时，可以从含基线的私人备份恢复、按旧 Actions 部署记录接管，或按清单确认整站上线以建档。
 

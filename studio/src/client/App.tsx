@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { BookOpen, Camera, FileText, Folder, Gamepad2, House, LayoutDashboard, Menu, MessageSquare, Moon, Settings2, Square, Sun, Sprout, X } from 'lucide-react';
 import type { Locale } from '@cairn/shared';
 import type { Overview } from '../contracts.ts';
-import { api, bindWorkspace, mediaUrl } from './api.ts';
+import { api, bindWorkspace, mediaUrl, subscribeWorkspace } from './api.ts';
 import { Studio } from './context.ts';
 import type { SwitchHint } from './context.ts';
 import { Button, Modal } from './components/ui.tsx';
@@ -137,6 +137,13 @@ export function App() {
     window.scrollTo(0, 0);
     refresh();
   }
+
+  useEffect(() => {
+    if (!overview?.workspaceId) return;
+    return subscribeWorkspace(event => {
+      if (event.source !== 'studio') setRevision(value => value + 1);
+    });
+  }, [overview?.workspaceId]);
 
   useEffect(() => {
     let active = true;

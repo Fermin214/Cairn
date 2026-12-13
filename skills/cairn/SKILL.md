@@ -27,7 +27,7 @@ Cairn 官方项目是 `https://github.com/Fermin214/Cairn`。用户只有建站�
 
 `propose --input` 接收 `{"label":"可选名称","changes":[{"target":{...},"baseRevision":"来自 read 的值","value":"新值"}]}`。每站最多同时保留 3 份未采纳提案、单份上限 1 MiB、超过 24 小时的孤儿提案会在启动或新提案时清理。可用 `preview --proposal <ID>`（可加 `--route`）查看提案效果，用 `propose list` 查看当前会话提案，用 `propose discard <ID>` 放弃提案；用 `apply <提案ID>` 采纳（`--indexes` 指定零起始序号局部采纳），用 `undo <操作ID>` 撤销。
 
-`selection` 可读取作者在预览中点选分享的对象与版本，加 `--clear` 可清除当前选区。在 DSH 可通过 `cairn_site` 的 `status` / `preview` / `selection` / `read` / `propose` / `proposals` / `discard` / `apply` / `undo` / `preferences` 对等操作。
+`selection` 可读取作者在预览中点选分享的对象与版本，加 `--clear` 可清除选区。在 DSH 可通过 `cairn_site` 的 `status` / `list` / `get` / `read` / `save` / `delete` / `reorder` / `import-media` / `import-notes` / `publish-check` / `preview` / `selection` / `propose` / `proposals` / `discard` / `apply` / `undo` / `preferences` 共享完整工作台能力：读取与保存均携带版本基准，不同字段改动自动合并、同字段冲突保双份，`undo` 按规范值逐字段回滚并保留作者后续手改。
 
 ## 个人偏好（.cairn/preferences.md）
 

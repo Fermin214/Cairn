@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { defaultColors, safeThemeCss, themeCss, themeKeys, themeSchema, validateTheme } from '@cairn/shared/theme';
 import type { ColorMode, Theme } from '@cairn/shared/theme';
 type ColorKey = typeof themeKeys[number];
-import { api } from '../api.ts';
+import { api, subscribeWorkspace } from '../api.ts';
 import { useData, useNavigationGuard, useStudio } from '../context.ts';
 import { Button, Check, SaveState, TextField } from './ui.tsx';
 import type { SaveStatus } from './useAutosave.ts';
@@ -115,7 +115,7 @@ function Editor({
       return true;
     }
     setStatus('saving');
-    pending.current = api<Appearance>('/appearance', 'PATCH', patch).then(serverSaved => {
+    pending.current = api<Appearance>('/appearance', 'PATCH', { ...patch, before: saved.current }).then(serverSaved => {
       saved.current = serverSaved;
       if (isSameAppearance(latest.current, snapshot)) {
         setValue(serverSaved);
@@ -134,6 +134,19 @@ function Editor({
   }
 
   useNavigationGuard(leaving => flush(leaving));
+
+  useEffect(() => subscribeWorkspace(event => {
+    if (event.kind !== 'theme' || event.source === 'studio') return;
+    if (pending.current || composing.current || !isSameAppearance(latest.current, saved.current)) return;
+    void api<Appearance & { history: History[] }>('/appearance').then(next => {
+      if (!isSameAppearance(latest.current, saved.current)) return;
+      const fresh = { theme: next.theme, css: next.css };
+      saved.current = fresh;
+      setValue(fresh);
+      const css = buildPreviewCss(fresh);
+      if (css !== undefined) onPreview?.(css);
+    }).catch(() => {});
+  }), []);
 
   useEffect(() => {
     if (!changed) return;

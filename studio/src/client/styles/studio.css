@@ -52,11 +52,11 @@ details > summary { list-style: none; display: inline-flex; align-items: center;
 details > summary::-webkit-details-marker { display: none; }
 details > summary::before {
   content: "";
-  inline-size: 14px;
-  block-size: 14px;
+  inline-size: 15px;
+  block-size: 15px;
   flex: none;
   background-color: var(--ink-muted);
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 6 6 6-6 6'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 6 6 6-6 6'/%3E%3C/svg%3E") center / contain no-repeat;
   transition: transform 0.18s ease, background-color 0.18s ease;
 }
 details[open] > summary::before { transform: rotate(90deg); }
@@ -673,6 +673,7 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .home-block-name { flex: 1; min-width: 0; }
 .structure-nav-list { display: grid; gap: 12px; }
 .structure-nav-item { display: grid; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--ink-ghost); }
+.structure-nav-item .check { flex: none; white-space: nowrap; }
 .structure-nav-item:last-child { padding-bottom: 0; border-bottom: 0; }
 .structure-nav-item .nav-pos-group { justify-self: start; }
 

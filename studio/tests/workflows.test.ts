@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   contrast, exampleContentDirectory, formatPreferences, loadContent, missingImageUrl, parsePreferences,
-  PREFERENCE_HARD_LINES, planPreferenceChange, repositoryRoot, siteAuthor, siteSchema, unicodeLength, validateTheme,
+  PREFERENCE_HARD_LINES, planPreferenceChange, repositoryRoot, resolveHomeConfig, siteAuthor, siteSchema, themeCss, unicodeLength, validateTheme,
 } from '@cairn/shared';
 import { adoptDeployment, applyCandidate, CandidatePreview, checkAssetSizes, prepareCandidate, reviewCandidateDependencies } from '../src/server/candidate.ts';
 import { backupFiles, restoreBackup } from '../src/server/backup.ts';
@@ -987,7 +987,7 @@ it('导入图片先分离 URL 片段，指定附件目录可以解决同名歧�
   expect(states()).toMatchObject({ '重名.jpg': ['matched', 'attachments'], '附件/图.jpg': ['matched', 'batch'] });
 });
 
-it('CLI 导入逐篇提示未确认日期和分类，指定分类仍跳过待核对日期', async () => {
+it('CLI 导入静默预填缺失日期并跳过日期字段冲突稿件', async () => {
   const { runCli } = await import('../src/server/cli.ts');
   const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://example.test' } }));
   const source = join(root, 'source');
@@ -1002,10 +1002,79 @@ it('CLI 导入逐篇提示未确认日期和分类，指定分类仍跳过待核
     expect(output.mock.lastCall?.[0]).toMatch(/待分类\.md：请选择迁入分类/);
     expect(store.list('articles')).toHaveLength(0);
     await runCli([...args, '--category', store.site().articleCategories[0].id, '--json']);
-    expect(JSON.parse(output.mock.lastCall?.[0]).results).toEqual(expect.arrayContaining([
-      expect.objectContaining({ path: '无日期.md', error: '请确认发布日期' }),
-      expect.objectContaining({ path: '冲突.md', error: '日期字段不一致，请确认发布日期' }),
+    const parsed = JSON.parse(output.mock.lastCall?.[0]);
+    expect(parsed.results).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: '冲突.md', error: '日期字段不一致，已默认取首个日期' }),
     ]));
-    expect(store.list('articles')).toHaveLength(1);
+    expect(store.list('articles')).toHaveLength(2);
   } finally { output.mockRestore(); }
+});
+
+it('Obsidian 导入自动生成日期短别名，支持手填改名并统一重解析互链', async () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://example.test' } }));
+  const category = store.site().articleCategories[0].id;
+  const migration = new ObsidianMigration(new MediaLibrary(store, false), {}, { files: [
+    { name: '2026-12-13-第一篇.md', bytes: Buffer.from('---\ncategory: essay\n---\n见 [[第二篇#小结]]。') },
+    { name: '第二篇.md', bytes: Buffer.from('---\ndate: 2026-12-13\ncategory: essay\n---\n## 小结\n正文。') },
+  ] });
+  expect(migration.rows.map(row => row.slug)).toEqual(['2026-12-13', '2026-12-13-2']);
+  const results = await migration.apply([
+    { path: '2026-12-13-第一篇.md', category, slug: 'first-note' },
+    { path: '第二篇.md', category, slug: 'second-note' },
+  ]);
+  expect(results.every(item => !item.error)).toBe(true);
+  const first = store.list('articles').find(item => item.data.slug === 'first-note');
+  expect(first?.body?.zh).toContain('/writing/second-note/#');
+});
+
+it('首次部署缺少英文回执短语时通过云端部署记录匹配标记一次成功', async () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://example.test' } }));
+  const visitor = new CandidatePreview();
+  const changes = publicationChanges(store);
+  const candidate = await prepareCandidate(store, visitor, {
+    worker: 'cairn',
+    accountId: '0123456789abcdef0123456789abcdef',
+    select: changes.filter(c => !c.error).map(({ kind, id, part }) => ({ kind, id, part })),
+    full: true,
+  }, async () => undefined, async () => 'https://cairn.example.workers.dev');
+  await visitor.stop();
+  let deployCalls = 0;
+  let verifyCalls = 0;
+  const deployed = await applyCandidate(
+    store,
+    candidate.id,
+    false,
+    async () => true,
+    async () => {
+      deployCalls++;
+      return { stdout: 'Uploaded cairn' };
+    },
+    undefined,
+    async (_accountId, _worker, check) => {
+      verifyCalls++;
+      if (verifyCalls === 1) return undefined;
+      return { versionId: '11111111-2222-3333-4444-555555555555', message: `Cairn ${check?.id}` };
+    },
+  );
+  expect(deployCalls).toBe(1);
+  expect(deployed.versionId).toBe('11111111-2222-3333-4444-555555555555');
+}, 30_000);
+
+it('合并重复前景对比度告警、收紧紧凑首页间距并兼容旧首页配置', () => {
+  const merged = validateTheme({ version: 1, colors: { light: { accent: '#c9a96e' } } }).issues;
+  const accentIssues = merged.filter(issue => issue.mode === 'light' && issue.use === 'accent');
+  expect(accentIssues).toHaveLength(1);
+  expect(accentIssues[0].backgrounds).toEqual(['背景', '卡片底色']);
+  const css = themeCss({ version: 1, density: 'compact' });
+  expect(css).toContain('.home-hero:not(.home-name-card)');
+  expect(css).toContain('.home-shelf-section');
+  expect(css).not.toContain('.main-wrap');
+  const legacyManual = siteSchema.parse({ name: '松间', home: { mode: 'manual', blocks: [{ key: 'intro' }, { key: 'gallery', limit: 3 }] } });
+  expect(resolveHomeConfig(legacyManual)).toEqual({ cardOnly: false, showNow: false, blocks: [{ key: 'gallery', limit: 3 }] });
+  const defaultSite = siteSchema.parse({ name: '松间' });
+  expect(resolveHomeConfig(defaultSite)).toEqual({
+    cardOnly: false,
+    showNow: true,
+    blocks: [{ key: 'writing', limit: 5 }, { key: 'games', limit: 4 }, { key: 'gallery', limit: 2 }],
+  });
 });
