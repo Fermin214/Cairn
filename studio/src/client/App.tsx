@@ -26,7 +26,7 @@ const groups = [
     { id: 'notes', section: 'notes', name: '动态', icon: MessageSquare, component: NotesView },
   ],
   [
-    { id: 'home', name: '首页', icon: House, component: HomeView },
+    { id: 'home', name: '网站设计', icon: House, component: HomeView },
     { id: 'projects', section: 'projects', name: '项目', icon: Folder, component: ProjectsView },
     { id: 'about', section: 'about', name: '关于', icon: BookOpen, component: AboutView },
   ],
@@ -85,7 +85,8 @@ export function App() {
   const [route, setRoute] = useState(initialSwitch.route);
   const [switchHint, setSwitchHint] = useState<SwitchHint | undefined>(initialSwitch.hint);
   const clearSwitchHint = useCallback(() => setSwitchHint(undefined), []);
-  const [section, entryKey] = route.split('/');
+  const [routePath] = route.split('?');
+  const [section, entryKey] = routePath.split('/');
   const mediaTab = section === 'media';
   const view = mediaTab ? 'gallery' : items.find(item => item.id === section)?.id ?? 'overview';
   const [overview, setOverview] = useState<Overview>();
@@ -248,7 +249,7 @@ export function App() {
       <strong>{overview?.siteName ?? 'Cairn'}</strong></header>
     {drawer && <Modal title="工作台导航" className="drawer" close={() => setDrawer(false)}>{navigation()}</Modal>}
     <main className="workspace" id="workspace"><Suspense fallback={<p className="meta">正在读取</p>}>
-      {overview ? <ActiveView key={`${overview.workspaceId}:${section === 'articles' || section === 'gallery' ? section : route}`} /> : <p className="meta">正在读取</p>}
+      {overview ? <ActiveView key={`${overview.workspaceId}:${section === 'articles' || section === 'gallery' || section === 'home' ? section : routePath}`} /> : <p className="meta">正在读取</p>}
     </Suspense></main>
     {(undoNotice || toast) && <div className="toast-stack" role="region" aria-label="提示">
       {toast}

@@ -7,7 +7,7 @@ import EmptyState from '../components/EmptyState.astro';
 import Filters from '../components/Filters.astro';
 import Lightbox from '../components/Lightbox.astro';
 import LightboxLink from '../components/LightboxLink.astro';
-import { albumFrames, content, sectionLabel } from '../lib/content.ts';
+import { albumFrames, content, includeDrafts, sectionLabel } from '../lib/content.ts';
 import type { PublicAlbum } from '../lib/content.ts';
 import { clipTime, copy, href, translated } from '../lib/i18n.ts';
 interface Props { locale: Locale; mode: 'index' | 'all' | 'album'; album?: PublicAlbum; }
@@ -63,7 +63,7 @@ const bodyLocale = album && resolveTranslation(album.body, locale).locale;
 {mode === 'album' && album && <article class="photo-essay-col">
   <header>
     <a class="back-btn" href={href(locale, 'gallery')}>{t.backToGallery}</a>
-    <div class="page-heading"><h1>{localize(album.title, locale)}</h1></div>
+    <div class="page-heading"><h1>{localize(album.title, locale)}</h1>{includeDrafts && album.status === 'draft' && <span class="draft-mark">{translated(locale, '草稿', 'Draft')}</span>}</div>
     {subdivision && <p class="section-meta tabular">{subdivision}</p>}
   </header>
   {Content && <div class="prose photo-essay-prose" lang={bodyLocale} data-lightbox-group><Content /></div>}

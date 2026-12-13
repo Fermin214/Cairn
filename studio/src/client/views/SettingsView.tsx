@@ -168,16 +168,31 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
         {errors.sections && <p role="alert" className="field-error">{errors.sections}</p>}
         <div className="nav-settings">{sections.map(([key, zh, en, Icon]) => {
           const section = data.sections?.[key];
-          return <div className="nav-setting" key={key}>
-            <input type="checkbox" aria-label={`显示${zh}`} checked={sectionVisibility(data, key).nav} onChange={event => updateSection(key, { nav: event.target.checked })} />
+          const vis = sectionVisibility(data, key);
+          const movable = key === 'projects' || key === 'about';
+          const positionValue = vis.nav ? vis.navPosition : 'hidden';
+          return <div className="nav-setting" data-movable={movable || undefined} key={key}>
+            {movable ? (
+              <select className="nav-position-select" aria-label={`${zh}导航位置`} value={positionValue}
+                onChange={event => {
+                  const next = event.target.value;
+                  if (next === 'hidden') updateSection(key, { nav: false });
+                  else updateSection(key, { nav: true, navPosition: next as 'header' | 'footer' });
+                }}>
+                <option value="header">顶栏</option>
+                <option value="footer">页脚</option>
+                <option value="hidden">隐藏</option>
+              </select>
+            ) : (
+              <input type="checkbox" aria-label={`显示${zh}`} checked={vis.nav} onChange={event => updateSection(key, { nav: event.target.checked })} />
+            )}
             <Icon size={18} aria-hidden="true" />
             <input aria-label={`${zh}显示名`} placeholder={locale === 'en' ? en : zh} value={section?.label?.[locale] ?? ''}
               onChange={event => updateSection(key, { label: { ...section?.label, [locale]: event.target.value } })} />
             <Button onClick={() => {
-              const visible = sectionVisibility(data, key).public;
-              if (visible) setStopping(key);
+              if (vis.public) setStopping(key);
               else updateSection(key, { public: true });
-            }}>{sectionVisibility(data, key).public ? '停止公开' : '恢复公开'}</Button>
+            }}>{vis.public ? '停止公开' : '恢复公开'}</Button>
           </div>;
         })}</div>
       </section>

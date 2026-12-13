@@ -28,9 +28,22 @@ const { site, sections } = content;
 const lang = locale === 'zh' ? 'zh-CN' : 'en';
 const alternate = otherLocale(locale);
 const avatar = imageFor(site.avatarMediaId);
-const hasPublicWorks = content.articles.length || content.games.length || content.gallery.length || sections.notes;
-const primaryNav = hasPublicWorks ? (['writing', 'games', 'gallery', 'notes'] as const).filter(section => sections[section] && sectionVisibility(site, section).nav) : [];
-const footerPages = (['projects', 'about'] as const).filter(section => sections[section] && sectionVisibility(site, section).nav);
+const hasChannelContent = {
+  writing: sections.writing && content.articles.length > 0,
+  games: sections.games && content.games.length > 0,
+  gallery: sections.gallery && content.gallery.length > 0,
+  notes: sections.notes && content.notes.length > 0,
+  projects: sections.projects,
+  about: sections.about,
+} as const;
+const primaryNav = (['writing', 'games', 'gallery', 'notes', 'projects', 'about'] as const).filter(section => {
+  const vis = sectionVisibility(site, section);
+  return hasChannelContent[section] && vis.nav && vis.navPosition === 'header';
+});
+const footerPages = (['projects', 'about'] as const).filter(section => {
+  const vis = sectionVisibility(site, section);
+  return hasChannelContent[section] && vis.nav && vis.navPosition === 'footer';
+});
 const activeSection = route.split('/')[0];
 const feedPath = `${href(locale)}rss.xml`;
 const analytics = site.umami;
@@ -99,7 +112,7 @@ const siteUrl = site.url || Astro.url.origin;
     <footer class="site-footer">
       <div class="footer-row">
         <div class="footer-brand">
-          <span class="footer-brand-title" data-cairn-inline={includeDrafts ? 'author' : undefined} data-cairn-raw={includeDrafts ? site.author[locale] : undefined} {...editable(authorTarget, site.author[locale], site.author[locale] ? locale : site.author.zh ? 'zh' : site.author.en ? 'en' : locale)}>{author}</span>
+          <span class="footer-brand-title" data-cairn-inline={includeDrafts ? 'author' : undefined} data-cairn-raw={includeDrafts ? (site.author[locale] ?? '') : undefined} {...editable(authorTarget, site.author[locale], site.author[locale] ? locale : site.author.zh ? 'zh' : site.author.en ? 'en' : locale)}>{author}</span>
           <span class="footer-brand-year tabular">{new Date().getUTCFullYear()}</span>
         </div>
         <div class="footer-links">

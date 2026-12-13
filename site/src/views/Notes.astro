@@ -3,7 +3,8 @@ import { localize } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
 import Lightbox from '../components/Lightbox.astro';
 import LightboxLink from '../components/LightboxLink.astro';
-import { content, frameFor, sectionLabel } from '../lib/content.ts';
+import { content, frameFor, includeDrafts, sectionLabel } from '../lib/content.ts';
+import { translated } from '../lib/i18n.ts';
 const { locale } = Astro.props as { locale: Locale };
 ---
 <div class="narrow-col">
@@ -12,7 +13,7 @@ const { locale } = Astro.props as { locale: Locale };
     {content.notes.map(note => {
       const frame = note.image && frameFor(note.image, locale);
       return <article class="note-entry">
-        <time class="note-date tabular" datetime={note.date}>{note.date.replaceAll('-', '.')}</time>
+        <time class="note-date tabular" datetime={note.date}>{note.date.replaceAll('-', '.')}{includeDrafts && note.status === 'draft' && <span class="draft-mark inline-draft-mark">{translated(locale, '草稿', 'Draft')}</span>}</time>
         <div class="note-body">
           <p>{localize(note.text, locale)}</p>
           {frame && <div data-lightbox-group><LightboxLink frame={frame}>

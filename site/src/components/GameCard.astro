@@ -1,8 +1,8 @@
 ---
 import { localize } from '@cairn/shared';
 import type { Game, Locale } from '@cairn/shared';
-import { articleFor, imageFor, mediaUrl } from '../lib/content.ts';
-import { copy, href } from '../lib/i18n.ts';
+import { articleFor, imageFor, includeDrafts, mediaUrl } from '../lib/content.ts';
+import { copy, href, translated } from '../lib/i18n.ts';
 interface Props { game: Game; locale: Locale; home?: boolean; featured?: boolean; }
 const { game, locale, home, featured } = Astro.props;
 const t = copy(locale);
@@ -29,7 +29,7 @@ const Tag = url ? 'a' : 'div';
       {cover ? <img class={home ? undefined : 'game-cover-img'} src={mediaUrl(cover)} alt="" loading="lazy" />
         : <div class="game-cover-typo">{game.typoChar ?? title[0]}</div>}
     </div>
-    <div class={home ? 'home-game-title' : 'game-title'}>{title}</div>
+    <div class={home ? 'home-game-title' : 'game-title'}>{title}{includeDrafts && game.status === 'draft' && <span class="draft-mark inline-draft-mark">{translated(locale, '草稿', 'Draft')}</span>}</div>
     {!home && <p class="game-note">{localize(game.note, locale)}</p>}
   </Tag>
 )}

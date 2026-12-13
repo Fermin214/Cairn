@@ -134,16 +134,44 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     }
     const albumDates = new Map<string, string>();
     const recent: Overview['recent'] = [];
-    for (const entry of [...entries, ...writingPages.map(kind => store.get(kind, 'index')), read(() => store.get('now', 'index'), undefined)]) {
+    const aboutEntry = store.get('about', 'index');
+    const projectsEntry = store.get('projects', 'index');
+    const nowEntry = read(() => store.get('now', 'index'), undefined);
+    for (const entry of [...entries, aboutEntry, projectsEntry, nowEntry]) {
       if (!entry || entry.kind === 'media' || (!entry.saved || (entry.kind === 'now' && !entry.data.length) || ((entry.kind === 'about' || entry.kind === 'projects') && !Object.values(entry.body ?? {}).some(body => body.trim())))) continue;
       const { kind, key, label, draft } = describeChange(entry);
       const files = store.files(kind, key);
       if (kind === 'now') files.push('site.json');
       const updatedAt = Math.max(...files.map(file => statSync(store.path(file), { throwIfNoEntry: false })?.mtimeMs ?? 0));
       if (kind === 'gallery') albumDates.set(key, new Date(updatedAt).toISOString());
-      recent.push({ kind, key, label: kind === 'now' ? '首页' : label, status: draft ? 'draft' : 'published', updatedAt });
+      recent.push({ kind, key, label: kind === 'now' ? '首页近况' : label, status: draft ? 'draft' : 'published', updatedAt });
     }
     recent.sort((a, b) => b.updatedAt - a.updatedAt);
+
+    const hasLocalizedText = (value?: Partial<Record<'zh' | 'en', string>>) =>
+      !!(value?.zh?.trim() || value?.en?.trim());
+    const profileReady = !!(
+      site && (
+        hasLocalizedText(site.greeting)
+        || hasLocalizedText(site.description)
+        || hasLocalizedText(site.author)
+        || !!site.email?.trim()
+        || site.social.length > 0
+        || !!site.avatarMediaId
+        || !!site.heroMediaId
+        || !!site.hero?.light?.mediaId
+        || !!site.hero?.dark?.mediaId
+      )
+    );
+    const hasContent = (
+      counts.articles > 0
+      || counts.games > 0
+      || counts.gallery > 0
+      || counts.notes > 0
+      || (nowEntry?.data.some(item => hasLocalizedText(item.text)) ?? false)
+      || (aboutEntry ? Object.values(aboutEntry.body ?? {}).some(body => body.trim().length > 0) : false)
+      || (projectsEntry ? Object.values(projectsEntry.body ?? {}).some(body => body.trim().length > 0) : false)
+    );
 
     const umami = site?.umami;
     const artalk = site?.artalk?.server && artalkBaseUrl(site.artalk.server);
@@ -157,7 +185,8 @@ export async function createApp(options: { directory: string; clientDirectory?: 
       r2DashboardUrl: config.r2 ? config.dashboards?.r2 ?? 'https://dash.cloudflare.com/' : undefined,
     };
     return { contentDirectory: store.root, workspaceId: id, usingExampleContent: example, siteName: site?.name, avatarMediaId: site?.avatarMediaId,
-      bilingual: site?.bilingual ?? true, mediaSummary, recent: publicationState.state === 'new' ? [] : recent.slice(0, 5), services,
+      profileReady, hasContent,
+      bilingual: site?.bilingual ?? true, mediaSummary, recent: recent.slice(0, 5), services,
       counts, ...overviewStats(entries, albumDates), issues, sections: site?.sections, pending, git: { enabled: false },
       publication: { state: publicationState.state, last: publicationState.last?.receipt, changes: changes.map(({ before, after, ...change }) => change) },
       previewUrl: preview.url, ffmpeg, r2: !!config.r2, moerise: moeriseConfigured(config.moerise), translation: !!config.translation };

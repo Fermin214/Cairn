@@ -921,4 +921,58 @@ describe('发布与内容仓边界', () => {
       await app.close();
     }
   }, 60_000);
+
+  it('新站概览按实际内容返回本地草稿和个人信息进度，不依赖已上线状态', async () => {
+    const fresh = mkdtempSync(join(tmpdir(), 'cairn-fresh-overview-'));
+    try {
+      const app = await createApp({ directory, ffmpeg: false });
+      try {
+        const sw = await app.inject({
+          method: 'POST',
+          url: '/api/workspace/switch',
+          headers: workspaceHeaders(),
+          payload: { directory: fresh, site: { name: '全新空白站', url: '', bilingual: true } },
+        });
+        expect(sw.statusCode).toBe(200);
+        const freshHeaders = workspaceHeaders(fresh);
+
+        const emptyOverview = (await app.inject({ method: 'GET', url: '/api/overview', headers: freshHeaders })).json<Overview>();
+        expect(emptyOverview.publication?.state).toBe('new');
+        expect(emptyOverview.profileReady).toBe(false);
+        expect(emptyOverview.hasContent).toBe(false);
+        expect(emptyOverview.recent).toEqual([]);
+
+        const freshStore = new ContentStore(fresh);
+        freshStore.save('articles', 'draft-one', {
+          body: { zh: '' },
+          data: { id: 'draft-one', slug: 'draft-one', title: { zh: '雨天的旧书店' }, description: {}, date: '2026-12-12', category: 'essay', status: 'draft' },
+        });
+        freshStore.save('articles', 'draft-two', {
+          body: { zh: '第二篇正文' },
+          data: { id: 'draft-two', slug: 'draft-two', title: { zh: '第二篇草稿' }, description: {}, date: '2026-12-12', category: 'essay', status: 'draft' },
+        });
+
+        const withDrafts = (await app.inject({ method: 'GET', url: '/api/overview', headers: freshHeaders })).json<Overview>();
+        expect(withDrafts.publication?.state).toBe('new');
+        expect(withDrafts.profileReady).toBe(false);
+        expect(withDrafts.hasContent).toBe(true);
+        expect(withDrafts.counts.articles).toBe(2);
+        expect(withDrafts.recent.map(item => item.key)).toEqual(expect.arrayContaining(['draft-one', 'draft-two']));
+
+        const patchRes = await app.inject({
+          method: 'PATCH',
+          url: '/api/home',
+          headers: freshHeaders,
+          payload: [{ field: 'greeting.zh', before: null, value: '你好，世界' }],
+        });
+        expect(patchRes.statusCode).toBe(200);
+        const withProfile = (await app.inject({ method: 'GET', url: '/api/overview', headers: freshHeaders })).json<Overview>();
+        expect(withProfile.profileReady).toBe(true);
+      } finally {
+        await app.close();
+      }
+    } finally {
+      rmSync(fresh, { recursive: true, force: true });
+    }
+  });
 });

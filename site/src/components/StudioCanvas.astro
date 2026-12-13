@@ -2,11 +2,34 @@
   html.cairn-canvas { scrollbar-width: thin; scrollbar-color: var(--ink-faint) var(--bg); }
   .cairn-canvas .cairn-selection { display: none; }
   html:not(.cairn-canvas) [data-cairn-inline="description"]:empty { display: none; }
+  html.cairn-canvas:not(.cairn-show-empty) [data-cairn-inline="description"][data-cairn-empty="1"] { display: none; }
+  html.cairn-canvas-preview [data-cairn-inline="description"][data-cairn-empty="1"] { display: none; }
   .cairn-canvas-copy { display: block; field-sizing: content; inline-size: 100%; min-inline-size: 2ch; resize: none;
-    padding: 0; border: 0; background: transparent; color: inherit; font: inherit; line-height: inherit; text-align: inherit; }
+    padding: 0; border: 0; background: transparent; color: inherit; font: inherit; line-height: inherit; text-align: inherit; overflow: hidden; }
   .footer-brand-title .cairn-canvas-copy { inline-size: auto; max-inline-size: min(270px, 65vw); }
-  .cairn-canvas-copy::placeholder { color: var(--ink-muted); }
-  .cairn-canvas-copy:is(:hover, :focus-visible) { outline: 1px solid var(--accent); outline-offset: 4px; }
+  .cairn-canvas-copy::placeholder { color: var(--ink-faint); opacity: 1; }
+  html.cairn-show-empty:not(.cairn-canvas-preview) .cairn-canvas-copy:placeholder-shown:not(:focus) {
+    border-bottom: 1px dashed color-mix(in srgb, var(--accent) 48%, transparent);
+    padding-bottom: 4px;
+  }
+  .home-name-card .cairn-canvas-copy:placeholder-shown:not(:focus) {
+    max-inline-size: 100%;
+    margin-inline: auto;
+  }
+  html.cairn-canvas:not(.cairn-canvas-preview) .cairn-canvas-copy:is(:hover, :focus-visible) {
+    outline: 1px dashed var(--accent);
+    outline-offset: 5px;
+    border-radius: var(--radius-xs);
+  }
+  html.cairn-canvas:not(.cairn-canvas-preview) .cairn-canvas-copy:focus {
+    outline-style: solid;
+  }
+  html.cairn-canvas-preview .cairn-canvas-copy {
+    pointer-events: none;
+    outline: none;
+    border-bottom: 0;
+  }
+  html.cairn-canvas-preview .cairn-canvas-pencil { display: none !important; }
   [data-cairn-canvas-panel] { position: relative; }
   .cairn-canvas-pencil { position: absolute; z-index: 2; inset: 5px 5px auto auto; display: grid; place-items: center;
     inline-size: 30px; block-size: 30px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm);
@@ -21,12 +44,15 @@
   const params = new URLSearchParams(location.search);
   const origin = params.get('cairn-studio');
   if (parent !== window && /^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/.test(origin ?? '')) {
-    document.documentElement.classList.add('cairn-canvas');
-    const locale = document.documentElement.lang === 'en' ? 'en' : 'zh';
+    const root = document.documentElement;
+    root.classList.add('cairn-canvas');
+    if (params.get('cairn-view') === 'preview') root.classList.add('cairn-canvas-preview');
+    if (params.get('cairn-empty') === '1') root.classList.add('cairn-show-empty');
+    const locale = root.lang === 'en' ? 'en' : 'zh';
     const send = (type, data = {}) => parent.postMessage({ type: `cairn:${type}`, locale, ...data }, origin);
     const initialTheme = params.get('cairn-theme');
     if (initialTheme && !sessionStorage.getItem('cairn-canvas-open')) {
-      document.documentElement.dataset.theme = initialTheme;
+      root.dataset.theme = initialTheme;
       sessionStorage.setItem('cairn-canvas-open', '1');
       localStorage.setItem('cairn-theme', initialTheme);
     }
@@ -34,20 +60,36 @@
     const position = sessionStorage.getItem(scrollKey);
     if (position) {
       sessionStorage.removeItem(scrollKey);
-      const { path, y } = JSON.parse(position);
-      if (path === location.pathname) document.fonts.ready.then(() => scrollTo(0, y));
+      try {
+        const { path, y } = JSON.parse(position);
+        if (path === location.pathname) document.fonts.ready.then(() => scrollTo(0, y));
+      } catch {}
     }
-    for (const link of document.querySelectorAll('a[href]:not([data-lightbox])')) {
+    const decorateLink = link => {
       const url = new URL(link.href);
       if (url.origin === location.origin && !/\.[a-z0-9]+$/i.test(url.pathname)) {
         url.searchParams.set('cairn-studio', origin);
+        if (root.classList.contains('cairn-canvas-preview')) url.searchParams.set('cairn-view', 'preview');
+        else url.searchParams.delete('cairn-view');
+        if (root.classList.contains('cairn-show-empty')) url.searchParams.set('cairn-empty', '1');
+        else url.searchParams.delete('cairn-empty');
         link.href = url.href;
       } else if (url.protocol === 'https:' || url.protocol === 'http:') {
         link.target = '_blank'; link.rel = 'noopener';
       }
-    }
+    };
+    const refreshLinks = () => {
+      for (const link of document.querySelectorAll('a[href]:not([data-lightbox])')) decorateLink(link);
+    };
+    refreshLinks();
+
     const translate = (zh, en) => locale === 'zh' ? zh : en;
-    const copy = { greeting: translate('首屏问候', 'Greeting'), description: translate('站点简介', 'Site description'), author: translate('作者署名', 'Author name') };
+    const copy = {
+      greeting: translate('写一句首屏问候', 'Write a greeting'),
+      description: translate('写几句自我介绍', 'Write a short introduction'),
+      author: translate('作者署名', 'Author name'),
+    };
+    const inputs = new Map();
     let changedAt = 0;
     let timer;
     let stale = false;
@@ -67,25 +109,38 @@
       timer = setTimeout(() => {
         sessionStorage.setItem(scrollKey, JSON.stringify({ path: location.pathname, y: scrollY }));
         location.reload();
-      }, Math.max(100, changedAt + 1000 - performance.now()));
+      }, Math.max(120, changedAt + 900 - performance.now()));
     }
     for (const field of document.querySelectorAll('[data-cairn-inline]')) {
       const { cairnInline: key, cairnRaw: raw } = field.dataset;
+      const fallbackText = field.textContent ?? '';
+      const rawValue = raw !== undefined ? raw : fallbackText;
       const input = document.createElement('textarea');
       input.className = 'cairn-canvas-copy';
       input.rows = 1;
-      input.setAttribute('aria-label', copy[key]);
-      input.value = raw !== undefined ? raw : field.textContent;
-      input.placeholder = copy[key];
+      input.setAttribute('aria-label', copy[key] ?? key);
+      input.value = rawValue;
+      input.placeholder = rawValue ? (copy[key] ?? '') : (key === 'greeting' || key === 'author' ? (fallbackText || copy[key] || '') : (copy[key] ?? ''));
+      if (!rawValue.trim()) field.dataset.cairnEmpty = '1';
       let composing = false;
       let previous = input.value;
+      const syncEmpty = () => {
+        if (input.value.trim()) delete field.dataset.cairnEmpty;
+        else field.dataset.cairnEmpty = '1';
+      };
       const edit = () => {
         if (composing || previous === input.value) return;
         previous = input.value;
         changedAt = performance.now();
+        syncEmpty();
         send('copy', { field: key, value: input.value });
       };
-      input.addEventListener('focus', () => clearTimeout(timer));
+      input.addEventListener('focus', () => {
+        clearTimeout(timer);
+        if (!root.classList.contains('cairn-canvas-preview')) {
+          send('focus-panel', { panel: 'card', anchor: key });
+        }
+      });
       input.addEventListener('compositionstart', () => { composing = true; });
       input.addEventListener('compositionend', () => { composing = false; edit(); });
       input.addEventListener('input', edit);
@@ -94,36 +149,60 @@
         if (!event.isComposing && event.key === 'Enter' && key !== 'description') { event.preventDefault(); input.blur(); }
       });
       field.replaceChildren(input);
+      inputs.set(key, input);
     }
-    for (const [selector, panel, label] of [
-      ['.nav-group', 'nav', translate('编辑导航', 'Edit navigation')],
-      ['.footer-links, .hero-socials', 'links', translate('编辑链接', 'Edit links')],
-      ['.hero-portrait-wrap, .without-portrait', 'hero', translate('编辑主图', 'Edit portrait')],
-      ['.now-signal-row', 'now', translate('编辑近况', 'Edit updates')],
-      ['.home-section-head, .home-shelf-head', 'home', translate('编辑首页组合', 'Edit home layout')],
+    for (const [selector, panel, anchor, label] of [
+      ['.nav-group', 'structure', 'nav', translate('编辑导航', 'Edit navigation')],
+      ['.footer-links, .hero-socials', 'card', 'links', translate('编辑链接', 'Edit links')],
+      ['.hero-portrait-wrap', 'card', 'hero', translate('编辑主图', 'Edit portrait')],
+      ['.now-signal-row', 'card', 'now', translate('编辑近况', 'Edit updates')],
+      ['.home-section-head, .home-shelf-head', 'structure', 'home', translate('编辑首页组合', 'Edit home layout')],
     ]) for (const element of document.querySelectorAll(selector)) {
       element.dataset.cairnCanvasPanel = panel;
       const button = document.createElement('button');
       button.type = 'button'; button.className = 'cairn-canvas-pencil';
       button.setAttribute('aria-label', label); button.title = label;
       button.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m4 16-1 5 5-1L20 8l-4-4Z M13 7l4 4"/></svg>';
-      button.addEventListener('click', () => send('panel', { panel }));
+      button.addEventListener('click', () => send('panel', { panel, anchor }));
       element.append(button);
     }
     document.querySelector('.hero-portrait-wrap')?.addEventListener('click', event => {
-      if (event.target.matches('img, .hero-portrait-hit')) send('panel', { panel: 'hero' });
+      if (root.classList.contains('cairn-canvas-preview')) return;
+      if (event.target.matches('img, .hero-portrait-hit')) {
+        event.preventDefault();
+        send('panel', { panel: 'card', anchor: 'hero' });
+      }
     });
     const appearance = document.createElement('style');
     document.head.append(appearance);
     addEventListener('message', event => {
-      if (event.source === parent && event.origin === origin && event.data?.type === 'cairn:appearance' && typeof event.data.css === 'string') {
-        appearance.textContent = event.data.css;
+      if (event.source !== parent || event.origin !== origin || !event.data) return;
+      const data = event.data;
+      if (data.type === 'cairn:appearance' && typeof data.css === 'string') {
+        appearance.textContent = data.css;
+      } else if (data.type === 'cairn:mode') {
+        root.classList.toggle('cairn-canvas-preview', data.mode === 'preview');
+        if (typeof data.showEmpty === 'boolean') root.classList.toggle('cairn-show-empty', data.showEmpty);
+        refreshLinks();
+      } else if (data.type === 'cairn:set-theme' && (data.theme === 'light' || data.theme === 'dark')) {
+        root.dataset.theme = data.theme;
+        try { localStorage.setItem('cairn-theme', data.theme); } catch {}
+      } else if (data.type === 'cairn:focus-field' && typeof data.field === 'string') {
+        const target = inputs.get(data.field);
+        if (target) {
+          root.classList.add('cairn-show-empty');
+          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          target.focus({ preventScroll: true });
+        }
+      } else if (data.type === 'cairn:hero-position' && typeof data.x === 'number' && typeof data.y === 'number') {
+        const img = document.querySelector('.hero-portrait');
+        if (img) img.style.objectPosition = `${data.x}% ${data.y}%`;
       }
     });
     import('/@vite/client').then(({ createHotContext }) => {
       createHotContext('/cairn-studio-canvas').on('cairn:canvas-changed', () => { stale = true; align(); });
     });
-    send('ready');
+    send('ready', { route: location.pathname, theme: root.dataset.theme });
   }
 })();
 </script>

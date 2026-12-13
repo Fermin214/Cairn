@@ -40,11 +40,11 @@ const siteField = (field: 'greeting' | 'description') => editable({ kind: 'site'
 ---
 <div class="home-blocks">
 {layout.map(({ key }) => <Fragment>
-{key === 'intro' && <div data-home-block="intro" class:list={['home-hero', { 'home-name-card': nameCard }]}>
+{key === 'intro' && <div data-home-block="intro" class:list={['home-hero', { 'home-name-card': nameCard, 'home-hero-compact': !hero && !nameCard }]}>
   <div class:list={['home-hero-grid', { 'without-portrait': !hero || nameCard }]}>
     <div class="hero-copy">
-      <h1 class="hero-greeting" data-cairn-inline={includeDrafts ? 'greeting' : undefined} data-cairn-raw={includeDrafts ? site.greeting[locale] : undefined} {...siteField('greeting')}>{greeting}</h1>
-      {(description || includeDrafts) && <p class="hero-signature" data-cairn-inline={includeDrafts ? 'description' : undefined} data-cairn-raw={includeDrafts ? site.description[locale] : undefined} {...siteField('description')}>{description}</p>}
+      <h1 class="hero-greeting" data-cairn-inline={includeDrafts ? 'greeting' : undefined} data-cairn-raw={includeDrafts ? (site.greeting[locale] ?? '') : undefined} {...siteField('greeting')}>{greeting}</h1>
+      {(description || includeDrafts) && <p class="hero-signature" data-cairn-inline={includeDrafts ? 'description' : undefined} data-cairn-raw={includeDrafts ? (site.description[locale] ?? '') : undefined} {...siteField('description')}>{description}</p>}
       {(site.social.length > 0 || site.email) && <div class="hero-socials">
         {site.social.map(link => <a class="social-icon-btn" href={link.url} data-label={localize(link.label, locale)} aria-label={localize(link.label, locale)}><Icon name={link.icon} /></a>)}
         {site.email && <>
