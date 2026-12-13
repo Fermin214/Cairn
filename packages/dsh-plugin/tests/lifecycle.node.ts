@@ -227,19 +227,24 @@ test('an invalid settings save preserves the current connection and pauses write
     writeFileSync(join(site, '.cairn', 'studio-session.json'), JSON.stringify({ ...connection, token: '0'.repeat(64) }));
     writePluginOverride({ contentDirectory: site }, home);
     let endpoint!: { fetch(request: Request): Promise<Response> };
+    let tool!: { execute(args: unknown, ctx: unknown): Promise<unknown> };
+    let allowPreference = false;
+    const preferenceActors: string[] = [];
     const calls: string[] = [];
     globalThis.fetch = async (_url, init) => {
-      const { action } = JSON.parse(String(init?.body));
+      const { action, input } = JSON.parse(String(init?.body));
       calls.push(action);
+      if (action === 'preferences') preferenceActors.push(input.actor);
       return Response.json(action === 'connection' ? { id: siteIdOf(site), name: '站点' }
         : action === 'proposals' ? [{ id: 'saved-proposal' }] : {});
     };
     apply({
-      tools: { register: () => () => {} },
+      tools: { register: (value: typeof tool) => { tool = value; return () => {}; } },
       on() {}, effect() {},
       inject: (_deps: string[], register: (scope: object) => void) => register({
         effect: (setup: () => void) => setup(),
         connection: { fetch: { register: (value: typeof endpoint) => { endpoint = value; } } },
+        approval: { request: async () => allowPreference ? 'allowed-once' : 'rejected' },
       }),
     }, { programDirectory: program });
     const request = (action: string, data = {}) => endpoint.fetch(new Request('http://127.0.0.1/api/cairn', {
@@ -253,6 +258,14 @@ test('an invalid settings save preserves the current connection and pauses write
     assert.equal((await request('save-setup', { contentDirectory: site })).status, 200);
     assert.equal((await request('apply', { id: 'saved-proposal' })).status, 200);
     assert.deepEqual(calls, ['connection', 'preview', 'proposals', 'apply']);
+    const exec = { agent: { session: { id: 'chat-session' } }, callId: 'fixture', signal: new AbortController().signal };
+    const rule = { subaction: 'delete', partition: '翻译', text: '保留小标题' };
+    await assert.rejects(tool.execute({ action: 'preferences', args: { ...rule, actor: 'author', authorRequest: true } }, exec), /对话中确认/);
+    assert.deepEqual(preferenceActors, []);
+    await tool.execute({ action: 'preferences', args: { ...rule, subaction: 'propose', actor: 'author' } }, exec);
+    allowPreference = true;
+    await tool.execute({ action: 'preferences', args: rule }, exec);
+    assert.deepEqual(preferenceActors, ['tool', 'author']);
   } finally {
     if (previousHome === undefined) delete process.env[homeVar];
     else process.env[homeVar] = previousHome;

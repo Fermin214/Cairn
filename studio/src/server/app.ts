@@ -11,7 +11,7 @@ import { artalkBaseUrl, operationId, preferencePartitionSchema, sectionVisibilit
 import { collections, isWritingCollection, workspaceHeader, writingPages } from '../contracts.ts';
 import type { Collection, Entry, MediaImportResult, Overview, WorkspaceEvent } from '../contracts.ts';
 import { canonicalJson, homeFieldLabel, homeFieldNames, homeFieldValue, setHomeField } from '../home-fields.ts';
-import { cleanupStaleProposals, recordArticleRefinementClues, withEditLock } from './edits.ts';
+import { cleanupStaleProposals, mergeFields, recordArticleRefinementClues, withEditLock } from './edits.ts';
 import { hash, StudioError } from './fs-utils.ts';
 import { importMoerise, moeriseConfigured, moeriseNotes, translate } from './external.ts';
 import { integrations, overviewStats, sitePulse, testIntegration } from './insights.ts';
@@ -41,6 +41,13 @@ import { initializeWorkspace, inspectWorkspace, isExampleWorkspace, pickDirector
 
 function uploadedName(filename: string) {
   try { return decodeURIComponent(filename); } catch { return filename; }
+}
+
+function mergeStudioFields(before: unknown, next: unknown, current: unknown, path: string) {
+  const conflicts: string[] = [];
+  const merged = mergeFields(before, next, current, (field, conflict) => { if (conflict) conflicts.push(field); }, path);
+  if (conflicts.length) throw new StudioError(409, `${conflicts.join('、')} 已在别处修改，请核对后再保存`);
+  return merged;
 }
 
 async function uploaded(request: FastifyRequest) {
@@ -549,8 +556,17 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   });
   app.post('/api/categories/reassign', async request => {
     const { site, moves, field } = z.object({ site: saveSchema, field: z.enum(['articleCategories', 'albumCategories']).optional(), moves: z.record(z.string(), z.record(z.string(), z.string())) }).parse(request.body);
-    const saved = withEditLock(store, () =>
-      store.save('site', 'index', field ? { data: { ...store.site(), [field]: siteSchema.parse(site.data)[field] } } : site, moves));
+    const saved = withEditLock(store, () => {
+      if (!field) return store.save('site', 'index', site, moves);
+      const current = store.get('site', 'index')!;
+      const next = siteSchema.parse(site.data)[field];
+      const before = site.before?.data === undefined ? undefined : siteSchema.parse(site.before.data)[field];
+      if (!before && site.baseRevision && site.baseRevision !== current.revision) {
+        throw new StudioError(409, '分类已在别处修改，请重新读取后再保存');
+      }
+      const categories = before ? mergeStudioFields(before, next, current.data[field], field) : next;
+      return store.save('site', 'index', { data: { ...current.data, [field]: categories } }, moves);
+    });
     await notifyChange();
     return saved;
   });
@@ -585,17 +601,20 @@ export async function createApp(options: { directory: string; clientDirectory?: 
       density: themeSchema.shape.density.nullable().optional(),
       customCss: themeSchema.shape.customCss.nullable().optional(),
       css: z.string().optional(),
+      before: z.object({ theme: themeSchema, css: z.string() }).optional(),
     }).parse(request.body);
-    const current = appearance(store);
-    const nextTheme: Record<string, unknown> = { ...current.theme, version: 1 as const };
-    for (const key of ['colors', 'typography', 'density', 'customCss'] as const) {
-      if (input[key] === null) delete nextTheme[key];
-      else if (input[key] !== undefined) nextTheme[key] = input[key];
-    }
-    const saved = withEditLock(store, () => saveAppearance(store, {
-      theme: themeSchema.parse(nextTheme),
-      css: input.css ?? current.css,
-    }));
+    const saved = withEditLock(store, () => {
+      const current = appearance(store);
+      const before = input.before ?? current;
+      const nextTheme: Record<string, unknown> = { ...before.theme };
+      for (const key of ['colors', 'typography', 'density', 'customCss'] as const) {
+        if (input[key] === null) delete nextTheme[key];
+        else if (input[key] !== undefined) nextTheme[key] = input[key];
+      }
+      const theme = mergeStudioFields(before.theme, themeSchema.parse(nextTheme), current.theme, 'theme');
+      const css = mergeStudioFields(before.css, input.css ?? before.css, current.css, 'css');
+      return saveAppearance(store, { theme: themeSchema.parse(theme), css: z.string().parse(css) });
+    });
     await notifyChange('theme');
     return saved;
   });

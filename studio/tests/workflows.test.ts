@@ -748,7 +748,8 @@ it('handles .cairn/preferences.md evolution, soft compression, over-limit preser
   expect(runPreferenceCommand(store, clueCmd)).toMatchObject({ recorded: true });
   const rule = { subaction: 'apply', partition: '视觉审美', text: '正文行宽适中', actor: 'tool' } as const;
   expect(() => runPreferenceCommand(store, preferenceCommandInput.parse(rule))).toThrow(/clue/);
-  expect(runPreferenceCommand(store, preferenceCommandInput.parse({ ...rule, authorRequest: true }))).toMatchObject({ applied: true });
+  expect(preferenceCommandInput.safeParse({ ...rule, authorRequest: true }).success).toBe(false);
+  expect(runPreferenceCommand(store, preferenceCommandInput.parse({ ...rule, actor: 'author' }))).toMatchObject({ applied: true });
   expect(confirmedBackupPreferences(store) ?? '').toContain('正文行宽适中');
   expect(() => runPreferenceCommand(store, preferenceCommandInput.parse({ subaction: 'save-raw', raw: '## 翻译\n- hack', actor: 'tool' }))).toThrow(/工作台/);
 

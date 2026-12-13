@@ -1,9 +1,9 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { parseEnv } from 'node:util';
 import { DeleteObjectCommand, HeadBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { exampleContentDirectory, extractMarkdownMediaIds, loadAllContent, loadContent, repositoryRoot, splitMarkdown } from '@cairn/shared';
+import { exampleContentDirectory, extractMarkdownMediaIds, fieldRevision, loadAllContent, loadContent, repositoryRoot, splitMarkdown } from '@cairn/shared';
 import exifr from 'exifr';
 import sharp from 'sharp';
 import { simpleGit } from 'simple-git';
@@ -23,6 +23,7 @@ import { backupFiles, blocksBackup } from '../src/server/backup.ts';
 import { Preview } from '../src/server/preview.ts';
 import { publicationStatus } from '../src/server/publication-state.ts';
 import { ContentStore } from '../src/server/store.ts';
+import { editWritingSource, readWritingSource } from '../src/server/writing-sources.ts';
 import { inspectWorkspace, pickDirectory, saveWorkspaceDirectory } from '../src/server/workspace.ts';
 
 vi.mock('simple-git', async original => {
@@ -766,6 +767,23 @@ describe('发布与内容仓边界', () => {
     } finally { await app.close(); }
   });
 
+  it('助手发布预检保留作者正在确认的访客版', async () => {
+    const app = await createApp({ directory, localOwner: 'studio', ffmpeg: false, deploy: vi.fn() });
+    const input = { worker: 'test-site', url: 'https://example.test', full: true, select: [] };
+    try {
+      await app.listen({ host: '127.0.0.1', port: 0 });
+      const ready = await app.inject({ method: 'POST', url: '/api/publish/prepare', headers: workspaceHeaders(), payload: input });
+      expect(ready.statusCode).toBe(200);
+      const candidate = ready.json();
+      const connection = connectionFor(store)!;
+      await expect(sendLocal(connection, { action: 'publish-check', input })).rejects.toMatchObject({ statusCode: 409 });
+      const response = await fetch(candidate.preview);
+      await response.text();
+      expect(response.status).toBe(200);
+      expect(existsSync(store.path(`.cairn/candidates/${candidate.id}/candidate.json`))).toBe(true);
+    } finally { await app.close(); }
+  }, 30_000);
+
   it('拖拽排序接口写入游戏和影集顺序', async () => {
     const app = await createApp({ directory, ffmpeg: false });
     try {
@@ -1108,8 +1126,10 @@ it('用规范外观值撤销提案，区分提案已结束、缺失和损坏', a
     const connection = connectionFor(store)!;
     const target = { kind: 'theme', field: 'appearance' } as const;
     const original = await sendLocal(connection, { action: 'read', target });
-    const { theme } = JSON.parse(original.value);
-    const proposal = await sendLocal(connection, { action: 'propose', input: { changes: [{ target, baseRevision: original.baseRevision,
+    const { theme, css } = JSON.parse(original.value);
+    const baseline = fieldRevision(target, JSON.stringify({ theme, css }));
+    expect(original.baseRevision).toBe(baseline);
+    const proposal = await sendLocal(connection, { action: 'propose', input: { changes: [{ target, baseRevision: baseline,
       value: JSON.stringify({ css: '', theme: { ...theme, colors: { light: { accent: '#1f4e5f' } } } }) }] } });
     const applied = await sendLocal(connection, { action: 'apply', id: proposal.id });
     await expect(sendLocal(connection, { action: 'apply', id: proposal.id })).rejects.toMatchObject({ statusCode: 409 });
@@ -1134,10 +1154,107 @@ it('本地预览共享选区由一个对话领取，失败可重试且专用选�
   expect(preview.quoteSelection('first', { ...mark, result: 'claim' })).toBe(true);
   expect(preview.quoteSelection('first', { ...mark, result: 'consumed' })).toBe(true);
   expect(preview.selection('first')).toMatchObject({ consumed: true });
-  expect(preview.selection('second')).toBeUndefined();
+  expect(preview.selection('second')).toMatchObject({ sharedAt, consumed: true });
+  expect(preview.quoteSelection('second', { ...mark, result: 'claim' })).toBe(false);
   preview.shareSelection({ ...selection, session: 'second', label: '专用选区' });
   expect(preview.selection('second')).toMatchObject({ label: '专用选区', consumed: false });
   expect(preview.selection('first')).toMatchObject({ sharedAt, consumed: true });
+});
+
+it('撤销新增近况时保留作者改过的整条记录，拒绝用旧快照重建已删除文章', async () => {
+  const article = draftArticle('removed-entry', '原稿');
+  store.remove('articles', article.key);
+  const app = await createApp({ directory, localOwner: 'studio', ffmpeg: false });
+  try {
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const connection = connectionFor(store)!;
+    const { operationId } = await sendLocal(connection, { action: 'save', kind: 'now', id: 'new-update',
+      data: { text: { zh: '助手新增' } } });
+    const now = store.get('now', 'index')!;
+    store.save('now', 'index', { data: now.data.map(row => row.id === 'new-update' ? { ...row, text: { zh: '作者续写' } } : row) });
+    const result = await sendLocal(connection, { action: 'undo', id: operationId });
+    expect(result.kept).toContain('now/index.data.new-update');
+    expect(store.get('now', 'index')?.data).toContainEqual(expect.objectContaining({ id: 'new-update', text: { zh: '作者续写' } }));
+    await expect(sendLocal(connection, { action: 'save', kind: 'articles', id: article.key,
+      data: article.data, before: { data: article.data, body: article.body } })).rejects.toMatchObject({ statusCode: 409 });
+    expect(store.get('articles', article.key)).toBeUndefined();
+  } finally { await app.close(); }
+});
+
+it('共享正文校验失败时保留原标题和原稿，修正后可组合保存和撤销', async () => {
+  const article = draftArticle('shared-title-and-body', '站内正文');
+  const path = '共享稿.md';
+  mkdirSync(store.path('writing'), { recursive: true });
+  const header = '---\nprivate: keep\n---\n';
+  const file = store.path(`writing/${path}`);
+  writeFileSync(file, `${header}原稿`);
+  const source = await editWritingSource(library, article.key, 'zh', { action: 'compare', path });
+  await editWritingSource(library, article.key, 'zh', { action: 'bind', path, revision: source?.revision });
+  const app = await createApp({ directory, localOwner: 'studio', ffmpeg: false });
+  try {
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const connection = connectionFor(store)!;
+    const save = { action: 'save', kind: 'articles', id: article.key, baseRevision: store.get('articles', article.key)!.revision,
+      data: { title: { zh: '新标题' } }, sourceRevisions: { zh: readWritingSource(store, article.key, 'zh')!.revision } } as const;
+    await expect(sendLocal(connection, { ...save, body: { zh: '![找不到的图](missing.png)' } })).rejects.toMatchObject({ statusCode: 400 });
+    expect(store.get('articles', article.key)?.data.title.zh).toBe(article.data.title.zh);
+    expect(readFileSync(file, 'utf8')).toBe(`${header}原稿`);
+    const edited = await sendLocal(connection, { ...save, body: { zh: '新正文' } });
+    expect(edited).toMatchObject({ data: { title: { zh: '新标题' } }, body: { zh: '新正文' } });
+    expect(readFileSync(file, 'utf8')).toBe(`${header}新正文`);
+    await sendLocal(connection, { action: 'undo', id: edited.operationId });
+    expect(store.get('articles', article.key)).toMatchObject({ data: { title: article.data.title }, body: { zh: '原稿' } });
+    expect(readFileSync(file, 'utf8')).toBe(`${header}原稿`);
+  } finally { await app.close(); }
+});
+
+it('导入已绑定库的相对媒体路径，拒绝越出库的链接', async () => {
+  const vault = store.path('.cairn/vault');
+  mkdirSync(join(vault, '.obsidian'), { recursive: true });
+  mkdirSync(join(vault, '附件'));
+  const cover = '附件/封面.png';
+  const bytes = await png();
+  writeFileSync(join(vault, cover), bytes);
+  const outside = store.path('outside.png');
+  writeFileSync(outside, bytes);
+  if (process.platform !== 'win32') symlinkSync(outside, join(vault, '越界.png'));
+  saveSettings(directory, { obsidianDirectory: vault });
+  const app = await createApp({ directory, localOwner: 'studio', ffmpeg: false });
+  try {
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const connection = connectionFor(store)!;
+    const imported = await sendLocal(connection, { action: 'import-media', path: cover });
+    expect(store.get('media', imported.mediaId)?.data.kind).toBe('image');
+    if (process.platform !== 'win32') await expect(sendLocal(connection, { action: 'import-media', path: '越界.png' })).rejects.toMatchObject({ statusCode: 400 });
+  } finally { await app.close(); }
+});
+
+it('外观按颜色字段合并，分类按稳定 ID 保留助手新加的项', async () => {
+  const app = await createApp({ directory, ffmpeg: false });
+  const headers = workspaceHeaders();
+  try {
+    const before = { theme: { version: 1, colors: { light: { accent: '#193e43' }, dark: { accent: '#8fbaaf' } } }, css: '' };
+    await app.inject({ method: 'PUT', url: '/api/appearance', headers, payload: before });
+    const dark = { accent: '#94cdbf' };
+    expect((await app.inject({ method: 'PATCH', url: '/api/appearance', headers, payload: {
+      colors: { ...before.theme.colors, dark },
+    } })).statusCode).toBe(200);
+    const light = { accent: '#1a4650' };
+    const theme = await app.inject({ method: 'PATCH', url: '/api/appearance', headers, payload: {
+      before, colors: { ...before.theme.colors, light },
+    } });
+    expect(theme.statusCode).toBe(200);
+    expect(theme.json().theme.colors).toEqual({ light, dark });
+    const site = store.get('site', 'index')!;
+    const extra = { id: 'assistant-category', label: { zh: '助手新增' } };
+    store.save('site', 'index', { data: { ...site.data, articleCategories: [...site.data.articleCategories, extra] } });
+    const categories = site.data.articleCategories.map(category => category.id === 'essay' ? { ...category, label: { zh: '作者重命名' } } : category);
+    const reply = await app.inject({ method: 'POST', url: '/api/categories/reassign', headers, payload: {
+      field: 'articleCategories', moves: {}, site: { data: { ...site.data, articleCategories: categories }, before: { data: site.data } },
+    } });
+    expect(reply.statusCode).toBe(200);
+    expect(reply.json().data.articleCategories).toEqual([...categories, extra]);
+  } finally { await app.close(); }
 });
 
 it('撤销 Obsidian 导稿时保留已被另一影集引用的图片', async () => {

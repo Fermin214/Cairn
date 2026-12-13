@@ -47,11 +47,7 @@ export class Preview {
   }
 
   private selectionFor(session: string) {
-    const own = this.pending(session);
-    if (own) return own;
-    const shared = this.pending('local');
-    if (!shared || shared.consumedBy && shared.consumedBy !== session) return;
-    return shared;
+    return this.pending(session) ?? this.pending('local');
   }
 
   selection(session: string) {

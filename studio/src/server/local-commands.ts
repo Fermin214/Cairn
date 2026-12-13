@@ -4,9 +4,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameS
 import { basename, dirname, isAbsolute } from 'node:path';
 import { visit } from 'unist-util-visit';
 import { z } from 'zod';
-import { hash, identifier, readJson, StudioError, writeJson } from './fs-utils.ts';
+import { assertInsideRoot, hash, identifier, readJson, StudioError, writeJson } from './fs-utils.ts';
 import { hasFfmpeg, mediaFile, MediaLibrary } from './media.ts';
-import { readWritingSource, syncWriting, writeSource, writingPaths } from './writing-sources.ts';
+import { prepareSharedSave, readWritingSource, syncWriting, writeSource, writingPaths } from './writing-sources.ts';
 import { CandidatePreview, candidateInput, prepareCandidate, UnresolvedPublishDependencies } from './candidate.ts';
 import { discardSession, editsInput, cleanupStaleProposals, listProposals, readField, readProposal, runEdit,
   entryValues, mergeEntry, mergeFields, undoPath, withEditLock } from './edits.ts';
@@ -18,7 +18,7 @@ import { ContentStore, kinds, revisionSchema, saveSchema } from './store.ts';
 import { canonicalJson } from '../home-fields.ts';
 import { collections, isWritingCollection } from '../contracts.ts';
 import type { Entry, Kind, WorkspaceEvent } from '../contracts.ts';
-import { importNotePath, ObsidianMigration, originFor, originPath, portablePath, vaultFile, vaultFiles } from './migration.ts';
+import { importNotePath, ObsidianMigration, originFor, originPath, portablePath, vaultFiles } from './migration.ts';
 import { appearance, saveAppearance } from './theme-history.ts';
 import { validate } from './publish.ts';
 import { validateThemeFile } from './theme-colors.ts';
@@ -352,16 +352,31 @@ async function saveContent(store: ContentStore, input: Extract<ContentCommand, {
   }) : [];
   const merged = mergeEntry(entry, { data, body: Object.keys(body).length ? body : undefined, before, baseRevision });
   if (merged.data === undefined) merged.data = kind === 'about' || kind === 'projects' ? null : entry?.data;
+  const prepared = [];
+  for (const item of writing) prepared.push({ ...item, ...await prepareSharedSave(new MediaLibrary(store, false), id, item.locale, {
+    body: item.body, revision: item.source.revision,
+  }) });
   let saved = store.save(kind, id, merged);
   const writingChanges: Operation['writing'] = [];
-  for (const item of writing) {
-    const source = await writeSource(new MediaLibrary(store, false), id, item.locale, { action: 'save', body: item.body, revision: item.source.revision });
-    writingChanges.push({ id, locale: item.locale, path: item.source.path, before: item.source.body ?? '', after: source?.body ?? '' });
+  let failure: unknown;
+  for (const item of prepared) {
+    let source;
+    try { source = item.commit(); }
+    catch (error) { failure = error; source = readWritingSource(store, id, item.locale); }
+    if (source?.original === item.original && source.body !== undefined && source.body !== item.source.body) {
+      writingChanges.push({ id, locale: item.locale, path: item.source.path, before: item.source.body ?? '', after: source.body });
+    }
+    if (failure) break;
   }
-  if (writing.length) saved = store.get(kind, id)!;
+  if (prepared.length) saved = store.get(kind, id)!;
   const previous = entryChange(kind, id, entry, saved);
   for (const item of writingChanges) if (previous.after?.body) previous.after.body[item.locale] = previous.before?.body?.[item.locale] ?? '';
-  return { ...saved, ...recordOperation(store, { entries: [previous], writing: writingChanges }) };
+  const operation = recordOperation(store, { entries: [previous], writing: writingChanges });
+  if (failure) {
+    if (!operation.operationId) throw failure;
+    return { ...saved, ...operation, partial: true, message: `部分改动已保存，可以撤销。${(failure as Error).message}` };
+  }
+  return { ...saved, ...operation };
 }
 
 const categorySchema = z.object({ id: identifier, label: z.object({ zh: z.string().trim().min(1).optional(), en: z.string().trim().min(1).optional() })
@@ -496,12 +511,15 @@ const mediaChanges = (store: ContentStore, before: Set<string>) => store.list('m
 async function importMedia(store: ContentStore, path: string) {
   const settings = readSettings(store.root);
   if (!isAbsolute(path) && !portablePath(path)) throw new StudioError(400, '请提供作者指定的完整文件路径，或已绑定库内的相对路径');
-  const file = isAbsolute(path) ? path : vaultFile(obsidianVaultRoot(settings.obsidianDirectory ?? ''), path);
+  const root = isAbsolute(path) ? undefined : obsidianVaultRoot(settings.obsidianDirectory ?? '');
+  const file = root ? assertInsideRoot(root, path.replaceAll('\\', '/')) : path;
   const info = statSync(file, { throwIfNoEntry: false });
   if (!info?.isFile()) throw new StudioError(404, '找不到指定媒体文件');
   if (info.size > 256 * 1024 * 1024) throw new StudioError(400, '文件超过 256 MB');
+  const real = realpathSync(file);
+  if (root) assertInsideRoot(root, real);
   const before = new Set(store.list('media').map(entry => entry.key));
-  const entry = await new MediaLibrary(store, await hasFfmpeg()).import(readFileSync(realpathSync(file)), basename(file), settings.r2);
+  const entry = await new MediaLibrary(store, await hasFfmpeg()).import(readFileSync(real), basename(file), settings.r2);
   return { mediaId: entry.data.id, reference: `media:${entry.data.id}`, ...recordOperation(store, { entries: mediaChanges(store, before) }) };
 }
 
@@ -649,13 +667,20 @@ export class WorkbenchCommands {
       });
       case 'publish-prepare': case 'publish-check': {
         if (!command.input) return publishPlan(store);
+        if (command.action === 'publish-check' && this.visitor.running && !this.visitor.preflight) {
+          throw new StudioError(409, '作者正在确认发布访客版，请关闭发布候选后再生成预检预览');
+        }
         const active = command.action === 'publish-check' ? publicationStatus(store).last?.receipt : undefined;
         const input = command.action === 'publish-check' ? {
           ...command.input,
           accountId: command.input.accountId ?? (active?.worker === command.input.worker ? active?.accountId : undefined),
           url: command.input.url ?? (store.site().url ? undefined : active?.url || 'http://127.0.0.1'),
         } : command.input;
-        try { return await prepareCandidate(store, this.visitor, input, command.action === 'publish-prepare' ? cloudVersion : undefined); }
+        try {
+          const result = await prepareCandidate(store, this.visitor, input, command.action === 'publish-prepare' ? cloudVersion : undefined);
+          this.visitor.preflight = command.action === 'publish-check';
+          return result;
+        }
         catch (error) {
           if (!(error instanceof UnresolvedPublishDependencies)) throw error;
           return { status: 'needs-resolutions', dependencies: error.dependencies };
@@ -669,9 +694,11 @@ export class WorkbenchCommands {
 
 export class TrackedCandidatePreview extends CandidatePreview {
   running = false;
+  preflight = false;
   override async start(...args: Parameters<CandidatePreview['start']>) {
     const url = await super.start(...args);
     this.running = true;
+    this.preflight = false;
     return url;
   }
   override async stop() {

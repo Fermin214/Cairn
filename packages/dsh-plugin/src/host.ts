@@ -4,6 +4,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { defineTool } from '@deepseek-ai/dsh-tools';
+import type { ToolRunContext } from '@deepseek-ai/dsh-tools';
 import Schema from '@deepseek-ai/schemastery';
 import { discoverCairnSetup, readPluginOverride, siteIdOf, writePluginOverride } from './discover.ts';
 import { ConnectionRejected, disconnected, isReadOnlyCommand, LocalStudio } from './lifecycle.ts';
@@ -19,6 +20,13 @@ type FetchEndpoint = {
   requestBody: 'buffered';
   fetch(request: Request): Promise<Response>;
 };
+type Approval = {
+  request(input: Pick<ToolRunContext, 'signal' | 'callId'> & {
+    agent: NonNullable<ToolRunContext['agent']>;
+    toolName: string;
+    displayReason: { en: string; zh: string };
+  }): Promise<string>;
+};
 type Context = {
   tools: { register(tool: unknown): () => void };
   effect(setup: () => () => unknown): void;
@@ -26,6 +34,7 @@ type Context = {
   inject(deps: string[], callback: (scope: {
     effect(setup: () => () => unknown, label?: string): void;
     connection: { fetch: { register(endpoint: FetchEndpoint): () => void } };
+    approval: Approval;
   }) => void): void;
 };
 
@@ -44,6 +53,11 @@ const pluginPackageRoot = resolve(import.meta.dirname, '..');
 
 export function apply(ctx: Context, initialConfig: Configuration = {}) {
   let config: Configuration = { ...initialConfig };
+  let approval: Approval | undefined;
+  ctx.inject(['approval'], scope => {
+    approval = scope.approval;
+    scope.effect(() => () => { approval = undefined; });
+  });
 
   let generation = 0;
   let setupError: string | undefined;
@@ -179,7 +193,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
     discard: ['按提案 id 放弃。', { id }],
     apply: ['按提案 id 采纳。indexes 从零开始，省略时采纳整份。', { id, indexes: [0] }],
     undo: ['传操作 id，取自 apply 的 id 或其他操作的 operationId。', { id }],
-    preferences: ['分区为「视觉审美」「写作口吻」「翻译」「禁忌」。get 可传 partition、forAssistant；propose 传 partition、text，可传 scope；apply 同上，可传 expectedRevision、confirmedReplace、confirmed；confirm/delete 传 partition、text，删除有多个匹配时先让作者选准。按作者明确授意执行的 apply/confirm/delete 传 authorRequest: true。模型归纳只用 clue（signature、partition、statement、workKey，可选 scope）。suggestion 传 decision（adopt、rewrite、ignore、disable、enable），可选 signature、text、partition、scope、expectedRevision、confirmedReplace、confirmed，决策须由作者明确授意并传 authorRequest: true。', { subaction: 'get', partition: '写作口吻' }],
+    preferences: ['分区为「视觉审美」「写作口吻」「翻译」「禁忌」。get 可传 partition、forAssistant；propose 传 partition、text，可传 scope；apply 同上，可传 expectedRevision、confirmedReplace、confirmed；confirm/delete 传 partition、完整规则 text。模型归纳只用 clue（signature、partition、statement、workKey，可选 scope）。suggestion 传 decision（adopt、rewrite、ignore、disable、enable），可选 signature、text、partition、scope、expectedRevision、confirmedReplace、confirmed。apply、confirm、delete、suggestion 须由作者在对话中确认。', { subaction: 'get', partition: '写作口吻' }],
   } as const;
   function toolArgs(action: keyof typeof actions, value: unknown) {
     if (value != null && (typeof value !== 'object' || Array.isArray(value))) throw new Error('args 必须是 JSON 对象。');
@@ -205,8 +219,17 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
       const key = sessionKey(session);
       const action = args.action as keyof typeof actions;
       const data = toolArgs(action, args.args);
+      let preferenceActor = 'tool';
+      if (action === 'preferences' && ['apply', 'confirm', 'delete', 'suggestion'].includes(String(data.subaction))) {
+        const verb = { apply: '写入偏好', confirm: '确认偏好', delete: '删除偏好', suggestion: '处理偏好建议' }[String(data.subaction)];
+        const details = [data.partition, data.text ?? data.signature, data.decision].filter(value => typeof value === 'string').join(' · ');
+        if (await approval?.request({ agent: exec.agent!, callId: exec.callId, signal: exec.signal, toolName: 'cairn_site',
+          displayReason: { zh: `${verb}？${details}`, en: `Allow this Cairn preference change? ${details}` },
+        }) !== 'allowed-once') throw new Error('这条偏好改动需要作者在对话中确认。');
+        preferenceActor = 'author';
+      }
       const command = action === 'propose' ? { action, input: { ...data, session: key } }
-        : action === 'preferences' ? { action, input: { ...data, actor: 'tool' } }
+        : action === 'preferences' ? { action, input: { ...data, actor: preferenceActor } }
         : action === 'publish-check' ? { action, input: Object.keys(data).length ? data : undefined }
         : ['preview', 'selection', 'proposals', 'discard', 'apply'].includes(action) ? { ...data, action, session: key }
         : { ...data, action };

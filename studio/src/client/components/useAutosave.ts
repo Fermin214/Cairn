@@ -152,11 +152,12 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
           const base = committed.current;
           const stored = await (save ? save(input, base) : saveEntry<K>({ ...input,
             baseRevision: base.revision, before: base.saved || base.revision ? { data: base.data, body: base.body } : undefined }));
-          committed.current = stored;
           const draft = current.current;
-          const [, data] = rebaseDraft(input.data, stored.data, draft.data);
-          const [, body] = rebaseDraft(input.body ? { ...base.body, ...input.body } : base.body, stored.body, draft.body);
-          const merged = { ...draft, data, body, saved: stored.saved, revision: stored.revision } as Entry<K>;
+          const [baseData, data] = rebaseDraft(input.data, stored.data, draft.data);
+          const [baseBody, body] = rebaseDraft(input.body ? { ...base.body, ...input.body } : base.body, stored.body, draft.body);
+          const revision = same(baseData, stored.data) && same(baseBody, stored.body) ? stored.revision : undefined;
+          committed.current = { ...stored, data: baseData, body: baseBody, revision } as Entry<K>;
+          const merged = { ...draft, data, body, saved: stored.saved, revision } as Entry<K>;
           current.current = merged;
           if (draft === snapshot) written.current = merged;
           setRenderEntry(merged);

@@ -318,6 +318,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
     setMode('preview'); setStudioFrame(undefined); studioLocation.current = undefined;
     activeChange.current = undefined;
     studioKey.current = undefined;
+    lastPreviewDestination.current = undefined;
   }
 
   async function showPreview(proposal?: string, from = view.current, refresh = false) {
@@ -337,8 +338,9 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
     return frame && buildStudioSwitchUrl(frame.studioUrl, view.current, shared.current, studioKey.current);
   }
 
+  const lastPreviewDestination = useRef<string>(undefined);
+
   function openStudio() {
-    if (studioFrame) { setMode('studio'); return; }
     void task(async () => {
       const revision = scope.current;
       const status = await callApi('sidebar-status', { sessionId, skipSelection: true }) as CairnStatusReply;
@@ -347,7 +349,14 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
         view.current = status.viewState;
         studioKey.current = status.studioKey;
       }
-      setStudioFrame(studioAddress());
+      const address = studioAddress();
+      if (!address) return;
+      const url = new URL(address);
+      if (!studioFrame) setStudioFrame(address);
+      else if (url.hash && url.hash !== lastPreviewDestination.current) {
+        studio.current?.contentWindow?.postMessage({ type: 'cairn:studio-navigate', hash: url.hash }, url.origin);
+      }
+      lastPreviewDestination.current = url.hash;
       setMode('studio');
     });
   }

@@ -13,7 +13,6 @@ export const preferencesFile = '.cairn/preferences.md';
 const learningFile = '.cairn/preference-learning.json';
 const maxClues = 30;
 
-const authorRequest = z.literal(true).optional();
 const clueSchema = z.strictObject({
   signature: z.string().trim().min(1).max(80),
   partition: preferencePartitionSchema,
@@ -47,12 +46,12 @@ export const preferenceRuleInput = z.strictObject({
 export const preferenceCommandInput = z.discriminatedUnion('subaction', [
   z.strictObject({ subaction: z.literal('get'), partition: preferencePartitionSchema.optional(), forAssistant: z.boolean().optional(), actor: z.enum(['author', 'tool']).optional() }),
   z.strictObject({ subaction: z.literal('propose'), partition: preferencePartitionSchema, text: z.string().trim().min(1).max(300), scope: z.string().trim().max(40).optional(), actor: z.enum(['author', 'tool']).optional() }),
-  z.strictObject({ subaction: z.literal('apply'), partition: preferencePartitionSchema, text: z.string().trim().min(1).max(300), scope: z.string().trim().max(40).optional(), expectedRevision: z.string().optional(), confirmedReplace: z.boolean().optional(), confirmed: z.boolean().optional(), actor: z.enum(['author', 'tool']).optional(), authorRequest }),
-  z.strictObject({ subaction: z.literal('delete'), partition: preferencePartitionSchema, text: z.string().trim().min(1), actor: z.enum(['author', 'tool']).optional(), authorRequest }),
-  z.strictObject({ subaction: z.literal('confirm'), partition: preferencePartitionSchema, text: z.string().trim().min(1), actor: z.enum(['author', 'tool']).optional(), authorRequest }),
+  z.strictObject({ subaction: z.literal('apply'), partition: preferencePartitionSchema, text: z.string().trim().min(1).max(300), scope: z.string().trim().max(40).optional(), expectedRevision: z.string().optional(), confirmedReplace: z.boolean().optional(), confirmed: z.boolean().optional(), actor: z.enum(['author', 'tool']).optional() }),
+  z.strictObject({ subaction: z.literal('delete'), partition: preferencePartitionSchema, text: z.string().trim().min(1), actor: z.enum(['author', 'tool']).optional() }),
+  z.strictObject({ subaction: z.literal('confirm'), partition: preferencePartitionSchema, text: z.string().trim().min(1), actor: z.enum(['author', 'tool']).optional() }),
   z.strictObject({ subaction: z.literal('save-raw'), raw: z.string().max(20_000), actor: z.enum(['author', 'tool']).optional() }),
   z.strictObject({ subaction: z.literal('clue'), signature: z.string().trim().min(1).max(80), partition: preferencePartitionSchema, statement: z.string().trim().min(1).max(300), workKey: z.string().trim().min(1).max(160), scope: z.string().trim().max(40).optional(), actor: z.enum(['author', 'tool']).optional() }),
-  z.strictObject({ subaction: z.literal('suggestion'), signature: z.string().trim().min(1).max(80).optional(), decision: z.enum(['adopt', 'rewrite', 'ignore', 'disable', 'enable']), text: z.string().trim().max(300).optional(), partition: preferencePartitionSchema.optional(), scope: z.string().trim().max(40).optional(), expectedRevision: z.string().optional(), confirmedReplace: z.boolean().optional(), confirmed: z.boolean().optional(), actor: z.enum(['author', 'tool']).optional(), authorRequest }),
+  z.strictObject({ subaction: z.literal('suggestion'), signature: z.string().trim().min(1).max(80).optional(), decision: z.enum(['adopt', 'rewrite', 'ignore', 'disable', 'enable']), text: z.string().trim().max(300).optional(), partition: preferencePartitionSchema.optional(), scope: z.string().trim().max(40).optional(), expectedRevision: z.string().optional(), confirmedReplace: z.boolean().optional(), confirmed: z.boolean().optional(), actor: z.enum(['author', 'tool']).optional() }),
 ]);
 
 export type PreferenceSuggestion = {
@@ -354,7 +353,7 @@ export function resolvePreferenceSuggestion(store: ContentStore, input: {
 }
 
 export function runPreferenceCommand(store: ContentStore, command: z.infer<typeof preferenceCommandInput>) {
-  const actor = command.actor === 'tool' && !('authorRequest' in command && command.authorRequest) ? 'tool' : 'author';
+  const actor = command.actor ?? 'author';
   switch (command.subaction) {
     case 'get':
       return getPreferencesState(store, {
@@ -364,7 +363,7 @@ export function runPreferenceCommand(store: ContentStore, command: z.infer<typeo
     case 'propose': return proposePreferenceRule(store, command);
     case 'apply': {
       if (actor === 'tool') throw new StudioError(403, '写入偏好须由作者明确授意。观察到的模式请使用 clue');
-      const { subaction: _, actor: __, authorRequest: ___, ...input } = command;
+      const { subaction: _, actor: __, ...input } = command;
       return applyPreferenceRule(store, input, undefined, actor);
     }
     case 'delete':
@@ -381,7 +380,7 @@ export function runPreferenceCommand(store: ContentStore, command: z.infer<typeo
       return recordPreferenceClue(store, clue);
     }
     case 'suggestion': {
-      const { subaction: _, actor: __, authorRequest: ___, ...input } = command;
+      const { subaction: _, actor: __, ...input } = command;
       if (actor === 'tool') {
         throw new StudioError(403, '采纳、改写或调整偏好学习需作者明确授意。观察到的模式请使用 clue');
       }

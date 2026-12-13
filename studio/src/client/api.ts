@@ -13,6 +13,8 @@ if (typeof window !== 'undefined' && window.parent !== window) {
       sendLocation();
     }
     if (event.origin === parentOrigin && event.data?.type === 'cairn:studio-refresh') location.reload();
+    if (event.origin === parentOrigin && event.data?.type === 'cairn:studio-navigate' &&
+      typeof event.data.hash === 'string' && event.data.hash.startsWith('#')) location.hash = event.data.hash;
   });
   window.addEventListener('hashchange', sendLocation);
 }

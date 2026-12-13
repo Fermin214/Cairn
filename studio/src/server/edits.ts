@@ -65,7 +65,7 @@ function parseAppearanceChange(value: string) {
 export function readField(store: ContentStore, target: EditTarget) {
   if (target.kind === 'theme') {
     const current = appearance(store);
-    const value = canonicalJson(current);
+    const value = JSON.stringify(current);
     return { target, value, baseRevision: fieldRevision(target, value), affected: ['全站外观与主题样式'] };
   }
   const { locale, field } = target;
@@ -82,6 +82,11 @@ export function readField(store: ContentStore, target: EditTarget) {
   const value = (field === 'author' || field === 'greeting' || field === 'description'
     ? site[field][locale] : site.copy?.[field as typeof homeCopyFields[number]]?.[locale]) ?? '';
   return { target, value, baseRevision: fieldRevision(target, value), affected: field === 'author' ? ['每个网页的页脚与作者信息', 'RSS 条目的作者'] : [locale === 'en' ? '/en/' : '/'] };
+}
+
+function matchesFieldRevision(current: ReturnType<typeof readField>, revision: string) {
+  return current.baseRevision === revision || current.target.kind === 'theme' &&
+    fieldRevision(current.target, canonicalJson(JSON.parse(current.value))) === revision;
 }
 
 function writeFields(store: ContentStore, changes: z.infer<typeof changeSchema>[]) {
@@ -225,7 +230,7 @@ export function edit(store: ContentStore, request: z.infer<typeof editsInput>, a
     const changes = input.changes.map(change => {
       if (change.target.kind === 'theme') parseAppearanceChange(change.value);
       const current = readField(store, change.target);
-      if (current.baseRevision !== change.baseRevision) throw new StudioError(409, '字段已变化，请重新读取后生成差异');
+      if (!matchesFieldRevision(current, change.baseRevision)) throw new StudioError(409, '字段已变化，请重新读取后生成差异');
       if (seen.has(current.baseRevision)) throw new StudioError(400, '同一字段只可提出一项改动');
       seen.add(current.baseRevision);
       return { ...change, before: current.value, affected: current.affected };
@@ -253,7 +258,9 @@ export function edit(store: ContentStore, request: z.infer<typeof editsInput>, a
   const indexes = new Set(request.indexes ?? proposal.changes.map((_, index) => index));
   if ([...indexes].some(index => index >= proposal.changes.length)) throw new StudioError(400, '提案没有指定的差异');
   const changes = proposal.changes.filter((_, index) => indexes.has(index));
-  for (const change of changes) if (readField(store, change.target).baseRevision !== change.baseRevision) throw new StudioError(409, '字段已变化，请重新生成差异');
+  for (const change of changes) if (!matchesFieldRevision(readField(store, change.target), change.baseRevision)) {
+    throw new StudioError(409, '字段已变化，请重新生成差异');
+  }
   const id = randomUUID();
   const before = changes.some(change => change.target.kind === 'theme') ? appearance(store) : undefined;
   writeFields(store, changes);
@@ -326,7 +333,15 @@ export function mergeFields(before: unknown, next: unknown, disk: unknown, repor
         keys.splice(nextKey ? keys.indexOf(nextKey) : keys.length, 0, key);
       }
       for (const key of previous.keys()) if (!current.has(key) && incoming.has(key)) keys.push(key);
-      return keys.flatMap(key => mergeFields(previous.get(key), incoming.get(key), current.get(key), report, `${path}.${key}`) ?? []);
+      return keys.flatMap(key => {
+        const old = previous.get(key), replacement = incoming.get(key), actual = current.get(key);
+        const itemPath = `${path}.${key}`;
+        if (old && replacement && actual) return [mergeFields(old, replacement, actual, report, itemPath)];
+        if (equal(old, replacement)) return actual ?? [];
+        const conflict = !equal(old, actual) && !equal(replacement, actual);
+        report(itemPath, conflict);
+        return (conflict ? actual : replacement) ?? [];
+      });
     }
   }
   if (fields(disk) && (fields(before) || before === undefined) && (fields(next) || next === undefined)) {
@@ -350,7 +365,9 @@ export function mergeEntry(entry: Entry | undefined, input: EntityValues & { bas
   const body = input.body && Object.fromEntries(Object.entries(input.body).map(([locale, value]) => [locale, lf(value)]));
   const disk = entryValues(entry);
   if (!entry?.saved) {
-    if (baseRevision && entry?.revision !== baseRevision) throw new StudioError(409, '条目已被删除，请核对本地草稿');
+    if ((baseRevision || before) && (!baseRevision || entry?.revision !== baseRevision)) {
+      throw new StudioError(409, '条目已被删除，请核对本地草稿');
+    }
     return { data: input.data, body };
   }
   if (baseRevision === entry.revision || !requireVersion && !before && !baseRevision) return { data: input.data ?? disk?.data, body };
