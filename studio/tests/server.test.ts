@@ -966,11 +966,63 @@ describe('发布与内容仓边界', () => {
         expect(patchRes.statusCode).toBe(200);
         const withProfile = (await app.inject({ method: 'GET', url: '/api/overview', headers: freshHeaders })).json<Overview>();
         expect(withProfile.profileReady).toBe(true);
+
+        freshStore.save('now', 'index', { data: [{ id: 'n1', active: true, text: { zh: '本地近况' }, status: 'published' }] });
+        const withNow = (await app.inject({ method: 'GET', url: '/api/overview', headers: freshHeaders })).json<Overview>();
+        expect(withNow.recent.find(item => item.kind === 'now')?.status).toBe('local');
       } finally {
         await app.close();
       }
     } finally {
       rmSync(fresh, { recursive: true, force: true });
+    }
+  });
+
+  it('外观按组补丁保留已有 theme.css，导航按项合并且对象键序差异不误报 409', async () => {
+    const app = await createApp({ directory, ffmpeg: false });
+    try {
+      writeFileSync(store.path('theme.css'), '.hero-greeting { letter-spacing: 0.04em; }\n');
+      const patchTheme = await app.inject({
+        method: 'PATCH',
+        url: '/api/appearance',
+        headers: workspaceHeaders(),
+        payload: { typography: 'sans' },
+      });
+      expect(patchTheme.statusCode).toBe(200);
+      expect(readFileSync(store.path('theme.css'), 'utf8')).toContain('letter-spacing: 0.04em');
+
+      const site0 = store.site();
+      const heroSet = await app.inject({
+        method: 'PATCH',
+        url: '/api/home',
+        headers: workspaceHeaders(),
+        payload: [{ field: 'hero', before: site0.hero ?? null, value: { dark: { mediaId: 'pine', x: 50, y: 50 }, light: { mediaId: 'pine', x: 50, y: 50 } } }],
+      });
+      expect(heroSet.statusCode).toBe(200);
+      const heroReorderedBefore = await app.inject({
+        method: 'PATCH',
+        url: '/api/home',
+        headers: workspaceHeaders(),
+        payload: [{ field: 'hero', before: { light: { y: 50, x: 50, mediaId: 'pine' }, dark: { y: 50, x: 50, mediaId: 'pine' } }, value: { light: { mediaId: 'pine', x: 30, y: 50 }, dark: { mediaId: 'pine', x: 50, y: 50 } } }],
+      });
+      expect(heroReorderedBefore.statusCode).toBe(200);
+
+      expect((await app.inject({
+        method: 'PATCH',
+        url: '/api/home',
+        headers: workspaceHeaders(),
+        payload: [{ field: 'sections.projects.navPosition', before: null, value: 'header' }],
+      })).statusCode).toBe(200);
+      expect((await app.inject({
+        method: 'PATCH',
+        url: '/api/settings/site',
+        headers: workspaceHeaders(),
+        payload: { sections: { about: { public: false } } },
+      })).statusCode).toBe(200);
+      expect(store.site().sections?.projects?.navPosition).toBe('header');
+      expect(store.site().sections?.about?.public).toBe(false);
+    } finally {
+      await app.close();
     }
   });
 });

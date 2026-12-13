@@ -156,8 +156,7 @@ export class LocalCommands {
         if (isExampleWorkspace(store.root) && command.action !== 'read') throw new StudioError(403, '请先建立自己的站点');
         const result = runEdit(store, command, this.sessions);
         if (command.action === 'apply') {
-          const remaining = result && typeof result === 'object' && 'remaining' in result ? Number(result.remaining) : 0;
-          await preview.notifyContentChanged(remaining === 0 ? { clearedProposal: command.id } : undefined);
+          await preview.notifyContentChanged({ clearedProposal: command.id });
         } else if (command.action === 'undo') {
           await preview.notifyContentChanged();
         }

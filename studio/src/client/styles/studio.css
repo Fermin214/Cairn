@@ -521,6 +521,9 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .publication-diff pre { white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 200px; overflow: auto; }
 
 :root { scrollbar-width: thin; scrollbar-color: var(--ink-faint) var(--bg); }
+@media (min-width: 841px) and (max-width: 1600px) {
+  #root:has(> .workspace > .design-shell) { --sidebar-width: 208px; }
+}
 .workspace:has(> .design-shell) { padding: 0; overflow: hidden; }
 .workspace > .design-shell { max-width: none; height: 100dvh; display: flex; flex-direction: column; position: relative; }
 .design-shell[data-preview-mode] { height: 100dvh; }
@@ -571,8 +574,8 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
   flex: 1;
   min-height: 0;
   display: flex;
-  padding: 14px 18px 18px;
-  gap: 16px;
+  padding: 12px 14px 14px;
+  gap: 12px;
 }
 .design-shell[data-preview-mode] .home-workbench { padding: 0; gap: 0; }
 .home-canvas { position: relative; flex: 1; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; align-items: center; }
@@ -607,7 +610,7 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .canvas-message { padding: 24px; }
 
 .home-inspector {
-  inline-size: 336px;
+  inline-size: 308px;
   flex: none;
   overflow: auto;
   border: 1px solid var(--border);
@@ -615,10 +618,13 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
   background: var(--bg);
   scrollbar-width: thin;
 }
+@media (min-width: 1680px) {
+  .home-inspector { inline-size: 332px; }
+}
 .home-workbench[data-overlay="true"] .home-inspector {
   position: absolute;
   z-index: 4;
-  inset: 14px 18px 18px auto;
+  inset: 12px 14px 14px auto;
   box-shadow: -8px 8px 24px rgba(24, 30, 26, 0.14);
 }
 [data-theme="dark"] .home-workbench[data-overlay="true"] .home-inspector {

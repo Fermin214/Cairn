@@ -50,7 +50,7 @@ export interface RecentEdit {
   kind: Kind;
   key: string;
   label: string;
-  status: 'draft' | 'published';
+  status: 'draft' | 'local' | 'published';
   updatedAt: number;
 }
 export interface Overview {

@@ -6,7 +6,8 @@
   html.cairn-canvas-preview [data-cairn-inline="description"][data-cairn-empty="1"] { display: none; }
   .cairn-canvas-copy { display: block; field-sizing: content; inline-size: 100%; min-inline-size: 2ch; resize: none;
     padding: 0; border: 0; background: transparent; color: inherit; font: inherit; line-height: inherit; text-align: inherit; overflow: hidden; }
-  .footer-brand-title .cairn-canvas-copy { inline-size: auto; max-inline-size: min(270px, 65vw); }
+  .footer-brand-title .cairn-canvas-copy,
+  .section-label-link .cairn-canvas-copy { inline-size: auto; max-inline-size: min(270px, 65vw); display: inline-block; }
   .cairn-canvas-copy::placeholder { color: var(--ink-faint); opacity: 1; }
   html.cairn-show-empty:not(.cairn-canvas-preview) .cairn-canvas-copy:placeholder-shown:not(:focus) {
     border-bottom: 1px dashed color-mix(in srgb, var(--accent) 48%, transparent);
@@ -65,6 +66,11 @@
         if (path === location.pathname) document.fonts.ready.then(() => scrollTo(0, y));
       } catch {}
     }
+    const hashScroll = Number(new URLSearchParams(location.hash.slice(1)).get('cairn-scroll'));
+    if (Number.isFinite(hashScroll) && hashScroll > 0) {
+      history.replaceState(null, '', location.pathname + location.search);
+      document.fonts.ready.then(() => requestAnimationFrame(() => scrollTo(0, hashScroll)));
+    }
     const decorateLink = link => {
       const url = new URL(link.href);
       if (url.origin === location.origin && !/\.[a-z0-9]+$/i.test(url.pathname)) {
@@ -84,19 +90,52 @@
     refreshLinks();
 
     const translate = (zh, en) => locale === 'zh' ? zh : en;
-    const copy = {
+    const ariaLabels = {
+      greeting: translate('首屏问候', 'Greeting'),
+      description: translate('站点简介', 'Site description'),
+      author: translate('作者署名', 'Author name'),
+      homeRecentWriting: translate('最近文章标题', 'Recent writing title'),
+      homeRecentGames: translate('近期游戏标题', 'Recent games title'),
+      homeFeaturedAlbums: translate('精选影集标题', 'Featured albums title'),
+    };
+    const placeholders = {
       greeting: translate('写一句首屏问候', 'Write a greeting'),
       description: translate('写几句自我介绍', 'Write a short introduction'),
       author: translate('作者署名', 'Author name'),
     };
     const inputs = new Map();
+    const fieldState = new Map();
     let changedAt = 0;
     let timer;
     let stale = false;
     let navigating = false;
+
+    const applyPreviewLock = isPreview => {
+      for (const [key, input] of inputs.entries()) {
+        const entry = fieldState.get(key);
+        if (!entry) continue;
+        if (isPreview) {
+          input.disabled = true;
+          input.readOnly = true;
+          input.tabIndex = -1;
+          if (entry.isLink) entry.field.replaceChildren(document.createTextNode(input.value || entry.fallbackText));
+        } else {
+          input.disabled = false;
+          input.readOnly = false;
+          input.removeAttribute('tabindex');
+          if (entry.isLink && !entry.field.contains(input)) entry.field.replaceChildren(input);
+        }
+      }
+    };
+
     document.addEventListener('click', event => {
       const link = event.target.closest?.('a[href]');
-      if (link?.target || !link || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (!link) return;
+      if (!root.classList.contains('cairn-canvas-preview') && link.hasAttribute('data-cairn-inline')) {
+        event.preventDefault();
+        return;
+      }
+      if (link.target || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const target = new URL(link.href);
       if (target.origin === location.origin && (target.pathname !== location.pathname || target.search !== location.search)) {
         navigating = true;
@@ -115,12 +154,13 @@
       const { cairnInline: key, cairnRaw: raw } = field.dataset;
       const fallbackText = field.textContent ?? '';
       const rawValue = raw !== undefined ? raw : fallbackText;
+      const isSectionHeading = key === 'homeRecentWriting' || key === 'homeRecentGames' || key === 'homeFeaturedAlbums';
       const input = document.createElement('textarea');
       input.className = 'cairn-canvas-copy';
       input.rows = 1;
-      input.setAttribute('aria-label', copy[key] ?? key);
+      input.setAttribute('aria-label', ariaLabels[key] ?? key);
       input.value = rawValue;
-      input.placeholder = rawValue ? (copy[key] ?? '') : (key === 'greeting' || key === 'author' ? (fallbackText || copy[key] || '') : (copy[key] ?? ''));
+      input.placeholder = rawValue ? (placeholders[key] ?? fallbackText) : (key === 'description' ? placeholders.description : (fallbackText || placeholders[key] || ''));
       if (!rawValue.trim()) field.dataset.cairnEmpty = '1';
       let composing = false;
       let previous = input.value;
@@ -129,6 +169,7 @@
         else field.dataset.cairnEmpty = '1';
       };
       const edit = () => {
+        if (root.classList.contains('cairn-canvas-preview')) return;
         if (composing || previous === input.value) return;
         previous = input.value;
         changedAt = performance.now();
@@ -138,7 +179,7 @@
       input.addEventListener('focus', () => {
         clearTimeout(timer);
         if (!root.classList.contains('cairn-canvas-preview')) {
-          send('focus-panel', { panel: 'card', anchor: key });
+          send('focus-panel', { panel: isSectionHeading ? 'structure' : 'card', anchor: isSectionHeading ? 'home' : key });
         }
       });
       input.addEventListener('compositionstart', () => { composing = true; });
@@ -150,7 +191,21 @@
       });
       field.replaceChildren(input);
       inputs.set(key, input);
+      fieldState.set(key, {
+        field,
+        fallbackText,
+        isLink: field.tagName === 'A',
+        setSynced: nextVal => {
+          previous = nextVal;
+          if (document.activeElement !== input) {
+            input.value = nextVal;
+            syncEmpty();
+          }
+        },
+      });
     }
+    applyPreviewLock(root.classList.contains('cairn-canvas-preview'));
+
     for (const [selector, panel, anchor, label] of [
       ['.nav-group', 'structure', 'nav', translate('编辑导航', 'Edit navigation')],
       ['.footer-links, .hero-socials', 'card', 'links', translate('编辑链接', 'Edit links')],
@@ -181,18 +236,24 @@
       if (data.type === 'cairn:appearance' && typeof data.css === 'string') {
         appearance.textContent = data.css;
       } else if (data.type === 'cairn:mode') {
-        root.classList.toggle('cairn-canvas-preview', data.mode === 'preview');
+        const isPreview = data.mode === 'preview';
+        root.classList.toggle('cairn-canvas-preview', isPreview);
         if (typeof data.showEmpty === 'boolean') root.classList.toggle('cairn-show-empty', data.showEmpty);
+        applyPreviewLock(isPreview);
         refreshLinks();
       } else if (data.type === 'cairn:set-theme' && (data.theme === 'light' || data.theme === 'dark')) {
         root.dataset.theme = data.theme;
         try { localStorage.setItem('cairn-theme', data.theme); } catch {}
       } else if (data.type === 'cairn:focus-field' && typeof data.field === 'string') {
         const target = inputs.get(data.field);
-        if (target) {
+        if (target && !root.classList.contains('cairn-canvas-preview')) {
           root.classList.add('cairn-show-empty');
           target.scrollIntoView({ behavior: 'smooth', block: 'center' });
           target.focus({ preventScroll: true });
+        }
+      } else if (data.type === 'cairn:sync-copy' && data.values && typeof data.values === 'object') {
+        for (const [key, value] of Object.entries(data.values)) {
+          if (typeof value === 'string') fieldState.get(key)?.setSynced(value);
         }
       } else if (data.type === 'cairn:hero-position' && typeof data.x === 'number' && typeof data.y === 'number') {
         const img = document.querySelector('.hero-portrait');

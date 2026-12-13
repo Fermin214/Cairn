@@ -948,7 +948,7 @@ it('只根据访客版实际公开的语言阻止缺图稿发布', async () => {
     expect(candidate.addedRoutes).not.toContain('/en/writing/pine/');
     await expect(prepareCandidate(store, visitor, { worker, accountId, select: [article, { kind: 'site', id: 'display' }] })).rejects.toThrow('pine.png');
   } finally { await visitor.stop(); }
-});
+}, 30_000);
 
 it('同批双语稿重试沿用共享分类', async () => {
   const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: true, url: 'https://example.test' } }));

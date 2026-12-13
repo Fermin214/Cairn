@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { artalkBaseUrl, operationId, preferencePartitionSchema, sectionVisibility, siteSchema, themeSchema, themeModes } from '@cairn/shared';
 import { collections, isWritingCollection, workspaceHeader, writingPages } from '../contracts.ts';
 import type { Collection, Entry, MediaImportResult, Overview } from '../contracts.ts';
-import { homeFieldLabel, homeFieldNames, homeFieldValue, setHomeField } from '../home-fields.ts';
+import { canonicalJson, homeFieldLabel, homeFieldNames, homeFieldValue, setHomeField } from '../home-fields.ts';
 import { cleanupStaleProposals, recordArticleRefinementClues } from './edits.ts';
 import { hash, StudioError } from './fs-utils.ts';
 import { importMoerise, moeriseConfigured, moeriseNotes, translate } from './external.ts';
@@ -146,7 +146,14 @@ export async function createApp(options: { directory: string; clientDirectory?: 
       if (kind === 'now') files.push('site.json');
       const updatedAt = Math.max(...files.map(file => statSync(store.path(file), { throwIfNoEntry: false })?.mtimeMs ?? 0));
       if (kind === 'gallery') albumDates.set(key, new Date(updatedAt).toISOString());
-      recent.push({ kind, key, label: kind === 'now' ? '首页近况' : label, status: draft ? 'draft' : 'published', updatedAt });
+      const onlineStore = publicationState.state === 'live' ? publicationState.last?.store : undefined;
+      const isOnline = !!onlineStore && (
+        kind === 'now' ? (onlineStore.get('now', 'index')?.data.length ?? 0) > 0
+          : (kind === 'about' || kind === 'projects') ? Object.values(onlineStore.get(kind, 'index')?.body ?? {}).some(b => b.trim().length > 0)
+            : !!onlineStore.get(kind, key)
+      );
+      const status: 'draft' | 'local' | 'published' = draft ? 'draft' : isOnline ? 'published' : 'local';
+      recent.push({ kind, key, label: kind === 'now' ? '首页近况' : label, status, updatedAt });
     }
     recent.sort((a, b) => b.updatedAt - a.updatedAt);
 
@@ -241,8 +248,8 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     const changes = z.array(z.strictObject({ field: z.enum(homeFieldNames), before: z.json(), value: z.json() })).parse(request.body);
     const site = store.site();
     for (const { field, before, value } of changes) {
-      const current = JSON.stringify(homeFieldValue(site, field));
-      if (current !== JSON.stringify(before) && current !== JSON.stringify(value)) {
+      const current = canonicalJson(homeFieldValue(site, field));
+      if (current !== canonicalJson(before) && current !== canonicalJson(value)) {
         throw new StudioError(409, `「${homeFieldLabel(field)}」已在别处修改。你的输入已保留。`);
       }
     }
@@ -336,32 +343,37 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     batch.addAttachments(files, path && reference !== undefined ? { path, reference } : undefined);
     return { id, rows: batch.rows };
   });
-  app.post('/api/obsidian/apply', request => {
+  app.post('/api/obsidian/apply', async request => {
     const input = z.object({ id: operationId, rows: z.array(z.object({ path: z.string(), category: z.string().optional(), date: z.iso.date().optional() })), redirects: z.boolean().optional(), acceptSuggestions: z.boolean().optional() }).parse(request.body);
     if (migration?.id !== input.id) throw new StudioError(409, '导入清单已更新，请重新扫描');
-    return migration.apply(input.rows, input.redirects, input.acceptSuggestions);
+    const result = await migration.apply(input.rows, input.redirects, input.acceptSuggestions);
+    await preview.notifyContentChanged();
+    return result;
   });
   app.delete('/api/obsidian/scan', request => {
     const input = z.object({ id: operationId }).optional().parse(request.body);
     if (!input || migration?.id === input.id) migration = undefined;
     return { closed: true };
   });
-  app.post('/api/articles/categories', request => {
+  app.post('/api/articles/categories', async request => {
     const { ids, category } = z.object({ ids: z.array(z.string()), category: z.string() }).parse(request.body);
     if (!store.site().articleCategories.some(item => item.id === category)) throw new StudioError(400, '请选择已有分类');
     for (const id of ids) {
       const article = store.get('articles', id);
       if (article) store.save('articles', id, { data: { ...article.data, category } });
     }
+    await preview.notifyContentChanged();
     return { count: ids.length };
   });
   app.get('/api/writing/paths', () => [...vaultFiles(writingDirectory(store, settings(), true).directory).keys()].filter(path => /\.md$/i.test(path)).sort());
   app.get<{ Params: { id: string; locale: string } }>('/api/writing/:id/:locale', request =>
     readWritingSource(store, request.params.id, z.enum(['zh', 'en']).parse(request.params.locale)));
-  app.post<{ Params: { id: string; locale: string } }>('/api/writing/:id/:locale', request => {
+  app.post<{ Params: { id: string; locale: string } }>('/api/writing/:id/:locale', async request => {
     const input = z.object({ action: z.enum(writingActionNames), path: z.string().optional(), body: z.string().optional(), revision: z.string().optional(),
       resolution: z.enum(['source', 'cairn']).optional() }).parse(request.body);
-    return editWritingSource(library, request.params.id, z.enum(['zh', 'en']).parse(request.params.locale), input);
+    const result = await editWritingSource(library, request.params.id, z.enum(['zh', 'en']).parse(request.params.locale), input);
+    await preview.notifyContentChanged();
+    return result;
   });
   app.put('/api/settings/writing', async request => {
     const sharedWriting = settingsSchema.shape.sharedWriting.parse(request.body);
@@ -434,8 +446,20 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   });
   app.patch('/api/settings/site', async request => {
     const patch = z.object({ name: z.unknown(), url: z.unknown(), bilingual: z.unknown(),
-      showReadTime: z.unknown(), sections: z.unknown() }).partial().parse(request.body);
-    const saved = store.save('site', 'index', { data: siteSchema.parse({ ...store.site(), ...patch }) });
+      showReadTime: z.unknown(), sections: z.record(z.string(), z.record(z.string(), z.unknown())).optional() }).partial().parse(request.body);
+    const current = store.site();
+    let mergedSections = current.sections;
+    if (patch.sections) {
+      const nextSections: Record<string, unknown> = { ...(current.sections ?? {}) };
+      for (const [key, value] of Object.entries(patch.sections)) {
+        const prev = (nextSections[key] && typeof nextSections[key] === 'object' ? nextSections[key] : {}) as Record<string, unknown>;
+        const merged = { ...prev, ...value };
+        if (merged.label === undefined) delete merged.label;
+        nextSections[key] = merged;
+      }
+      mergedSections = nextSections as typeof current.sections;
+    }
+    const saved = store.save('site', 'index', { data: siteSchema.parse({ ...current, ...patch, ...(patch.sections ? { sections: mergedSections } : {}) }) });
     await preview.notifyContentChanged();
     return saved;
   });
@@ -484,7 +508,35 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   }
   app.get('/api/appearance', () => ({ ...appearance(store), history: themeHistory(store) }));
   app.put('/api/appearance', async request => {
-    const saved = saveAppearance(store, z.object({ theme: themeSchema, css: z.string() }).parse(request.body));
+    const input = z.object({ theme: themeSchema, css: z.string().optional() }).parse(request.body);
+    const current = appearance(store);
+    const nextTheme = {
+      ...input.theme,
+      ...(input.css === undefined && input.theme.customCss === undefined && current.theme.customCss !== undefined
+        ? { customCss: current.theme.customCss } : {}),
+    };
+    const saved = saveAppearance(store, { theme: nextTheme, css: input.css ?? current.css });
+    await preview.notifyContentChanged();
+    return saved;
+  });
+  app.patch('/api/appearance', async request => {
+    const input = z.object({
+      colors: themeSchema.shape.colors.nullable().optional(),
+      typography: themeSchema.shape.typography.nullable().optional(),
+      density: themeSchema.shape.density.nullable().optional(),
+      customCss: themeSchema.shape.customCss.nullable().optional(),
+      css: z.string().optional(),
+    }).parse(request.body);
+    const current = appearance(store);
+    const nextTheme: Record<string, unknown> = { ...current.theme, version: 1 as const };
+    for (const key of ['colors', 'typography', 'density', 'customCss'] as const) {
+      if (input[key] === null) delete nextTheme[key];
+      else if (input[key] !== undefined) nextTheme[key] = input[key];
+    }
+    const saved = saveAppearance(store, {
+      theme: themeSchema.parse(nextTheme),
+      css: input.css ?? current.css,
+    });
     await preview.notifyContentChanged();
     return saved;
   });

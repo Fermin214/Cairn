@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { CloudflareAccount, CloudflareLogin, DependencyChoice, PublicationReceipt, PublishChange, PublishDependency, PublishOptions } from '../../contracts.ts';
 import { api, ApiError } from '../api.ts';
 import { useStudio } from '../context.ts';
+import { discardIncompleteDrafts, findIncompleteDraftsForPublish } from './incompleteDrafts.ts';
+import type { IncompletePublishItem } from './incompleteDrafts.ts';
 import { Button, Modal, Select, TextField } from './ui.tsx';
 
 type ArticleVisibility = { bilingual: boolean; writing: boolean };
@@ -14,7 +16,8 @@ const parts = { zh: '中文', en: '英文', shared: '共用信息' };
 const changeName = (change: PublishChange) => `${labels[change.action]} ${change.label}${change.part ? `（${parts[change.part]}）` : ''}`;
 
 function PublishDialog({ promote, articles, close, finish, beforePublish }: { promote: PublishOptions['promote']; articles?: string[]; close(): void; finish(accessible?: boolean): Promise<void>; beforePublish?(): Promise<boolean> }) {
-  const { overview, flushEdits } = useStudio();
+  const { overview, flushEdits, navigate } = useStudio();
+  const [incompleteItems, setIncompleteItems] = useState<IncompletePublishItem[]>([]);
   const last = overview?.publication?.last;
   const [worker, setWorker] = useState(last?.worker ?? 'cairn');
   const [accountId, setAccountId] = useState(last?.accountId ?? '');
@@ -94,9 +97,17 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
     setSelected(result.changes.filter(item => !item.error && (initial.has(key(item)) ||
       (promote ? item.kind === promote.kind && item.id === promote.key : articles ? item.kind === 'articles' && articles.includes(item.id) : !!result.last && !item.draft))).map(key));
   }
-  async function prepare() {
+  async function prepare(ignoreIncomplete = false) {
     if (!beforePublish && !await flushEdits()) return;
     const select = plan!.changes.filter(item => selected.includes(key(item))).map(({ kind, id, part }) => ({ kind, id, part }));
+    if (!ignoreIncomplete && overview?.contentDirectory) {
+      const pendingIncomplete = findIncompleteDraftsForPublish(overview.contentDirectory, select, full);
+      if (pendingIncomplete.length) {
+        setIncompleteItems(pendingIncomplete);
+        return;
+      }
+    }
+    setIncompleteItems([]);
     const input = { worker, accountId, select, full, resolutions };
     const related = await api<PublishDependency[]>('/publish/dependencies', 'POST', input);
     setDependencies(related);
@@ -144,12 +155,25 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
             <div><span className="meta">本地稿</span><pre>{item.after || '空'}</pre></div></div>
         </details>}</li>;
         })}</ul>
+        {!!incompleteItems.length && <section className="form-stack" role="alert">
+          <h2>发现未填完的本机输入</h2>
+          <ul className="rows">{incompleteItems.map(item => <li key={item.label} className="split">
+            <span>{item.label}</span>
+            <Button className="text-button" onClick={() => { close(); navigate(item.targetHash); }}>去补齐</Button>
+          </li>)}</ul>
+          <div className="actions">
+            <Button disabled={busy} onClick={() => void task(async () => {
+              if (overview?.contentDirectory) discardIncompleteDrafts(overview.contentDirectory, incompleteItems.map(item => item.kind));
+              await prepare(true);
+            })}>放弃未完成项并继续</Button>
+          </div>
+        </section>}
         {!!dependencies.length && <section className="form-stack"><h2>发布依赖</h2>{dependencies.map(item =>
           <Select key={item.id} label={item.label} value={resolutions[item.id] ?? ''} options={[[ '', '选择处置'], ...item.choices.map(choice =>
             [choice, { keep: '保留旧值', remove: '解除引用', publish: '一并发布' }[choice]] as const)]}
             onChange={choice => { if (choice) setResolutions(current => ({ ...current, [item.id]: choice as DependencyChoice })); }} />)}</section>}
-        <div className="actions modal-actions"><Button disabled={busy} onClick={() => setPlan(undefined)}>返回</Button>
-          <Button primary disabled={busy || (!selected.length && !full) || dependencies.some(item => !item.choices.includes(resolutions[item.id]))} onClick={() => void task(prepare)}>{busy ? '正在准备…' : '生成访客版'}</Button></div>
+        <div className="actions modal-actions"><Button disabled={busy} onClick={() => { setIncompleteItems([]); setPlan(undefined); }}>返回</Button>
+          <Button primary disabled={busy || (!selected.length && !full) || dependencies.some(item => !item.choices.includes(resolutions[item.id]))} onClick={() => void task(() => prepare(false))}>{busy ? '正在准备…' : '生成访客版'}</Button></div>
       </>}
       {candidate && <>
         <p className="publish-address">{candidate.url}</p>

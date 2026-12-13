@@ -3,7 +3,7 @@ import type { Locale } from '@cairn/shared';
 import type { Collection, Entry, Overview } from '../contracts.ts';
 import { api } from './api.ts';
 
-export type SwitchHint = { locale?: Locale; selection?: Record<string, unknown> };
+export type SwitchHint = { locale?: Locale; route?: string; scrollY?: number; selection?: Record<string, unknown> };
 
 export interface StudioContext {
   overview?: Overview;

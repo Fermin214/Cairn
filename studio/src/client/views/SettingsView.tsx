@@ -76,8 +76,32 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
     if (inFlight.current) await inFlight.current;
     if (composing.current) return false;
     const snapshot = latest.current;
-    const patch = Object.fromEntries(autoFields.filter(key => JSON.stringify(snapshot[key]) !== JSON.stringify(written.current[key]))
-      .map(key => [key, key === 'sections' ? Object.fromEntries(Object.entries(snapshot.sections ?? {}).map(([id, value]) => [id, { ...value, label: optionalText(value.label) }])) : snapshot[key]]));
+    const patch: Record<string, unknown> = {};
+    for (const key of autoFields) {
+      if (JSON.stringify(snapshot[key]) === JSON.stringify(written.current[key])) continue;
+      if (key !== 'sections') {
+        patch[key] = snapshot[key];
+        continue;
+      }
+      const prevSections = written.current.sections ?? {};
+      const nextSections = snapshot.sections ?? {};
+      const diffSections: Record<string, Record<string, unknown>> = {};
+      for (const id of Object.keys({ ...prevSections, ...nextSections }) as Section[]) {
+        const prevVal = prevSections[id];
+        const nextVal = nextSections[id];
+        if (JSON.stringify(prevVal) === JSON.stringify(nextVal)) continue;
+        const entryDiff: Record<string, unknown> = {};
+        const prevRec = (prevVal ?? {}) as Record<string, unknown>;
+        const nextRec = (nextVal ?? {}) as Record<string, unknown>;
+        for (const prop of Object.keys({ ...prevRec, ...nextRec })) {
+          const val = prop === 'label' ? optionalText(nextRec.label as Site['author']) : nextRec[prop];
+          const old = prop === 'label' ? optionalText(prevRec.label as Site['author']) : prevRec[prop];
+          if (JSON.stringify(val) !== JSON.stringify(old)) entryDiff[prop] = val;
+        }
+        if (Object.keys(entryDiff).length) diffSections[id] = entryDiff;
+      }
+      if (Object.keys(diffSections).length) patch.sections = diffSections;
+    }
     if (!Object.keys(patch).length) return true;
     inFlight.current = (async () => {
       const failures: typeof errors = {};

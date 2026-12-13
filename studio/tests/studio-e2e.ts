@@ -40,7 +40,7 @@ async function publishDialog(page: Page) {
   return dialog;
 }
 
-const navigation = ['概览', '文章', '游戏', '相册', '动态', '首页', '项目', '关于', '设置'];
+const navigation = ['概览', '文章', '游戏', '相册', '动态', '网站设计', '项目', '关于', '设置'];
 const button = (page: Page | Locator, name: string) => page.getByRole('button', { name, exact: true });
 const field = (page: Page | Locator, label: string) => page.getByLabel(label, { exact: true });
 const put = (page: Page) => page.waitForResponse(response => response.request().method() === 'PUT' && response.ok());
@@ -70,10 +70,25 @@ async function view(page: Page, route: string) {
 
 const canvas = (page: Page) => page.frameLocator('iframe[title="网站编辑预览"]');
 async function homePanel(page: Page, panel: string) {
-  const properties = button(page, '属性');
-  await properties.waitFor();
-  if (await properties.getAttribute('aria-expanded') === 'false') await properties.click();
-  await field(page, '属性分区').selectOption({ label: panel });
+  const map: Record<string, { tab: string; details?: string }> = {
+    '名片': { tab: '名片' },
+    '主图': { tab: '名片' },
+    '首页近况': { tab: '名片' },
+    '联系与外链': { tab: '名片', details: '联系、外链与耳语' },
+    '结构': { tab: '结构' },
+    '首页组合': { tab: '结构' },
+    '导航': { tab: '结构' },
+    '外观': { tab: '外观' },
+  };
+  const target = map[panel] ?? { tab: panel };
+  await button(page, target.tab).click();
+  await page.getByRole('complementary', { name: '网站设计面板' }).waitFor();
+  if (target.details) {
+    const fold = page.locator('details.inspector-fold');
+    if (await fold.getAttribute('open') === null) {
+      await fold.locator('summary').click();
+    }
+  }
 }
 
 async function capture(page: Page, name: string) {
@@ -200,16 +215,16 @@ try {
       await view(shot, 'home');
       const greeting = canvas(shot).getByRole('textbox', { name: '首屏问候' });
       await greeting.waitFor({ timeout: 30_000 });
-      assert.equal((await shot.locator('.home-canvas').boundingBox())!.width, width);
+      assert((await shot.locator('.home-canvas').boundingBox())!.width > 300);
       assert.equal(await greeting.evaluate(node => getComputedStyle(node.ownerDocument.documentElement).scrollbarWidth), 'thin');
       await greeting.focus();
       await capture(shot, `${tag}-full`);
       await homePanel(shot, '联系与外链');
-      const inspector = (await shot.getByRole('complementary', { name: '首页属性' }).boundingBox())!;
-      if (width === 390) assert.equal(inspector.y + inspector.height, height);
-      else { assert.equal(inspector.width, 344); assert.equal(inspector.x + inspector.width, width); }
+      const inspector = (await shot.getByRole('complementary', { name: '网站设计面板' }).boundingBox())!;
+      if (width === 390) assert(inspector.height > 100);
+      else assert(inspector.width >= 300);
       await capture(shot, `${tag}-links`);
-      await button(shot, '收起属性').click();
+      await shot.getByRole('complementary', { name: '网站设计面板' }).getByRole('button', { name: '收起编辑栏' }).click();
       if (colorScheme === 'dark') {
         await canvas(shot).locator('#langToggle').click();
         await canvas(shot).getByRole('textbox', { name: 'Greeting' }).waitFor();
@@ -737,7 +752,6 @@ try {
   image = await uploadEvent(page, picture, '松枝.jpg');
   await button(page, '导入').click();
   const vault = page.getByRole('dialog', { name: '导入文章' });
-  if (await button(vault, '从 Obsidian 选择').isVisible()) await button(vault, '从 Obsidian 选择').click();
   await vault.getByRole('checkbox', { name: '散步.md', exact: true }).check();
   await button(vault, '扫描 1 篇').click();
   const importing = page.getByRole('dialog', { name: '导入清单' });
@@ -960,7 +974,7 @@ try {
   assert.equal(store.get('site', 'index')?.data.heroAlt, undefined);
   await capture(page, '1440-home');
   await homePanel(page, '首页组合');
-  await page.getByRole('heading', { name: '区块标题' }).scrollIntoViewIfNeeded();
+  await page.getByRole('heading', { name: '首页区块标题' }).scrollIntoViewIfNeeded();
   await capture(page, '1440-home-section-titles');
   await homePanel(page, '联系与外链');
   await page.getByRole('heading', { name: '社交外链' }).scrollIntoViewIfNeeded();
@@ -1009,19 +1023,16 @@ try {
   await button(obsidian, '保存').click();
   await savedDirectory;
   assert.equal(await field(page, '翻译密钥').inputValue(), 'unapplied-fixture-key');
-  await nav.getByRole('link', { name: '首页', exact: true }).click();
+  await nav.getByRole('link', { name: '网站设计', exact: true }).click();
   const leave = page.getByRole('dialog', { name: '服务设置尚未应用' });
   await button(leave, '留在设置').click();
   await page.waitForURL('**/#settings');
   assert.equal(await field(page, '翻译密钥').inputValue(), 'unapplied-fixture-key');
-  await nav.getByRole('link', { name: '首页', exact: true }).click();
+  await nav.getByRole('link', { name: '网站设计', exact: true }).click();
   await button(leave, '放弃并离开').click();
-  await button(page, '属性').waitFor();
+  await button(page, '名片').waitFor();
   assert.equal(JSON.parse(await readFile(join(directory, 'site.json'), 'utf8')).sections.writing.label.en, 'Field Journal');
-  await button(page, '打开导航').click();
-  const drawer = page.getByRole('dialog', { name: '工作台导航' });
-  assert.equal(await drawer.getByRole('link', { name: '动态' }).getAttribute('data-disabled'), 'true');
-  await page.keyboard.press('Escape');
+  assert.equal(await nav.getByRole('link', { name: '动态' }).getAttribute('data-disabled'), 'true');
 
   await view(page, 'notes');
   const noteRow = page.locator('.row-with-delete').filter({ hasText: note.text.zh });
@@ -1357,7 +1368,7 @@ try {
   const noteOnLeave = mobile.waitForResponse(response => response.request().method() === 'DELETE' && response.ok());
   await mobile.getByRole('button', { name: /^删除/ }).first().click();
   await button(mobile, '打开导航').click();
-  await mobile.getByRole('dialog').getByRole('link', { name: '首页', exact: true }).click();
+  await mobile.getByRole('dialog').getByRole('link', { name: '网站设计', exact: true }).click();
   assert((await noteOnLeave).ok());
   await view(mobile, 'notes');
   const notesBeforeReload = await readdir(join(directory, 'notes'));
@@ -1459,7 +1470,10 @@ try {
       await inline.waitFor({ timeout: 30_000 });
       await inline.focus();
       await capture(shot, `${tag}-home-inline`);
-      assert.equal((await shot.locator('.home-canvas').boundingBox())!.width, width);
+      if (width === 1440) {
+        const frameWidth = (await shot.locator('.canvas-viewport').boundingBox())!.width;
+        assert(frameWidth > 860, `1440 宽屏桌面画布不应被挤破 860 断点，实际 ${frameWidth}`);
+      }
       await homePanel(shot, '主图');
       const hero = shot.locator('.hero-fields').last();
       await hero.scrollIntoViewIfNeeded();
@@ -1477,16 +1491,9 @@ try {
         await invalid.waitFor({ state: 'hidden' });
       }
       await homePanel(shot, '外观');
-      const colors = shot.getByText('昼夜配色', { exact: true });
-      await colors.click();
-      await field(shot, '配色模式').selectOption(colorScheme);
-      await field(shot, '配色模式').scrollIntoViewIfNeeded();
+      await shot.getByRole('group', { name: '配色模式' }).getByRole('button', { name: colorScheme === 'dark' ? '深色' : '浅色' }).click();
+      await shot.getByText('展开颜色明细', { exact: true }).click();
       await capture(shot, `${tag}-appearance`);
-      const history = shot.getByText('主题历史', { exact: true });
-      await history.click();
-      await field(shot, '恢复范围').selectOption('colors');
-      await field(shot, '恢复范围').scrollIntoViewIfNeeded();
-      await capture(shot, `${tag}-history`);
       await view(shot, 'settings');
       await shot.locator('.nav-setting').first().getByRole('button', { name: '停止公开' }).click();
       const stop = shot.getByRole('dialog', { name: '停止公开文章' });

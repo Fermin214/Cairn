@@ -102,7 +102,7 @@ export function useObsidianImport(categories: AlbumCategory[], imported: (ids: s
   const sources = <div className="actions">
     <Button disabled={busy} onClick={() => input.current?.click()}>选择本机文件</Button>
     <Button disabled={busy} onClick={() => folder.current?.click()}>选择本机文件夹</Button>
-    {settings?.obsidianDirectory && !paths && <Button disabled={busy} onClick={() => void vault()}>从 Obsidian 选择</Button>}
+    {settings?.obsidianDirectory && !paths && !busy && <Button disabled={busy} onClick={() => void vault()}>从 Obsidian 选择</Button>}
   </div>;
   function close(id?: string) {
     setChoosing(false); setScan(undefined); setPaths(undefined); setFiles(undefined); setError('');

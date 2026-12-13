@@ -65,6 +65,8 @@ function parseInitialSwitch() {
   }
   const localeParam = params.get('locale') ?? (typeof selection?.locale === 'string' ? selection.locale : undefined);
   const siteRoute = params.get('siteRoute');
+  const rawScroll = Number(params.get('scrollY'));
+  const scrollY = Number.isFinite(rawScroll) && rawScroll > 0 ? Math.round(rawScroll) : undefined;
   const locale = localeParam === 'en' || localeParam === 'zh' ? localeParam
     : siteRoute && /^\/?en(?:\/|$)/.test(siteRoute) ? 'en' : undefined;
   let mapped = '';
@@ -75,7 +77,8 @@ function parseInitialSwitch() {
   if (params.has('siteRoute') || params.has('locale') || params.has('scrollY') || params.has('selection')) {
     history.replaceState(null, '', mapped ? `#${mapped}` : location.pathname);
   }
-  const hint: SwitchHint | undefined = locale || selection ? { locale, selection } : undefined;
+  const hint: SwitchHint | undefined = locale || selection || siteRoute || scrollY
+    ? { locale, route: siteRoute ?? undefined, scrollY, selection } : undefined;
   return { route: mapped, hint };
 }
 

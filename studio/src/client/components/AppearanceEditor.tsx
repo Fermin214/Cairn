@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { defaultColors, safeThemeCss, themeCss, themeKeys, themeSchema, validateTheme } from '@cairn/shared/theme';
-import type { ColorKey, ColorMode, Theme } from '@cairn/shared/theme';
+import type { ColorMode, Theme } from '@cairn/shared/theme';
+type ColorKey = typeof themeKeys[number];
 import { api } from '../api.ts';
 import { useData, useNavigationGuard, useStudio } from '../context.ts';
 import { Button, Check, SaveState, TextField } from './ui.tsx';
@@ -99,9 +100,23 @@ function Editor({
       setStatus('error');
       return leaving;
     }
-    setStatus('saving');
-    pending.current = api('/appearance', 'PUT', { theme: snapshot.theme, css: snapshot.css }).then(() => {
+    const patch: Record<string, unknown> = {};
+    for (const key of ['colors', 'typography', 'density', 'customCss'] as const) {
+      if (JSON.stringify(snapshot.theme[key]) !== JSON.stringify(saved.current.theme[key])) {
+        patch[key] = snapshot.theme[key] ?? null;
+      }
+    }
+    if (!Object.keys(patch).length) {
       saved.current = snapshot;
+      setStatus('saved');
+      return true;
+    }
+    setStatus('saving');
+    pending.current = api<Appearance>('/appearance', 'PATCH', patch).then(serverSaved => {
+      saved.current = serverSaved;
+      if (isSameAppearance(latest.current, snapshot)) {
+        setValue(serverSaved);
+      }
       setError('');
       setValidationError('');
       setStatus(isSameAppearance(latest.current, snapshot) ? 'saved' : 'pending');
@@ -252,10 +267,7 @@ function Editor({
   return <section className="paper-section form-stack appearance-panel" aria-label="外观"
     onCompositionStart={() => { composing.current = true; }}
     onCompositionEnd={() => { composing.current = false; void flush(false); }}>
-    <div className="split section-head">
-      <h2>外观</h2>
-      <SaveState status={status} retry={() => void flush(false)} />
-    </div>
+    {status !== 'saved' && <div className="split"><SaveState status={status} retry={() => void flush(false)} /></div>}
 
     <div className="appearance-group">
       <div className="split">

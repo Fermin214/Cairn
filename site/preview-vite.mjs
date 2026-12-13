@@ -51,6 +51,7 @@ export function editingPreview(directory, refresh) {
         for (const environment of Object.values(server.environments)) {
           const graph = environment.moduleGraph;
           for (const module of findModulesByFile(graph, contentFile)) graph.invalidateModule(module);
+          environment.hot.send({ type: 'custom', event: 'astro:content-changed' });
         }
       };
 
@@ -62,9 +63,6 @@ export function editingPreview(directory, refresh) {
           pendingClearedProposal = undefined;
           server.environments.client.hot.send('cairn:canvas-changed', payload);
           server.environments.client.hot.send('cairn:content-changed', payload);
-          for (const environment of Object.values(server.environments)) {
-            environment.hot.send({ type: 'custom', event: 'astro:content-changed' });
-          }
         }, 120);
       };
 
@@ -107,11 +105,12 @@ export function editingPreview(directory, refresh) {
           return;
         }
         if (message?.type === 'content-changed') {
+          const clearedProposal = typeof message.clearedProposal === 'string' ? message.clearedProposal : undefined;
           invalidateServer();
-          broadcastClient({ clearedProposal: typeof message.clearedProposal === 'string' ? message.clearedProposal : undefined });
+          broadcastClient({ clearedProposal });
           const next = authorKey();
           if (next && next !== author) {
-            server.environments.client.hot.send('cairn:author-changed');
+            if (!clearedProposal) server.environments.client.hot.send('cairn:author-changed');
             author = next;
           }
           if (typeof message.seq === 'number') process.send?.({ type: 'content-invalidated', seq: message.seq });

@@ -18,8 +18,8 @@ export function DeleteButton({ title, remove, disabled, published, r2, icon = fa
   </>;
 }
 
-export function Publication({ status }: { status: 'draft' | 'published' }) {
-  return <span className={status === 'draft' ? 'meta' : 'status-published'}>{status === 'draft' ? '草稿' : '已发布'}</span>;
+export function Publication({ status }: { status: 'draft' | 'local' | 'published' }) {
+  return <span className={status === 'published' ? 'status-published' : 'meta'}>{status === 'draft' ? '草稿' : status === 'local' ? '未上线' : '已发布'}</span>;
 }
 
 export function RowDelete({ entry, title, after }: { entry: Entry; title: string; after?(): void }) {
