@@ -8,7 +8,8 @@ import {
 import type { Site } from '@cairn/shared';
 import { collections, isWritingCollection, isWritingPage, writingPages } from '../contracts.ts';
 import type { Bilingual, Collection, Entry, Kind, MediaReference } from '../contracts.ts';
-import { assertInsideRoot, identifier, readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
+import { canonicalJson } from '../home-fields.ts';
+import { assertInsideRoot, hash, identifier, readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
 
 const schemas = {
   articles: articleSchema, gallery: albumSchema, games: gameSchema, notes: noteSchema,
@@ -17,7 +18,9 @@ const schemas = {
 const bodySchema = z.object({ zh: z.string().optional(), en: z.string().optional() });
 const list = (directory: string) => existsSync(directory) ? readdirSync(directory, { withFileTypes: true }) : [];
 export const kinds = z.enum([...collections, 'now', 'site', ...writingPages]);
-export const saveSchema = z.object({ data: z.unknown(), body: bodySchema.optional() });
+export const revisionSchema = z.string().regex(/^[a-f0-9]{64}$/);
+export const saveSchema = z.object({ data: z.unknown(), body: bodySchema.optional(), baseRevision: revisionSchema.optional(),
+  before: z.object({ data: z.unknown().optional(), body: bodySchema.optional() }).optional() });
 const categoryMoves = z.partialRecord(z.enum(['articleCategories', 'albumCategories']), z.record(identifier, identifier));
 export const markdownBody = (text: string) => splitMarkdown(text).markdownText;
 
@@ -59,7 +62,7 @@ export class ContentStore {
         return [locale, text ?? ''];
       }));
     }
-    return { kind, key, data, body, saved } as Entry<K>;
+    return { kind, key, data, body, saved, revision: hash(canonicalJson({ kind, key, data, body, saved })) } as Entry<K>;
   }
 
   getValid<K extends Collection>(kind: K, key: string) {

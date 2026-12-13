@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Entry, Kind } from '../../contracts.ts';
-import { ApiError, getEntry, saveEntry } from '../api.ts';
+import { canonicalJson } from '../../home-fields.ts';
+import { ApiError, getEntry, saveEntry, subscribeWorkspace } from '../api.ts';
 import { useStudio } from '../context.ts';
 
 export type SaveStatus = 'pending' | 'saved' | 'saving' | 'error';
@@ -10,8 +11,8 @@ function readDraft<K extends Kind>(key: string): { entry: Entry<K>; base?: Entry
   try {
     const draft = JSON.parse(localStorage.getItem(key) ?? 'null') as (Entry<K> & { base?: Entry<K> }) | null;
     if (!draft) return;
-    const { kind, key: entryKey, data, body, saved = false, base } = draft;
-    return { entry: { kind, key: entryKey, data, body, saved } as Entry<K>, base };
+    const { kind, key: entryKey, data, body, saved = false, revision, base } = draft;
+    return { entry: { kind, key: entryKey, data, body, saved, revision } as Entry<K>, base };
   }
   catch { return undefined; }
 }
@@ -25,6 +26,20 @@ export function recoverNewEntries<K extends 'articles' | 'gallery'>(directory: s
   });
 }
 
+const same = (first: unknown, second: unknown) => canonicalJson(first) === canonicalJson(second);
+const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+
+function rebaseDraft(base: unknown, disk: unknown, draft: unknown): [unknown, unknown] {
+  if (same(base, draft)) return [disk, disk];
+  if (object(disk) && object(draft) && (object(base) || base === undefined)) {
+    const fields = [...new Set([...Object.keys(disk), ...Object.keys(draft), ...Object.keys(base ?? {})])];
+    const merged = fields.map(field => rebaseDraft(base?.[field], disk[field], draft[field]));
+    const collect = (index: 0 | 1) => Object.fromEntries(fields.map((field, i) => [field, merged[i][index]]).filter(([, value]) => value !== undefined));
+    return [collect(0), collect(1)];
+  }
+  return [base, draft];
+}
+
 export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: Entry<K>, previous: Entry<K>) => Entry<K> | undefined = entry => entry,
   enqueue: (write: () => Promise<boolean>) => Promise<boolean> = write => write(),
   save?: (entry: Entry<K>, previous: Entry<K>) => Promise<Entry<K>>,
@@ -32,17 +47,22 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
   const { notify, refresh, overview } = useStudio();
   const key = draftPrefix(overview!.contentDirectory, initial.kind) + encodeURIComponent(initial.key);
   const [draft] = useState(() => readDraft<K>(key));
-  const olderDraft = useRef(!!save && !!draft && !draft.base);
+  const olderDraft = useRef(!!draft?.entry.saved && !draft.base);
   const [entry, setRenderEntry] = useState(draft?.entry ?? initial);
   const [conflict, setConflict] = useState(olderDraft.current ? '找到一份旧草稿。你的输入已保留，请先和已保存版本核对。' : '');
   const [writeError, setWriteError] = useState('');
   const [status, setStatus] = useState<SaveStatus>(conflict ? 'error' : entry === initial ? 'saved' : 'pending');
   const current = useRef(entry);
   const written = useRef(initial);
-  const committed = useRef(save ? draft?.base ?? initial : initial);
+  const committed = useRef(draft?.base ?? initial);
   const task = useRef<Promise<boolean>>(undefined);
   const composing = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const remotePending = useRef(false);
+  const active = useRef(true);
+  const reading = useRef(false);
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
   const inputFor = (snapshot: Entry<K>) => prepare({ ...snapshot, saved: committed.current.saved }, committed.current);
   const hasIncomplete = (snapshot: Entry<K>) => !!incomplete?.(snapshot);
 
@@ -50,7 +70,7 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
     try {
       if (current.current !== written.current || hasIncomplete(current.current)) {
         localStorage.setItem(key, JSON.stringify({ ...current.current, saved: committed.current.saved,
-          base: save && !olderDraft.current ? committed.current : undefined }));
+          base: !olderDraft.current ? committed.current : undefined }));
       } else localStorage.removeItem(key);
       return true;
     } catch { return false; }
@@ -62,6 +82,41 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
     setRenderEntry(next);
     if (!task.current) setStatus('pending');
     if (!persistDraft()) void flush(false);
+  }
+
+  async function refreshEntry() {
+    if (composing.current || task.current || reading.current || !remotePending.current || !active.current) return;
+    remotePending.current = false;
+    if (!committed.current.saved && !committed.current.revision) return;
+    reading.current = true;
+    try {
+      const latest = await getEntry<K>(initial.kind as K, initial.key);
+      if (!active.current || olderDraft.current || latest.revision === committed.current.revision) return;
+      if (composing.current || task.current) { remotePending.current = true; return; }
+      if (current.current === written.current && !hasIncomplete(current.current)) {
+        current.current = written.current = committed.current = latest;
+        setRenderEntry(latest);
+        setStatus('saved');
+      } else {
+        const base = committed.current;
+        const draft = current.current;
+        const [baseData, data] = rebaseDraft(base.data, latest.data, draft.data);
+        const [baseBody, body] = rebaseDraft(base.body, latest.body, draft.body);
+        committed.current = { ...latest, data: baseData, body: baseBody, revision: undefined } as Entry<K>;
+        const next = { ...draft, data, body, revision: undefined } as Entry<K>;
+        if (written.current === current.current) written.current = next;
+        current.current = next;
+        setRenderEntry(next);
+        persistDraft();
+      }
+      refreshRef.current();
+    } catch (error) {
+      if (active.current && error instanceof ApiError && error.status === 404) {
+        setConflict('这条内容已在另一窗口删除。你的输入已保留。');
+        setStatus('error');
+      }
+    } finally { reading.current = false; }
+    if (remotePending.current) void refreshEntry();
   }
 
   async function reload() {
@@ -94,10 +149,20 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
           const snapshot = current.current;
           const input = inputFor(snapshot);
           if (!input) break;
-          committed.current = await (save ? save(input, committed.current) : saveEntry<K>(input));
-          written.current = snapshot;
+          const base = committed.current;
+          const stored = await (save ? save(input, base) : saveEntry<K>({ ...input,
+            baseRevision: base.revision, before: base.saved || base.revision ? { data: base.data, body: base.body } : undefined }));
+          const draft = current.current;
+          const [baseData, data] = rebaseDraft(input.data, stored.data, draft.data);
+          const [baseBody, body] = rebaseDraft(input.body ? { ...base.body, ...input.body } : base.body, stored.body, draft.body);
+          const revision = same(baseData, stored.data) && same(baseBody, stored.body) ? stored.revision : undefined;
+          committed.current = { ...stored, data: baseData, body: baseBody, revision } as Entry<K>;
+          const merged = { ...draft, data, body, saved: stored.saved, revision } as Entry<K>;
+          current.current = merged;
+          if (draft === snapshot) written.current = merged;
+          setRenderEntry(merged);
           const preserved = persistDraft();
-          if (current.current === snapshot && hasIncomplete(snapshot)) {
+          if (draft === snapshot && hasIncomplete(merged)) {
             setConflict('');
             setWriteError('');
             setStatus('saved');
@@ -114,9 +179,10 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
         const message = (error as Error).message;
         setStatus('error');
         persistDraft();
-        if (save && error instanceof ApiError && error.status === 409) {
+        if (error instanceof ApiError && error.status === 409) {
           setConflict(message);
           setWriteError('');
+          if (!save) notify(message, true);
         } else {
           setConflict('');
           setWriteError(message);
@@ -125,9 +191,22 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
         return false;
       }
     };
-    task.current = enqueue(write).finally(() => { task.current = undefined; });
+    task.current = enqueue(write).finally(() => { task.current = undefined; void refreshEntry(); });
     return task.current;
   }
+
+  const handleRemote = useRef(refreshEntry);
+  handleRemote.current = refreshEntry;
+  useEffect(() => {
+    active.current = true;
+    const unsubscribe = subscribeWorkspace(event => {
+      if (event.kind !== 'workspace' && (event.kind !== initial.kind || event.key && event.key !== initial.key)) return;
+      if (event.revision && event.revision === committed.current.revision) return;
+      remotePending.current = true;
+      void handleRemote.current();
+    });
+    return () => { active.current = false; unsubscribe(); };
+  }, [key]);
 
   useEffect(() => {
     if (entry === written.current || !inputFor(entry)) return;
@@ -138,7 +217,12 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
   return {
     composition: {
       onCompositionStart: () => { composing.current = true; },
-      onCompositionEnd: () => { composing.current = false; timer.current = setTimeout(() => void flush(false), 600); },
+      onCompositionEnd: () => {
+        composing.current = false;
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => void flush(false), 600);
+        queueMicrotask(() => void handleRemote.current());
+      },
       onBlur: () => { if (!composing.current) void flush(false); },
     },
     entry, setEntry, flush, reload, status, conflict, writeError,

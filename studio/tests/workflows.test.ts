@@ -602,8 +602,9 @@ it('lists external shared edits without a preview and refreshes links when their
       expect.objectContaining({ id: 'shared-c', part: 'zh', error: expect.stringContaining('丙.md') }),
     ]));
     const rejected = await app.inject({ method: 'PUT', url: '/api/entities/articles/shared-a', headers,
-      payload: { data: store.get('articles', 'shared-a')!.data, body: { zh: '走错入口的正文' } } });
+      payload: { baseRevision: store.get('articles', 'shared-a')!.revision, data: store.get('articles', 'shared-a')!.data, body: { zh: '走错入口的正文' } } });
     expect(rejected.statusCode).toBe(409);
+    expect(rejected.json().message).toContain('共享稿编辑器');
     expect(readFileSync(store.path('writing/甲.md'), 'utf8')).toContain('Obsidian 改过');
   } finally { await app.close(); }
   await bind('shared-b', '乙.md', '第二篇。');
@@ -745,10 +746,10 @@ it('handles .cairn/preferences.md evolution, soft compression, over-limit preser
   const { runPreferenceCommand, preferenceCommandInput } = await import('../src/server/preferences.ts');
   const clueCmd = preferenceCommandInput.parse({ subaction: 'clue', signature: 'cli-clue', partition: '写作口吻', statement: '每段最多两句', workKey: 'articles:a' });
   expect(runPreferenceCommand(store, clueCmd)).toMatchObject({ recorded: true });
-  const toolAdded = runPreferenceCommand(store, preferenceCommandInput.parse({ subaction: 'apply', partition: '视觉审美', text: '正文行宽适中', actor: 'tool' })) as { applied: boolean };
-  expect(toolAdded.applied).toBe(true);
-  expect(confirmedBackupPreferences(store) ?? '').not.toContain('正文行宽适中');
-  confirmPreferenceRule(store, '视觉审美', '正文行宽适中');
+  const rule = { subaction: 'apply', partition: '视觉审美', text: '正文行宽适中', actor: 'tool' } as const;
+  expect(() => runPreferenceCommand(store, preferenceCommandInput.parse(rule))).toThrow(/clue/);
+  expect(preferenceCommandInput.safeParse({ ...rule, authorRequest: true }).success).toBe(false);
+  expect(runPreferenceCommand(store, preferenceCommandInput.parse({ ...rule, actor: 'author' }))).toMatchObject({ applied: true });
   expect(confirmedBackupPreferences(store) ?? '').toContain('正文行宽适中');
   expect(() => runPreferenceCommand(store, preferenceCommandInput.parse({ subaction: 'save-raw', raw: '## 翻译\n- hack', actor: 'tool' }))).toThrow(/工作台/);
 
@@ -876,7 +877,8 @@ it('runs unified CLI commands cleanly with human-readable Chinese output and --j
     await runCli(['status', '--dir', legacyDir]);
     expect(logs.at(-1)).toContain('旧站松风');
     await runCli(['status', '--dir', legacyDir, '--json']);
-    expect(JSON.parse(logs.at(-1)!)).toMatchObject({ name: '旧站松风', bilingual: false });
+    expect(JSON.parse(logs.at(-1)!)).toMatchObject({ name: '旧站松风', bilingual: false, obsidianBound: false,
+      counts: { articles: 0, games: 0, gallery: 0, notes: 0, media: 0, now: 0, hasAbout: false, hasProjects: false } });
 
     await runCli(['preferences', 'apply', '--dir', legacyDir, '--partition', '写作口吻', '--text', '全站不用感叹号', '--json']);
     expect(JSON.parse(logs.at(-1)!)).toMatchObject({ applied: true });
@@ -887,6 +889,10 @@ it('runs unified CLI commands cleanly with human-readable Chinese output and --j
 
     await runCli(['list', 'articles', '--dir', legacyDir, '--json']);
     expect(JSON.parse(logs.at(-1)!)).toMatchObject({ items: [] });
+    await runCli(['get', 'site', '--dir', legacyDir, '--json']);
+    const site = JSON.parse(logs.at(-1)!);
+    await runCli(['save', 'site', '--dir', legacyDir, '--input', JSON.stringify({ baseRevision: site.revision, data: { greeting: { zh: '松间见' } } }), '--json']);
+    expect(JSON.parse(logs.at(-1)!)).toMatchObject({ data: { greeting: { zh: '松间见' } }, operationId: expect.any(String) });
 
     const importDir = join(root, 'markdown-import');
     mkdirSync(importDir);

@@ -111,7 +111,11 @@ test('supports DSH 0.3.0-rc.1 compatibility, site discovery, switch URL mapping,
     );
     assert.equal(
       buildStudioSwitchUrl('http://127.0.0.1:4322/', { route: 'writing/hello-world', locale: 'en', scrollY: 420 }, { target: { kind: 'articles', id: 'a1' } }),
-      'http://127.0.0.1:4322/?siteRoute=writing%2Fhello-world&locale=en&scrollY=420&selection=%7B%22kind%22%3A%22articles%22%2C%22id%22%3A%22a1%22%7D#articles/hello-world',
+      'http://127.0.0.1:4322/?siteRoute=writing%2Fhello-world&locale=en&scrollY=420#articles/hello-world',
+    );
+    assert.equal(
+      buildStudioSwitchUrl('http://127.0.0.1:4322/', { route: 'writing/hello-world', locale: 'en', scrollY: 420 }, { target: { kind: 'articles', id: 'a1' } }, 'a1'),
+      'http://127.0.0.1:4322/?siteRoute=writing%2Fhello-world&locale=en&scrollY=420&selection=%7B%22kind%22%3A%22articles%22%2C%22id%22%3A%22a1%22%7D#articles/a1',
     );
 
     const calls: string[] = [];
@@ -190,6 +194,7 @@ test('built dist/client.js registers through __ModuleLoader__, uses only DSH see
     },
   };
   (exportsObj.apply as (ctx: unknown) => void)(mockCtx);
+  assert(registeredSlots.includes('conversation.session.header.utilities'));
   assert(registeredSlots.includes('sidebar.right.pane.tab'));
   assert(registeredSlots.includes('plugins.bundle.config'));
   assert(registeredSlots.includes('plugins.row.config'));
@@ -222,19 +227,24 @@ test('an invalid settings save preserves the current connection and pauses write
     writeFileSync(join(site, '.cairn', 'studio-session.json'), JSON.stringify({ ...connection, token: '0'.repeat(64) }));
     writePluginOverride({ contentDirectory: site }, home);
     let endpoint!: { fetch(request: Request): Promise<Response> };
+    let tool!: { execute(args: unknown, ctx: unknown): Promise<unknown> };
+    let allowPreference = false;
+    const preferenceActors: string[] = [];
     const calls: string[] = [];
     globalThis.fetch = async (_url, init) => {
-      const { action } = JSON.parse(String(init?.body));
+      const { action, input } = JSON.parse(String(init?.body));
       calls.push(action);
-      return Response.json(action === 'status' ? { id: siteIdOf(site), name: '站点' }
+      if (action === 'preferences') preferenceActors.push(input.actor);
+      return Response.json(action === 'connection' ? { id: siteIdOf(site), name: '站点' }
         : action === 'proposals' ? [{ id: 'saved-proposal' }] : {});
     };
     apply({
-      tools: { register: () => () => {} },
+      tools: { register: (value: typeof tool) => { tool = value; return () => {}; } },
       on() {}, effect() {},
       inject: (_deps: string[], register: (scope: object) => void) => register({
         effect: (setup: () => void) => setup(),
         connection: { fetch: { register: (value: typeof endpoint) => { endpoint = value; } } },
+        approval: { request: async () => allowPreference ? 'allowed-once' : 'rejected' },
       }),
     }, { programDirectory: program });
     const request = (action: string, data = {}) => endpoint.fetch(new Request('http://127.0.0.1/api/cairn', {
@@ -247,7 +257,15 @@ test('an invalid settings save preserves the current connection and pauses write
     assert.deepEqual(await (await request('proposals')).json(), [{ id: 'saved-proposal' }]);
     assert.equal((await request('save-setup', { contentDirectory: site })).status, 200);
     assert.equal((await request('apply', { id: 'saved-proposal' })).status, 200);
-    assert.deepEqual(calls, ['status', 'preview', 'proposals', 'apply']);
+    assert.deepEqual(calls, ['connection', 'preview', 'proposals', 'apply']);
+    const exec = { agent: { session: { id: 'chat-session' } }, callId: 'fixture', signal: new AbortController().signal };
+    const rule = { subaction: 'delete', partition: '翻译', text: '保留小标题' };
+    await assert.rejects(tool.execute({ action: 'preferences', args: { ...rule, actor: 'author', authorRequest: true } }, exec), /对话中确认/);
+    assert.deepEqual(preferenceActors, []);
+    await tool.execute({ action: 'preferences', args: { ...rule, subaction: 'propose', actor: 'author' } }, exec);
+    allowPreference = true;
+    await tool.execute({ action: 'preferences', args: rule }, exec);
+    assert.deepEqual(preferenceActors, ['tool', 'author']);
   } finally {
     if (previousHome === undefined) delete process.env[homeVar];
     else process.env[homeVar] = previousHome;
@@ -256,7 +274,7 @@ test('an invalid settings save preserves the current connection and pauses write
   }
 });
 
-test('built host registers all ten actions with examples and required argument feedback', async () => {
+test('built host registers the workbench actions with examples and required argument feedback', async () => {
   const entry = new URL('../dist/host.js', import.meta.url).href;
   const { apply } = await import(entry);
   let tool: { parameters: { properties: { action: { enum: string[] } } }; description: string;
@@ -266,7 +284,7 @@ test('built host registers all ten actions with examples and required argument f
     on() {}, inject() {}, effect() {},
   });
   assert(tool);
-  const actions = ['status', 'preview', 'selection', 'read', 'propose', 'proposals', 'discard', 'apply', 'undo', 'preferences'];
+  const actions = ['status', 'list', 'get', 'read', 'save', 'delete', 'reorder', 'import-media', 'import-notes', 'publish-check', 'preview', 'selection', 'propose', 'proposals', 'discard', 'apply', 'undo', 'preferences'];
   assert.deepEqual(tool.parameters.properties.action.enum, actions);
   for (const action of actions) assert(tool.description.includes(`"action":"${action}","args":`));
   await assert.rejects(tool.execute({ action: 'preferences' }, { agent: { session: { id: 'fixture' } } }), /args\.subaction/);

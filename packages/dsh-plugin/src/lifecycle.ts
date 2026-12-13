@@ -5,8 +5,13 @@ type Binding = { connection: Connection; owned: boolean };
 
 export class ConnectionRejected extends Error {}
 export const disconnected = (error: unknown) => error instanceof ConnectionRejected || error instanceof TypeError;
-export const isReadOnlyCommand = (command: Record<string, unknown>) => ['status', 'preview', 'read', 'proposals'].includes(String(command.action)) ||
-  command.action === 'selection' && !command.clear || command.action === 'preferences' && (command.input as { subaction?: string })?.subaction === 'get';
+export const isReadOnlyCommand = (command: Record<string, unknown>) =>
+  ['status', 'list', 'get', 'read', 'proposals'].includes(String(command.action)) ||
+  command.action === 'preview' && !command.stop && !command.refresh ||
+  command.action === 'selection' && !command.clear ||
+  command.action === 'import-notes' && !command.rows ||
+  command.action === 'publish-check' && !command.input ||
+  command.action === 'preferences' && ['get', 'propose'].includes((command.input as { subaction?: string })?.subaction ?? '');
 
 export class LocalStudio {
   private binding?: Promise<Binding>;

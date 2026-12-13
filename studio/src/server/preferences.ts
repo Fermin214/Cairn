@@ -154,7 +154,8 @@ export function getPreferencesState(store: ContentStore, options?: { partition?:
 export function confirmedPreferenceRules(store: ContentStore, partition?: PreferencePartition): PreferenceRule[] {
   const doc = parsePreferences(readRaw(store));
   if (doc.injectionPaused) return [];
-  return partition ? doc.rules.filter(rule => rule.partition === partition) : doc.rules;
+  const unconfirmed = new Set(readLearning(store).unconfirmed);
+  return doc.rules.filter(rule => (!partition || rule.partition === partition) && !unconfirmed.has(ruleKey(rule.partition, rule.text)));
 }
 
 export function confirmedBackupPreferences(store: ContentStore) {
@@ -270,7 +271,11 @@ export function deletePreferenceRule(store: ContentStore, partition: PreferenceP
     throw new StudioError(409, '当前偏好文件超出上限，请直接编辑全文整理后再保存');
   }
   const index = doc.rules.findIndex(rule => rule.partition === partition && rule.text === text);
-  if (index < 0) throw new StudioError(404, '找不到这条偏好规则');
+  if (index < 0) {
+    const matches = doc.rules.filter(rule => rule.partition === partition && rule.text.includes(text));
+    if (matches.length) throw new StudioError(409, `请选择要删除的完整规则：${matches.map(rule => rule.text).join('；')}`);
+    throw new StudioError(404, '找不到这条偏好规则，请先读取该分区');
+  }
   const next = doc.rules.filter((_, i) => i !== index);
   writeRawPreferences(store, formatPreferences(next));
   const learning = readLearning(store);
@@ -357,14 +362,15 @@ export function runPreferenceCommand(store: ContentStore, command: z.infer<typeo
       });
     case 'propose': return proposePreferenceRule(store, command);
     case 'apply': {
+      if (actor === 'tool') throw new StudioError(403, '写入偏好须由作者明确授意。观察到的模式请使用 clue');
       const { subaction: _, actor: __, ...input } = command;
       return applyPreferenceRule(store, input, undefined, actor);
     }
     case 'delete':
-      if (actor === 'tool') throw new StudioError(403, '删除规则须由作者在工作台或终端完成');
+      if (actor === 'tool') throw new StudioError(403, '只有作者在对话中明确要求才能删除。先用 get 查阅，使用分区和完整规则原文');
       return deletePreferenceRule(store, command.partition, command.text);
     case 'confirm':
-      if (actor === 'tool') throw new StudioError(403, '确认规则须由作者完成');
+      if (actor === 'tool') throw new StudioError(403, '只有作者在对话中明确要求才能确认规则');
       return confirmPreferenceRule(store, command.partition, command.text);
     case 'save-raw':
       if (actor === 'tool') throw new StudioError(403, '全文整理须由作者在工作台完成');
@@ -375,6 +381,9 @@ export function runPreferenceCommand(store: ContentStore, command: z.infer<typeo
     }
     case 'suggestion': {
       const { subaction: _, actor: __, ...input } = command;
+      if (actor === 'tool') {
+        throw new StudioError(403, '采纳、改写或调整偏好学习需作者明确授意。观察到的模式请使用 clue');
+      }
       return resolvePreferenceSuggestion(store, input, actor);
     }
   }
@@ -382,4 +391,60 @@ export function runPreferenceCommand(store: ContentStore, command: z.infer<typeo
 
 export function preferencesUsageStats(raw: string) {
   return { lines: lineCount(raw), chars: unicodeLength(raw), maxLines: PREFERENCE_HARD_LINES, maxChars: PREFERENCE_HARD_CHARS };
+}
+
+export function preferenceSnapshot(store: ContentStore) {
+  return { raw: readRaw(store), learning: readLearning(store) };
+}
+
+const preferenceSnapshotSchema = z.object({ raw: z.string(), learning: learningStateSchema });
+export const preferenceUndoSchema = z.object({ before: preferenceSnapshotSchema, after: preferenceSnapshotSchema });
+
+export function undoPreferences(store: ContentStore, { before, after }: z.infer<typeof preferenceUndoSchema>) {
+  const current = preferenceSnapshot(store);
+  const reverted: string[] = [];
+  const kept: string[] = [];
+  if (current.raw === after.raw && before.raw !== after.raw) {
+    writeRawPreferences(store, before.raw);
+    reverted.push('preferences');
+  } else if (before.raw !== after.raw) {
+    const previous = parsePreferences(before.raw).rules;
+    const written = parsePreferences(after.raw).rules;
+    const rules = parsePreferences(current.raw).rules;
+    const removed = previous.filter(rule => !written.some(item => ruleKey(item.partition, item.text) === ruleKey(rule.partition, rule.text)));
+    const added = written.filter(rule => !previous.some(item => ruleKey(item.partition, item.text) === ruleKey(rule.partition, rule.text)));
+    let raw = current.raw;
+    for (const rule of added) {
+      if (!rules.some(item => ruleKey(item.partition, item.text) === ruleKey(rule.partition, rule.text))) { kept.push(rule.text); continue; }
+      const lines = raw.split('\n');
+      let partition = '';
+      raw = lines.filter(line => {
+        if (line.startsWith('## ')) partition = line.slice(3).trim();
+        return partition !== rule.partition || line.trim() !== `- ${rule.text}`;
+      }).join('\n');
+      reverted.push(rule.text);
+    }
+    if (!kept.length && removed.length) {
+      for (const rule of removed) {
+        const heading = `## ${rule.partition}`;
+        if (!raw.split('\n').includes(heading)) raw = `${raw.trimEnd()}\n\n${heading}\n- ${rule.text}\n`;
+        else if (!parsePreferences(raw).rules.some(item => ruleKey(item.partition, item.text) === ruleKey(rule.partition, rule.text))) {
+          raw = raw.split('\n').map(line => line === heading ? `${line}\n- ${rule.text}` : line).join('\n');
+        }
+        reverted.push(rule.text);
+      }
+    } else kept.push(...removed.map(rule => rule.text));
+    if (raw !== current.raw) writeRawPreferences(store, raw);
+  }
+  const learning = { ...current.learning };
+  const restore = <K extends keyof LearningState>(key: K) => {
+    if (JSON.stringify(before.learning[key]) === JSON.stringify(after.learning[key])) return;
+    if (JSON.stringify(current.learning[key]) === JSON.stringify(after.learning[key])) {
+      learning[key] = before.learning[key];
+      reverted.push(`preferences.${key}`);
+    } else kept.push(`preferences.${key}`);
+  };
+  for (const key of ['unconfirmed', 'clues', 'dismissed', 'enabled'] as const) restore(key);
+  if (reverted.some(field => field.startsWith('preferences.'))) writeLearning(store, learning);
+  return { reverted, kept };
 }

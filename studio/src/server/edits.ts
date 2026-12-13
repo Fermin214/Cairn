@@ -10,6 +10,9 @@ import { hash, readJson, StudioError, writeJson } from './fs-utils.ts';
 import { privateDirectory } from './local-settings.ts';
 import { recordPreferenceClue } from './preferences.ts';
 import { appearance, saveAppearance } from './theme-history.ts';
+import { canonicalJson } from '../home-fields.ts';
+import type { Entry } from '../contracts.ts';
+import { lf } from './fs-utils.ts';
 import type { ContentStore } from './store.ts';
 
 export const proposalInput = z.strictObject({
@@ -27,7 +30,7 @@ const proposalSchema = z.object({
   createdAt: z.string().optional(),
   changes: z.array(recordedChange),
 });
-const undoSchema = z.object({ id: operationId, changes: z.array(recordedChange) });
+const legacyUndoSchema = z.object({ id: operationId, changes: z.array(recordedChange) });
 export const editsInput = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('read'), target: targetSchema }),
   z.strictObject({ action: z.literal('propose'), input: proposalInput }),
@@ -35,7 +38,7 @@ export const editsInput = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('discard'), id: operationId, session: sessionSchema.default('local') }),
   z.strictObject({ action: z.literal('apply'), id: operationId, session: sessionSchema.default('local'), indexes: z.array(z.number().int().nonnegative()).min(1).optional() }),
   z.strictObject({ action: z.literal('undo'), id: operationId }),
-  z.strictObject({ action: z.literal('selection'), session: sessionSchema.default('local'), clear: z.boolean().optional() }),
+  z.strictObject({ action: z.literal('selection'), session: sessionSchema.default('local'), clear: z.boolean().optional(), viewOnly: z.boolean().optional() }),
   z.strictObject({ action: z.literal('end-session'), session: sessionSchema }),
 ]);
 
@@ -62,7 +65,7 @@ function parseAppearanceChange(value: string) {
 export function readField(store: ContentStore, target: EditTarget) {
   if (target.kind === 'theme') {
     const current = appearance(store);
-    const value = JSON.stringify({ theme: current.theme, css: current.css });
+    const value = JSON.stringify(current);
     return { target, value, baseRevision: fieldRevision(target, value), affected: ['全站外观与主题样式'] };
   }
   const { locale, field } = target;
@@ -79,6 +82,11 @@ export function readField(store: ContentStore, target: EditTarget) {
   const value = (field === 'author' || field === 'greeting' || field === 'description'
     ? site[field][locale] : site.copy?.[field as typeof homeCopyFields[number]]?.[locale]) ?? '';
   return { target, value, baseRevision: fieldRevision(target, value), affected: field === 'author' ? ['每个网页的页脚与作者信息', 'RSS 条目的作者'] : [locale === 'en' ? '/en/' : '/'] };
+}
+
+function matchesFieldRevision(current: ReturnType<typeof readField>, revision: string) {
+  return current.baseRevision === revision || current.target.kind === 'theme' &&
+    fieldRevision(current.target, canonicalJson(JSON.parse(current.value))) === revision;
 }
 
 function writeFields(store: ContentStore, changes: z.infer<typeof changeSchema>[]) {
@@ -126,19 +134,35 @@ function writeFields(store: ContentStore, changes: z.infer<typeof changeSchema>[
 }
 
 const proposals = '.cairn/proposals';
+const finishedProposal = (store: ContentStore, id: string) => store.path(`.cairn/finished-proposals/${id}.json`);
+function finishProposal(store: ContentStore, id: string, ended: 'applied' | 'discarded') {
+  writeJson(finishedProposal(store, id), { ended });
+  rmSync(proposalPath(store, id));
+}
 const proposalPath = (store: ContentStore, id: string) => store.path(`${proposals}/${id}.json`);
-const undoPath = (store: ContentStore, id: string) => store.path(`.cairn/operations/${id}.json`);
+export const undoPath = (store: ContentStore, id: string) => store.path(`.cairn/operations/${id}.json`);
 export function readProposal(store: ContentStore, id: string) {
-  try { return proposalSchema.parse(readJson(proposalPath(store, id))); }
-  catch { throw new StudioError(404, '提案已结束，请重新生成差异'); }
+  try {
+    return proposalSchema.parse(readJson(proposalPath(store, id)));
+  } catch (error) {
+    if (error instanceof StudioError) throw error;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      if (existsSync(finishedProposal(store, id))) throw new StudioError(409, '提案已采纳或已放弃，请查看剩余提案');
+      throw new StudioError(404, '找不到该提案，请先列出提案');
+    }
+    throw new StudioError(500, '提案文件损坏，请重新生成提案');
+  }
 }
 
 export function cleanupStaleProposals(store: ContentStore, activeSessions?: ReadonlySet<string>, maxAgeMs = 24 * 60 * 60_000) {
   const folder = store.path(proposals);
-  if (!readdirSyncSafe(folder).length) return 0;
   const siteId = hash(store.root);
   let removed = 0;
-  for (const file of readdirSync(folder)) {
+  for (const file of readdirSyncSafe(store.path('.cairn/finished-proposals'))) {
+    const path = store.path(`.cairn/finished-proposals/${file}`);
+    if (file.endsWith('.json') && Date.now() - statSync(path).mtimeMs > maxAgeMs) rmSync(path, { force: true });
+  }
+  for (const file of readdirSyncSafe(folder)) {
     const path = store.path(`${proposals}/${file}`);
     if (!file.endsWith('.json') || Date.now() - statSync(path).mtimeMs <= maxAgeMs) continue;
     if (activeSessions?.size) {
@@ -181,9 +205,9 @@ export function discardSession(store: ContentStore, session: string) {
     const id = operationId.safeParse(file.replace(/\.json$/, ''));
     if (id.success && file.endsWith('.json')) {
       try {
-        if (readProposal(store, id.data).session === session) rmSync(proposalPath(store, id.data), { force: true });
-      } catch {
-        rmSync(proposalPath(store, id.data), { force: true });
+        if (readProposal(store, id.data).session === session) finishProposal(store, id.data, 'discarded');
+      } catch (error) {
+        if (!(error instanceof StudioError)) throw error;
       }
     }
   }
@@ -197,7 +221,7 @@ export function edit(store: ContentStore, request: z.infer<typeof editsInput>, a
   if (request.action === 'discard') {
     const proposal = readProposal(store, request.id);
     if (proposal.session !== request.session || proposal.siteId !== hash(store.root)) throw new StudioError(403, '提案属于另一个站点或会话');
-    rmSync(proposalPath(store, request.id), { force: true });
+    finishProposal(store, request.id, 'discarded');
     return { discarded: request.id };
   }
   if (request.action === 'propose') {
@@ -206,7 +230,7 @@ export function edit(store: ContentStore, request: z.infer<typeof editsInput>, a
     const changes = input.changes.map(change => {
       if (change.target.kind === 'theme') parseAppearanceChange(change.value);
       const current = readField(store, change.target);
-      if (current.baseRevision !== change.baseRevision) throw new StudioError(409, '字段已变化，请重新读取后生成差异');
+      if (!matchesFieldRevision(current, change.baseRevision)) throw new StudioError(409, '字段已变化，请重新读取后生成差异');
       if (seen.has(current.baseRevision)) throw new StudioError(400, '同一字段只可提出一项改动');
       seen.add(current.baseRevision);
       return { ...change, before: current.value, affected: current.affected };
@@ -225,40 +249,30 @@ export function edit(store: ContentStore, request: z.infer<typeof editsInput>, a
     if (input.replace && readProposal(store, input.replace).session !== input.session) throw new StudioError(403, '提案属于另一个会话');
     if (!input.replace && readdirSync(store.path(proposals)).length >= 3) throw new StudioError(409, '已有三份提案，请放弃或替换一份');
     writeJson(proposalPath(store, proposal.id), proposal);
-    if (input.replace) rmSync(proposalPath(store, input.replace), { force: true });
+    if (input.replace) finishProposal(store, input.replace, 'discarded');
     return proposal;
   }
-  if (request.action === 'undo') {
-    let record: z.infer<typeof undoSchema>;
-    try { record = undoSchema.parse(readJson(undoPath(store, request.id))); }
-    catch { throw new StudioError(404, '找不到这次操作'); }
-    const kept: EditTarget[] = [];
-    const reverted = record.changes.flatMap(change => {
-      if (readField(store, change.target).value === change.value) return [{ ...change, value: change.before }];
-      kept.push(change.target);
-      return [];
-    });
-    writeFields(store, reverted);
-    rmSync(undoPath(store, record.id));
-    return { reverted: reverted.map(change => change.target), kept };
-  }
+  if (request.action === 'undo') return undoProposal(store, request.id);
   const proposal = readProposal(store, request.id);
   if (proposal.session !== request.session || proposal.siteId !== hash(store.root)) throw new StudioError(403, '提案属于另一个站点或会话');
   const indexes = new Set(request.indexes ?? proposal.changes.map((_, index) => index));
   if ([...indexes].some(index => index >= proposal.changes.length)) throw new StudioError(400, '提案没有指定的差异');
   const changes = proposal.changes.filter((_, index) => indexes.has(index));
-  for (const change of changes) if (readField(store, change.target).baseRevision !== change.baseRevision) throw new StudioError(409, '字段已变化，请重新生成差异');
+  for (const change of changes) if (!matchesFieldRevision(readField(store, change.target), change.baseRevision)) {
+    throw new StudioError(409, '字段已变化，请重新生成差异');
+  }
   const id = randomUUID();
+  const before = changes.some(change => change.target.kind === 'theme') ? appearance(store) : undefined;
   writeFields(store, changes);
-  writeJson(undoPath(store, id), { id, changes });
+  const recorded = changes.map(change => ({ ...change, value: readField(store, change.target).value }));
+  writeJson(undoPath(store, id), { id, changes: recorded, ...(before ? { appearance: { before, after: appearance(store) } } : {}) });
   const remaining = proposal.changes.filter((_, index) => !indexes.has(index));
   if (remaining.length) writeJson(proposalPath(store, proposal.id), { ...proposal, changes: remaining });
-  else rmSync(proposalPath(store, proposal.id));
+  else finishProposal(store, proposal.id, 'applied');
   return { id, applied: changes.map(change => change.target), remaining: remaining.length };
 }
 
-export function runEdit(store: ContentStore, request: z.infer<typeof editsInput>, activeSessions?: ReadonlySet<string>) {
-  if (request.action === 'read' || request.action === 'selection') return edit(store, request, activeSessions);
+export function withEditLock<T>(store: ContentStore, write: () => T): T {
   privateDirectory(store.root);
   const lock = store.path('.cairn/edit.lock');
   let descriptor: number;
@@ -267,8 +281,132 @@ export function runEdit(store: ContentStore, request: z.infer<typeof editsInput>
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new StudioError(409, '此站点正在写入，请稍后继续');
     throw error;
   }
-  try { return edit(store, request, activeSessions); }
-  finally { closeSync(descriptor); rmSync(lock, { force: true }); }
+  const release = () => { closeSync(descriptor); rmSync(lock, { force: true }); };
+  let pending = false;
+  try {
+    const result = write();
+    if (result instanceof Promise) {
+      pending = true;
+      return result.finally(release) as T;
+    }
+    return result;
+  } finally { if (!pending) release(); }
+}
+
+export function runEdit(store: ContentStore, request: z.infer<typeof editsInput>, activeSessions?: ReadonlySet<string>) {
+  if (request.action === 'read' || request.action === 'selection' || request.action === 'proposals') return edit(store, request, activeSessions);
+  return withEditLock(store, () => edit(store, request, activeSessions));
+}
+
+type Fields = Record<string, unknown>;
+const fields = (value: unknown): value is Fields => value !== null && typeof value === 'object' && !Array.isArray(value);
+const equal = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b);
+
+function keyedItems(value: unknown) {
+  if (!Array.isArray(value)) return;
+  const entries = new Map<string, Fields>();
+  for (const item of value) {
+    if (!fields(item)) return;
+    const key = item.id ?? item.key;
+    if (typeof key !== 'string' || entries.has(key)) return;
+    entries.set(key, item);
+  }
+  return entries;
+}
+
+export function mergeFields(before: unknown, next: unknown, disk: unknown, report: (path: string, conflict: boolean) => void, path = ''): unknown {
+  if (equal(before, next)) return disk;
+  if (Array.isArray(before) && Array.isArray(next) && Array.isArray(disk)) {
+    const previous = keyedItems(before), incoming = keyedItems(next), current = keyedItems(disk);
+    if (previous && incoming && current) {
+      const common = (items: Map<string, Fields>) => [...items.keys()].filter(key => previous.has(key) && incoming.has(key) && current.has(key));
+      const oldOrder = common(previous), nextOrder = common(incoming), diskOrder = common(current);
+      const order = mergeFields(oldOrder.join('\n'), nextOrder.join('\n'), diskOrder.join('\n'), report, `${path}.顺序`);
+      const keys = [...current.keys()];
+      if (order === nextOrder.join('\n') && !equal(diskOrder, nextOrder)) {
+        let index = 0;
+        for (const [position, key] of keys.entries()) if (diskOrder.includes(key)) keys[position] = nextOrder[index++];
+      }
+      for (const [index, key] of [...incoming.keys()].entries()) {
+        if (current.has(key) || previous.has(key)) continue;
+        const nextKey = [...incoming.keys()].slice(index + 1).find(id => keys.includes(id));
+        keys.splice(nextKey ? keys.indexOf(nextKey) : keys.length, 0, key);
+      }
+      for (const key of previous.keys()) if (!current.has(key) && incoming.has(key)) keys.push(key);
+      return keys.flatMap(key => {
+        const old = previous.get(key), replacement = incoming.get(key), actual = current.get(key);
+        const itemPath = `${path}.${key}`;
+        if (old && replacement && actual) return [mergeFields(old, replacement, actual, report, itemPath)];
+        if (equal(old, replacement)) return actual ?? [];
+        const conflict = !equal(old, actual) && !equal(replacement, actual);
+        report(itemPath, conflict);
+        return (conflict ? actual : replacement) ?? [];
+      });
+    }
+  }
+  if (fields(disk) && (fields(before) || before === undefined) && (fields(next) || next === undefined)) {
+    const previous: Fields = fields(before) ? before : {};
+    const incoming: Fields = fields(next) ? next : {};
+    const keys = new Set([...Object.keys(previous), ...Object.keys(incoming), ...Object.keys(disk)]);
+    const merged = Object.fromEntries([...keys].map(key => [key, mergeFields(previous[key], incoming[key], disk[key], report, path ? `${path}.${key}` : key)])
+      .filter(([, value]) => value !== undefined));
+    return !Object.keys(merged).length && next === undefined ? undefined : merged;
+  }
+  const conflict = !equal(before, disk) && !equal(next, disk);
+  report(path, conflict);
+  return conflict ? disk : next;
+}
+
+export type EntityValues = { data?: unknown; body?: { zh?: string; en?: string } };
+export const entryValues = (entry: Entry | undefined) => entry && { data: entry.data, body: entry.body };
+
+export function mergeEntry(entry: Entry | undefined, input: EntityValues & { baseRevision?: string; before?: EntityValues }, requireVersion = true) {
+  const { before, baseRevision } = input;
+  const body = input.body && Object.fromEntries(Object.entries(input.body).map(([locale, value]) => [locale, lf(value)]));
+  const disk = entryValues(entry);
+  if (!entry?.saved) {
+    if ((baseRevision || before) && (!baseRevision || entry?.revision !== baseRevision)) {
+      throw new StudioError(409, '条目已被删除，请核对本地草稿');
+    }
+    return { data: input.data, body };
+  }
+  if (baseRevision === entry.revision || !requireVersion && !before && !baseRevision) return { data: input.data ?? disk?.data, body };
+  if (!before) throw new StudioError(409, '条目已在别处修改，请重新读取版本。你的输入已保留。');
+  const conflicts: string[] = [];
+  const report = (path: string, conflict: boolean) => { if (conflict) conflicts.push(path); };
+  const data = input.data === undefined ? disk?.data : mergeFields(before.data, input.data, disk?.data, report, 'data');
+  const mergedBody = body && Object.fromEntries(Object.entries(body).map(([locale, next]) => {
+    const key = locale as 'zh' | 'en';
+    return [locale, mergeFields(before.body?.[key] ?? '', next, disk?.body?.[key] ?? '', report, `body.${locale}`)];
+  }));
+  if (conflicts.length) throw new StudioError(409, `${conflicts.join('、')} 已在别处修改。你的输入已保留。`);
+  return { data, body: mergedBody };
+}
+
+function undoProposal(store: ContentStore, id: string) {
+  const path = undoPath(store, id);
+  if (!existsSync(path)) throw new StudioError(404, '找不到这次操作');
+  const record = legacyUndoSchema.extend({ appearance: z.object({ before: appearanceInputSchema, after: appearanceInputSchema }).optional() }).parse(readJson(path));
+  const kept: (EditTarget | string)[] = [];
+  const reverted: (EditTarget | string)[] = [];
+  const writes: z.infer<typeof changeSchema>[] = [];
+  for (const change of record.changes) {
+    const { target } = change;
+    if (target.kind === 'theme') {
+      const before = record.appearance?.before ?? appearanceInputSchema.parse(JSON.parse(change.before));
+      const after = record.appearance?.after ?? appearanceInputSchema.parse(JSON.parse(change.value));
+      const merged = mergeFields(after, before, appearance(store), (field, conflict) => (conflict ? kept : reverted).push(`appearance.${field}`));
+      saveAppearance(store, appearanceInputSchema.parse(merged));
+    } else if (target.kind === 'articles' && !store.get('articles', target.id) || readField(store, target).value !== change.value) {
+      kept.push(target);
+    } else {
+      reverted.push(target);
+      writes.push({ ...change, value: change.before });
+    }
+  }
+  writeFields(store, writes);
+  rmSync(path);
+  return { reverted, kept };
 }
 
 export function recordArticleRefinementClues(
@@ -280,8 +418,8 @@ export function recordArticleRefinementClues(
   if (!existsSync(opsDir)) return;
   for (const file of readdirSyncSafe(opsDir)) {
     if (!file.endsWith('.json')) continue;
-    let record: z.infer<typeof undoSchema>;
-    try { record = undoSchema.parse(readJson(store.path(`.cairn/operations/${file}`))); } catch { continue; }
+    let record: z.infer<typeof legacyUndoSchema>;
+    try { record = legacyUndoSchema.parse(readJson(store.path(`.cairn/operations/${file}`))); } catch { continue; }
     for (const change of record.changes) {
       if (change.target.kind !== 'articles' || change.target.id !== key) continue;
       const nextValue = after[change.target.field]?.[change.target.locale]?.trim() ?? '';
