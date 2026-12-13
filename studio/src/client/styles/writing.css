@@ -177,3 +177,21 @@
 @media (prefers-reduced-motion: reduce) {
   .markdown-paper .milkdown * { transition-duration: 0s; scroll-behavior: auto; }
 }
+
+.markdown-paper .unresolved-image-node { display: none; }
+.markdown-paper .unresolved-image {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  max-inline-size: 100%;
+  padding: 6px 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--ink-secondary);
+  font: var(--text-ui)/1.5 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+.markdown-paper div.unresolved-image { display: flex; margin-block: 12px; }
+.markdown-paper .unresolved-image > span { min-inline-size: 0; cursor: text; }

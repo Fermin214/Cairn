@@ -16,7 +16,7 @@ import { visit } from 'unist-util-visit';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { isExampleWorkspace } from './workspace.ts';
 import { accountIdSchema, cfEntrypoint, cfEnvironment, cfError, cfProfile, cloudDeployment, cloudVersion, workersAddress } from './cloudflare.ts';
-import { commitIdSchema, freezeContent, publicationChanges, publicationSelection, publicationStatus, recordReceipt, selectionRevision, snapshot, snapshotPath } from './publication-state.ts';
+import { commitIdSchema, firstPublicationSelection, freezeContent, publicationChanges, publicationSelection, publicationStatus, recordReceipt, selectionRevision, snapshot, snapshotPath } from './publication-state.ts';
 import type { Receipt, Selection } from './publication-state.ts';
 import { assertInsideRoot, hash, identifier, readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
 import { privateDirectory, readSettings } from './local-settings.ts';
@@ -197,8 +197,16 @@ export class CandidatePreview {
   }
 }
 
+function selectFirstPublication(store: ContentStore, input: CandidateInput) {
+  if (input.full !== undefined) return input;
+  const select = [...firstPublicationSelection(store, publicationChanges(store)), ...input.select];
+  return { ...input, full: false, select: select.filter((item, index) => select.findIndex(other =>
+    other.kind === item.kind && other.id === item.id && other.part === item.part) === index) };
+}
+
 export async function reviewCandidateDependencies(store: ContentStore, input: CandidateInput) {
   const base = snapshot(store, input.accountId, input.worker)?.store;
+  if (!base && publicationStatus(store).state === 'new') input = selectFirstPublication(store, input);
   const full = input.full ?? (!base && !input.select.length);
   await syncWriting(new MediaLibrary(store, false), record => full && store.get('articles', record.id)?.data.status === 'published' ||
     input.select.some(item => item.kind === 'articles' && item.id === record.id && (!item.part || item.part === record.locale)), true);
@@ -231,12 +239,15 @@ async function buildCandidate(store: ContentStore, preview: CandidatePreview, in
   const saved = snapshot(store, input.accountId, input.worker);
   const onlineVersion = input.accountId && online ? await online(input.accountId, input.worker) : undefined;
   const base = online && input.accountId && saved?.receipt.versionId !== onlineVersion ? undefined : saved;
+  const first = !base && !onlineVersion && publicationStatus(store).state === 'new';
+  if (first) input = selectFirstPublication(store, input);
   const full = input.full ?? (!base && !input.select.length);
+  if (!full && !input.select.length) throw new StudioError(400, '请至少选择一项发布内容');
   const useWorkingAddress = !base || full || input.select.some(item => item.kind === 'site' && item.id === 'address');
   const configuredAddress = useWorkingAddress ? store.site().url : base.receipt.url;
   const url = input.url ?? (configuredAddress || (input.accountId ? await workersAddress(input.accountId, input.worker) : undefined));
   if (!url) throw new StudioError(400, '请先连接 Cloudflare，或为本机演练填写一个公开网址。');
-  if (!base && !full && publicationStatus(store).state !== 'new') throw new StudioError(409, '缺少该目标的上线快照，请先整站发布建立基线');
+  if (!base && !full && !first) throw new StudioError(409, '缺少该目标的上线快照，请先整站发布建立基线');
   await syncWriting(new MediaLibrary(store, false), record => full && store.get('articles', record.id)?.data.status === 'published' ||
     input.select.some(item => item.kind === 'articles' && item.id === record.id && (!item.part || item.part === record.locale)), true);
   const allChanges = publicationChanges(store, base?.store);
@@ -246,7 +257,7 @@ async function buildCandidate(store: ContentStore, preview: CandidatePreview, in
   const changes = full ? allChanges.filter(item => !item.draft || selections.some(selected => selected.kind === item.kind && selected.id === item.id))
     : selections.flatMap(selected => allChanges.filter(item => item.kind === selected.kind && item.id === selected.id && (!selected.part || item.part === selected.part)));
   const invalid = allChanges.find(item => item.error && ((full && !item.draft) ||
-    selections.some(selected => selected.kind === item.kind && (selected.id === item.id || item.kind === 'now' && item.id === 'index')) ||
+    selections.some(selected => selected.kind === item.kind && (selected.id === item.id && (!item.part || !selected.part || selected.part === item.part) || item.kind === 'now' && item.id === 'index')) ||
     item.kind === 'now' && selections.some(selected => selected.kind === 'now-order')));
   if (invalid) throw new StudioError(400, invalid.error!);
   if (full && !base) changes.unshift({ kind: 'site', id: 'identity', label: '整站首发与建档', action: 'add' });

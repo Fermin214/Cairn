@@ -37,7 +37,7 @@ test('opens the documented Browser tab with the same loopback selection referenc
   assert.throws(() => openCairn({ openTab: () => assert.fail() }, 'https://example.com'), /本机预览/);
 });
 
-test('a rejected binding is rechecked against the configured site on the next call', async () => {
+test('a rejected binding is rechecked against the configured site during the first safe call', async () => {
   const next = { ...connection, token: 'rotated' };
   let configured = connection;
   const requests: string[] = [];
@@ -50,19 +50,18 @@ test('a rejected binding is rechecked against the configured site on the next ca
   });
   await studio.call('a', { action: 'status' });
   configured = next;
-  await assert.rejects(studio.call('a', { action: 'read' }), /site switched/);
   await studio.call('a', { action: 'read' });
   await studio.dispose();
   assert.deepEqual(requests, ['local:status', 'rotated:read', 'rotated:end-session']);
 });
 
-test('supports DSH 0.2.2-rc.5 compatibility, site discovery, switch URL mapping, and idle plugin shutdown', async () => {
+test('supports DSH 0.3.0-rc.1 compatibility, site discovery, switch URL mapping, and idle plugin shutdown', async () => {
   const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, '..', 'package.json'), 'utf8')) as {
     engines: { dsh: string };
     exports: Record<string, string>;
     dsh: { client: { inject: string[]; platform: string } };
   };
-  assert.equal(pkg.engines.dsh, '>=0.2.2-rc.5');
+  assert.equal(pkg.engines.dsh, '>=0.3.0-rc.1');
   assert.equal(pkg.exports['./client'], './dist/client.js');
   assert.equal(pkg.dsh.client.platform, 'web');
   assert(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-plugin-manager'));
@@ -183,4 +182,47 @@ test('built dist/client.js registers through __ModuleLoader__, uses only DSH see
   for (const key of ['desktop:macos', 'desktop:windows', 'desktop:linux', 'web:macos', 'web:windows']) {
     assert(registeredShortcuts[0].defaults[key]?.code === 'KeyO');
   }
+});
+
+test('built host registers all ten actions with examples and required argument feedback', async () => {
+  const entry = new URL('../dist/host.js', import.meta.url).href;
+  const { apply } = await import(entry);
+  let tool: { parameters: { properties: { action: { enum: string[] } } }; description: string;
+    execute(args: unknown, ctx: unknown): Promise<unknown> } | undefined;
+  apply({
+    tools: { register: (value: typeof tool) => { tool = value; return () => {}; } },
+    on() {}, inject() {}, effect() {},
+  });
+  assert(tool);
+  const actions = ['status', 'preview', 'selection', 'read', 'propose', 'proposals', 'discard', 'apply', 'undo', 'preferences'];
+  assert.deepEqual(tool.parameters.properties.action.enum, actions);
+  for (const action of actions) assert(tool.description.includes(`"action":"${action}","args":`));
+  await assert.rejects(tool.execute({ action: 'preferences' }, { agent: { session: { id: 'fixture' } } }), /args\.subaction/);
+});
+
+test('an interrupted write is not replayed and a response from the old configuration is discarded', async () => {
+  let current = connection;
+  let finish: (value: unknown) => void = () => assert.fail('read not started');
+  let signalRead: () => void = () => {};
+  const started = new Promise<void>(resolve => { signalRead = resolve; });
+  let writes = 0;
+  const studio = new LocalStudio({
+    find: async () => current,
+    start: async () => assert.fail('reuse the running fixture'),
+    call: async (active, request) => {
+      if (request.action === 'apply') { writes++; throw new ConnectionRejected('lost'); }
+      if (request.action === 'read' && active === connection) return new Promise(resolve => { finish = resolve; signalRead(); });
+      return active.port;
+    },
+  });
+  await assert.rejects(studio.call('a', { action: 'apply' }), /结果未知/);
+  assert.equal(writes, 1);
+  const read = studio.call('a', { action: 'read' });
+  await started;
+  current = { ...connection, port: 6543 };
+  await studio.reset();
+  finish('old content');
+  await assert.rejects(read, /配置已改变/);
+  assert.equal(await studio.call('a', { action: 'read' }), 6543);
+  await studio.dispose();
 });

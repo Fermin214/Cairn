@@ -1,13 +1,12 @@
-import { useEffect, useState } from 'react';
-import type { DependencyChoice, PublicationReceipt, PublishChange, PublishDependency, PublishOptions } from '../../contracts.ts';
-import { api } from '../api.ts';
+import { useEffect, useRef, useState } from 'react';
+import type { CloudflareAccount, CloudflareLogin, DependencyChoice, PublicationReceipt, PublishChange, PublishDependency, PublishOptions } from '../../contracts.ts';
+import { api, ApiError } from '../api.ts';
 import { useStudio } from '../context.ts';
 import { Button, Modal, Select, TextField } from './ui.tsx';
 
-type Account = { id: string; name: string };
-type Plan = { last?: PublicationReceipt; replace?: boolean; changes: PublishChange[] };
+type Plan = { last?: PublicationReceipt; replace: boolean; full: boolean; initial: Pick<PublishChange, 'kind' | 'id' | 'part'>[]; changes: PublishChange[] };
 type Candidate = { dependencyImpacts?: string[]; onlineVersion?: string; id: string; url: string; preview: string; changes: PublishChange[]; addedRoutes: string[]; removedRoutes: string[]; media: string[]; r2?: { uploads: unknown[] }; omittedNowLinks: { nowId: string; postId: string }[] };
-const key = ({ kind, id, part }: PublishChange) => `${kind}/${id}/${part ?? ''}`;
+const key = ({ kind, id, part }: Pick<PublishChange, 'kind' | 'id' | 'part'>) => `${kind}/${id}/${part ?? ''}`;
 const labels = { add: '新增', update: '更新', remove: '撤下' };
 const parts = { zh: '中文', en: '英文', shared: '共用信息' };
 const changeName = (change: PublishChange) => `${labels[change.action]} ${change.label}${change.part ? `（${parts[change.part]}）` : ''}`;
@@ -17,7 +16,7 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
   const last = overview?.publication?.last;
   const [worker, setWorker] = useState(last?.worker ?? 'cairn');
   const [accountId, setAccountId] = useState(last?.accountId ?? '');
-  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [accounts, setAccounts] = useState<CloudflareAccount[]>([]);
   const [plan, setPlan] = useState<Plan>();
   const [selected, setSelected] = useState<string[]>([]);
   const [full, setFull] = useState(false);
@@ -33,19 +32,65 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
     catch (error) { setError((error as Error).message); }
     finally { setBusy(false); }
   }
-  async function connect(login: boolean) {
-    let list: Account[];
-    try { list = await api<Account[]>(login ? '/cloudflare/login' : '/cloudflare/accounts', login ? 'POST' : 'GET'); }
-    catch (error) { if (login) throw error; return; }
+  const [reading, setReading] = useState(true);
+  const [accountMessage, setAccountMessage] = useState('');
+  const [probeFailed, setProbeFailed] = useState(false);
+  const [login, setLogin] = useState<CloudflareLogin>({ state: 'idle' });
+  const version = useRef(0);
+  function updateAccounts(list: CloudflareAccount[]) {
     setAccounts(list);
+    setAccountMessage(list.length ? '' : '没有可用的 Cloudflare 账号。');
     setAccountId(current => list.find(account => account.id === current)?.id ?? (list.length === 1 ? list[0].id : ''));
   }
-  useEffect(() => { void connect(false); }, []);
+  async function probe() {
+    const request = ++version.current;
+    setReading(true); setProbeFailed(false); setAccountMessage('');
+    try {
+      const list = await api<CloudflareAccount[]>('/cloudflare/accounts');
+      if (request === version.current) updateAccounts(list);
+    } catch (error) {
+      if (request !== version.current) return;
+      setAccounts([]); setAccountId('');
+      setAccountMessage((error as Error).message);
+      setProbeFailed(!(error instanceof ApiError && error.message === '尚未连接 Cloudflare'));
+    } finally { if (request === version.current) setReading(false); }
+  }
+  useEffect(() => { void probe(); return () => { version.current++; }; }, []);
+  async function connect(mode: 'browser' | 'device') {
+    version.current++;
+    setReading(false); setProbeFailed(false); setAccountMessage('');
+    setAccounts([]); setAccountId(''); setLogin({ state: 'idle' });
+    await task(async () => setLogin(await api('/cloudflare/login', 'POST', { mode })));
+  }
+  const waiting = login.state === 'waiting';
+  useEffect(() => {
+    if (!waiting) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const status = await api<CloudflareLogin>('/cloudflare/login');
+        if (!active) return;
+        setLogin(status);
+        if (status.state === 'waiting') timer = setTimeout(poll, 750);
+        if (status.state === 'ready') updateAccounts(status.accounts);
+      } catch (error) {
+        if (!active) return;
+        setLogin({ state: 'idle' });
+        setError((error as Error).message);
+      }
+    }
+    timer = setTimeout(poll, 750);
+    return () => { active = false; clearTimeout(timer); };
+  }, [waiting, login.state === 'waiting' ? login.mode : undefined]);
   async function review() {
+    if (!await flushEdits()) return;
     const result = await api<Plan>('/publish/plan', 'POST', { worker, accountId });
+    const initial = new Set(result.initial.map(key));
     setPlan(result); resetDependencies();
-    setFull(!result.last && (!!result.replace || overview?.publication?.state !== 'new'));
-    setSelected(result.changes.filter(item => !item.error && (promote ? item.kind === promote.kind && item.id === promote.key : articles ? item.kind === 'articles' && articles.includes(item.id) : !item.draft && (!!result.last || item.kind === 'site' && item.id === 'identity'))).map(key));
+    setFull(result.full);
+    setSelected(result.changes.filter(item => !item.error && (initial.has(key(item)) ||
+      (promote ? item.kind === promote.kind && item.id === promote.key : articles ? item.kind === 'articles' && articles.includes(item.id) : !!result.last && !item.draft))).map(key));
   }
   async function prepare() {
     if (!beforePublish && !await flushEdits()) return;
@@ -56,17 +101,25 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
     if (related.some(item => !item.choices.includes(resolutions[item.id]))) return;
     setCandidate(await api('/publish/prepare', 'POST', input));
   }
-  return <Modal title={candidate ? '确认发布' : plan ? '选择发布内容' : '发布到 Cloudflare'} wide className="publication-dialog" closeDisabled={busy} close={() => { if (candidate) void api(`/publish/candidate/${candidate.id}`, 'DELETE').catch(() => {}); close(); }}>
+  return <Modal title={candidate ? '确认发布' : plan ? '选择发布内容' : '发布到 Cloudflare'} wide className="publication-dialog" closeDisabled={busy} close={() => { if (waiting) void api('/cloudflare/login', 'DELETE').catch(() => {}); if (candidate) void api(`/publish/candidate/${candidate.id}`, 'DELETE').catch(() => {}); close(); }}>
     <div className="form-stack">
       {!plan && <>
         <TextField label="Worker 名称" value={worker} onChange={setWorker} />
-        {accounts.length > 1 && <label className="field"><span>Cloudflare 账号</span><select value={accountId} onChange={event => setAccountId(event.target.value)}>
-          <option value="">请选择账号</option>{accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
-        </select></label>}
+        {accounts.length > 1 && <Select label="Cloudflare 账号" value={accountId} onChange={setAccountId}
+          options={[[ '', '请选择账号'], ...accounts.map(account => [account.id, account.name] as const)]} />}
         {accounts.length === 1 && <p className="meta">{accounts[0].name}</p>}
-        <div className="actions modal-actions"><Button disabled={busy} onClick={() => void task(() => connect(true))}>连接 Cloudflare</Button>
-          {!accountId && <Button disabled={busy} onClick={() => void task(() => connect(false))}>读取已登录账号</Button>}
-          <Button primary disabled={busy || !accountId || !worker} onClick={() => void task(review)}>查看清单</Button></div>
+        {reading && <p className="meta" role="status">正在读取 Cloudflare 账号…</p>}
+        {accountMessage && <p className={probeFailed ? 'field-error' : 'meta'} role={probeFailed ? 'alert' : 'status'}>{accountMessage}</p>}
+        {login.state === 'waiting' && <p className="meta" role="status">{login.mode === 'browser' ? '等待在浏览器中完成授权…' : login.code ? '在 Cloudflare 输入下方设备码。' : '正在获取设备码…'}</p>}
+        {login.state === 'waiting' && login.url && login.code && <div className="actions"><a className="button" href={login.url} target="_blank" rel="noreferrer">打开授权页面</a><code>{login.code}</code></div>}
+        {login.state === 'failed' && <p className="field-error" role="alert">{login.message}</p>}
+        <div className="actions modal-actions">
+          {!waiting && <Button disabled={busy} onClick={() => void connect('browser')}>{accounts.length ? '重新连接 Cloudflare' : '连接 Cloudflare'}</Button>}
+          {probeFailed && <Button disabled={busy || reading} onClick={() => void probe()}>重试读取</Button>}
+          {(login.state === 'waiting' || login.state === 'failed') && login.mode === 'browser' && <Button disabled={busy} onClick={() => void connect('device')}>改用设备码</Button>}
+          {waiting && <Button disabled={busy} onClick={() => void task(async () => setLogin(await api('/cloudflare/login', 'DELETE')))}>取消授权</Button>}
+          <Button primary disabled={busy || waiting || reading || !accountId || !worker.trim()} onClick={() => void task(review)}>查看清单</Button>
+        </div>
       </>}
       {plan && !candidate && <>
         {plan.replace && <p className="meta">此 Worker 的线上版本与本地记录不同。整站发布将替换访客看到的内容。</p>}
@@ -84,7 +137,7 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
             [choice, { keep: '保留旧值', remove: '解除引用', publish: '一并发布' }[choice]] as const)]}
             onChange={choice => { if (choice) setResolutions(current => ({ ...current, [item.id]: choice as DependencyChoice })); }} />)}</section>}
         <div className="actions modal-actions"><Button disabled={busy} onClick={() => setPlan(undefined)}>返回</Button>
-          <Button primary disabled={busy || (!!plan.last && !selected.length && !full) || dependencies.some(item => !item.choices.includes(resolutions[item.id]))} onClick={() => void task(prepare)}>{busy ? '正在准备…' : '生成访客版'}</Button></div>
+          <Button primary disabled={busy || (!selected.length && !full) || dependencies.some(item => !item.choices.includes(resolutions[item.id]))} onClick={() => void task(prepare)}>{busy ? '正在准备…' : '生成访客版'}</Button></div>
       </>}
       {candidate && <>
         <p className="publish-address">{candidate.url}</p>

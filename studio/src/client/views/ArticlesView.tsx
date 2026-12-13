@@ -138,7 +138,7 @@ export function ArticlesView() {
   const [batchCategory, setBatchCategory] = useState('');
   const open = (value: Entry<'articles'>) => navigate(`articles/${encodeURIComponent(value.key)}`);
   const categories = site?.data.articleCategories ?? [];
-  const migration = useObsidianImport(categories, ids => { setImported(ids); setSelected(ids); setFilter(':imported'); });
+  const migration = useObsidianImport(categories, ids => { setImported(ids); setSelected(ids); setFilter(':imported'); }, id => navigate(`articles/${encodeURIComponent(id)}`));
   const publication = usePublication({ articles: selected });
   const options = categoryOptions(categories);
   const filters = [['all', '全部'], ...options, ...(imported.length ? [[':imported', '本次导入']] as const : []), ...(bilingual && !!overview?.missingEnglish ? [[':missing', '待补英文']] as const : [])] as const;
@@ -177,7 +177,7 @@ export function ArticlesView() {
       <Button disabled={!selected.length || publication.busy} onClick={() => void publication.prepare()}>发布选中的 {selected.length} 篇</Button>
     </div>}
     <ul className="rows content-rows">{shown.map(item => <li key={item.key} className="row-with-delete">
-      {activeFilter === ':imported' && <Check label={`选择 ${showText(item.data.title)}`} value={selected.includes(item.key)} onChange={checked => setSelected(current => checked ? [...current, item.key] : current.filter(key => key !== item.key))} />}
+      {activeFilter === ':imported' && <Check hideLabel label={`选择 ${showText(item.data.title)}`} value={selected.includes(item.key)} onChange={checked => setSelected(current => checked ? [...current, item.key] : current.filter(key => key !== item.key))} />}
       <button className="content-row split" type="button" onClick={() => open(item)}>
         <span><strong>{showText(item.data.title) || '未命名文章'}</strong><span className="meta row-summary">{showText(item.data.description)}</span></span>
         <span className="row-meta"><span className="row-category">{labels.get(item.data.category)}</span><span>{item.data.date}</span><Publication status={item.data.status} /></span>

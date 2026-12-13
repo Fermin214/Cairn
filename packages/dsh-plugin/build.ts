@@ -21,6 +21,12 @@ const browser = await build({
   platform: 'browser',
   format: 'cjs',
   jsx: 'automatic',
+  plugins: [{
+    name: 'dsh-client-primitives',
+    setup(builder) {
+      builder.onResolve({ filter: /^@deepseek-ai\/dsh-client-ui-primitives\/client$/ }, () => ({ path: '@deepseek-ai/dsh-client-ui-primitives', external: true }));
+    },
+  }],
   external: [...ALLOWED_CLIENT_EXTERNALS],
   write: false,
   metafile: true,
@@ -43,9 +49,8 @@ const rawClientCode = new TextDecoder().decode(browser.outputFiles[0].contents);
 const wrappedClientCode = `window.__ModuleLoader__.load({id:"cairn-dsh-plugin",factory:require=>{var module={exports:{}};var exports=module.exports;\n${rawClientCode}\nreturn module.exports}});\n`;
 
 if (!checking) {
-  const { mkdirSync, rmSync, writeFileSync } = await import('node:fs');
+  const { mkdirSync, writeFileSync } = await import('node:fs');
   mkdirSync(resolve(root, 'dist'), { recursive: true });
-  rmSync(resolve(root, 'src', 'client.ts'), { force: true });
   writeFileSync(resolve(root, 'dist', 'client.js'), wrappedClientCode);
   await build({
     absWorkingDir: root,

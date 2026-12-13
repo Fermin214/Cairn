@@ -1,10 +1,11 @@
+import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { repositoryRoot } from '@cairn/shared';
 import { z } from 'zod';
 import { runFile } from './media.ts';
+import type { CloudflareAccount, CloudflareLogin } from '../contracts.ts';
 import { StudioError } from './fs-utils.ts';
 
 const require = createRequire(import.meta.url);
@@ -17,7 +18,7 @@ const account = z.object({ id: accountIdSchema, name: z.string() });
 export const subdomainHelp = '这个 Cloudflare 账号还没有开通 workers.dev。到 Cloudflare 控制台的「Compute → Workers & Pages」设置子域名，再回来重试。';
 
 export function cfEnvironment(accountId?: string, worker?: string) {
-  const env = { ...process.env, NO_COLOR: '1', CLOUDFLARE_AUTH_PROFILE: cfProfile, CLOUDFLARE_ACCOUNT_ID: accountId, CAIRN_WORKER: worker };
+  const env: NodeJS.ProcessEnv = { ...process.env, NO_COLOR: '1', CLOUDFLARE_AUTH_PROFILE: cfProfile, CLOUDFLARE_ACCOUNT_ID: accountId, CAIRN_WORKER: worker };
   for (const key of ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_KEY', 'CLOUDFLARE_EMAIL', 'CF_API_TOKEN', 'CF_API_KEY', 'CF_EMAIL']) delete env[key as keyof typeof env];
   return env;
 }
@@ -26,28 +27,91 @@ export function cfError(error: unknown) {
   const failure = error as { stderr?: string; stdout?: string; message?: string };
   const text = [failure.stderr, failure.stdout, failure.message].filter(Boolean).join('\n');
   if (/register.{0,70}(workers\.dev|subdomain)|workers\.dev.{0,60}subdomain is not/i.test(text)) return new StudioError(400, subdomainHelp);
-  if (/not logg|no credentials|authentication|unauthorized|re-authenticate/i.test(text)) return new StudioError(401, 'Cloudflare 登录已失效，请重新连接 Cloudflare。');
-  return new StudioError(502, 'Cloudflare 操作失败，请检查网络、账户权限或 Worker 的部署记录后重试。');
+  if (/auth profile .+ not found|no authentication token found|not logged in|no credentials/i.test(text)) return new StudioError(401, '尚未连接 Cloudflare');
+  if (/consent denied|access.denied|user cancelled/i.test(text)) return new StudioError(403, 'Cloudflare 授权已取消或被拒绝。');
+  if (/re-authenticate|unauthorized|login was rejected/i.test(text)) return new StudioError(401, 'Cloudflare 登录已失效，请重新连接。');
+  if (/forbidden|insufficient|permission|10000|10001/i.test(text)) return new StudioError(403, 'Cloudflare 账号权限不足，请核对授权范围。');
+  if (/unknown argument|unknown command|invalid cf oauth scope|cannot find module/i.test(text)) return new StudioError(500, 'Cloudflare 工具版本不兼容，请重新运行 npm ci。');
+  return new StudioError(502, 'Cloudflare 操作失败，请检查网络后重试。');
 }
 
-export async function cfAccounts(login = false) {
-  const run = (args: string[]) => runFile(process.execPath, [cfEntrypoint, ...args, '--profile', cfProfile],
-    { cwd: repositoryRoot, env: cfEnvironment(), timeout: login ? 300_000 : 60_000 });
+export async function cfAccounts(run: (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; timeout: number }) => Promise<{ stdout: string }> = runFile): Promise<CloudflareAccount[]> {
   try {
-    if (login) await run(['auth', 'login', '--scopes', ...cfScopes]);
-    return z.array(account).parse(JSON.parse((await run(['accounts', 'list', '--per-page', '50', '--quiet'])).stdout));
+    const { stdout } = await run(process.execPath, [cfEntrypoint, 'accounts', 'list', '--per-page', '50', '--quiet', '--profile', cfProfile],
+      { cwd: repositoryRoot, env: { ...cfEnvironment(), CI: '1' }, timeout: 60_000 });
+    return z.array(account).parse(JSON.parse(stdout));
   } catch (error) { throw cfError(error); }
+}
+
+export type LoginMode = 'browser' | 'device';
+type DeviceCode = { url: string; code: string };
+export const cfLoginArgs = (mode: LoginMode) => ['auth', 'create', cfProfile, mode === 'browser' ? '--no-device' : '--device', '--scopes', ...cfScopes];
+export function startCfLogin(mode: LoginMode, device: (info: DeviceCode) => void) {
+  let output = '';
+  const controller = new AbortController();
+  const env = cfEnvironment();
+  delete env.DEBUG;
+  const done = new Promise<void>((resolve, reject) => {
+    const child = execFile(process.execPath, [cfEntrypoint, ...cfLoginArgs(mode)], {
+      cwd: repositoryRoot, env, signal: controller.signal, timeout: 300_000, windowsHide: true,
+    }, (error, stdout, stderr) => {
+      if (controller.signal.aborted) reject(new StudioError(400, '已取消 Cloudflare 授权'));
+      else if (!error) resolve();
+      else if (error.killed) reject(new StudioError(408, 'Cloudflare 授权超时，请重试或改用设备码。'));
+      else reject(cfError({ stdout, stderr, message: 'Cloudflare 授权失败' }));
+    });
+    child.stdin?.end();
+    if (mode === 'device') child.stderr?.on('data', (chunk: string) => {
+      output = (output + chunk).slice(-4096);
+      const match = output.match(/(https:\/\/[^\s]+)\s+and enter the code:\s+([A-Z0-9-]+)/);
+      if (match && new URL(match[1]).hostname === 'dash.cloudflare.com') device({ url: match[1], code: match[2] });
+    });
+  });
+  return { done, stop: () => controller.abort() };
+}
+
+export class CloudflareAuthorization {
+  status: CloudflareLogin = { state: 'idle' };
+  private current?: ReturnType<typeof startCfLogin>;
+  private readonly accounts: () => Promise<CloudflareAccount[]>;
+  private readonly launch: typeof startCfLogin;
+  constructor(accounts: () => Promise<CloudflareAccount[]>, launch = startCfLogin) {
+    this.accounts = accounts;
+    this.launch = launch;
+  }
+
+  async start(mode: LoginMode) {
+    await this.stop();
+    this.status = { state: 'waiting', mode };
+    const current = this.current = this.launch(mode, info => { this.status = { state: 'waiting', mode, ...info }; });
+    void current.done.then(async () => {
+      const accounts = await this.accounts();
+      if (this.current === current) this.status = { state: 'ready', accounts };
+    }).catch(error => {
+      if (this.current === current) this.status = { state: 'failed', mode, message: (error as Error).message };
+    });
+    return this.status;
+  }
+
+  async stop() {
+    const current = this.current;
+    this.current = undefined;
+    this.status = { state: 'idle' };
+    if (current) { current.stop(); await current.done.catch(() => {}); }
+    return this.status;
+  }
+}
+
+export function cfSubdomainModules() {
+  return ['auth-token-CocT-upK.mjs', 'oauth-C_B_KG1W.mjs'].map(file => pathToFileURL(join(cfRoot, 'dist', file)).href);
 }
 
 export async function workersAddress(id: string, worker: string) {
   const account = accountIdSchema.parse(id);
-  const files = readdirSync(join(cfRoot, 'dist'));
-  const file = files.find(name => /^auth-token-.+\.mjs$/.test(name));
-  const oauth = files.find(name => name === 'oauth-C_B_KG1W.mjs');
-  if (!file || !oauth) throw new StudioError(500, '找不到锁定版 Cloudflare 登录组件，请重新运行 npm ci。');
-  const program = `import { t as token } from ${JSON.stringify(pathToFileURL(join(cfRoot, 'dist', file)).href)};
-    import { h as profile } from ${JSON.stringify(pathToFileURL(join(cfRoot, 'dist', oauth)).href)};
-    profile('cairn');
+  const [auth, oauth] = cfSubdomainModules();
+  const program = `import { t as token } from ${JSON.stringify(auth)};
+    import { h as profile } from ${JSON.stringify(oauth)};
+    profile(${JSON.stringify(cfProfile)});
     const reply = await fetch('https://api.cloudflare.com/client/v4/accounts/${account}/workers/subdomain', {
       headers: { Authorization: 'Bearer ' + await token() }, signal: AbortSignal.timeout(15000),
     });
@@ -57,7 +121,9 @@ export async function workersAddress(id: string, worker: string) {
   try { result = JSON.parse((await runFile(process.execPath, ['--input-type=module', '-e', program], { cwd: repositoryRoot, env: cfEnvironment(account) })).stdout); }
   catch (error) { throw cfError(error); }
   if (result.status === 404 || (result.status === 200 && !result.subdomain)) throw new StudioError(400, subdomainHelp);
-  if (result.status !== 200 || !result.subdomain) throw new StudioError(401, '无法读取 workers.dev 地址，请重新连接 Cloudflare 并核对账号权限。');
+  if (result.status === 401) throw new StudioError(401, 'Cloudflare 登录已失效，请重新连接。');
+  if (result.status === 403) throw new StudioError(403, 'Cloudflare 账号权限不足，无法读取 workers.dev 地址。');
+  if (result.status !== 200 || !result.subdomain) throw new StudioError(502, '无法读取 workers.dev 地址，请检查 Cloudflare 连接。');
   return `https://${worker}.${result.subdomain}.workers.dev`;
 }
 
