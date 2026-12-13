@@ -44,11 +44,11 @@ function GameEditor({ initial, close }: { initial: Entry<'games'>; close(): void
       <div className="game-identity"><div className="form-stack"><Localized label="名称" value={data.title} onChange={title => update({ title })} />
         <TextField label="年份" value={data.year || ''} type="number" min={1970} max={9999} required onChange={year => update({ year: Number(year) })} />
       </div><CoverFrame label="游戏封面" ratio="portrait" value={data.coverMediaId} media={media} onChange={coverMediaId => update({ coverMediaId })} trackUpload={track} /></div>
-      <Localized label="短评" value={data.note} onChange={note => update({ note })} lines={3} translate />
+      <Localized label="短评" value={data.note} onChange={note => update({ note })} lines={1} translate />
         <Select label="关联玩后感" value={data.postId ?? ''} onChange={postId => update({ postId: postId || undefined })}
           options={[[ '', '无'], ...(articles ?? []).map(({ data }) => [data.id, showText(data.title)] as const)]} />
       <Check label="标记年度游戏" value={data.goty} onChange={goty => update({ goty })} />
-      {data.goty && <Localized label="年度寄语" value={data.gotyQuote} lines={2} onChange={gotyQuote => update({ gotyQuote })} translate />}
+      {data.goty && <Localized label="年度寄语" value={data.gotyQuote} lines={1} onChange={gotyQuote => update({ gotyQuote })} translate />}
       <Check label="首页精选" value={data.featured} onChange={featured => update({ featured })} />
       <div className="split modal-actions">
         <span>{entry.saved && <DeleteButton title={showText(data.title)} published={data.status === 'published'} disabled={busy} remove={() => void action.remove(entry, close)} />}</span>

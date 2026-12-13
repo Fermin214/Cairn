@@ -1,5 +1,5 @@
 ---
-import { localize, sectionVisibility, signalParts } from '@cairn/shared';
+import { localize, resolveHomeConfig, signalParts } from '@cairn/shared';
 import type { Locale, Site } from '@cairn/shared';
 import PostRow from '../components/PostRow.astro';
 import GameCard from '../components/GameCard.astro';
@@ -20,66 +20,37 @@ const portrait = (value: NonNullable<Site['hero']>['light']) => {
 const light = portrait(site.hero?.light ?? legacy ?? site.hero?.dark);
 const dark = portrait(site.hero?.dark ?? site.hero?.light ?? legacy);
 const hero = light ?? dark;
+const heroSize = site.hero?.size ?? 'standard';
 const whispers = site.whispers.map(value => localize(value, locale));
-const defaults: NonNullable<Site['home']>['blocks'] = [{ key: 'intro' }, { key: 'now' }, { key: 'writing', limit: 5 }, { key: 'games', limit: 4 }, { key: 'gallery', limit: 2 }];
-const available = { intro: true, now: !!now.length, writing: !!articles.length && sections.writing,
-  games: !!games.length && sections.games, gallery: !!gallery.length && sections.gallery };
-const blocks = (site.home?.mode === 'manual' ? site.home.blocks : defaults).filter(block => available[block.key] &&
-  (site.home?.mode === 'manual' || block.key === 'intro' || block.key === 'now' || sectionVisibility(site, block.key).home));
-const nameCard = site.home?.mode === 'card' || (site.home?.mode !== 'manual' && !hero && blocks.length === 1);
-const layout = nameCard ? defaults.slice(0, 1) : blocks;
-const count = (key: 'writing' | 'games' | 'gallery', fallback: number) => blocks.find(block => block.key === key && 'limit' in block && block.limit)?.limit ?? fallback;
+const homeConfig = resolveHomeConfig(site);
+const available = {
+  writing: !!articles.length && sections.writing,
+  games: !!games.length && sections.games,
+  gallery: !!gallery.length && sections.gallery,
+};
+const contentBlocks = homeConfig.blocks.filter(block => available[block.key]);
+const showNow = !homeConfig.cardOnly && homeConfig.showNow && now.length > 0;
+const nameCard = homeConfig.cardOnly || (site.home?.mode !== 'manual' && !hero && !showNow && contentBlocks.length === 0);
+const count = (key: 'writing' | 'games' | 'gallery', fallback: number) =>
+  contentBlocks.find(block => block.key === key)?.limit ?? fallback;
 const homeGames = (games.some(game => game.featured) ? games.filter(game => game.featured) : games).slice(0, count('games', 4));
 const homeAlbums = (gallery.some(album => album.featured) ? gallery.filter(album => album.featured) : gallery).slice(0, count('gallery', 2));
 const copyValue = (field: 'greeting' | 'description', fallback: string) => previewValue({ kind: 'site', field, locale },
   site[field][locale], localize(site[field], locale) || fallback, site[field][locale === 'zh' ? 'en' : 'zh'] || fallback);
+const hasExplicitGreeting = !!(site.greeting.zh?.trim() || site.greeting.en?.trim());
 const greeting = copyValue('greeting', site.name);
 const description = copyValue('description', '');
+const showGreeting = includeDrafts || hasExplicitGreeting || !!description || !!hero || contentBlocks.length > 0 || showNow || site.social.length > 0 || !!site.email;
 const siteField = (field: 'greeting' | 'description') => editable({ kind: 'site', field, locale }, site[field][locale],
   site[field][locale] ? locale : site[field].zh ? 'zh' : site[field].en ? 'en' : locale);
 ---
 <div class="home-blocks">
-{layout.map(({ key }) => <Fragment>
-{key === 'intro' && <div data-home-block="intro" class:list={['home-hero', { 'home-name-card': nameCard, 'home-hero-compact': !hero && !nameCard }]}>
-  <div class:list={['home-hero-grid', { 'without-portrait': !hero || nameCard }]}>
+<div data-home-block="intro" class:list={['home-hero', { 'home-name-card': nameCard, 'home-hero-compact': !hero && !nameCard }]}>
+  <div class:list={['home-hero-grid', { 'without-portrait': !hero || nameCard }]} data-hero-size={heroSize}>
     <div class="hero-copy">
-      <h1 class="hero-greeting" data-cairn-inline={includeDrafts ? 'greeting' : undefined} data-cairn-raw={includeDrafts ? (site.greeting[locale] ?? '') : undefined} {...siteField('greeting')}>{greeting}</h1>
+      {showGreeting && <h1 class="hero-greeting" data-cairn-inline={includeDrafts ? 'greeting' : undefined} data-cairn-raw={includeDrafts ? (site.greeting[locale] ?? '') : undefined} {...siteField('greeting')}>{greeting}</h1>}
       {(description || includeDrafts) && <p class="hero-signature" data-cairn-inline={includeDrafts ? 'description' : undefined} data-cairn-raw={includeDrafts ? (site.description[locale] ?? '') : undefined} {...siteField('description')}>{description}</p>}
-      {(site.social.length > 0 || site.email) && <div class="hero-socials">
-        {site.social.map(link => <a class="social-icon-btn" href={link.url} data-label={localize(link.label, locale)} aria-label={localize(link.label, locale)}><Icon name={link.icon} /></a>)}
-        {site.email && <>
-          <a class="social-icon-btn" id="homeEmailBtn" href={`mailto:${site.email}`} data-label={translated(locale, '邮箱', 'Email')}
-            data-email={site.email} data-copied={t.emailCopied} aria-label={translated(locale, '复制邮箱', 'Copy email address')}><Icon name="email" /></a>
-          <span class="email-inline-status" id="emailInlineStatus" role="status"></span>
-        </>}
-      </div>}
-    </div>
-    {hero && !nameCard && <div class="hero-portrait-col" data-whispers={JSON.stringify(whispers)}>
-      <div class="hero-portrait-wrap" data-hero-light={JSON.stringify(light)} data-hero-dark={JSON.stringify(dark)}>
-        <img class="hero-portrait" alt={hero.alt} width={hero.width} height={hero.height} fetchpriority="high" />
-        <noscript><img class="hero-portrait" src={hero.src} alt={hero.alt} width={hero.width} height={hero.height} style={{ objectPosition: hero.position }} /></noscript>
-        {whispers.length > 0 && <button type="button" class="hero-portrait-hit" aria-label={translated(locale, '松枝案头短句', 'A note from the desk')}></button>}
-        <script is:inline>
-          (() => {
-            const frame = document.currentScript.parentElement;
-            const image = frame.querySelector('img');
-            const update = () => {
-              const source = JSON.parse(document.documentElement.dataset.theme === 'dark' ? frame.dataset.heroDark : frame.dataset.heroLight);
-              if (!source) return;
-              image.alt = source.alt;
-              image.style.objectPosition = source.position;
-              if (image.getAttribute('src') !== source.src) image.src = source.src;
-            };
-            update();
-            new MutationObserver(update).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-          })();
-        </script>
-      </div>
-      {whispers.length > 0 && <p class="pine-whisper" aria-live="polite"></p>}
-    </div>}
-  </div>
-</div>}
-{key === 'now' && <section data-home-block="now"><div class="now-signal-row" id="nowSignalRow">
+      {showNow && <div class="now-signal-row" id="nowSignalRow">
         {now.map((item, index) => {
           const game = games.find(game => game.id === item.gameId);
           const post = articleFor(item.postId ?? game?.postId);
@@ -94,7 +65,27 @@ const siteField = (field: 'greeting' | 'description') => editable({ kind: 'site'
                 : <span class="signal-highlight">{part.text}</span>) : part.text)}</span>}
           </span>;
         })}
-      </div></section>}
+      </div>}
+      {(site.social.length > 0 || site.email) && <div class="hero-socials">
+        {site.social.map(link => <a class="social-icon-btn" href={link.url} data-label={localize(link.label, locale)} aria-label={localize(link.label, locale)}><Icon name={link.icon} /></a>)}
+        {site.email && <>
+          <a class="social-icon-btn" id="homeEmailBtn" href={`mailto:${site.email}`} data-label={translated(locale, '邮箱', 'Email')}
+            data-email={site.email} data-copied={t.emailCopied} aria-label={translated(locale, '复制邮箱', 'Copy email address')}><Icon name="email" /></a>
+          <span class="email-inline-status" id="emailInlineStatus" role="status"></span>
+        </>}
+      </div>}
+    </div>
+    {hero && !nameCard && <div class="hero-portrait-col" data-whispers={JSON.stringify(whispers)}>
+      <div class="hero-portrait-wrap" data-hero-light={JSON.stringify(light)} data-hero-dark={JSON.stringify(dark)}>
+        <img class="hero-portrait" src={hero.src} alt={hero.alt} width={hero.width} height={hero.height} style={{ objectPosition: hero.position }} fetchpriority="high" />
+        <noscript><img class="hero-portrait" src={hero.src} alt={hero.alt} width={hero.width} height={hero.height} style={{ objectPosition: hero.position }} /></noscript>
+        {whispers.length > 0 && <button type="button" class="hero-portrait-hit" aria-label={translated(locale, '松枝案头短句', 'A note from the desk')}></button>}
+      </div>
+      {whispers.length > 0 && <p class="pine-whisper" aria-live="polite"></p>}
+    </div>}
+  </div>
+</div>
+{!nameCard && contentBlocks.map(({ key }) => <Fragment>
 {key === 'writing' && <section data-home-block="writing" class="home-col">
   <div class="section-label-row home-section-head"><h2><a class="section-label section-label-link" href={href(locale, 'writing')} data-cairn-inline={includeDrafts ? 'homeRecentWriting' : undefined} data-cairn-raw={includeDrafts ? (site.copy?.homeRecentWriting?.[locale] ?? '') : undefined} {...editable({ kind: 'site', field: 'homeRecentWriting', locale }, site.copy?.homeRecentWriting?.[locale])}>{previewValue({ kind: 'site', field: 'homeRecentWriting', locale }, site.copy?.homeRecentWriting?.[locale], site.copy?.homeRecentWriting?.[locale] ?? t.recentWritingHeading, t.recentWritingHeading)}</a></h2></div>
   <div class="writing-list" id="homeWritingList">{articles.slice(0, count('writing', 5)).map(post => <PostRow post={post} locale={locale} />)}</div>
@@ -110,52 +101,100 @@ const siteField = (field: 'greeting' | 'description') => editable({ kind: 'site'
 </Fragment>)}
 </div>
 <script>
-  const portrait = document.querySelector<HTMLElement>('[data-whispers]');
-  const portraitButton = portrait?.querySelector('button');
-  const whisper = portrait?.querySelector('.pine-whisper');
-  if (portrait && portraitButton && whisper) {
-    const lines: string[] = JSON.parse(portrait.dataset.whispers!);
-    let index = 0;
-    portraitButton.addEventListener('click', () => {
-      whisper.textContent = lines[index];
-      whisper.classList.add('visible');
-      index = (index + 1) % lines.length;
-    });
+  declare global {
+    interface Window {
+      __cairnInitHome?: () => void;
+      __cairnCleanupHome?: () => void;
+    }
   }
-  const email = document.querySelector<HTMLAnchorElement>('#homeEmailBtn');
-  const status = document.querySelector('#emailInlineStatus');
-  if (email && status && navigator.clipboard) {
-    let timer: ReturnType<typeof setTimeout>;
-    email.addEventListener('click', async event => {
-      event.preventDefault();
-      try { await navigator.clipboard.writeText(email.dataset.email!); }
-      catch { location.href = email.href; return; }
-      status.textContent = email.dataset.copied!;
-      status.classList.add('visible');
-      email.classList.add('is-copied');
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        status.classList.remove('visible');
-        email.classList.remove('is-copied');
-      }, 2000);
-    });
+  function initHomeInteractions() {
+    window.__cairnCleanupHome?.();
+    const ac = new AbortController();
+    const cleanups: (() => void)[] = [() => ac.abort()];
+
+    const frame = document.querySelector<HTMLElement>('.hero-portrait-wrap[data-hero-light]');
+    const portraitImage = frame?.querySelector<HTMLImageElement>('img.hero-portrait');
+    if (frame && portraitImage) {
+      const updatePortrait = () => {
+        const raw = document.documentElement.dataset.theme === 'dark' ? frame.dataset.heroDark : frame.dataset.heroLight;
+        if (!raw) return;
+        try {
+          const source = JSON.parse(raw) as { src?: string; alt?: string; position?: string } | null;
+          if (!source) return;
+          portraitImage.alt = source.alt ?? '';
+          if (source.position) portraitImage.style.objectPosition = source.position;
+          if (source.src && portraitImage.getAttribute('src') !== source.src) portraitImage.src = source.src;
+        } catch {}
+      };
+      updatePortrait();
+      const observer = new MutationObserver(updatePortrait);
+      observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+      cleanups.push(() => observer.disconnect());
+    }
+
+    const portrait = document.querySelector<HTMLElement>('[data-whispers]');
+    const portraitButton = portrait?.querySelector<HTMLButtonElement>('button.hero-portrait-hit');
+    const whisper = portrait?.querySelector<HTMLElement>('.pine-whisper');
+    if (portrait && portraitButton && whisper) {
+      const lines: string[] = JSON.parse(portrait.dataset.whispers ?? '[]');
+      let index = 0;
+      portraitButton.addEventListener('click', () => {
+        if (!lines.length) return;
+        whisper.textContent = lines[index];
+        whisper.classList.add('visible');
+        index = (index + 1) % lines.length;
+      }, { signal: ac.signal });
+    }
+
+    const email = document.querySelector<HTMLAnchorElement>('#homeEmailBtn');
+    const status = document.querySelector<HTMLElement>('#emailInlineStatus');
+    if (email && status && navigator.clipboard) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      email.addEventListener('click', async event => {
+        event.preventDefault();
+        try { await navigator.clipboard.writeText(email.dataset.email!); }
+        catch { location.href = email.href; return; }
+        status.textContent = email.dataset.copied!;
+        status.classList.add('visible');
+        email.classList.add('is-copied');
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          status.classList.remove('visible');
+          email.classList.remove('is-copied');
+        }, 2000);
+      }, { signal: ac.signal });
+      cleanups.push(() => clearTimeout(timer));
+    }
+
+    const row = document.querySelector<HTMLElement>('#nowSignalRow');
+    const items = [...document.querySelectorAll<HTMLElement>('.now-signal-item')];
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    if (row && items.length > 1) {
+      let index = 0;
+      let fadeTimer: ReturnType<typeof setTimeout> | undefined;
+      const interval = setInterval(() => {
+        if (row.matches(':hover, :focus-within') || document.hidden || reduced.matches) return;
+        row.classList.add('fading');
+        clearTimeout(fadeTimer);
+        fadeTimer = setTimeout(() => {
+          if (!row.matches(':hover, :focus-within')) {
+            items[index].hidden = true;
+            index = (index + 1) % items.length;
+            items[index].hidden = false;
+          }
+          row.classList.remove('fading');
+        }, 260);
+      }, 5000);
+      cleanups.push(() => {
+        clearInterval(interval);
+        clearTimeout(fadeTimer);
+      });
+    }
+
+    window.__cairnCleanupHome = () => {
+      for (const cleanup of cleanups) cleanup();
+    };
   }
-  const row = document.querySelector('#nowSignalRow');
-  const items = [...document.querySelectorAll<HTMLElement>('.now-signal-item')];
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  if (row && items.length > 1) {
-    let index = 0;
-    setInterval(() => {
-      if (row.matches(':hover, :focus-within') || document.hidden || reduced.matches) return;
-      row.classList.add('fading');
-      setTimeout(() => {
-        if (!row.matches(':hover, :focus-within')) {
-          items[index].hidden = true;
-          index = (index + 1) % items.length;
-          items[index].hidden = false;
-        }
-        row.classList.remove('fading');
-      }, 260);
-    }, 6500);
-  }
+  window.__cairnInitHome = initHomeInteractions;
+  initHomeInteractions();
 </script>

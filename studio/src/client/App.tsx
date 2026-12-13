@@ -215,7 +215,7 @@ export function App() {
   }
 
   const navigate = (target: string) => { location.hash = target; setDrawer(false); };
-  const component = items.find(item => item.id === view)!;
+  const component = overview?.siteMissing ? items[0] : items.find(item => item.id === view)!;
   const ActiveView = component.component;
   const toast = notice && <div className="toast">
     <span role={notice.error ? 'alert' : 'status'}>{notice.message}</span>
@@ -235,7 +235,7 @@ export function App() {
       </nav>
       <div className="sidebar-footer">
         <div className="sidebar-controls">
-          <Button className="preview-button" disabled={previewBusy || !overview} onClick={() => void controlPreview()}>
+          <Button className="preview-button" disabled={previewBusy || !overview || !!overview.siteMissing} onClick={() => void controlPreview()}>
             {previewBusy ? '正在启动…' : overview?.previewUrl ? '打开预览' : '本地预览'}</Button>
           {overview?.previewUrl && <Button className="icon-button" aria-label="停止预览" onClick={() => void controlPreview(true)} disabled={previewBusy}><Square size={15} /></Button>}
           <Button className="icon-button" aria-label={theme === 'dark' ? '切换浅色主题' : '切换深色主题'}

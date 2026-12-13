@@ -15,12 +15,19 @@ const labels = { add: '新增', update: '更新', remove: '撤下' };
 const parts = { zh: '中文', en: '英文', shared: '共用信息' };
 const changeName = (change: PublishChange) => `${labels[change.action]} ${change.label}${change.part ? `（${parts[change.part]}）` : ''}`;
 
+const workerPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const normalizeWorkerInput = (value: string) => value.toLowerCase().replace(/\s+/g, '-');
+const workersSubdomain = (url?: string) => url?.match(/^https:\/\/[^.]+\.([^.]+)\.workers\.dev(?:\/|$)/i)?.[1];
+
 function PublishDialog({ promote, articles, close, finish, beforePublish }: { promote: PublishOptions['promote']; articles?: string[]; close(): void; finish(accessible?: boolean): Promise<void>; beforePublish?(): Promise<boolean> }) {
   const { overview, flushEdits, navigate } = useStudio();
   const [incompleteItems, setIncompleteItems] = useState<IncompletePublishItem[]>([]);
   const last = overview?.publication?.last;
   const [worker, setWorker] = useState(last?.worker ?? 'cairn');
   const [accountId, setAccountId] = useState(last?.accountId ?? '');
+  const cleanWorker = worker.trim();
+  const workerInvalid = !!cleanWorker && !workerPattern.test(cleanWorker);
+  const subdomain = last?.accountId === accountId ? workersSubdomain(last?.url) : undefined;
   const [accounts, setAccounts] = useState<CloudflareAccount[]>([]);
   const [plan, setPlan] = useState<Plan>();
   const [selected, setSelected] = useState<string[]>([]);
@@ -89,8 +96,9 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
     return () => { active = false; clearTimeout(timer); };
   }, [waiting, login.state === 'waiting' ? login.mode : undefined]);
   async function review() {
+    if (workerInvalid || !cleanWorker) return;
     if (!await flushEdits()) return;
-    const result = await api<Plan>('/publish/plan', 'POST', { worker, accountId });
+    const result = await api<Plan>('/publish/plan', 'POST', { worker: cleanWorker, accountId });
     const initial = new Set(result.initial.map(key));
     setPlan(result); resetDependencies();
     setFull(result.full);
@@ -108,7 +116,7 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
       }
     }
     setIncompleteItems([]);
-    const input = { worker, accountId, select, full, resolutions };
+    const input = { worker: cleanWorker, accountId, select, full, resolutions };
     const related = await api<PublishDependency[]>('/publish/dependencies', 'POST', input);
     setDependencies(related);
     if (related.some(item => !item.choices.includes(resolutions[item.id]))) return;
@@ -124,7 +132,14 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
   return <Modal title={candidate ? '确认发布' : plan ? '选择发布内容' : '发布到 Cloudflare'} wide className="publication-dialog" closeDisabled={busy} close={() => { if (waiting) void api('/cloudflare/login', 'DELETE').catch(() => {}); if (candidate) void api(`/publish/candidate/${candidate.id}`, 'DELETE').catch(() => {}); close(); }}>
     <div className="form-stack">
       {!plan && <>
-        <TextField label="Worker 名称" value={worker} onChange={setWorker} />
+        <TextField label="站点标识（默认网址前缀）" value={worker} onChange={next => setWorker(normalizeWorkerInput(next))} aria-invalid={workerInvalid} />
+        {workerInvalid ? (
+          <p className="field-error" role="alert">站点标识只能包含小写英文字母、数字和横杠 -</p>
+        ) : cleanWorker && accountId && (
+          <p className="publish-url-preview">
+            {subdomain ? `https://${cleanWorker}.${subdomain}.workers.dev` : `https://${cleanWorker}.<你的子域>.workers.dev`}
+          </p>
+        )}
         {accounts.length > 1 && <Select label="Cloudflare 账号" value={accountId} onChange={setAccountId}
           options={[[ '', '请选择账号'], ...accounts.map(account => [account.id, account.name] as const)]} />}
         {accounts.length === 1 && <p className="meta">{accounts[0].name}</p>}
@@ -138,11 +153,11 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
           {probeFailed && <Button disabled={busy || reading} onClick={() => void probe()}>重试读取</Button>}
           {(login.state === 'waiting' || login.state === 'failed') && login.mode === 'browser' && <Button disabled={busy} onClick={() => void connect('device')}>改用设备码</Button>}
           {waiting && <Button disabled={busy} onClick={() => void task(async () => setLogin(await api('/cloudflare/login', 'DELETE')))}>取消授权</Button>}
-          <Button primary disabled={busy || waiting || reading || !accountId || !worker.trim()} onClick={() => void task(review)}>查看清单</Button>
+          <Button primary disabled={busy || waiting || reading || !accountId || !cleanWorker || workerInvalid} onClick={() => void task(review)}>查看清单</Button>
         </div>
       </>}
       {plan && !candidate && <>
-        {plan.replace && <p className="meta">此 Worker 的线上版本与本地记录不同。整站发布将替换访客看到的内容。</p>}
+        {plan.replace && <p className="meta">此站点标识的线上版本与本地记录不同。整站发布将替换访客看到的内容。</p>}
         {<label className="actions"><input type="checkbox" checked={full} onChange={event => { setFull(event.target.checked); resetDependencies(); }} />整站发布并建立线上基线</label>}
         <ul className="rows publish-list">{plan.changes.map(item => {
           const impact = impacts(item);
@@ -177,7 +192,7 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
       </>}
       {candidate && <>
         <p className="publish-address">{candidate.url}</p>
-        {full && candidate.onlineVersion && <p className="meta">确认发布将替换这个 Worker 正在对外提供的整个站点。</p>}
+        {full && candidate.onlineVersion && <p className="meta">确认发布将替换这个站点正在对外提供的整个页面。</p>}
         <ul className="rows publish-list">{candidate.changes.map((item, i) => <li key={i}>{changeName(item)}{item.impact && <span className="meta publish-impact">{item.impact}</span>}</li>)}</ul>
         {!!candidate.dependencyImpacts?.length && <ul className="rows publish-list">{candidate.dependencyImpacts.map(impact => <li key={impact}>{impact}</li>)}</ul>}
         <p className="meta">{candidate.media.length} 项媒体{candidate.r2?.uploads.length ? `，其中 ${candidate.r2.uploads.length} 项上传至 R2` : ''}</p>
@@ -213,6 +228,6 @@ export function usePublication(options: PublishOptions = {}, { beforePrepare, be
   }, dialog: open && <PublishDialog promote={options.promote} articles={options.articles} beforePublish={beforePublish} close={() => setOpen(false)} finish={async accessible => {
     setOpen(false);
     if (reload) await reload();
-    refresh(); notify(accessible === false ? '已部署，站点网址暂未能访问。请稍后从概览打开检查。' : '已发布');
+    refresh(); notify(accessible === false ? '已成功部署上线，边缘域名正在生效，可稍后从概览点击「访问线上站」打开。' : '已发布');
   }} /> };
 }

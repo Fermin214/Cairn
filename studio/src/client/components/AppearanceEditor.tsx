@@ -13,15 +13,15 @@ type History = Appearance & { at: string };
 const colorLabels: Record<ColorKey, string> = {
   bg: '背景',
   surface: '纸面',
-  ink: '标题',
-  'ink-secondary': '正文',
-  'ink-muted': '摘要',
+  ink: '主文字（标题）',
+  'ink-secondary': '正文墨色',
+  'ink-muted': '摘要墨色',
   'ink-faint': '日期与图注',
   accent: '强调色',
 };
 const primaryColors: readonly { key: ColorKey; label: string }[] = [
   { key: 'bg', label: '背景' },
-  { key: 'ink', label: '正文' },
+  { key: 'ink', label: '主文字' },
   { key: 'accent', label: '强调色' },
 ];
 
@@ -50,7 +50,10 @@ function contrastWarning(theme: Theme): string {
   const result = validateTheme(parsed.data);
   if (!result.issues.length) return '';
   return result.issues
-    .map(issue => `${issue.mode === 'light' ? '浅色' : '深色'}「${issue.use}」对比度 ${issue.ratio.toFixed(2)}:1（最低 ${issue.minimum}:1）`)
+    .map(issue => {
+      const surface = issue.backgrounds?.length ? `在${issue.backgrounds.join('、')}上` : '';
+      return `${issue.mode === 'light' ? '浅色' : '深色'}「${colorLabels[issue.use as ColorKey] ?? issue.use}」${surface}对比度 ${issue.ratio.toFixed(2)}:1（最低 ${issue.minimum}:1，建议 ${issue.suggestion}）`;
+    })
     .join('\n');
 }
 

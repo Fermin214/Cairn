@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Eye, Monitor, PanelRightClose, PanelRightOpen, Smartphone, Trash2, X } from 'lucide-react';
-import { homeBlocks, sectionVisibility, siteSchema } from '@cairn/shared/schemas';
+import { homeContentBlocks, resolveHomeConfig, sectionVisibility, siteSchema } from '@cairn/shared/schemas';
+import type { HeroSize, HomeContentBlock, Locale, NowItem, Section, Site } from '@cairn/shared';
 import type { ColorMode } from '@cairn/shared/theme';
-import type { Locale, NowItem, Section, Site } from '@cairn/shared';
 import { socialIcons, socialIconPaths } from '@cairn/shared/icons';
 import type { Entry } from '../../contracts.ts';
 import { canonicalJson, homeFieldNames, homeFieldValue, setHomeField } from '../../home-fields.ts';
@@ -35,7 +35,8 @@ const allSections: readonly [Section, string, string][] = [
   ['about', '关于', 'About'],
 ];
 
-const blockNames = { intro: '个人介绍', now: '近况', writing: '文章', games: '游戏', gallery: '影集' };
+const contentBlockNames: Record<HomeContentBlock, string> = { writing: '文章', games: '游戏', gallery: '影集' };
+const defaultBlockLimits: Record<HomeContentBlock, number> = { writing: 5, games: 4, gallery: 2 };
 const platforms = new Map(socialIcons);
 
 function prefKey(workspaceId: string) {
@@ -285,7 +286,9 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     }
   }, [workspaceId]);
   const [canvasRoute, setCanvasRoute] = useState<string>(initialRoute);
-  const [linksOpen, setLinksOpen] = useState<boolean>(() => !!(initial.data.email || initial.data.social.length || initial.data.footer.length || initial.data.whispers.length));
+  const [touchedEmail, setTouchedEmail] = useState(false);
+  const [touchedSocial, setTouchedSocial] = useState<Set<string>>(() => new Set());
+  const [touchedFooter, setTouchedFooter] = useState<Set<string>>(() => new Set());
   const [focalDraft, setFocalDraft] = useState<Partial<Record<'light' | 'dark', { x: number; y: number }>>>({});
   const [workbenchWidth, setWorkbenchWidth] = useState(1440);
 
@@ -320,10 +323,13 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
 
   function scrollInspectorTo(anchor?: string) {
     if (!anchor || !inspectorRef.current) return;
-    if (anchor === 'links') setLinksOpen(true);
     requestAnimationFrame(() => {
-      const target = inspectorRef.current?.querySelector<HTMLElement>(`[data-anchor="${anchor}"]`);
-      target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const container = inspectorRef.current;
+      const target = container?.querySelector<HTMLElement>(`[data-anchor="${anchor}"]`);
+      if (!container || !target) return;
+      const headHeight = container.querySelector<HTMLElement>('.home-inspector-head')?.offsetHeight ?? 0;
+      const top = target.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop - headHeight - 12;
+      container.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
     });
   }
 
@@ -424,6 +430,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
 
   const legacyHero = data.heroMediaId ? { mediaId: data.heroMediaId, alt: data.heroAlt, x: 50, y: 50 } : undefined;
   const hero = data.hero ?? (legacyHero ? { light: legacyHero } : {});
+  const heroSize: HeroSize = hero.size ?? 'standard';
   const hasAnyHero = !!(hero.light?.mediaId || hero.dark?.mediaId || data.heroMediaId);
 
   const updateHeroSlot = (
@@ -443,7 +450,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
         data: {
           ...previous.data,
           ...extra,
-          hero: nextHero,
+          hero: nextHero.light || nextHero.dark || nextHero.size ? nextHero : undefined,
           heroMediaId: undefined,
           heroAlt: undefined,
         },
@@ -451,7 +458,44 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     });
   };
 
-  const home = data.home ?? { mode: 'auto' as const, blocks: homeBlocks.map(key => ({ key, limit: undefined })) };
+  const updateHeroSize = (size: HeroSize) => {
+    postToCanvas({ type: 'cairn:hero-size', size });
+    site.setEntry(previous => {
+      const prevLegacy = previous.data.heroMediaId
+        ? { mediaId: previous.data.heroMediaId, alt: previous.data.heroAlt, x: 50, y: 50 }
+        : undefined;
+      const prevHero = previous.data.hero ?? (prevLegacy ? { light: prevLegacy } : {});
+      const nextHero = { ...prevHero, size: size === 'standard' ? undefined : size };
+      return {
+        ...previous,
+        data: {
+          ...previous.data,
+          hero: nextHero.light || nextHero.dark || nextHero.size ? nextHero : undefined,
+          heroMediaId: undefined,
+          heroAlt: undefined,
+        },
+      };
+    });
+  };
+
+  const resolvedHome = resolveHomeConfig(data);
+  const updateHomeConfig = (patch: { cardOnly?: boolean; showNow?: boolean; blocks?: { key: HomeContentBlock; limit?: number }[] }) => {
+    const nextCardOnly = patch.cardOnly ?? resolvedHome.cardOnly;
+    const nextShowNow = patch.showNow ?? resolvedHome.showNow;
+    const nextBlocks = patch.blocks ?? resolvedHome.blocks;
+    update({
+      home: {
+        mode: nextCardOnly ? 'card' : 'manual',
+        showNow: nextShowNow,
+        blocks: [{ key: 'intro' }, ...nextBlocks.map(item => ({ key: item.key, ...(item.limit ? { limit: item.limit } : {}) }))],
+      },
+    });
+  };
+  const copyrightMode: 'auto' | 'range' | 'hidden' = data.copyright?.hidden ? 'hidden' : data.copyright?.startYear ? 'range' : 'auto';
+  const updateCopyright = (next?: Site['copyright']) => {
+    postToCanvas({ type: 'cairn:copyright', copyright: next ?? {} });
+    update({ copyright: next });
+  };
   const updateNow = (items: NowItem[]) => now.setEntry(previous => ({ ...previous, data: items }));
   const setItem = (id: string, change: Partial<NowItem>) => now.setEntry(previous => ({
     ...previous,
@@ -525,11 +569,11 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
 
   const moveBlock = (index: number, delta: -1 | 1) => {
     const target = index + delta;
-    if (target < 0 || target >= home.blocks.length) return;
-    const next = [...home.blocks];
+    if (target < 0 || target >= resolvedHome.blocks.length) return;
+    const next = [...resolvedHome.blocks];
     const [moved] = next.splice(index, 1);
     next.splice(target, 0, moved);
-    update({ home: { ...home, blocks: next } });
+    updateHomeConfig({ blocks: next });
   };
 
   const syncInlineCopyToCanvas = (lang: Locale) => {
@@ -606,10 +650,6 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
       }
     }
   };
-
-  useEffect(() => {
-    if (invalid.has('email') || invalid.has('social') || invalid.has('footer') || invalid.has('whispers')) setLinksOpen(true);
-  }, [invalid.size]);
 
   const overlayInspector = !isNarrow && device === 'desktop' && inspectorOpen && workbenchWidth < 1190;
 
@@ -690,7 +730,28 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
               <div className="form-stack" data-anchor="greeting">
                 <TextField label="站点名称" value={data.name} onChange={name => update({ name })} required aria-invalid={invalid.has('name')} />
                 {invalid.has('name') && <p className="field-error" role="alert">请填写站点名称。</p>}
-                <Localized label="页脚署名" placeholder={data.name} value={data.author} onChange={author => update({ author })} />
+                <Localized label="页脚署名" placeholder={data.name} value={data.author} onChange={author => {
+                  update({ author });
+                  postToCanvas({ type: 'cairn:sync-copy', values: { author: author[locale] ?? '' } });
+                }} />
+                <div className="copyright-controls" data-anchor="copyright">
+                  <div className="split">
+                    <span className="field-label">页脚年份</span>
+                    <div className="segmented" role="group" aria-label="页脚年份">
+                      <button type="button" aria-pressed={copyrightMode === 'auto'} onClick={() => updateCopyright(undefined)}>自动当年</button>
+                      <button type="button" aria-pressed={copyrightMode === 'range'} onClick={() => updateCopyright({ startYear: data.copyright?.startYear ?? new Date().getFullYear() })}>起始至今</button>
+                      <button type="button" aria-pressed={copyrightMode === 'hidden'} onClick={() => updateCopyright({ hidden: true })}>隐藏</button>
+                    </div>
+                  </div>
+                  {copyrightMode === 'range' && <div className="copyright-year-input">
+                    <TextField label="起始年份" type="number" min={1970} max={9999} value={data.copyright?.startYear ?? ''}
+                      onChange={raw => {
+                        const parsed = Number(raw);
+                        if (Number.isInteger(parsed) && parsed >= 1970 && parsed <= 9999) updateCopyright({ startYear: parsed });
+                        else if (!raw) updateCopyright({ startYear: undefined });
+                      }} />
+                  </div>}
+                </div>
                 {isHomePage && <div className="actions">
                   <Button type="button" className="text-button" onClick={() => {
                     setShowEmptyCard(true);
@@ -708,22 +769,36 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
                 <CoverFrame ratio="square" label="头像" directUpload trackUpload={uploads.track} media={media}
                   value={data.avatarMediaId} onChange={avatarMediaId => update({ avatarMediaId })} />
 
-                {home.mode === 'card' ? (
+                {resolvedHome.cardOnly ? (
                   <div className="form-stack card-mode-hero">
-                    <p className="meta">当前为固定名片版式，首页不显示主图。</p>
+                    <p className="meta">已开启仅展示个人名片，首页不显示主图。</p>
                     {hasAnyHero ? (
-                      <Button type="button" className="align-start" onClick={() => update({ home: { ...home, mode: 'auto' } })}>切回自动以显示主图</Button>
+                      <Button type="button" className="align-start" onClick={() => updateHomeConfig({ cardOnly: false })}>关闭仅名片以显示主图</Button>
                     ) : (
-                      <CoverFrame ratio="square" label="主图" directUpload primaryText="切换为自动并添加主图"
+                      <CoverFrame ratio="square" label="主图" directUpload primaryText="显示完整首页并添加主图"
                         trackUpload={uploads.track} media={media} value={undefined}
                         onChange={id => {
                           if (!id) return;
-                          updateHeroSlot('light', () => ({ mediaId: id, x: 50, y: 50 }), { home: { ...home, mode: 'auto' } });
+                          updateHeroSlot('light', () => ({ mediaId: id, x: 50, y: 50 }), {
+                            home: {
+                              mode: 'manual',
+                              showNow: resolvedHome.showNow,
+                              blocks: [{ key: 'intro' }, ...resolvedHome.blocks],
+                            },
+                          });
                         }} />
                     )}
                   </div>
                 ) : (
                   <div className="hero-slots form-stack">
+                    {hasAnyHero && <div className="hero-size-row">
+                      <span className="field-label">主图尺寸</span>
+                      <div className="segmented" role="group" aria-label="主图尺寸">
+                        {([['compact', '紧凑'], ['standard', '标准'], ['large', '舒展']] as const).map(([size, label]) => (
+                          <button key={size} type="button" aria-pressed={heroSize === size} onClick={() => updateHeroSize(size)}>{label}</button>
+                        ))}
+                      </div>
+                    </div>}
                     {(['light', 'dark'] as const).map(mode => {
                       const own = hero[mode];
                       const other = hero[mode === 'light' ? 'dark' : 'light'];
@@ -802,20 +877,23 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
                 </div>} />
               </div>
 
-              <details className="inspector-divider inspector-fold" data-anchor="links" open={linksOpen}
-                onToggle={event => setLinksOpen((event.currentTarget as HTMLDetailsElement).open)}>
-                <summary>联系、外链与耳语</summary>
-                <div className="form-stack fold-body">
-                  <div className="link-group">
-                    <TextField label="联系邮箱" type="email" value={data.email} onChange={email => update({ email: email || undefined })} />
-                    {invalid.has('email') && <p className="field-error" role="alert">请输入有效的邮箱地址。</p>}
-                  </div>
-                  <div className="link-group">
-                    <h3>社交外链</h3>
-                    {invalid.has('social') && <p className="field-error" role="alert">请填写社交链接的名称和完整网址，或点移除删除。</p>}
-                    {data.social.map((link, index) => {
-                      const rowId = socialMeta.current[index]?.id ?? `soc-${index}`;
-                      return <div className="link-edit-row social-edit-row" data-custom={link.icon === 'link' || undefined} key={rowId}>
+              <div className="inspector-divider form-stack" data-anchor="links">
+                <h3>联系、外链与耳语</h3>
+                <div className="link-group" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setTouchedEmail(true); }}>
+                  <TextField label="联系邮箱" type="email" value={data.email} onChange={email => update({ email: email || undefined })} />
+                  {touchedEmail && invalid.has('email') && <p className="field-error" role="alert">请输入有效的邮箱地址。</p>}
+                </div>
+                <div className="link-group">
+                  <h3>社交外链</h3>
+                  {data.social.map((link, index) => {
+                    const rowId = socialMeta.current[index]?.id ?? `soc-${index}`;
+                    const showRowError = touchedSocial.has(rowId) && !isSocialRowEmpty(link) && !normalizeSocialRow(link);
+                    return <div className="form-stack" key={rowId} onBlur={event => {
+                      if (!event.currentTarget.contains(event.relatedTarget)) {
+                        setTouchedSocial(prev => new Set(prev).add(rowId));
+                      }
+                    }}>
+                      <div className="link-edit-row social-edit-row" data-custom={link.icon === 'link' || undefined}>
                         <svg className="platform-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                           {socialIconPaths[link.icon].map(path => <path key={path} d={path} />)}
                         </svg>
@@ -828,96 +906,116 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
                         })} />
                         {link.icon === 'link' && <Localized label="外链名称" hideLabel placeholder="名称" value={link.label}
                           onChange={label => update({ social: data.social.map((row, i) => i === index ? { ...row, label } : row) })} />}
-                        <TextField label="外链地址" hideLabel placeholder="网址" type="url" value={link.url}
+                        <TextField label="外链地址" hideLabel placeholder="https://…" type="url" value={link.url}
                           onChange={url => update({ social: data.social.map((row, i) => i === index ? { ...row, url } : row) })} />
                         <Button type="button" className="icon-button text-button" aria-label="移除外链" title="移除外链"
                           onClick={() => {
                             socialMeta.current = socialMeta.current.filter((_, i) => i !== index);
+                            setTouchedSocial(prev => { const next = new Set(prev); next.delete(rowId); return next; });
                             update({ social: data.social.filter((_, i) => i !== index) });
                           }}><Trash2 size={17} /></Button>
-                      </div>;
-                    })}
-                    <Button type="button" className="align-start" onClick={() => {
-                      socialMeta.current = [...socialMeta.current, { id: newKey('soc') }];
-                      update({ social: [...data.social, { icon: 'link', label: {}, url: '' }] });
-                    }}>新增外链</Button>
-                  </div>
+                      </div>
+                      {showRowError && <p className="field-error" role="alert">请填写名称和以 http:// 或 https:// 开头的完整网址，或移除这一行。</p>}
+                    </div>;
+                  })}
+                  <Button type="button" className="align-start" onClick={() => {
+                    socialMeta.current = [...socialMeta.current, { id: newKey('soc') }];
+                    update({ social: [...data.social, { icon: 'link', label: {}, url: '' }] });
+                  }}>新增外链</Button>
+                </div>
 
-                  <div className="link-group">
-                    <h3>页脚链接</h3>
-                    {invalid.has('footer') && <p className="field-error" role="alert">请填写页脚链接的名称和完整网址，或点移除删除。</p>}
-                    {data.footer.map((link, index) => {
-                      const rowId = footerMeta.current[index]?.id ?? `ftr-${index}`;
-                      return <div className="link-edit-row" key={rowId}>
+                <div className="link-group">
+                  <h3>页脚链接</h3>
+                  {data.footer.map((link, index) => {
+                    const rowId = footerMeta.current[index]?.id ?? `ftr-${index}`;
+                    const showRowError = touchedFooter.has(rowId) && !isFooterRowEmpty(link) && !normalizeFooterRow(link);
+                    return <div className="form-stack" key={rowId} onBlur={event => {
+                      if (!event.currentTarget.contains(event.relatedTarget)) {
+                        setTouchedFooter(prev => new Set(prev).add(rowId));
+                      }
+                    }}>
+                      <div className="link-edit-row">
                         <TextField label="页脚名称" hideLabel placeholder="名称" value={link.label}
                           onChange={label => update({ footer: data.footer.map((row, i) => i === index ? { ...row, label } : row) })} />
-                        <TextField label="页脚链接" hideLabel placeholder="网址" type="url" value={link.url}
+                        <TextField label="页脚链接" hideLabel placeholder="https://…" type="url" value={link.url}
                           onChange={url => update({ footer: data.footer.map((row, i) => i === index ? { ...row, url } : row) })} />
                         <Button type="button" className="icon-button text-button" aria-label="移除页脚链接" title="移除页脚链接"
                           onClick={() => {
                             footerMeta.current = footerMeta.current.filter((_, i) => i !== index);
+                            setTouchedFooter(prev => { const next = new Set(prev); next.delete(rowId); return next; });
                             update({ footer: data.footer.filter((_, i) => i !== index) });
                           }}><Trash2 size={17} /></Button>
-                      </div>;
-                    })}
-                    <Button type="button" className="align-start" onClick={() => {
-                      footerMeta.current = [...footerMeta.current, { id: newKey('ftr') }];
-                      update({ footer: [...data.footer, { label: '', url: '' }] });
-                    }}>新增页脚链接</Button>
-                  </div>
-
-                  <div className="link-group">
-                    <h3>主图耳语</h3>
-                    {invalid.has('whispers') && <p className="field-error" role="alert">请填写耳语正文，或点移除删除。</p>}
-                    {data.whispers.map((value, index) => {
-                      const rowId = whisperMeta.current[index]?.id ?? `wsp-${index}`;
-                      return <div className="whisper-row" key={rowId}>
-                        <Localized label="耳语" hideLabel value={value} onChange={val => update({ whispers: data.whispers.map((row, i) => i === index ? val : row) })} />
-                        <Button type="button" className="text-button icon-button" aria-label="移除耳语" title="移除耳语"
-                          onClick={() => {
-                            whisperMeta.current = whisperMeta.current.filter((_, i) => i !== index);
-                            update({ whispers: data.whispers.filter((_, i) => i !== index) });
-                          }}><Trash2 size={17} aria-hidden="true" /></Button>
-                      </div>;
-                    })}
-                    <Button type="button" className="align-start" onClick={() => {
-                      whisperMeta.current = [...whisperMeta.current, { id: newKey('wsp') }];
-                      update({ whispers: [...data.whispers, {}] });
-                    }}>新增耳语</Button>
-                  </div>
+                      </div>
+                      {showRowError && <p className="field-error" role="alert">请填写名称和以 http:// 或 https:// 开头的完整网址，或移除这一行。</p>}
+                    </div>;
+                  })}
+                  <Button type="button" className="align-start" onClick={() => {
+                    footerMeta.current = [...footerMeta.current, { id: newKey('ftr') }];
+                    update({ footer: [...data.footer, { label: '', url: '' }] });
+                  }}>新增页脚链接</Button>
                 </div>
-              </details>
+
+                <div className="link-group">
+                  <h3>主图耳语</h3>
+                  {invalid.has('whispers') && <p className="field-error" role="alert">请填写耳语正文，或点移除删除。</p>}
+                  {data.whispers.map((value, index) => {
+                    const rowId = whisperMeta.current[index]?.id ?? `wsp-${index}`;
+                    return <div className="whisper-row" key={rowId}>
+                      <Localized label="耳语" hideLabel value={value} onChange={val => update({ whispers: data.whispers.map((row, i) => i === index ? val : row) })} />
+                      <Button type="button" className="text-button icon-button" aria-label="移除耳语" title="移除耳语"
+                        onClick={() => {
+                          whisperMeta.current = whisperMeta.current.filter((_, i) => i !== index);
+                          update({ whispers: data.whispers.filter((_, i) => i !== index) });
+                        }}><Trash2 size={17} aria-hidden="true" /></Button>
+                    </div>;
+                  })}
+                  <Button type="button" className="align-start" onClick={() => {
+                    whisperMeta.current = [...whisperMeta.current, { id: newKey('wsp') }];
+                    update({ whispers: [...data.whispers, {}] });
+                  }}>新增耳语</Button>
+                </div>
+              </div>
             </section>
 
             <section hidden={panel !== 'structure'} className="paper-section form-stack">
               {isHomePage && <div className="form-stack" data-anchor="home">
                 <h3>首页版式</h3>
-                <div className="segmented" role="group" aria-label="首页版式">
-                  {([['auto', '自动'], ['card', '固定名片'], ['manual', '手动组合']] as const).map(([mode, label]) => (
-                    <button key={mode} type="button" aria-pressed={home.mode === mode} onClick={() => update({ home: { ...home, mode } })}>{label}</button>
-                  ))}
-                </div>
-                {home.mode === 'manual' && <>
-                  <div className="actions">
-                    {homeBlocks.map(key => <Check key={key} label={blockNames[key]} value={home.blocks.some(block => block.key === key)}
-                      onChange={show => update({ home: { ...home, blocks: show ? [...home.blocks, { key }] : home.blocks.filter(block => block.key !== key) } })} />)}
+                <Check label="仅展示个人名片" value={resolvedHome.cardOnly} onChange={cardOnly => updateHomeConfig({ cardOnly })} />
+                {!resolvedHome.cardOnly && <>
+                  <Check label="在首页显示近况" value={resolvedHome.showNow} onChange={showNow => updateHomeConfig({ showNow })} />
+                  <div className="form-stack">
+                    <h3>首页内容栏目</h3>
+                    <div className="actions">
+                      {homeContentBlocks.map(key => <Check key={key} label={contentBlockNames[key]} value={resolvedHome.blocks.some(block => block.key === key)}
+                        onChange={show => updateHomeConfig({
+                          blocks: show
+                            ? [...resolvedHome.blocks, { key, limit: defaultBlockLimits[key] }]
+                            : resolvedHome.blocks.filter(block => block.key !== key),
+                        })} />)}
+                    </div>
+                    {resolvedHome.blocks.length > 0 && <SortableList items={resolvedHome.blocks} identify={block => block.key}
+                      onChange={blocks => updateHomeConfig({ blocks })}
+                      render={(block, index, handle) => <div className="actions home-block-row">
+                        {handle}
+                        <span className="home-block-name">{contentBlockNames[block.key]}</span>
+                        <div className="actions">
+                          <Button type="button" className="icon-button text-button" aria-label={`上移${contentBlockNames[block.key]}`} disabled={index === 0} onClick={() => moveBlock(index, -1)}><ArrowUp size={15} /></Button>
+                          <Button type="button" className="icon-button text-button" aria-label={`下移${contentBlockNames[block.key]}`} disabled={index === resolvedHome.blocks.length - 1} onClick={() => moveBlock(index, 1)}><ArrowDown size={15} /></Button>
+                        </div>
+                        <TextField label={`${contentBlockNames[block.key]}展示数量`} value={block.limit} type="number" min={1} max={20}
+                          onChange={limit => updateHomeConfig({
+                            blocks: resolvedHome.blocks.map(item => item.key === block.key ? { ...item, limit: limit ? Number(limit) : defaultBlockLimits[block.key] } : item),
+                          })} />
+                      </div>} />}
                   </div>
-                  <SortableList items={home.blocks} identify={block => block.key} onChange={blocks => update({ home: { ...home, blocks } })}
-                    render={(block, index, handle) => <div className="actions home-block-row">
-                      {handle}
-                      <span className="home-block-name">{blockNames[block.key]}</span>
-                      <div className="actions">
-                        <Button type="button" className="icon-button text-button" aria-label={`上移${blockNames[block.key]}`} disabled={index === 0} onClick={() => moveBlock(index, -1)}><ArrowUp size={15} /></Button>
-                        <Button type="button" className="icon-button text-button" aria-label={`下移${blockNames[block.key]}`} disabled={index === home.blocks.length - 1} onClick={() => moveBlock(index, 1)}><ArrowDown size={15} /></Button>
-                      </div>
-                      {['writing', 'games', 'gallery'].includes(block.key) && <TextField label={`${blockNames[block.key]}展示数量`} value={block.limit} type="number" min={1} max={20}
-                        onChange={limit => update({ home: { ...home, blocks: home.blocks.map(item => item.key === block.key ? { ...item, limit: limit ? Number(limit) : undefined } : item) } })} />}
-                    </div>} />
                 </>}
                 <div className="home-copy form-stack">
                   <h3>首页区块标题</h3>
                   {homeCopy.map(([key, zh, en]) => <Localized key={key} label={zh} placeholder={locale === 'en' ? en : zh}
-                    value={data.copy?.[key]} onChange={value => update({ copy: { ...data.copy, [key]: value } })} />)}
+                    value={data.copy?.[key]} onChange={value => {
+                      update({ copy: { ...data.copy, [key]: value } });
+                      postToCanvas({ type: 'cairn:sync-copy', values: { [key]: value[locale] ?? '' } });
+                    }} />)}
                 </div>
               </div>}
 

@@ -49,6 +49,12 @@ const feedPath = `${href(locale)}rss.xml`;
 const analytics = site.umami;
 const authorTarget = { kind: 'site', field: 'author', locale } as const;
 const author = previewAuthor(site, locale);
+const buildYear = new Date().getUTCFullYear();
+const copyrightHidden = site.copyright?.hidden === true;
+const copyrightStartYear = site.copyright?.startYear;
+const copyrightLabel = copyrightStartYear && copyrightStartYear < buildYear
+  ? `${copyrightStartYear}–${buildYear}`
+  : String(buildYear);
 const siteUrl = site.url || Astro.url.origin;
 ---
 <!doctype html>
@@ -63,7 +69,7 @@ const siteUrl = site.url || Astro.url.origin;
       document.documentElement.dataset.theme = theme === 'light' || theme === 'dark'
         ? theme : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     </script>
-    <style is:inline set:html={previewAppearance(content.appearance)}></style>
+    <style id="cairn-appearance" is:inline set:html={previewAppearance(content.appearance)}></style>
     <title>{title ? `${title} · ${site.name}` : site.name}</title>
     <meta name="description" content={description || localize(site.description, locale) || site.name} />
     <meta name="author" content={author} />
@@ -113,7 +119,9 @@ const siteUrl = site.url || Astro.url.origin;
       <div class="footer-row">
         <div class="footer-brand">
           <span class="footer-brand-title" data-cairn-inline={includeDrafts ? 'author' : undefined} data-cairn-raw={includeDrafts ? (site.author[locale] ?? '') : undefined} {...editable(authorTarget, site.author[locale], site.author[locale] ? locale : site.author.zh ? 'zh' : site.author.en ? 'en' : locale)}>{author}</span>
-          <span class="footer-brand-year tabular">{new Date().getUTCFullYear()}</span>
+          {(!copyrightHidden || includeDrafts) && (
+            <span class="footer-brand-year tabular" data-cairn-copyright="1" data-start-year={copyrightStartYear ?? ''} data-build-year={buildYear} hidden={copyrightHidden}>{copyrightLabel}</span>
+          )}
         </div>
         <div class="footer-links">
           {footerPages.map(section => (
@@ -154,4 +162,14 @@ const siteUrl = site.url || Astro.url.origin;
     if (document.startViewTransition && !reduced.matches) document.startViewTransition(() => setTheme(theme));
     else setTheme(theme);
   });
+  const yearNode = document.querySelector<HTMLElement>('.footer-brand-year[data-build-year]');
+  if (yearNode && !yearNode.hidden) {
+    const nowYear = new Date().getFullYear();
+    const buildYear = Number(yearNode.dataset.buildYear);
+    const startYear = Number(yearNode.dataset.startYear);
+    if (Number.isFinite(buildYear) && nowYear > buildYear) {
+      yearNode.textContent = Number.isFinite(startYear) && startYear > 0 && startYear < nowYear
+        ? `${startYear}–${nowYear}` : String(nowYear);
+    }
+  }
 </script>

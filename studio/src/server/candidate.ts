@@ -605,7 +605,14 @@ export async function applyCandidate(store: ContentStore, id: string, dryRun: bo
       } catch (error) { throw cfError(error); }
       if (dryRun) return { ...result, summary: stdout.trim() };
       versionId = stdout.match(/Current Version ID:\s*([a-f0-9-]{36})/i)?.[1];
-      if (!versionId || !/Deploy complete/.test(stdout)) throw new StudioError(502, 'Cloudflare 未返回成功部署回执，请先到控制台核对这个 Worker 的部署记录。');
+      const hasCompleteReceipt = !!versionId && /Deploy complete/i.test(stdout);
+      if (!hasCompleteReceipt && deployment) {
+        const verified = await deployment(manifest.accountId!, manifest.worker, { id, previous: manifest.onlineVersion });
+        if (verified && verified.versionId !== 'split' && verified.message === `Cairn ${id}`) {
+          versionId = verified.versionId;
+        }
+      }
+      if (!versionId) throw new StudioError(502, 'Cloudflare 未返回成功部署回执，请先到控制台核对这个站点的部署记录。');
     }
     const receipt: Receipt = { id, worker: manifest.worker, accountId: manifest.accountId!, url: manifest.url, versionId: versionId!,
       program: manifest.program, time: recovered?.time ?? new Date().toISOString(), routes: manifest.routes, media: manifest.media };
@@ -644,11 +651,20 @@ export async function applyCandidate(store: ContentStore, id: string, dryRun: bo
     }
     rmSync(location, { recursive: true, force: true });
     sweepBlobs(store);
+    const probeRoute = async (route: string) => {
+      const delays = [0, 1000, 2000];
+      for (const delay of delays) {
+        if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
+        try {
+          if ((await fetch(new URL(route, receipt.url), { method: 'HEAD', signal: AbortSignal.timeout(5000) })).ok) {
+            return { route, ok: true };
+          }
+        } catch {}
+      }
+      return { route, ok: false };
+    };
     const access = run === runFile ? await Promise.all([...new Set(['/', manifest.addedRoutes.find(route => /\/(writing|gallery)\/.+\/$/.test(route))])]
-      .filter((route): route is string => !!route).map(async route => {
-        try { return { route, ok: (await fetch(new URL(route, receipt.url), { method: 'HEAD', signal: AbortSignal.timeout(5000) })).ok }; }
-        catch { return { route, ok: false }; }
-      })) : undefined;
+      .filter((route): route is string => !!route).map(probeRoute)) : undefined;
     return { ...result, ...receipt, access };
   });
 }

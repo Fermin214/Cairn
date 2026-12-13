@@ -303,6 +303,7 @@ type PreferencePlanReply = {
 function PreferencesSettings() {
   const { overview, refresh, notify } = useStudio();
   const state = useData(() => api<PreferencesOverview>('/preferences'));
+  const [expanded, setExpanded] = useState(false);
   const [partition, setPartition] = useState<PreferencePartition>('视觉审美');
   const [ruleText, setRuleText] = useState('');
   const [editingRaw, setEditingRaw] = useState(false);
@@ -419,10 +420,29 @@ function PreferencesSettings() {
     }
   }
 
+  const isOpen = expanded || state.overLimit;
+
+  if (!isOpen) {
+    const ruleSummary = state.rules.length ? `已存 ${state.rules.length} 条 AI 协作规则` : '尚未保存 AI 协作规则';
+    const extraHint = state.suggestions.length ? ` · ${state.suggestions.length} 条待确认建议` : '';
+    return <section className="paper-section" data-preferences-section>
+      <div className="pref-compact-bar">
+        <div className="pref-compact-info">
+          <strong>个人偏好</strong>
+          <span className="meta">{ruleSummary}{extraHint}</span>
+        </div>
+        <Button onClick={() => setExpanded(true)}>管理</Button>
+      </div>
+    </section>;
+  }
+
   return <section className="paper-section form-stack" data-preferences-section>
     <div className="split">
       <h2>个人偏好</h2>
-      <span className="meta">{state.lines}/{PREFERENCE_HARD_LINES} 行 · {state.chars}/{PREFERENCE_HARD_CHARS} 字</span>
+      <div className="actions">
+        <span className="meta">{state.lines}/{PREFERENCE_HARD_LINES} 行 · {state.chars}/{PREFERENCE_HARD_CHARS} 字</span>
+        {!state.overLimit && <Button className="text-button" onClick={() => setExpanded(false)}>收起</Button>}
+      </div>
     </div>
     {state.overLimit && <p role="alert" className="field-error">
       偏好文件已超过 {PREFERENCE_HARD_LINES} 行或 {PREFERENCE_HARD_CHARS} 字符上限，已保留原文件并暂停自动注入，请整理缩减后保存。

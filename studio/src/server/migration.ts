@@ -117,7 +117,21 @@ function localized(value: unknown, locale: Locale) {
   return typeof value === 'object' && value ? text((value as Record<string, unknown>)[locale]) : text(value);
 }
 const slugify = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-const day = (value: unknown) => text(value).match(/^\d{4}-\d{2}-\d{2}(?=$|[Tt ])/ )?.[0];
+const localToday = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
+const day = (value: unknown) => {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
+  return text(value).match(/^\d{4}-\d{2}-\d{2}(?=$|[Tt ])/)?.[0];
+};
+const filenameDay = (path: string) => posix.basename(path, '.md').match(/(?:^|[^0-9])(\d{4}-\d{2}-\d{2})(?=$|[^0-9])/)?.[1];
+const nextUniqueSlug = (base: string, id: string, used: Map<string, string>) => {
+  if (!used.has(base) || used.get(base) === id) return base;
+  let index = 2;
+  while (used.has(`${base}-${index}`) && used.get(`${base}-${index}`) !== id) index++;
+  return `${base}-${index}`;
+};
 const oldPath = (value: unknown) => /^\/(?:[\p{L}\p{N}_%-]+\/)*[\p{L}\p{N}_%.-]+\/?$/u.test(text(value)) ? `/${text(value).slice(1).replace(/\/$/, '')}/` : undefined;
 const escapeLabel = (value: string) => value.replace(/[\\[\]]/g, '\\$&');
 
@@ -195,15 +209,29 @@ export class ObsidianMigration {
       const stable = text(metadata.id ?? metadata.translationOf);
       const id = previous?.id ?? `article-${hash(`${this.root}:${this.vaultId ? `${this.vaultId}:` : ''}${stable || path}`).slice(0, 24)}`;
       const existing = articles.find(entry => entry.key === id);
-      const requestedSlug = text(metadata.slug);
-      let slug = existing?.data.slug ?? this.rows.find(row => row.id === id)?.slug ?? (identifier.safeParse(requestedSlug).success ? requestedSlug : slugify(posix.basename(path, '.md')) || id);
-      if (slugs.has(slug) && slugs.get(slug) !== id) slug += `-${id.slice(-8)}`;
-      slugs.set(slug, id);
       const declaredDates = [metadata.date, metadata.created, metadata.createdAt].flatMap(value => day(value) ?? []);
-      const date = declaredDates[0];
-      const validDate = date && articleSchema.safeParse({ id, title: {}, description: {}, slug, date, category: categories[0].id, status: 'draft' }).success;
-      const dateIssue = new Set(declaredDates).size > 1 ? '日期字段不一致，请确认发布日期' : !validDate ? '请确认发布日期' : undefined;
-      if (dateIssue) issues.push(dateIssue);
+      const nameDate = filenameDay(path);
+      const rawDate = declaredDates[0] ?? nameDate ?? localToday();
+      const validDate = articleSchema.safeParse({ id, title: {}, description: {}, slug: 'check', date: rawDate, category: categories[0].id, status: 'draft' }).success;
+      const date = validDate ? rawDate : localToday();
+      const dateIssue = new Set(declaredDates).size > 1 ? '日期字段不一致，已默认取首个日期' : undefined;
+      const requestedSlug = text(metadata.slug);
+      const explicitSlug = identifier.safeParse(requestedSlug).success ? requestedSlug : undefined;
+      const existingRow = this.rows.find(row => row.id === id);
+      let slug: string;
+      let autoSlug: string | undefined;
+      if (existing?.data.slug) {
+        slug = existing.data.slug;
+      } else if (existingRow) {
+        slug = existingRow.slug;
+        autoSlug = existingRow.autoSlug;
+      } else if (explicitSlug) {
+        slug = nextUniqueSlug(explicitSlug, id, slugs);
+      } else {
+        slug = nextUniqueSlug(date, id, slugs);
+        autoSlug = slug;
+      }
+      slugs.set(slug, id);
       const sourceCategory = text(metadata.category);
       const categoryMatches = categories.filter(item => [item.id, item.label.zh, item.label.en].some(value => value?.trim().toLowerCase() === sourceCategory.toLowerCase()));
       const category = existing?.data.category ?? (categoryMatches.length === 1 ? categoryMatches[0].id : undefined);
@@ -211,7 +239,7 @@ export class ObsidianMigration {
       if (this.rows.some(row => row.id === id && row.locale === locale) || existing?.body?.[locale] && !previous) issues.push('来源 ID 与同语言稿件重复');
       if (previous && previous.original !== original && (existing?.body?.[locale] ?? '') !== previous.cairn) issues.push('两边都改过，请从文章属性查看并接力');
       const state = previous?.original === original ? 'existing' : issues.length ? 'review' : 'ready';
-      this.rows.push({ path, id, title, slug, date: validDate ? date : new Date().toISOString().slice(0, 10), dateIssue, category, blocked: invalid || privateNote(metadata),
+      this.rows.push({ path, id, title, slug, autoSlug, date, dateIssue, category, blocked: invalid || privateNote(metadata),
         previousPath: oldPath(metadata.permalink ?? metadata.oldPath ?? metadata.url), sourceCategory: sourceCategory || undefined, state, issues, locale });
       this.notes.set(path, { original, frontmatter, fullBody: markdownText, body, metadata, references: [] });
     }
@@ -233,7 +261,7 @@ export class ObsidianMigration {
           (sameName.length === 1 ? sameName[0].path : undefined);
         const destination = path && !privateNote(this.notes.get(path)?.metadata ?? {}) ? targets.get(path) : undefined;
         if (!destination) { issue(sameName.length > 1 ? '同名路径有歧义' : '指向未选入的私人笔记'); note.references.push({ ref }); continue; }
-        note.references.push({ ref, url: `${destination.locale === 'en' && store.site().bilingual ? '/en' : ''}/writing/${destination.slug}/${anchor ? `#${encodeURIComponent(anchor.toLowerCase().replace(/\s+/g, '-'))}` : ''}` });
+        note.references.push({ ref, url: `${destination.locale === 'en' && store.site().bilingual ? '/en' : ''}/writing/${destination.slug}/${anchor ? `#${encodeURIComponent(anchor.toLowerCase().replace(/\s+/g, '-'))}` : ''}`, targetPath: path } as Match & { targetPath?: string });
       }
       if (row.issues.length && row.state !== 'existing') row.state = 'review';
     }
@@ -284,6 +312,7 @@ export class ObsidianMigration {
         if (found.length > 1) image.state = 'ambiguous';
         if (found.length === 1) {
           match.asset = found[0];
+          image.preview = true;
           if (image.state !== 'suggested') image.state = 'matched';
         }
       }
@@ -318,10 +347,43 @@ export class ObsidianMigration {
     this.busy = true;
     const store = this.library.store;
     const results: { path: string; id: string; error?: string }[] = [];
+    const customSlugsById = new Map<string, string>();
+    const existingArticles = store.list('articles');
+    for (const item of items) {
+      const row = this.rows.find(candidate => candidate.path === item.path);
+      if (!row || !item.slug) continue;
+      const cleaned = item.slug.trim().toLowerCase();
+      if (!identifier.safeParse(cleaned).success) {
+        results.push({ path: item.path, id: row.id, error: '网址别名只能包含小写字母、数字和横杠 -' });
+        continue;
+      }
+      if (existingArticles.some(article => article.key !== row.id && article.data.slug === cleaned)) {
+        results.push({ path: item.path, id: row.id, error: `网址别名「${cleaned}」已被其他文章使用` });
+        continue;
+      }
+      customSlugsById.set(row.id, cleaned);
+    }
+    const finalSlugFor = (row: ObsidianScanRow) => customSlugsById.get(row.id) ?? row.slug;
+    const slugOwners = new Map<string, string>();
+    for (const item of items) {
+      const row = this.rows.find(candidate => candidate.path === item.path);
+      if (!row || results.some(result => result.path === item.path)) continue;
+      const chosenSlug = finalSlugFor(row);
+      const owner = slugOwners.get(chosenSlug);
+      if (owner && owner !== row.id) {
+        results.push({ path: item.path, id: row.id, error: `批次内存在重复网址别名「${chosenSlug}」` });
+      } else {
+        slugOwners.set(chosenSlug, row.id);
+      }
+    }
+    const rowByPath = new Map(this.rows.map(row => [row.path, row] as const));
+    const selectedPaths = new Set(items.map(item => item.path));
     try {
       for (const item of items) {
-        const row = this.rows.find(row => row.path === item.path);
+        if (results.some(result => result.path === item.path)) continue;
+        const row = rowByPath.get(item.path);
         if (!row || row.state === 'existing') continue;
+        const resolvedSlug = finalSlugFor(row);
         try {
           const note = this.notes.get(row.path)!;
           if (privateNote(note.metadata)) throw new StudioError(400, '原稿已标记为私密，请先明确修改来源设置');
@@ -341,11 +403,22 @@ export class ObsidianMigration {
           const attachments: Record<string, string> = {};
           const attachmentMedia: Record<string, string> = {};
           let body = note.body;
-          for (const { ref, asset, url, image } of note.references) {
+          for (const match of note.references as (Match & { targetPath?: string })[]) {
+            const { ref, asset, url, image, targetPath } = match;
             let target = url;
-            const slug = url?.match(/^\/(?:en\/)?writing\/([^/]+)\//)?.[1];
-            if (slug && !store.list('articles').some(item => item.data.slug === slug) &&
-              !this.rows.some(item => item.slug === slug && items.some(selected => selected.path === item.path))) target = undefined;
+            if (targetPath && rowByPath.has(targetPath)) {
+              const destRow = rowByPath.get(targetPath)!;
+              if (!selectedPaths.has(targetPath) && !store.get('articles', destRow.id)) {
+                target = undefined;
+              } else {
+                const anchorPart = url?.includes('#') ? url.slice(url.indexOf('#')) : '';
+                target = `${destRow.locale === 'en' && store.site().bilingual ? '/en' : ''}/writing/${finalSlugFor(destRow)}/${anchorPart}`;
+              }
+            } else {
+              const slug = url?.match(/^\/(?:en\/)?writing\/([^/]+)\//)?.[1];
+              if (slug && !store.list('articles').some(existingItem => existingItem.data.slug === slug) &&
+                !this.rows.some(candidate => finalSlugFor(candidate) === slug && selectedPaths.has(candidate.path))) target = undefined;
+            }
             if (asset && (image?.state === 'matched' || acceptSuggestions && image?.state === 'suggested')) {
               const bytes = asset.bytes();
               const digest = hash(bytes);
@@ -367,7 +440,7 @@ export class ObsidianMigration {
           }
           body = note.frontmatter + body;
           const data = entry ? { ...entry.data, category, ...(item.date ? { date: item.date } : {}), title: { ...entry.data.title, [row.locale]: entry.data.title[row.locale] || row.title } }
-            : { id: row.id, slug: row.slug, date: item.date ?? row.date, category, status: 'draft', title: { [row.locale]: row.title }, description: { [row.locale]: localized(note.metadata.description ?? note.metadata.summary, row.locale) || undefined } };
+            : { id: row.id, slug: resolvedSlug, date: item.date ?? row.date, category, status: 'draft', title: { [row.locale]: row.title }, description: { [row.locale]: localized(note.metadata.description ?? note.metadata.summary, row.locale) || undefined } };
           const record: Origin = { id: row.id, locale: row.locale, path: row.path, root: this.root, vaultId: this.vaultId, mode: previous?.mode ?? 'copy', original: note.original,
             cairn: body, attachments, attachmentMedia, previousPath: redirects ? row.previousPath : previous?.previousPath };
           if (entry) store.save('articles', row.id, { data, body: { [row.locale]: body } });
@@ -378,12 +451,13 @@ export class ObsidianMigration {
               writeJson(temporary.path('site.json'), store.site());
               temporary.save('articles', row.id, { data, body: { [row.locale]: body } });
               mkdirSync(store.path('articles'), { recursive: true });
-              if (store.list('articles').some(entry => entry.data.slug === row.slug)) throw new StudioError(409, '网址已被使用，请重新扫描');
+              if (store.list('articles').some(existingItem => existingItem.data.slug === resolvedSlug)) throw new StudioError(409, '网址已被使用，请更换别名');
               renameSync(temporary.path(`articles/${row.id}`), store.path(`articles/${row.id}`));
             } finally { rmSync(staging, { recursive: true, force: true }); }
           }
           saveOrigin(store, record, assets);
           this.appliedCategories.set(row.id, category);
+          row.slug = resolvedSlug;
           row.state = 'existing';
           this.applied.add(row.path);
           results.push({ path: row.path, id: row.id });

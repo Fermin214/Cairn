@@ -21,9 +21,10 @@ function editHref(kind: Kind, key: string) {
 }
 
 export function OverviewView() {
-  const { overview, revision } = useStudio();
+  const { overview, revision, reloadWorkspace, notify } = useStudio();
   const publication = usePublication();
   const [setup, setSetup] = useState(false);
+  const [initBusy, setInitBusy] = useState(false);
   const [showSetup, setShowSetup] = useState(() => sessionStorage.getItem('cairn-hide-example-setup') !== '1');
   const pending = overview?.pending ?? [];
   const works = pending.filter(item => item.kind !== 'media');
@@ -37,7 +38,10 @@ export function OverviewView() {
   const isEmptySite = !overview?.usingExampleContent && state === 'new' && !profileReady && !hasContent;
   const isProfileOnlyNew = !overview?.usingExampleContent && state === 'new' && profileReady && !hasContent;
   const showMetrics = !!overview && (hasContent || state === 'live' || state === 'unverified' || overview.usingExampleContent);
-  const hasAnyMonthlyActivity = !!overview?.months.some(item => item.count > 0);
+  const months = overview?.months ?? [];
+  const activeMonthCount = months.filter(item => item.count > 0).length;
+  const firstActiveMonth = months.findIndex(item => item.count > 0);
+  const visibleMonths = activeMonthCount >= 2 && firstActiveMonth >= 0 ? months.slice(firstActiveMonth) : [];
   const [pulse, setPulse] = useState<Pulse>();
   useEffect(() => {
     if (!services?.artalkUrl && !services?.umamiUrl) return;
@@ -58,9 +62,37 @@ export function OverviewView() {
     </li>;
   }
 
+  if (overview?.siteMissing) {
+    return <>
+      <Header title="概览" />
+      <section className="paper-section form-stack site-missing-card">
+        <h2>这个文件夹还没有站点配置</h2>
+        <p className="meta">文件夹「{overview.contentDirectory}」缺少 site.json，可以直接初始化为新站点，或重新选择已有内容文件夹。</p>
+        <div className="actions">
+          <Button primary disabled={initBusy} onClick={async () => {
+            setInitBusy(true);
+            try {
+              const result = await api<{ workspaceId: string }>('/workspace/switch', 'POST', { directory: overview.contentDirectory, mode: 'empty', name: '我的站点', bilingual: true });
+              await reloadWorkspace(result.workspaceId);
+            } catch (error) {
+              notify((error as Error).message, true);
+            } finally {
+              setInitBusy(false);
+            }
+          }}>{initBusy ? '正在初始化…' : '在此目录初始化站点'}</Button>
+          <Button disabled={initBusy} onClick={() => setSetup(true)}>选择其他文件夹</Button>
+        </div>
+      </section>
+      {setup && <WorkspaceDialog title="选择内容文件夹" close={() => setSetup(false)} />}
+    </>;
+  }
+
   return <>
-    <Header title="概览" actions={!overview?.usingExampleContent && !isEmptySite && !isProfileOnlyNew && <Button primary disabled={publication.busy}
-      onClick={() => void publication.prepare()}>{state === 'new' ? '准备首发' : '发布'}</Button>} />
+    <Header title="概览" actions={<>
+      {live?.url && <a className="button" href={live.url} target="_blank" rel="noreferrer">访问线上站</a>}
+      {!overview?.usingExampleContent && !isEmptySite && !isProfileOnlyNew && <Button primary disabled={publication.busy}
+        onClick={() => void publication.prepare()}>{state === 'new' ? '准备首发' : '发布'}</Button>}
+    </>} />
     <div className="overview">
       {overview?.usingExampleContent && showSetup && <section className="workspace-intro split">
         <h2>开始建你的个人站</h2>
@@ -93,7 +125,6 @@ export function OverviewView() {
       </section>}
 
       {!overview?.usingExampleContent && state === 'unverified' && <p className="meta">待核对线上版本</p>}
-      {live && <p className="meta"><a href={live.url} target="_blank" rel="noreferrer">{live.url}</a></p>}
 
       {showMetrics && overview && <div className="overview-intro">
         <nav className="overview-counts" aria-label="内容概数">{counts.map(kind =>
@@ -101,8 +132,8 @@ export function OverviewView() {
             {kind === 'articles' && overview.words > 0 && <span className="meta">{overview.words.toLocaleString('zh-CN')} 字</span>}</a>)}
           {overview.bilingual && overview.missingEnglish > 0 && <a href="#articles/:missing">待补英文 <strong>{overview.missingEnglish}</strong> 篇</a>}
         </nav>
-        {hasAnyMonthlyActivity && <div className="creation-rhythm" role="group" aria-label="近 12 个月创作节奏">
-          {overview.months.map(({ month, count }) => <span key={month} tabIndex={0} aria-label={`${month} ${count} 篇`}
+        {visibleMonths.length >= 2 && <div className="creation-rhythm" role="group" aria-label="创作节奏">
+          {visibleMonths.map(({ month, count }) => <span key={month} tabIndex={0} aria-label={`${month} ${count} 篇`}
             data-level={count >= 4 ? 3 : count >= 2 ? 2 : count}>
             <span className="month-tooltip" aria-hidden="true">{month} · {count} 篇</span>
           </span>)}
