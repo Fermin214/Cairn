@@ -4,7 +4,9 @@ import { api, ApiError } from '../api.ts';
 import { useStudio } from '../context.ts';
 import { Button, Modal, Select, TextField } from './ui.tsx';
 
-type Plan = { last?: PublicationReceipt; replace: boolean; full: boolean; initial: Pick<PublishChange, 'kind' | 'id' | 'part'>[]; changes: PublishChange[] };
+type ArticleVisibility = { bilingual: boolean; writing: boolean };
+type Plan = { last?: PublicationReceipt; replace: boolean; full: boolean; initial: Pick<PublishChange, 'kind' | 'id' | 'part'>[]; changes: PublishChange[];
+  articleVisibility: { working: ArticleVisibility; published: ArticleVisibility } };
 type Candidate = { dependencyImpacts?: string[]; onlineVersion?: string; id: string; url: string; preview: string; changes: PublishChange[]; addedRoutes: string[]; removedRoutes: string[]; media: string[]; r2?: { uploads: unknown[] }; omittedNowLinks: { nowId: string; postId: string }[] };
 const key = ({ kind, id, part }: Pick<PublishChange, 'kind' | 'id' | 'part'>) => `${kind}/${id}/${part ?? ''}`;
 const labels = { add: '新增', update: '更新', remove: '撤下' };
@@ -101,6 +103,13 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
     if (related.some(item => !item.choices.includes(resolutions[item.id]))) return;
     setCandidate(await api('/publish/prepare', 'POST', input));
   }
+  const writing = plan && (full || selected.includes('site/visibility/') ? plan.articleVisibility.working.writing : plan.articleVisibility.published.writing);
+  const bilingual = plan && ((full || selected.includes('site/display/') ? plan.articleVisibility.working.bilingual : plan.articleVisibility.published.bilingual) ||
+    plan.changes.some(item => item.part === 'en' && selected.includes(key(item))));
+  function impacts(item: PublishChange) {
+    const { zh, en } = item.imageIssues ?? {};
+    return [item.impact, writing && zh?.message, writing && (bilingual || en?.chineseFallback) && en?.message].filter(Boolean).join('；');
+  }
   return <Modal title={candidate ? '确认发布' : plan ? '选择发布内容' : '发布到 Cloudflare'} wide className="publication-dialog" closeDisabled={busy} close={() => { if (waiting) void api('/cloudflare/login', 'DELETE').catch(() => {}); if (candidate) void api(`/publish/candidate/${candidate.id}`, 'DELETE').catch(() => {}); close(); }}>
     <div className="form-stack">
       {!plan && <>
@@ -124,14 +133,17 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
       {plan && !candidate && <>
         {plan.replace && <p className="meta">此 Worker 的线上版本与本地记录不同。整站发布将替换访客看到的内容。</p>}
         {<label className="actions"><input type="checkbox" checked={full} onChange={event => { setFull(event.target.checked); resetDependencies(); }} />整站发布并建立线上基线</label>}
-        <ul className="rows publish-list">{plan.changes.map(item => <li key={key(item)}><label className="publish-choice">
+        <ul className="rows publish-list">{plan.changes.map(item => {
+          const impact = impacts(item);
+          return <li key={key(item)}><label className="publish-choice">
           <input type="checkbox" checked={(full && !item.draft) || selected.includes(key(item))} disabled={!!item.error || full && !item.draft}
             onChange={event => { const checked = event.target.checked; setSelected(current => checked ? [...current, key(item)] : current.filter(value => value !== key(item))); resetDependencies(); }} />
-          <span>{changeName(item)}{item.impact && <span className="meta publish-impact">{item.impact}</span>}</span>
+          <span>{changeName(item)}{impact && <span className="meta publish-impact">{impact}</span>}</span>
         </label>{item.before !== undefined && <details className="publication-diff"><summary>查看差异</summary>
           <div className="columns"><div><span className="meta">已上线</span><pre>{item.before || '空'}</pre></div>
             <div><span className="meta">本地稿</span><pre>{item.after || '空'}</pre></div></div>
-        </details>}</li>)}</ul>
+        </details>}</li>;
+        })}</ul>
         {!!dependencies.length && <section className="form-stack"><h2>发布依赖</h2>{dependencies.map(item =>
           <Select key={item.id} label={item.label} value={resolutions[item.id] ?? ''} options={[[ '', '选择处置'], ...item.choices.map(choice =>
             [choice, { keep: '保留旧值', remove: '解除引用', publish: '一并发布' }[choice]] as const)]}

@@ -2,6 +2,7 @@ import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { z } from 'zod';
 import { articleImageIssue, ContentValidationError, safeThemeCss, sectionVisibility, sectionKeys, siteSchema, splitMarkdown, themeSchema } from '@cairn/shared';
 import type { Site } from '@cairn/shared';
+import type { PublishChange } from '../contracts.ts';
 import { hash, identifier, readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
 import { privateDirectory } from './local-settings.ts';
 import { ContentStore } from './store.ts';
@@ -18,7 +19,7 @@ const groupLabels = { identity: '站点名片（含邮箱、社交及页脚链�
 const kinds = ['articles', 'gallery', 'games', 'notes', 'now', 'now-order', 'about', 'projects', 'site', 'theme'] as const;
 export const publicationSelection = z.object({ kind: z.enum(kinds), id: identifier, part: z.enum(['zh', 'en', 'shared']).optional() });
 export type Selection = z.infer<typeof publicationSelection>;
-export type Change = Selection & { label: string; action: 'add' | 'update' | 'remove'; draft?: boolean; error?: string; impact?: string; before?: string; after?: string };
+export type Change = PublishChange;
 export const commitIdSchema = z.string().regex(/^[a-f0-9]{40}$/i);
 export const receiptSchema = z.object({ id: z.uuid(), accountId: z.string(), worker: identifier, url: z.url(), versionId: z.string().min(1),
   program: z.string(), time: z.string(), routes: z.array(z.string()), media: z.array(z.string()),
@@ -207,12 +208,13 @@ export function publicationChanges(store: ContentStore, base?: ContentStore,
       } else if (!equal(local, before)) changes.push(item);
     }
   }
-  if (sectionVisibility(site, 'writing').public) for (const change of changes) {
+  for (const change of changes) {
     if (change.kind !== 'articles' || change.action === 'remove' || change.part === 'shared' || change.error) continue;
     const body = work(store, 'articles', change.id);
-    const locales = change.part ? [change.part] : site.bilingual ? ['zh', 'en'] as const : [body.zh ? 'zh' : 'en'] as const;
-    const issues = locales.flatMap(locale => articleImageIssue(body[locale] ?? '', locale) ?? []);
-    if (issues.length) change.error = change.impact = `${change.label}：${issues.join('；')}`;
+    for (const locale of change.part ? [change.part] : ['zh', 'en'] as const) {
+      const issue = articleImageIssue(body[locale] ?? '', locale);
+      if (issue) (change.imageIssues ??= {})[locale] = { message: issue, chineseFallback: locale === 'en' && !body.zh };
+    }
   }
   for (const { id, locale, message } of sourceErrors) {
     if (locale === 'en' && !site.bilingual) continue;

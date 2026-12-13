@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import type { DragEvent } from 'react';
-import { decodeImagePath, markdownReferences, splitMarkdown } from '@cairn/shared/markdown';
+import { imageFilePath, localImageReferencePath, markdownReferences, splitMarkdown } from '@cairn/shared/markdown';
 import type { AlbumCategory } from '@cairn/shared';
 import type { LocalSettings, ObsidianImageMatch, ObsidianScan, ObsidianScanRow } from '../../contracts.ts';
 import { api } from '../api.ts';
@@ -32,7 +32,6 @@ type LocalFile = { file: File; path: string };
 type Item = { path: string; category?: string; date?: string };
 const notePath = (path: string) => /\.md$/i.test(path) && !path.split('/').slice(0, -1)
   .some(part => part.startsWith('.') || /^(附件|attachments?|node_modules)$/i.test(part));
-const imagePath = (path: string) => /\.(avif|gif|heic|heif|jpe?g|png|svg|tiff?|webp)$/i.test(path);
 const localFiles = (files: FileList | null): LocalFile[] => [...files ?? []].map(file => ({ file, path: file.webkitRelativePath || file.name }));
 function upload(files: LocalFile[]) {
   const body = new FormData();
@@ -50,8 +49,8 @@ async function selectedFiles(files: LocalFile[], selected: string[]) {
   for (const { file, path } of notes) {
     for (const ref of markdownReferences(splitMarkdown(await file.text()).markdownText)) {
       if (ref.kind !== 'image') continue;
-      const image = decodeImagePath(ref.target).split('#')[0].toLowerCase();
-      if (image.startsWith('/') || image.split('/').some(part => part.startsWith('.'))) continue;
+      const image = localImageReferencePath(ref.target)?.toLowerCase();
+      if (!image) continue;
       exact.add(image);
       exact.add(path.slice(0, path.lastIndexOf('/') + 1).toLowerCase() + image);
       if (!image.includes('/')) names.add(image);
@@ -59,7 +58,7 @@ async function selectedFiles(files: LocalFile[], selected: string[]) {
   }
   return files.filter(({ path }) => {
     if (wanted.has(path)) return true;
-    if (!imagePath(path)) return false;
+    if (!imageFilePath(path)) return false;
     const lower = path.toLowerCase();
     return exact.has(lower) || exact.has(lower.slice(common)) || names.has(lower.split('/').at(-1)!);
   });
@@ -98,7 +97,7 @@ export function useObsidianImport(categories: AlbumCategory[], imported: (ids: s
     const notes = incoming.filter(({ path }) => notePath(path));
     if (!notes.length) { setError('请选择 Markdown 文件'); return; }
     if (incoming.some(({ path }) => path.includes('/'))) { setFiles(incoming); return; }
-    await scanFiles(upload(incoming.filter(({ path }) => notePath(path) || imagePath(path))));
+    await scanFiles(upload(incoming.filter(({ path }) => notePath(path) || imageFilePath(path))));
   }
   const sources = <div className="actions">
     <Button disabled={busy} onClick={() => input.current?.click()}>选择本机文件</Button>
@@ -201,7 +200,7 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
         <p className="meta">{item.previousPath && `${item.previousPath} → `}{`${bilingual && item.locale === 'en' ? '/en' : ''}/writing/${item.slug}/`}</p>
         {!!item.issues.length && <ul>{item.issues.filter(issue => issue !== '请选择迁入分类' || !category(item)).map(issue => <li key={issue}>{issue}</li>)}</ul>}
         {editable && <Select label={`「${item.title}」的分类`} options={options} value={category(item) ?? ''} onChange={value => setMapping(current => ({ ...current, [item.path]: value }))} />}
-        {editable && item.issues.some(issue => issue.includes('请确认发布日期')) && <TextField label="发布日期" type="date" value={dates[item.path] ?? item.date}
+        {editable && item.dateIssue && <TextField label="发布日期" type="date" value={dates[item.path] ?? item.date}
           onChange={date => setDates(current => ({ ...current, [item.path]: date }))} />}
         {!!item.images?.length && <details open={item.images.some(image => image.state !== 'matched')}><summary>图片（{item.images.length}）</summary>
           <ul>{item.images.map(image => <li key={image.id}>

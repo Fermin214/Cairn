@@ -6,7 +6,7 @@ import multipart from '@fastify/multipart';
 import serveStatic from '@fastify/static';
 import { lookup } from 'mrmime';
 import { z } from 'zod';
-import { artalkBaseUrl, operationId, preferencePartitionSchema, siteSchema, themeSchema, themeModes } from '@cairn/shared';
+import { artalkBaseUrl, operationId, preferencePartitionSchema, sectionVisibility, siteSchema, themeSchema, themeModes } from '@cairn/shared';
 import { collections, isWritingCollection, workspaceHeader, writingPages } from '../contracts.ts';
 import type { Collection, Entry, MediaImportResult, Overview } from '../contracts.ts';
 import { homeFieldLabel, homeFieldNames, homeFieldValue, setHomeField } from '../home-fields.ts';
@@ -502,8 +502,12 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     });
     const changes = publicationChanges(workspace.store, matches ? base.store : undefined, sourceErrors);
     const first = !matches && !online && publicationStatus(workspace.store).state === 'new';
+    const working = workspace.store.site();
+    const published = matches ? base.store.site() : siteSchema.parse({ name: working.name });
+    const articleVisibility = (site: typeof working) => ({ bilingual: site.bilingual, writing: sectionVisibility(site, 'writing').public });
     return { last: matches ? base.receipt : undefined, replace: !!online && !matches, full: !matches && !first,
-      initial: first ? firstPublicationSelection(workspace.store, changes) : [], changes };
+      initial: first ? firstPublicationSelection(workspace.store, changes) : [], changes,
+      articleVisibility: { working: articleVisibility(working), published: articleVisibility(published) } };
   });
   app.post('/api/publish/dependencies', request => reviewCandidateDependencies(store, candidateInput.parse(request.body)));
   app.post('/api/publish/prepare', async request => {

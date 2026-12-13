@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  contrast, exampleContentDirectory, formatPreferences, loadContent, parsePreferences,
+  contrast, exampleContentDirectory, formatPreferences, loadContent, missingImageUrl, parsePreferences,
   PREFERENCE_HARD_LINES, planPreferenceChange, repositoryRoot, siteAuthor, siteSchema, unicodeLength, validateTheme,
 } from '@cairn/shared';
 import { adoptDeployment, applyCandidate, CandidatePreview, checkAssetSizes, prepareCandidate, reviewCandidateDependencies } from '../src/server/candidate.ts';
@@ -924,4 +924,82 @@ it('新站只预选名片和设计，导航搬动与页面正文可以分别发�
   freezeContent(working, rewritten, base, [{ kind: 'projects', id: 'index' }], false, initial.url);
   expect(rewritten.site().sections?.projects?.navPosition).toBeUndefined();
   expect(rewritten.get('projects', 'index')?.body?.zh).toBe('项目改稿');
+});
+
+it('只根据访客版实际公开的语言阻止缺图稿发布', async () => {
+  const worker = 'cairn';
+  const accountId = 'a'.repeat(32);
+  const versionId = '00000000-0000-4000-8000-000000000001';
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://example.test' } }));
+  const base = new ContentStore(store.path(`${snapshotPath(accountId, worker)}/input`));
+  writeJson(base.path('site.json'), store.site());
+  recordReceipt(store, { id: versionId, versionId, accountId, worker, url: store.site().url, program: 'fixture', time: '2026-12-12', routes: [], media: [] });
+  store.save('site', 'index', { data: { ...store.site(), bilingual: true } });
+  store.save('articles', 'pine', { data: { id: 'pine', slug: 'pine', status: 'draft', category: store.site().articleCategories[0].id,
+    title: { zh: '松间', en: 'Pine' }, date: '2026-12-12' }, body: { zh: '中文完整。', en: `![Pine](${missingImageUrl('pine.png')})` } });
+  expect(publicationChanges(store, base).find(item => item.id === 'pine')).toMatchObject({
+    imageIssues: { en: { message: '英文正文缺少图片：pine.png', chineseFallback: false } },
+  });
+  const article = { kind: 'articles', id: 'pine' } as const;
+  const visitor = new CandidatePreview();
+  try {
+    const candidate = await prepareCandidate(store, visitor, { worker, accountId, select: [article] });
+    expect(candidate.addedRoutes).toContain('/writing/pine/');
+    expect(candidate.addedRoutes).not.toContain('/en/writing/pine/');
+    await expect(prepareCandidate(store, visitor, { worker, accountId, select: [article, { kind: 'site', id: 'display' }] })).rejects.toThrow('pine.png');
+  } finally { await visitor.stop(); }
+});
+
+it('同批双语稿重试沿用共享分类', async () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: true, url: 'https://example.test' } }));
+  const [first, second] = store.site().articleCategories;
+  const note = (name: string, locale: string) => ({ name, bytes: Buffer.from(`---\nid: pine\nlocale: ${locale}\ndate: 2026-12-12\n---\n${name}`) });
+  const migration = new ObsidianMigration(new MediaLibrary(store, false), {}, { files: [note('a.md', 'zh'), note('b.md', 'en')] });
+  const chinese = { path: 'a.md', category: first.id };
+  const english = { path: 'b.md', category: second.id };
+  const [saved, failed] = await migration.apply([chinese, english]);
+  expect(saved.error).toBeUndefined();
+  expect(failed.error).toContain('中英文稿件共用分类');
+  expect((await migration.apply([english]))[0].error).toBe(failed.error);
+  expect(store.get('articles', saved.id)?.data.category).toBe(first.id);
+  expect((await migration.apply([{ ...english, category: first.id }]))[0].error).toBeUndefined();
+  expect(store.get('articles', saved.id)?.body?.en).toContain('b.md');
+});
+
+it('导入图片先分离 URL 片段，指定附件目录可以解决同名歧义', async () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://example.test' } }));
+  const image = readFileSync(join(exampleContentDirectory, 'assets/pine.jpg'));
+  const migration = new ObsidianMigration(new MediaLibrary(store, false), {}, { files: [
+    { name: 'a.md', bytes: Buffer.from('![松](./附件/图.jpg#片段)\n\n![[附件/图%23一.jpg]]\n\n![[重名.jpg]]\n\n![[%2e%2e/附件/图.jpg]]') },
+    { name: '附件/图.jpg', bytes: image }, { name: '附件/图#一.jpg', bytes: image },
+    { name: '甲/重名.jpg', bytes: image }, { name: '乙/重名.jpg', bytes: image },
+  ] });
+  const states = () => Object.fromEntries(migration.rows[0].images!.map(item => [item.name, [item.state, item.source]]));
+  expect(states()).toMatchObject({ '附件/图.jpg': ['matched', 'batch'], '附件/图#一.jpg': ['matched', 'batch'],
+    '重名.jpg': ['ambiguous', 'batch'], '../附件/图.jpg': ['outside', undefined] });
+  migration.addAttachments([{ name: '补选/重名.jpg', bytes: image }, { name: '补选/附件/图.jpg', bytes: image }]);
+  expect(states()).toMatchObject({ '重名.jpg': ['matched', 'attachments'], '附件/图.jpg': ['matched', 'batch'] });
+});
+
+it('CLI 导入逐篇提示未确认日期和分类，指定分类仍跳过待核对日期', async () => {
+  const { runCli } = await import('../src/server/cli.ts');
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://example.test' } }));
+  const source = join(root, 'source');
+  mkdirSync(source);
+  writeFileSync(join(source, '无日期.md'), '没有日期。');
+  writeFileSync(join(source, '冲突.md'), '---\ndate: 2026-12-12\ncreated: 2026-12-11\n---\n日期冲突。');
+  writeFileSync(join(source, '待分类.md'), '---\ndate: 2026-12-12\n---\n没有分类。');
+  const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const args = ['import', '--dir', root, '--source', source, '--apply'];
+  try {
+    await runCli(args);
+    expect(output.mock.lastCall?.[0]).toMatch(/待分类\.md：请选择迁入分类/);
+    expect(store.list('articles')).toHaveLength(0);
+    await runCli([...args, '--category', store.site().articleCategories[0].id, '--json']);
+    expect(JSON.parse(output.mock.lastCall?.[0]).results).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: '无日期.md', error: '请确认发布日期' }),
+      expect.objectContaining({ path: '冲突.md', error: '日期字段不一致，请确认发布日期' }),
+    ]));
+    expect(store.list('articles')).toHaveLength(1);
+  } finally { output.mockRestore(); }
 });

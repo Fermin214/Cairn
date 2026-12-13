@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, posix, relative, resolve, sep } from 'node:path';
 import { parseDocument } from 'yaml';
-import { articleImageIssue, articleSchema, decodeImagePath, markdownReferences, missingImageName, missingImageUrl, missingMarkdownImages, markdownPlainText, obsidianImage, parseMarkdown, splitMarkdown } from '@cairn/shared';
+import { articleImageIssue, articleSchema, decodeImagePath, imageFilePath, imageReferencePath, localImageReferencePath, markdownReferences, missingImageName, missingImageUrl, missingMarkdownImages, markdownPlainText, parseMarkdown, splitMarkdown } from '@cairn/shared';
 import type { Locale, Reference } from '@cairn/shared';
 import type { LocalSettings, ObsidianImageMatch, ObsidianScanRow } from '../contracts.ts';
 import { assertInsideRoot, hash, identifier, lf, readJson, readText, StudioError, writeJson } from './fs-utils.ts';
@@ -127,7 +127,7 @@ export type { Reference } from '@cairn/shared';
 export function replaceReference(body: string, ref: Reference, url?: string) {
   const label = escapeLabel(ref.label);
   const title = ref.title ? ` "${ref.title.replace(/["\\]/g, '\\$&')}"` : '';
-  const target = url ?? (ref.kind === 'image' ? missingImageUrl(posix.basename(decodeImagePath(ref.target).split('#')[0])) : undefined);
+  const target = url ?? (ref.kind === 'image' ? missingImageUrl(posix.basename(imageReferencePath(ref.target))) : undefined);
   const value = target ? `${ref.kind === 'image' ? '!' : ''}[${label}](${target.startsWith('media:') || missingImageName(target) ? target : `<${target}>`}${title})` : label;
   return body.slice(0, ref.start) + value + body.slice(ref.end);
 }
@@ -148,6 +148,7 @@ export class ObsidianMigration {
   private readonly shelf = new Map<string, Buffer>();
   private readonly attachmentChoices = new Map<string, Map<number, Asset>>();
   private readonly importedImages = new Map<string, string>();
+  private readonly appliedCategories = new Map<string, string>();
 
   private readonly library: MediaLibrary;
   private readonly settings: LocalSettings;
@@ -200,9 +201,9 @@ export class ObsidianMigration {
       slugs.set(slug, id);
       const declaredDates = [metadata.date, metadata.created, metadata.createdAt].flatMap(value => day(value) ?? []);
       const date = declaredDates[0];
-      if (new Set(declaredDates).size > 1) issues.push('日期字段不一致，请确认发布日期');
       const validDate = date && articleSchema.safeParse({ id, title: {}, description: {}, slug, date, category: categories[0].id, status: 'draft' }).success;
-      if (!validDate) issues.push('请确认发布日期');
+      const dateIssue = new Set(declaredDates).size > 1 ? '日期字段不一致，请确认发布日期' : !validDate ? '请确认发布日期' : undefined;
+      if (dateIssue) issues.push(dateIssue);
       const sourceCategory = text(metadata.category);
       const categoryMatches = categories.filter(item => [item.id, item.label.zh, item.label.en].some(value => value?.trim().toLowerCase() === sourceCategory.toLowerCase()));
       const category = existing?.data.category ?? (categoryMatches.length === 1 ? categoryMatches[0].id : undefined);
@@ -210,7 +211,7 @@ export class ObsidianMigration {
       if (this.rows.some(row => row.id === id && row.locale === locale) || existing?.body?.[locale] && !previous) issues.push('来源 ID 与同语言稿件重复');
       if (previous && previous.original !== original && (existing?.body?.[locale] ?? '') !== previous.cairn) issues.push('两边都改过，请从文章属性查看并接力');
       const state = previous?.original === original ? 'existing' : issues.length ? 'review' : 'ready';
-      this.rows.push({ path, id, title, slug, date: validDate ? date : new Date().toISOString().slice(0, 10), category, blocked: invalid || privateNote(metadata),
+      this.rows.push({ path, id, title, slug, date: validDate ? date : new Date().toISOString().slice(0, 10), dateIssue, category, blocked: invalid || privateNote(metadata),
         previousPath: oldPath(metadata.permalink ?? metadata.oldPath ?? metadata.url), sourceCategory: sourceCategory || undefined, state, issues, locale });
       this.notes.set(path, { original, frontmatter, fullBody: markdownText, body, metadata, references: [] });
     }
@@ -253,16 +254,16 @@ export class ObsidianMigration {
       for (const match of note.references) {
         const { ref } = match;
         if (ref.kind !== 'image') continue;
-        const raw = decodeImagePath(ref.target).split('#')[0];
-        const image: ObsidianImageMatch = { id: ref.start, line: ref.line, name: raw, alt: ref.label, state: 'missing' };
+        const raw = localImageReferencePath(ref.target);
+        const image: ObsidianImageMatch = { id: ref.start, line: ref.line, name: raw ?? imageReferencePath(ref.target), alt: ref.label, state: 'missing' };
         match.image = image;
         match.asset = undefined;
         images.push(image);
-        if (!scopedPath(raw)) { image.state = 'outside'; continue; }
+        if (!raw) { image.state = 'outside'; continue; }
         const chosen = this.attachmentChoices.get(row.path)?.get(ref.start);
         const supplied = explicit.match(row.path, raw);
         const batch = this.sourceIndex.match(row.path, raw);
-        let found = chosen ? [chosen] : batch.length ? batch : supplied;
+        let found = chosen ? [chosen] : batch.length === 1 || batch.length > 1 && supplied.length !== 1 ? batch : supplied;
         if (found.length) image.source = chosen || found === supplied ? 'attachments' : this.root === 'vault' ? 'vault' : 'batch';
         if (!found.length && this.root === 'upload' && this.vaultRoot) {
           const root = obsidianVaultRoot(this.vaultRoot);
@@ -297,12 +298,12 @@ export class ObsidianMigration {
     if (choice) {
       const match = this.notes.get(choice.path)?.references.find(({ ref }) => ref.kind === 'image' && ref.start === choice.reference);
       if (!match || files.length !== 1) throw new StudioError(400, '请选择要替换的图片');
-      const name = decodeImagePath(match.ref.target).split('#')[0];
-      if (!scopedPath(name)) throw new StudioError(400, '此图片引用超出可导入范围，请在正文中替换');
+      const name = localImageReferencePath(match.ref.target);
+      if (!name) throw new StudioError(400, '此图片引用超出可导入范围，请在正文中替换');
       const selections = this.attachmentChoices.get(choice.path) ?? new Map<number, Asset>();
       selections.set(choice.reference, { path: name, bytes: () => files[0].bytes });
       this.attachmentChoices.set(choice.path, selections);
-    } else for (const [path, bytes] of uploadedFiles(files)) if (obsidianImage(path)) this.shelf.set(path, bytes);
+    } else for (const [path, bytes] of uploadedFiles(files)) if (imageFilePath(path)) this.shelf.set(path, bytes);
     this.matchImages();
   }
 
@@ -311,7 +312,6 @@ export class ObsidianMigration {
     this.busy = true;
     const store = this.library.store;
     const results: { path: string; id: string; error?: string }[] = [];
-    const appliedCategories = new Map<string, string>();
     try {
       for (const item of items) {
         const row = this.rows.find(row => row.path === item.path);
@@ -329,7 +329,8 @@ export class ObsidianMigration {
           if (row.blocked) throw new StudioError(400, '请先修正原稿的 YAML');
           const category = item.category ?? entry?.data.category ?? row.category;
           if (!category) throw new StudioError(400, '请选择迁入分类');
-          if (appliedCategories.has(row.id) && appliedCategories.get(row.id) !== category) throw new StudioError(400, '同一篇文章的中英文稿件共用分类');
+          const importedCategory = this.appliedCategories.get(row.id);
+          if (importedCategory && importedCategory !== category) throw new StudioError(400, '同一篇文章的中英文稿件共用分类');
           const assets = new Map<string, Buffer>();
           const attachments: Record<string, string> = {};
           const attachmentMedia: Record<string, string> = {};
@@ -376,7 +377,7 @@ export class ObsidianMigration {
             } finally { rmSync(staging, { recursive: true, force: true }); }
           }
           saveOrigin(store, record, assets);
-          appliedCategories.set(row.id, category);
+          this.appliedCategories.set(row.id, category);
           row.state = 'existing';
           this.applied.add(row.path);
           results.push({ path: row.path, id: row.id });

@@ -105,6 +105,11 @@ function formatHuman(command: string | undefined, result: unknown): string {
     const counts = (data.counts ?? {}) as { articles?: number; gallery?: number };
     return `站点「${data.name}」（${data.bilingual ? '双语' : '单语'}） · 文章 ${counts.articles ?? 0} · 相册 ${counts.gallery ?? 0} · 状态：${data.publication === 'live' ? '已公开过' : '未公开'}`;
   }
+  if (command === 'import' && Array.isArray(data.results)) {
+    const results = data.results as { path: string; error?: string }[];
+    return [`已导入 ${results.filter(item => !item.error).length} 篇。`,
+      ...results.flatMap(item => item.error ? [`${item.path}：${item.error}`] : [])].join('\n');
+  }
   if (command === 'selection') {
     const sel = data.selection as { label?: string; target?: Parameters<typeof targetLabel>[0]; displayedLocale?: 'zh' | 'en' } | null | undefined;
     if (!sel) return '当前没有待处理的页面选区。';
@@ -258,9 +263,12 @@ export async function runCli(args: string[]) {
         });
         return;
       }
-      const items = migration.rows.filter(row => row.state !== 'existing' && (!chosenPaths || chosenPaths.includes(row.path)))
-        .map(row => ({ path: row.path, category: values.category }));
-      output({ results: await migration.apply(items, !!values.redirects) });
+      const rows = migration.rows.filter(row => row.state !== 'existing');
+      const pendingDates = rows.filter(row => row.dateIssue && !row.blocked).map(({ path, id, dateIssue, category }) => ({
+        path, id, error: [dateIssue, !category && !values.category && '请选择迁入分类'].filter(Boolean).join('；'),
+      }));
+      const items = rows.filter(row => !row.dateIssue || row.blocked).map(row => ({ path: row.path, category: values.category }));
+      output({ results: [...await migration.apply(items, !!values.redirects), ...pendingDates] });
       return;
     }
     if (command === 'handoff') {

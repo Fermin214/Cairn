@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import Schema from '@deepseek-ai/schemastery';
 import { discoverCairnSetup, readPluginOverride, siteIdOf, writePluginOverride } from './discover.ts';
-import { ConnectionRejected, disconnected, LocalStudio } from './lifecycle.ts';
+import { ConnectionRejected, disconnected, isReadOnlyCommand, LocalStudio } from './lifecycle.ts';
 import type { Connection } from './lifecycle.ts';
 
 export const inject = ['tools'];
@@ -42,16 +42,16 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
   let config: Configuration = { ...initialConfig };
 
   let generation = 0;
+  let setupError: string | undefined;
   const fields = ['programDirectory', 'contentDirectory', 'node'] as const;
-  const resolveSetup = () => {
-    const saved = readPluginOverride();
-    const configuredProgram = config.programDirectory?.trim() || saved.programDirectory?.trim();
-    const configuredContent = config.contentDirectory?.trim() || saved.contentDirectory?.trim();
+  const resolveSetup = (saved = readPluginOverride(), host = config) => {
+    const configuredProgram = host.programDirectory?.trim() || saved.programDirectory?.trim();
+    const configuredContent = host.contentDirectory?.trim() || saved.contentDirectory?.trim();
     const discovery = discoverCairnSetup({ configuredProgram, configuredContent, pluginRoot: pluginPackageRoot });
     const programDirectory = configuredProgram || discovery.programDirectory || '';
     const contentDirectory = configuredContent || discovery.contentDirectory || '';
-    const node = config.node?.trim() || saved.node?.trim() || 'node';
-    const sources = Object.fromEntries(fields.map(field => [field, config[field]?.trim() ? 'host' : saved[field]?.trim() ? 'saved' : 'discovery']));
+    const node = host.node?.trim() || saved.node?.trim() || 'node';
+    const sources = Object.fromEntries(fields.map(field => [field, host[field]?.trim() ? 'host' : saved[field]?.trim() ? 'saved' : 'discovery']));
     return { programDirectory, contentDirectory, node, discovery, sources };
   };
 
@@ -128,13 +128,27 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
   });
 
   function reconnect() {
+    setupError = undefined;
     generation++;
     return studio.reset();
   }
+  function checkSetup(setup: ReturnType<typeof resolveSetup>) {
+    try { location(setup); }
+    catch (error) { setupError = (error as Error).message; throw error; }
+  }
   ctx.on('internal/update', async value => {
-    config = { ...(value as Configuration) };
+    const next = { ...(value as Configuration) };
+    checkSetup(resolveSetup(undefined, next));
+    config = next;
     await reconnect();
   });
+
+  function callStudio(session: string, command: Record<string, unknown>) {
+    if (setupError && !isReadOnlyCommand(command)) {
+      throw new Error(`请先修正并保存 Cairn 插件配置。${setupError}`);
+    }
+    return studio.call(session, command);
+  }
 
   const greeting = { kind: 'site', field: 'greeting', locale: 'zh' };
   const id = '00000000-0000-4000-8000-000000000000';
@@ -185,7 +199,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
         : action === 'selection' ? { action, session: key, clear: Boolean(data.clear) }
         : action === 'preferences' ? { action, input: { ...data, actor: 'tool' } }
         : { action: 'status' };
-      return JSON.stringify(await studio.call(key, command));
+      return JSON.stringify(await callStudio(key, command));
     },
   }));
 
@@ -223,11 +237,11 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
               } catch (error) { if (!disconnected(error)) throw error; }
             }
             if (revision !== generation) return Response.json({ message: '站点配置已改变，请重新读取。' }, { status: 409 });
-            return Response.json({ ...base, ready: true, site, ...live });
+            return Response.json({ ...base, ready: true, site, ...live, message: setupError });
           }
 
           if (action === 'preview') {
-            const result = await studio.call(session, {
+            const result = await callStudio(session, {
               action: 'preview',
               session,
               ...(payload.proposal ? { proposal: payload.proposal } : {}),
@@ -238,7 +252,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
           }
 
           if (action === 'selection') {
-            return Response.json(await studio.call(session, { action: 'selection', session, ...(payload.clear ? { clear: true } : {}) }));
+            return Response.json(await callStudio(session, { action: 'selection', session, ...(payload.clear ? { clear: true } : {}) }));
           }
 
           if (action === 'proposals') {
@@ -246,15 +260,15 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
           }
 
           if (action === 'apply') {
-            return Response.json(await studio.call(session, { action: 'apply', id: payload.id, indexes: payload.indexes, session }));
+            return Response.json(await callStudio(session, { action: 'apply', id: payload.id, indexes: payload.indexes, session }));
           }
 
           if (action === 'undo') {
-            return Response.json(await studio.call(session, { action: 'undo', id: payload.id }));
+            return Response.json(await callStudio(session, { action: 'undo', id: payload.id }));
           }
 
           if (action === 'discard') {
-            return Response.json(await studio.call(session, { action: 'discard', id: payload.id, session }));
+            return Response.json(await callStudio(session, { action: 'discard', id: payload.id, session }));
           }
 
           if (action === 'end-session') {
@@ -268,9 +282,11 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
               const value = payload[field];
               if (!config[field]?.trim() && typeof value === 'string') saved[field] = value.trim();
             }
+            const next = resolveSetup(saved);
+            checkSetup(next);
             writePluginOverride(saved);
-            await reconnect();
-            location();
+            if (fields.some(field => setup[field] !== next[field])) await reconnect();
+            else setupError = undefined;
             return Response.json({ saved: true });
           }
 

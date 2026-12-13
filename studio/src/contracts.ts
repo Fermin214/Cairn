@@ -124,6 +124,7 @@ export interface PublishSelection {
 }
 export interface PublishChange extends PublishSelection {
   error?: string;
+  imageIssues?: Partial<Record<'zh' | 'en', { message: string; chineseFallback: boolean }>>;
   label: string;
   action: 'add' | 'update' | 'remove';
   draft?: boolean;
@@ -140,7 +141,7 @@ export type CloudflareLogin = { state: 'idle' } | { state: 'waiting'; mode: 'bro
 export type ObsidianImageMatch = { id: number; line: number; name: string; alt: string;
   state: 'matched' | 'suggested' | 'missing' | 'ambiguous' | 'outside'; source?: 'batch' | 'attachments' | 'vault' };
 export type ObsidianScanRow = {
-  path: string; id: string; title: string; slug: string; previousPath?: string; date: string; category?: string;
+  path: string; id: string; title: string; slug: string; previousPath?: string; date: string; dateIssue?: string; category?: string;
   sourceCategory?: string; blocked?: boolean; images?: ObsidianImageMatch[]; state: 'ready' | 'existing' | 'review'; issues: string[]; locale: Locale;
 };
 export type ObsidianScan = { id: string; rows: ObsidianScanRow[] };

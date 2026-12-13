@@ -120,16 +120,29 @@ export function readingMinutes(body: string, locale: Locale) {
 }
 
 const imageExtension = /\.(avif|gif|heic|heif|jpe?g|png|svg|tiff?|webp)$/i;
+export const imageFilePath = (path: string) => imageExtension.test(path);
 
 export function decodeImagePath(path: string) {
   try { return decodeURIComponent(path).replaceAll('\\', '/'); }
   catch { return path.replaceAll('%20', ' ').replaceAll('\\', '/'); }
 }
 
+export function imageReferencePath(target: string) {
+  const path = decodeImagePath(target.split('#', 1)[0]);
+  const segments = path.split('/').filter(part => part && part !== '.');
+  return (path.startsWith('/') ? '/' : '') + segments.join('/');
+}
+
+export function localImageReferencePath(target: string) {
+  const path = imageReferencePath(target);
+  if (path && !path.startsWith('/') && !/[:\0]/.test(path) &&
+    !path.split('/').some(part => part.startsWith('.') || part === 'node_modules')) return path;
+}
+
 export function obsidianImage(path: string) {
   if (/^(?:[\w+-]+:|\/\/|#)/i.test(path)) return;
-  const decoded = decodeImagePath(path);
-  if (imageExtension.test(decoded)) return decoded;
+  const decoded = imageReferencePath(path);
+  if (imageFilePath(decoded)) return decoded;
 }
 
 export type Reference = { start: number; end: number; line: number; target: string; label: string; title?: string | null; kind: 'image' | 'link' | 'embed' };

@@ -5,12 +5,13 @@ type Binding = { connection: Connection; owned: boolean };
 
 export class ConnectionRejected extends Error {}
 export const disconnected = (error: unknown) => error instanceof ConnectionRejected || error instanceof TypeError;
-const safe = (command: Record<string, unknown>) => ['status', 'preview', 'read', 'proposals'].includes(String(command.action)) ||
+export const isReadOnlyCommand = (command: Record<string, unknown>) => ['status', 'preview', 'read', 'proposals'].includes(String(command.action)) ||
   command.action === 'selection' && !command.clear || command.action === 'preferences' && (command.input as { subaction?: string })?.subaction === 'get';
 
 export class LocalStudio {
   private binding?: Promise<Binding>;
   private sessions = new Set<string>();
+  private opening = new Map<string, Promise<unknown>>();
   private generation = 0;
   private draining?: Promise<void>;
   private readonly options: Options;
@@ -45,7 +46,17 @@ export class LocalStudio {
     return draining;
   }
 
-  async call(session: string, command: Record<string, unknown>) {
+  call(session: string, command: Record<string, unknown>) {
+    const pending = this.invoke(session, command);
+    if (!this.sessions.has(session) && !this.opening.has(session)) {
+      this.opening.set(session, pending);
+      const clear = () => { if (this.opening.get(session) === pending) this.opening.delete(session); };
+      void pending.then(clear, clear);
+    }
+    return pending;
+  }
+
+  private async invoke(session: string, command: Record<string, unknown>) {
     const generation = this.generation;
     await this.draining;
     const check = () => { if (this.generation !== generation) throw new Error('站点配置已改变，请重新打开 Cairn 预览。'); };
@@ -63,8 +74,8 @@ export class LocalStudio {
       } catch (error) {
         if (!binding || disconnected(error)) {
           if (this.binding === pending) this.binding = undefined;
-          if (binding && retry && safe(command)) return invoke.call(this, false);
-          if (binding && !safe(command)) throw new Error('Cairn 连接中断，操作结果未知。请先查看工作稿和剩余提案。');
+          if (binding && retry && isReadOnlyCommand(command)) return invoke.call(this, false);
+          if (binding && !isReadOnlyCommand(command)) throw new Error('Cairn 连接中断，操作结果未知。请先查看工作稿和剩余提案。');
         }
         throw error;
       }
@@ -73,6 +84,7 @@ export class LocalStudio {
   }
 
   async end(session: string) {
+    await this.opening.get(session)?.catch(() => {});
     if (!this.sessions.delete(session)) return;
     const binding = this.binding;
     const active = await binding;

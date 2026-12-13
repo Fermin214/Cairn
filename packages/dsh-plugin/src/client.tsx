@@ -105,7 +105,7 @@ type ActivationProps = {
 };
 
 type SidebarPaneProps = {
-  sessionId?: string;
+  sessionId: string;
   callApi: (action: string, payload?: Record<string, unknown>) => Promise<Record<string, unknown>>;
   openPluginConfig: () => void;
   shareToComposer: (sessionId: string | undefined, selection: CairnSelection) => boolean;
@@ -157,7 +157,6 @@ function CairnConfigPanel(props: ConfigPageProps) {
       await loadStatus();
       setFeedback({ text: '已保存配置', tone: 'success' });
     } catch (error) {
-      await loadStatus().catch(() => {});
       setFeedback({ text: error instanceof Error ? error.message : '保存失败', tone: 'danger' });
     } finally {
       setSaving(false);
@@ -452,7 +451,8 @@ export function apply(ctx: ClientContext) {
     scope.effect(() => scope.slots!.inject('sidebar.right.pane.tab', () => scope.slots!.register({
       name: 'sidebar.right.pane.tab',
       key: CAIRN_TAB_ID,
-      inject: () => ({
+      inject: (sessionId: string) => ({
+        sessionId,
         callApi: callCairnApi,
         openPluginConfig: () => { (ctx.get('pluginNavigation') as ClientContext['pluginNavigation'])?.openBundle(CAIRN_PACKAGE_ID); },
         shareToComposer, clearComposer,
