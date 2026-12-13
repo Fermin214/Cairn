@@ -6,7 +6,7 @@ import multipart from '@fastify/multipart';
 import serveStatic from '@fastify/static';
 import { lookup } from 'mrmime';
 import { z } from 'zod';
-import { artalkBaseUrl, operationId, preferencePartitionSchema, siteSchema, themeSchema, themeModes } from '@cairn/shared';
+import { artalkBaseUrl, operationId, preferencePartitionSchema, sectionVisibility, siteSchema, themeSchema, themeModes } from '@cairn/shared';
 import { collections, isWritingCollection, workspaceHeader, writingPages } from '../contracts.ts';
 import type { Collection, Entry, MediaImportResult, Overview } from '../contracts.ts';
 import { homeFieldLabel, homeFieldNames, homeFieldValue, setHomeField } from '../home-fields.ts';
@@ -18,7 +18,7 @@ import { obsidianVaultRoot, readSettings, saveSettings, settingsSchema } from '.
 import { cachedMediaPath, hasFfmpeg, MediaLibrary, mediaFile, r2Client } from './media.ts';
 import { importObsidian } from './obsidian.ts';
 import type { ImportFile } from './obsidian.ts';
-import { ObsidianMigration, originFor, vaultFiles } from './migration.ts';
+import { importNotePath, ObsidianMigration, originFor, vaultFiles } from './migration.ts';
 import {
   applyPreferenceRule, confirmPreferenceRule, confirmedPreferenceRules, deletePreferenceRule, getPreferencesState,
   preferenceRuleInput, proposePreferenceRule, recordPreferenceClue, resolvePreferenceSuggestion, savePreferencesRaw,
@@ -28,8 +28,8 @@ import { LocalCommands } from './local-commands.ts';
 import type { Connection } from './local-commands.ts';
 import { applyCandidate, CandidatePreview, discardCandidate, candidateInput, prepareCandidate, publicationLock, reviewCandidateDependencies } from './candidate.ts';
 import { backupStatus, createBackup } from './backup.ts';
-import { cloudVersion, cfAccounts } from './cloudflare.ts';
-import { publicationChanges, publicationStatus, snapshot } from './publication-state.ts';
+import { CloudflareAuthorization, cloudVersion, cfAccounts } from './cloudflare.ts';
+import { firstPublicationSelection, publicationChanges, publicationStatus, snapshot } from './publication-state.ts';
 import { appearance, restoreAppearance, saveAppearance, themeHistory } from './theme-history.ts';
 import { colorsFromHero } from './theme-colors.ts';
 import { validationMessage } from './validation.ts';
@@ -52,7 +52,9 @@ async function uploaded(request: FastifyRequest) {
 }
 
 export async function createApp(options: { directory: string; clientDirectory?: string; envFile?: string; configuredDirectory?: boolean;
-  localOwner?: Connection['owner']; ffmpeg?: boolean; fetcher?: typeof fetch; makeR2?: typeof r2Client; deploy?: Parameters<typeof applyCandidate>[4]; accounts?: typeof cfAccounts }) {
+  localOwner?: Connection['owner']; ffmpeg?: boolean; fetcher?: typeof fetch; makeR2?: typeof r2Client; deploy?: Parameters<typeof applyCandidate>[4]; accounts?: () => ReturnType<typeof cfAccounts>; authorize?: ConstructorParameters<typeof CloudflareAuthorization>[1] }) {
+  const accounts = options.accounts ?? cfAccounts;
+  const authorization = new CloudflareAuthorization(accounts, options.authorize);
   const app = Fastify({ bodyLimit: 8 * 1024 * 1024 });
   let store = new ContentStore(options.directory);
   let workspaceId = hash(store.root);
@@ -88,7 +90,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     } else done();
   });
   app.addHook('onListen', async () => bindLocal());
-  app.addHook('onClose', async () => { await preview.stop(); await visitor.stop(); if (local) { local.unbind(); await local.visitor.stop(); } });
+  app.addHook('onClose', async () => { await authorization.stop(); await preview.stop(); await visitor.stop(); if (local) { local.unbind(); await local.visitor.stop(); } });
   if (local) app.post('/local/cairn', async (request, reply) => {
     const result = await local.run(store, preview, request.headers.authorization, request.body);
     if (result && 'shutdown' in result && result.shutdown) reply.raw.once('finish', () => void app.close());
@@ -316,21 +318,34 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   });
   const pathsInput = z.object({ paths: z.array(z.string()).min(1) });
   app.get('/api/obsidian/paths', () => [...vaultFiles(obsidianVaultRoot(settings().obsidianDirectory ?? '')).keys()]
-    .filter(path => /\.md$/i.test(path)).sort());
+    .filter(importNotePath).sort());
   app.post('/api/obsidian/scan', async request => {
     const target = library;
     const config = settings();
-    const input = request.isMultipart() ? { files: await uploaded(request) } : pathsInput.parse(request.body);
+    const input = request.isMultipart() ? await uploaded(request).then(files => ({ files, paths: files.map(file => file.name).filter(importNotePath) })) : pathsInput.parse(request.body);
     if (target !== library) throw new StudioError(409, '内容目录已切换，请重新扫描');
     migration = new ObsidianMigration(target, config, input);
     return { id: migration.id, rows: migration.rows };
   });
-  app.post('/api/obsidian/apply', request => {
-    const input = z.object({ id: operationId, rows: z.array(z.object({ path: z.string(), category: z.string().optional(), date: z.iso.date().optional() })), redirects: z.boolean().optional() }).parse(request.body);
-    if (migration?.id !== input.id) throw new StudioError(409, '导入清单已更新，请重新扫描');
-    return migration.apply(input.rows, input.redirects);
+  app.post('/api/obsidian/attachments', async request => {
+    const { id, path, reference } = z.object({ id: operationId, path: z.string().optional(), reference: z.coerce.number().int().optional() }).parse(request.query);
+    const batch = migration;
+    if (batch?.id !== id) throw new StudioError(409, '导入清单已更新，请重新扫描');
+    const files = await uploaded(request);
+    if (batch !== migration) throw new StudioError(409, '导入清单已更新，请重新扫描');
+    batch.addAttachments(files, path && reference !== undefined ? { path, reference } : undefined);
+    return { id, rows: batch.rows };
   });
-  app.delete('/api/obsidian/scan', () => { migration = undefined; return { closed: true }; });
+  app.post('/api/obsidian/apply', request => {
+    const input = z.object({ id: operationId, rows: z.array(z.object({ path: z.string(), category: z.string().optional(), date: z.iso.date().optional() })), redirects: z.boolean().optional(), acceptSuggestions: z.boolean().optional() }).parse(request.body);
+    if (migration?.id !== input.id) throw new StudioError(409, '导入清单已更新，请重新扫描');
+    return migration.apply(input.rows, input.redirects, input.acceptSuggestions);
+  });
+  app.delete('/api/obsidian/scan', request => {
+    const input = z.object({ id: operationId }).optional().parse(request.body);
+    if (!input || migration?.id === input.id) migration = undefined;
+    return { closed: true };
+  });
   app.post('/api/articles/categories', request => {
     const { ids, category } = z.object({ ids: z.array(z.string()), category: z.string() }).parse(request.body);
     if (!store.site().articleCategories.some(item => item.id === category)) throw new StudioError(400, '请选择已有分类');
@@ -493,8 +508,13 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     if (usingExampleContent) throw new StudioError(403, '请先创建自己的站点');
     return createBackup(store, z.object({ remote: z.string() }).parse(request.body).remote);
   });
-  app.get('/api/cloudflare/accounts', () => (options.accounts ?? cfAccounts)());
-  app.post('/api/cloudflare/login', () => (options.accounts ?? cfAccounts)(true));
+  app.get('/api/cloudflare/accounts', () => accounts());
+  app.post('/api/cloudflare/login', request => {
+    const { mode } = z.object({ mode: z.enum(['browser', 'device']).default('browser') }).parse(request.body ?? {});
+    return authorization.start(mode);
+  });
+  app.get('/api/cloudflare/login', () => authorization.status);
+  app.delete('/api/cloudflare/login', () => authorization.stop());
   app.post('/api/publish/plan', async request => {
     const workspace = library;
     const { worker, accountId } = candidateInput.pick({ worker: true, accountId: true }).parse(request.body);
@@ -509,7 +529,14 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     await syncWriting(workspace, undefined, false, (record, error) => {
       sourceErrors.push({ id: record.id, locale: record.locale, message: `${record.path}：${error.message}` });
     });
-    return { last: matches ? base.receipt : undefined, replace: !!online && !matches, changes: publicationChanges(workspace.store, matches ? base.store : undefined, sourceErrors) };
+    const changes = publicationChanges(workspace.store, matches ? base.store : undefined, sourceErrors);
+    const first = !matches && !online && publicationStatus(workspace.store).state === 'new';
+    const working = workspace.store.site();
+    const published = matches ? base.store.site() : siteSchema.parse({ name: working.name });
+    const articleVisibility = (site: typeof working) => ({ bilingual: site.bilingual, writing: sectionVisibility(site, 'writing').public });
+    return { last: matches ? base.receipt : undefined, replace: !!online && !matches, full: !matches && !first,
+      initial: first ? firstPublicationSelection(workspace.store, changes) : [], changes,
+      articleVisibility: { working: articleVisibility(working), published: articleVisibility(published) } };
   });
   app.post('/api/publish/dependencies', request => reviewCandidateDependencies(store, candidateInput.parse(request.body)));
   app.post('/api/publish/prepare', async request => {

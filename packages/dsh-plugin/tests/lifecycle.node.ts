@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import { buildStudioSwitchUrl, mapPreviewToStudioHash, openCairn } from '../src/client-helpers.ts';
-import { discoverCairnSetup, readPluginOverride, writePluginOverride } from '../src/discover.ts';
+import { discoverCairnSetup, readPluginOverride, siteIdOf, writePluginOverride } from '../src/discover.ts';
 import { ConnectionRejected, LocalStudio } from '../src/lifecycle.ts';
 
 const connection = { pid: 123, port: 4322, token: 'local', owner: 'studio' };
@@ -31,13 +31,30 @@ test('concurrent callers share one startup and close their own process on dispos
   assert.deepEqual(requests.slice(2), [{ action: 'end-session', session: 'a' }, { action: 'end-session', session: 'b' }, { action: 'shutdown' }]);
 });
 
+test('ending a session during its first preview waits for the call and shuts down the unused Studio', async () => {
+  const start = Promise.withResolvers<Connection>();
+  const opening = Promise.withResolvers<void>();
+  const requests: string[] = [];
+  const studio = new LocalStudio({
+    find: async () => undefined,
+    start: () => { opening.resolve(); return start.promise; },
+    call: async (_, request) => { requests.push(String(request.action)); },
+  });
+  const preview = studio.call('a', { action: 'preview', session: 'a' });
+  await opening.promise;
+  const end = studio.end('a');
+  start.resolve(connection);
+  await Promise.all([preview, end]);
+  assert.deepEqual(requests, ['preview', 'end-session', 'shutdown']);
+});
+
 test('opens the documented Browser tab with the same loopback selection reference', () => {
   const url = 'http://127.0.0.1:4323/#cairn-session=test-session';
   openCairn({ openTab(type, options) { assert.equal(type, 'browser'); assert.deepEqual(options, { params: { url } }); } }, url);
   assert.throws(() => openCairn({ openTab: () => assert.fail() }, 'https://example.com'), /本机预览/);
 });
 
-test('a rejected binding is rechecked against the configured site on the next call', async () => {
+test('a rejected binding is rechecked against the configured site during the first safe call', async () => {
   const next = { ...connection, token: 'rotated' };
   let configured = connection;
   const requests: string[] = [];
@@ -50,19 +67,18 @@ test('a rejected binding is rechecked against the configured site on the next ca
   });
   await studio.call('a', { action: 'status' });
   configured = next;
-  await assert.rejects(studio.call('a', { action: 'read' }), /site switched/);
   await studio.call('a', { action: 'read' });
   await studio.dispose();
   assert.deepEqual(requests, ['local:status', 'rotated:read', 'rotated:end-session']);
 });
 
-test('supports DSH 0.2.2-rc.5 compatibility, site discovery, switch URL mapping, and idle plugin shutdown', async () => {
+test('supports DSH 0.3.0-rc.1 compatibility, site discovery, switch URL mapping, and idle plugin shutdown', async () => {
   const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, '..', 'package.json'), 'utf8')) as {
     engines: { dsh: string };
     exports: Record<string, string>;
     dsh: { client: { inject: string[]; platform: string } };
   };
-  assert.equal(pkg.engines.dsh, '>=0.2.2-rc.5');
+  assert.equal(pkg.engines.dsh, '>=0.3.0-rc.1');
   assert.equal(pkg.exports['./client'], './dist/client.js');
   assert.equal(pkg.dsh.client.platform, 'web');
   assert(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-plugin-manager'));
@@ -158,7 +174,11 @@ test('built dist/client.js registers through __ModuleLoader__, uses only DSH see
     get: () => undefined,
     slots: {
       inject: (_name: string, fn: () => () => void) => fn(),
-      register: (opts: { name: string }) => { registeredSlots.push(opts.name); return () => {}; },
+      register: (opts: { name: string; inject?: (sessionId: string) => { sessionId?: string } }) => {
+        registeredSlots.push(opts.name);
+        if (opts.name === 'sidebar.right.pane.tab') assert.equal(opts.inject?.('chat-session').sessionId, 'chat-session');
+        return () => {};
+      },
     },
     sidebarRight: { openTab: () => {} },
     sidebarRightTabs: {
@@ -183,4 +203,98 @@ test('built dist/client.js registers through __ModuleLoader__, uses only DSH see
   for (const key of ['desktop:macos', 'desktop:windows', 'desktop:linux', 'web:macos', 'web:windows']) {
     assert(registeredShortcuts[0].defaults[key]?.code === 'KeyO');
   }
+});
+
+test('an invalid settings save preserves the current connection and pauses writes until corrected', async () => {
+  const { apply } = await import(new URL('../dist/host.js', import.meta.url).href);
+  const home = mkdtempSync(join(tmpdir(), 'cairn-dsh-settings-'));
+  const homeVar = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+  const previousHome = process.env[homeVar];
+  process.env[homeVar] = home;
+  const previousFetch = globalThis.fetch;
+  try {
+    const program = join(home, 'Cairn');
+    const site = join(home, '站点');
+    mkdirSync(join(program, 'studio'), { recursive: true });
+    writeFileSync(join(program, 'studio', 'start.ts'), '');
+    mkdirSync(join(site, '.cairn'), { recursive: true });
+    writeFileSync(join(site, 'site.json'), JSON.stringify({ name: '站点' }));
+    writeFileSync(join(site, '.cairn', 'studio-session.json'), JSON.stringify({ ...connection, token: '0'.repeat(64) }));
+    writePluginOverride({ contentDirectory: site }, home);
+    let endpoint!: { fetch(request: Request): Promise<Response> };
+    const calls: string[] = [];
+    globalThis.fetch = async (_url, init) => {
+      const { action } = JSON.parse(String(init?.body));
+      calls.push(action);
+      return Response.json(action === 'status' ? { id: siteIdOf(site), name: '站点' }
+        : action === 'proposals' ? [{ id: 'saved-proposal' }] : {});
+    };
+    apply({
+      tools: { register: () => () => {} },
+      on() {}, effect() {},
+      inject: (_deps: string[], register: (scope: object) => void) => register({
+        effect: (setup: () => void) => setup(),
+        connection: { fetch: { register: (value: typeof endpoint) => { endpoint = value; } } },
+      }),
+    }, { programDirectory: program });
+    const request = (action: string, data = {}) => endpoint.fetch(new Request('http://127.0.0.1/api/cairn', {
+      method: 'POST', body: JSON.stringify({ action, sessionId: 'chat-session', ...data }),
+    }));
+    assert.equal((await request('preview')).status, 200);
+    assert.equal((await request('save-setup', { contentDirectory: join(home, 'typo') })).status, 400);
+    assert.deepEqual(readPluginOverride(home), { contentDirectory: site });
+    assert.equal((await request('apply', { id: 'saved-proposal' })).status, 400);
+    assert.deepEqual(await (await request('proposals')).json(), [{ id: 'saved-proposal' }]);
+    assert.equal((await request('save-setup', { contentDirectory: site })).status, 200);
+    assert.equal((await request('apply', { id: 'saved-proposal' })).status, 200);
+    assert.deepEqual(calls, ['status', 'preview', 'proposals', 'apply']);
+  } finally {
+    if (previousHome === undefined) delete process.env[homeVar];
+    else process.env[homeVar] = previousHome;
+    globalThis.fetch = previousFetch;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('built host registers all ten actions with examples and required argument feedback', async () => {
+  const entry = new URL('../dist/host.js', import.meta.url).href;
+  const { apply } = await import(entry);
+  let tool: { parameters: { properties: { action: { enum: string[] } } }; description: string;
+    execute(args: unknown, ctx: unknown): Promise<unknown> } | undefined;
+  apply({
+    tools: { register: (value: typeof tool) => { tool = value; return () => {}; } },
+    on() {}, inject() {}, effect() {},
+  });
+  assert(tool);
+  const actions = ['status', 'preview', 'selection', 'read', 'propose', 'proposals', 'discard', 'apply', 'undo', 'preferences'];
+  assert.deepEqual(tool.parameters.properties.action.enum, actions);
+  for (const action of actions) assert(tool.description.includes(`"action":"${action}","args":`));
+  await assert.rejects(tool.execute({ action: 'preferences' }, { agent: { session: { id: 'fixture' } } }), /args\.subaction/);
+});
+
+test('an interrupted write is not replayed and a response from the old configuration is discarded', async () => {
+  let current = connection;
+  let finish: (value: unknown) => void = () => assert.fail('read not started');
+  let signalRead: () => void = () => {};
+  const started = new Promise<void>(resolve => { signalRead = resolve; });
+  let writes = 0;
+  const studio = new LocalStudio({
+    find: async () => current,
+    start: async () => assert.fail('reuse the running fixture'),
+    call: async (active, request) => {
+      if (request.action === 'apply') { writes++; throw new ConnectionRejected('lost'); }
+      if (request.action === 'read' && active === connection) return new Promise(resolve => { finish = resolve; signalRead(); });
+      return active.port;
+    },
+  });
+  await assert.rejects(studio.call('a', { action: 'apply' }), /结果未知/);
+  assert.equal(writes, 1);
+  const read = studio.call('a', { action: 'read' });
+  await started;
+  current = { ...connection, port: 6543 };
+  await studio.reset();
+  finish('old content');
+  await assert.rejects(read, /配置已改变/);
+  assert.equal(await studio.call('a', { action: 'read' }), 6543);
+  await studio.dispose();
 });

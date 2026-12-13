@@ -18,11 +18,11 @@ import type { Connection, LocalCommand } from './local-commands.ts';
 import { readSettings } from './local-settings.ts';
 import { privateDirectory } from './local-settings.ts';
 import { hasFfmpeg, MediaLibrary } from './media.ts';
-import { ObsidianMigration, origins, vaultFiles } from './migration.ts';
+import { importNotePath, ObsidianMigration, origins, vaultFiles } from './migration.ts';
 import { preferenceCommandInput, runPreferenceCommand } from './preferences.ts';
 import { validate } from './publish.ts';
 import { createBackup, restoreBackup } from './backup.ts';
-import { cfAccounts } from './cloudflare.ts';
+import { cfAccounts, startCfLogin } from './cloudflare.ts';
 import { validationMessage } from './validation.ts';
 import { ContentStore } from './store.ts';
 import { validateThemeFile } from './theme-colors.ts';
@@ -46,7 +46,7 @@ const help = `Cairn Studio
   preferences confirm --partition 分类 --text 规则 | preferences delete --partition 分类 --text 规则
   preferences clue --signature 标识 --partition 分类 --text 描述 --work 作品Key [--scope 范围]
   preferences suggestion --decision <adopt|rewrite|ignore|disable|enable> [--signature ID] [--text 规则]
-  publish login
+  publish login [--device]
   publish prepare --worker 名称 [--url 网址] [--account 名称] [--select JSON] [--resolutions JSON] [--full]
   publish prepare --worker 名称 --url 网址 --dry-run
   publish apply 候选ID [--dry-run]
@@ -105,6 +105,11 @@ function formatHuman(command: string | undefined, result: unknown): string {
     const counts = (data.counts ?? {}) as { articles?: number; gallery?: number };
     return `站点「${data.name}」（${data.bilingual ? '双语' : '单语'}） · 文章 ${counts.articles ?? 0} · 相册 ${counts.gallery ?? 0} · 状态：${data.publication === 'live' ? '已公开过' : '未公开'}`;
   }
+  if (command === 'import' && Array.isArray(data.results)) {
+    const results = data.results as { path: string; error?: string }[];
+    return [`已导入 ${results.filter(item => !item.error).length} 篇。`,
+      ...results.flatMap(item => item.error ? [`${item.path}：${item.error}`] : [])].join('\n');
+  }
   if (command === 'selection') {
     const sel = data.selection as { label?: string; target?: Parameters<typeof targetLabel>[0]; displayedLocale?: 'zh' | 'en' } | null | undefined;
     if (!sel) return '当前没有待处理的页面选区。';
@@ -149,7 +154,7 @@ function formatHuman(command: string | undefined, result: unknown): string {
     }
   }
   if (Array.isArray(result)) {
-    if (!result.length) return '当前没有待处理提案。';
+    if (!result.length) return command === 'publish' ? '没有可用的 Cloudflare 账号。' : '当前没有待处理提案。';
     return result.map((item: { id: string; label?: string; changes?: unknown[] }) =>
       `${item.id} · ${item.label || '未命名提案'}（${item.changes?.length ?? 0} 处改动）`).join('\n');
   }
@@ -172,7 +177,7 @@ export async function runCli(args: string[]) {
   try {
     const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
       dir: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean' }, name: { type: 'string' },
-      url: { type: 'string' }, bilingual: { type: 'boolean' }, video: { type: 'boolean' }, stop: { type: 'boolean' },
+      url: { type: 'string' }, bilingual: { type: 'boolean' }, video: { type: 'boolean' }, device: { type: 'boolean' }, stop: { type: 'boolean' },
       session: { type: 'string' }, target: { type: 'string' }, proposal: { type: 'string' }, input: { type: 'string' }, indexes: { type: 'string' },
       route: { type: 'string' }, clear: { type: 'boolean' },
       partition: { type: 'string' }, text: { type: 'string' }, scope: { type: 'string' }, work: { type: 'string' },
@@ -240,15 +245,11 @@ export async function runCli(args: string[]) {
       if (isExampleWorkspace(store.root)) throw new StudioError(403, '请先建立自己的站点');
       const settings = readSettings(store.root);
       const library = new MediaLibrary(store, await hasFfmpeg());
-      let migration: ObsidianMigration;
-      if (values.source) {
-        const files = [...vaultFiles(contentDirectory(values.source))].map(([name, file]) => ({ name, bytes: readFileSync(file) }));
-        migration = new ObsidianMigration(library, settings, { files });
-      } else {
-        const paths = values.select ? z.array(z.string()).parse(parse(values.select, '--select'))
-          : [...vaultFiles(settings.obsidianDirectory ?? '').keys()].filter(path => /\.md$/i.test(path));
-        migration = new ObsidianMigration(library, settings, { paths });
-      }
+      const chosenPaths = values.select ? z.array(z.string()).parse(parse(values.select, '--select')) : undefined;
+      const migration = values.source
+        ? new ObsidianMigration(library, settings, { directory: contentDirectory(values.source), paths: chosenPaths })
+        : new ObsidianMigration(library, settings, { paths: chosenPaths ?? [...vaultFiles(settings.obsidianDirectory ?? '').keys()]
+          .filter(path => importNotePath(path) && !path.includes('/')) });
       if (!values.apply) {
         output({
           id: migration.id,
@@ -262,11 +263,12 @@ export async function runCli(args: string[]) {
         });
         return;
       }
-      const chosenPaths = values.select ? new Set(z.array(z.string()).parse(parse(values.select, '--select'))) : undefined;
-      const items = migration.rows
-        .filter(row => row.state === 'ready' && (!chosenPaths || chosenPaths.has(row.path)))
-        .map(row => ({ path: row.path, category: values.category ?? row.category }));
-      output({ results: await migration.apply(items, !!values.redirects) });
+      const rows = migration.rows.filter(row => row.state !== 'existing');
+      const pendingDates = rows.filter(row => row.dateIssue && !row.blocked).map(({ path, id, dateIssue, category }) => ({
+        path, id, error: [dateIssue, !category && !values.category && '请选择迁入分类'].filter(Boolean).join('；'),
+      }));
+      const items = rows.filter(row => !row.dateIssue || row.blocked).map(row => ({ path: row.path, category: values.category }));
+      output({ results: [...await migration.apply(items, !!values.redirects), ...pendingDates] });
       return;
     }
     if (command === 'handoff') {
@@ -288,8 +290,11 @@ export async function runCli(args: string[]) {
       return;
     }
     if (command === 'publish' && operand === 'login') {
-      if (!process.stdin.isTTY) throw new StudioError(403, '请在交互终端完成浏览器授权');
-      output(await cfAccounts(true));
+      if (!process.stdin.isTTY || (values.device && !process.stderr.isTTY)) throw new StudioError(403, '请在交互终端完成 Cloudflare 授权');
+      const login = startCfLogin(values.device ? 'device' : 'browser', ({ url, code }) => process.stderr.write(`打开 ${url}，输入设备码 ${code}\n`));
+      process.once('SIGINT', login.stop);
+      try { await login.done; output(await cfAccounts()); }
+      finally { process.off('SIGINT', login.stop); }
       return;
     }
     if (command === 'publish' && operand === 'apply') {
@@ -340,8 +345,10 @@ export async function runCli(args: string[]) {
       case 'publish': {
         if (operand !== 'prepare') throw new StudioError(400, '请选择 publish prepare、publish apply 或 publish adopt');
         const account = values['dry-run'] ? undefined : await publishingAccount(values.account);
+        const selected = values.select ? parse(values.select, '--select') : [];
+        if (values.select && Array.isArray(selected) && !selected.length && !values.full) throw new StudioError(400, '请至少选择一项发布内容');
         request = { action: 'publish-prepare', input: candidateInput.parse({ worker: values.worker, accountId: account?.id, url: values.url,
-          full: values.full, select: values.select ? parse(values.select, '--select') : [],
+          full: values.full, select: selected,
           resolutions: values.resolutions ? parse(values.resolutions, '--resolutions') : undefined }) }; break;
       }
       default: throw new StudioError(400, '未知命令，请查看 --help');

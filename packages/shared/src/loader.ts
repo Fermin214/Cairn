@@ -9,7 +9,7 @@ import {
   noteSchema, nowSchema, siteSchema,
 } from './schemas.ts';
 import type { Locale, Media } from './schemas.ts';
-import { albumFramesFromMarkdown, articleDescriptions, splitMarkdown } from './markdown.ts';
+import { albumFramesFromMarkdown, articleDescriptions, articleImageIssue, missingMarkdownImages, splitMarkdown } from './markdown.ts';
 
 export const repositoryRoot = resolve(import.meta.dirname, '..', '..', '..');
 export const exampleContentDirectory = join(repositoryRoot, 'examples', 'content');
@@ -189,10 +189,22 @@ export function loadContent(directory = contentDirectory(), { includeDrafts = pr
   const cssPath = join(directory, 'theme.css');
   const appearance = themeCss(theme) + (theme.customCss !== false && existsSync(cssPath) ? safeThemeCss(readFileSync(cssPath, 'utf8')) : '');
   return {
-    appearance, directory, site, about, now: visible(now), articles: (visibleSection('writing') ? visible(articles) : []).sort(byDate).map(article => ({
-      ...article, title: article.title.zh || article.title.en ? article.title : { zh: '未命名草稿', en: 'Untitled Draft' },
-      description: articleDescriptions(article.description, article.body),
-    })),
+    appearance, directory, site, about, now: visible(now), articles: (visibleSection('writing') ? visible(articles) : []).sort(byDate).map(article => {
+      const body = { ...article.body };
+      for (const locale of site.bilingual ? locales : [resolveTranslation(body, 'zh').locale]) {
+        const text = body[locale];
+        if (!text) continue;
+        if (includeDrafts) {
+          body[locale] = missingMarkdownImages(text).reverse().reduce((result, { name, start, end }) =>
+            `${result.slice(0, start)}${locale === 'en' ? 'Missing image' : '缺少图片'} · ${name.replace(/[\\`*_[\]<>]/g, '\\$&')}${result.slice(end)}`, text);
+        } else {
+          const issue = articleImageIssue(text, locale);
+          if (issue) throw new Error(`articles/${article.id}/${locale}.md: ${issue}`);
+        }
+      }
+      return { ...article, body, title: article.title.zh || article.title.en ? article.title : { zh: '未命名草稿', en: 'Untitled Draft' },
+      description: articleDescriptions(article.description, body) };
+    }),
     games: (visibleSection('games') ? visible(games) : []).sort((a, b) => b.year - a.year || byOrder(a, b)),
     gallery: visibleSection('gallery') ? publicGallery : [],
     notes: visibleSection('notes') ? publicNotes : [], projects, media: publicMedia, draftMediaIds,

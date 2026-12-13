@@ -5,7 +5,7 @@
   "license": "MIT",
   "description": "Open a local Cairn site and share an explicit page selection with DeepSeek Harness.",
   "icon": "./icon.svg",
-  "engines": { "node": ">=24", "dsh": ">=0.2.2-rc.5" },
+  "engines": { "node": ">=24", "dsh": ">=0.3.0-rc.1" },
   "exports": {
     ".": "./dist/host.js",
     "./client": "./dist/client.js",
@@ -15,22 +15,31 @@
   },
   "files": ["dist/host.js", "dist/client.js", "cordis.patch.yml", "icon.svg", "locale/*.json", "README.md"],
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.5",
-    "@deepseek-ai/schemastery": ">=3.19.0"
+    "@deepseek-ai/cordis": "~4.2.0",
+    "@deepseek-ai/dsh-tools": ">=0.3.0-rc.1",
+    "@deepseek-ai/schemastery": "~3.20.0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": { "optional": true },
     "@deepseek-ai/dsh-tools": { "optional": true },
     "@deepseek-ai/schemastery": { "optional": true }
   },
-  "devDependencies": { "esbuild": "0.28.2" },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.1",
+    "@deepseek-ai/schemastery": "~3.20.0",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.1",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "esbuild": "0.28.2",
+    "typescript": "~6.0.3"
+  },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {
       "inject": [
         "@deepseek-ai/dsh-client-ui-sidebar-right",
-        "@deepseek-ai/dsh-client-ui-sidebar-browser",
+        "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-shortcuts",
         "@deepseek-ai/dsh-client-ui-settings",
         "@deepseek-ai/dsh-client-ui-plugin-manager"
@@ -40,7 +49,7 @@
   },
   "scripts": {
     "build": "node build.ts",
-    "check": "node build.ts --check",
+    "check": "tsc && node build.ts --check",
     "test": "node --test tests/lifecycle.node.ts",
     "prepack": "npm run build"
   }

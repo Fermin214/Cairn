@@ -2,7 +2,7 @@ import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import {
-  aboutSchema, albumSchema, articleSchema, ContentValidationError, extractMarkdownMediaIds, gameSchema, locales, localize,
+  aboutSchema, albumSchema, articleImageIssue, articleSchema, ContentValidationError, extractMarkdownMediaIds, gameSchema, locales, localize,
   mediaSchema, noteSchema, nowSchema, parseContent, siteSchema, splitMarkdown,
 } from '@cairn/shared';
 import type { Site } from '@cairn/shared';
@@ -124,11 +124,13 @@ export class ContentStore {
         throw new StudioError(400, `自定义链接已被其他${kind === 'articles' ? '文章' : '影集'}使用，请换一个`);
       }
     }
-    if (isWritingCollection(kind) && data && 'status' in data && data.status === 'published' && input.body) {
-      aboutSchema.parse(Object.fromEntries(locales.map(locale => {
-        const body = input.body?.[locale] ?? this.get(kind, key)?.body?.[locale] ?? '';
-        return [locale, markdownBody(body).trim() || undefined];
-      })));
+    if (isWritingCollection(kind) && data && 'status' in data && data.status === 'published' && (input.body || kind === 'articles')) {
+      const existing = this.get(kind, key)?.body;
+      const body = aboutSchema.parse(Object.fromEntries(locales.map(locale => [locale, markdownBody(input.body?.[locale] ?? existing?.[locale] ?? '').trim() || undefined])));
+      if (kind === 'articles') for (const locale of this.site().bilingual ? locales : [body.zh ? 'zh' : 'en'] as const) {
+        const issue = articleImageIssue(body[locale] ?? '', locale);
+        if (issue) throw new StudioError(400, `${key}：${issue}`);
+      }
     }
     if (!isWritingPage(kind)) writeJson(this.path(file), data);
     if (input.body && (isWritingCollection(kind) || isWritingPage(kind))) {

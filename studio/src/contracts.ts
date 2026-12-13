@@ -124,6 +124,7 @@ export interface PublishSelection {
 }
 export interface PublishChange extends PublishSelection {
   error?: string;
+  imageIssues?: Partial<Record<'zh' | 'en', { message: string; chineseFallback: boolean }>>;
   label: string;
   action: 'add' | 'update' | 'remove';
   draft?: boolean;
@@ -133,9 +134,15 @@ export interface PublishChange extends PublishSelection {
 }
 export interface PublicationReceipt { accountId: string; worker: string; url: string; time: string }
 
+export type CloudflareAccount = { id: string; name: string };
+export type CloudflareLogin = { state: 'idle' } | { state: 'waiting'; mode: 'browser' | 'device'; url?: string; code?: string }
+  | { state: 'ready'; accounts: CloudflareAccount[] } | { state: 'failed'; mode: 'browser' | 'device'; message: string };
+
+export type ObsidianImageMatch = { id: number; line: number; name: string; alt: string;
+  state: 'matched' | 'suggested' | 'missing' | 'ambiguous' | 'outside'; source?: 'batch' | 'attachments' | 'vault' };
 export type ObsidianScanRow = {
-  path: string; id: string; title: string; slug: string; previousPath?: string; date: string; category?: string;
-  sourceCategory?: string; state: 'ready' | 'existing' | 'review'; issues: string[]; locale: Locale;
+  path: string; id: string; title: string; slug: string; previousPath?: string; date: string; dateIssue?: string; category?: string;
+  sourceCategory?: string; blocked?: boolean; images?: ObsidianImageMatch[]; state: 'ready' | 'existing' | 'review'; issues: string[]; locale: Locale;
 };
 export type ObsidianScan = { id: string; rows: ObsidianScanRow[] };
 

@@ -6,11 +6,11 @@ import { editorViewCtx, editorViewOptionsCtx } from '@milkdown/kit/core';
 import type { Ctx } from '@milkdown/kit/ctx';
 import { listenerConfigCtx } from '@milkdown/kit/plugin/listener';
 import { uploadConfig } from '@milkdown/kit/plugin/upload';
-import { Plugin } from '@milkdown/kit/prose/state';
+import { NodeSelection, Plugin } from '@milkdown/kit/prose/state';
 import type { EditorState } from '@milkdown/kit/prose/state';
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view';
 import { $prose } from '@milkdown/kit/utils';
-import { markdownMediaId, splitMarkdown } from '@cairn/shared/markdown';
+import { markdownMediaId, missingImageName, splitMarkdown } from '@cairn/shared/markdown';
 import type { Media } from '@cairn/shared';
 import type { MediaImportResult } from '../../contracts.ts';
 import { importMedia, importSingleMedia, mediaImportMessage, mediaUrl } from '../api.ts';
@@ -31,6 +31,8 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
 }) {
   const id = useId();
   const host = useRef<HTMLDivElement>(null);
+  const replacement = useRef<HTMLInputElement>(null);
+  const replaceImage = useRef<(file: File) => void>(undefined);
   const instance = useRef<Crepe>(null);
   const context = useRef<Ctx>(null);
   const [format, setFormat] = useState<string[]>([]);
@@ -84,7 +86,11 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
             latest.current.trackUpload(task.then(src => new Promise<boolean>(resolve => setTimeout(() => resolve(!!src), 0))));
             return task;
           },
-          proxyDomURL(url) { const id = markdownMediaId(url); return id === undefined ? url : `${mediaUrl(id)}${video ? '?poster=1' : ''}`; },
+          proxyDomURL(url) {
+            if (missingImageName(url)) return 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+            const id = markdownMediaId(url);
+            return id === undefined ? url : `${mediaUrl(id)}${video ? '?poster=1' : ''}`;
+          },
           blockUploadButton: '上传图片', inlineUploadButton: '上传图片', blockConfirmButton: '插入',
           blockCaptionPlaceholderText: '图片说明', blockUploadPlaceholderText: '或粘贴图片地址', inlineUploadPlaceholderText: '或粘贴图片地址',
         },
@@ -142,13 +148,54 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
         return { update: next => syncFormat(next.state) };
       },
       props: { decorations({ doc }) {
-        const emptyHeaders: Decoration[] = [];
+        const decorations: Decoration[] = [];
         doc.descendants((node, start) => {
           if (node.type.name === 'table_header_row' && !node.textContent.trim()) {
-            emptyHeaders.push(Decoration.node(start, start + node.nodeSize, { class: 'empty-table-header' }));
+            decorations.push(Decoration.node(start, start + node.nodeSize, { class: 'empty-table-header' }));
           }
+          const name = typeof node.attrs.src === 'string' && missingImageName(node.attrs.src);
+          if (!name) return;
+          decorations.push(Decoration.node(start, start + node.nodeSize, { class: 'unresolved-image-node' }));
+          decorations.push(Decoration.widget(start, (view, getPos) => {
+            const placeholder = document.createElement(node.isInline ? 'span' : 'div');
+            placeholder.className = 'unresolved-image';
+            const caption = document.createElement('span');
+            caption.textContent = `${english ? 'Missing image' : '缺少图片'} · ${name}`;
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'button text-button';
+            button.textContent = english ? 'Choose image' : '选择图片';
+            const select = () => {
+              const position = getPos();
+              if (position === undefined || view.state.doc.nodeAt(position) !== node) return;
+              view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, position)));
+              view.focus();
+            };
+            const upload = (file: File) => {
+              button.disabled = true;
+              latest.current.trackUpload(importSingleMedia(file).then(item => {
+                if (!mounted) return false;
+                let position: number | undefined;
+                view.state.doc.descendants((current, start) => { if (current === node) position = start; });
+                latest.current.refresh();
+                if (position === undefined) return false;
+                view.dispatch(view.state.tr.setNodeMarkup(position, undefined, { ...node.attrs, src: `media:${item.id}` }));
+                return true;
+              }).catch(error => { latest.current.notify(error.message, true); return false; }).finally(() => { button.disabled = false; }));
+            };
+            caption.onclick = select;
+            button.onclick = () => { replaceImage.current = upload; replacement.current?.click(); };
+            placeholder.ondragover = event => { event.preventDefault(); event.stopPropagation(); };
+            placeholder.ondrop = event => {
+              event.preventDefault(); event.stopPropagation();
+              const file = event.dataTransfer?.files[0];
+              if (file && !button.disabled) upload(file);
+            };
+            placeholder.append(caption, button);
+            return placeholder;
+          }, { side: -1, stopEvent: () => true }));
         });
-        return DecorationSet.create(doc, emptyHeaders);
+        return DecorationSet.create(doc, decorations);
       } },
     })));
     crepe.on(listener => listener.markdownUpdated((_ctx, markdown, _previous, { origins }) => {
@@ -175,6 +222,11 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
 
   return <div className="markdown-editor">
     <EditorToolbar context={() => context.current ?? undefined} label={english ? '英文格式' : '正文格式'} state={format} pick={pick} mediaLabel={mediaLabel} />
+    <input ref={replacement} type="file" accept="image/*" aria-label={english ? 'Replace missing image' : '替换缺失图片'} hidden onChange={event => {
+      const file = event.currentTarget.files?.[0];
+      event.currentTarget.value = '';
+      if (file) replaceImage.current?.(file);
+    }} />
     <div ref={host} className="markdown-paper" />
   </div>;
 }

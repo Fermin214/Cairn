@@ -336,9 +336,9 @@ describe('本机 API 与内容文件', () => {
       expect(store.site().name).toBe('搬家后的站点');
       expect(readSettings(directory).obsidianDirectory).toBe(vault);
 
-      const plain = await postFiles(app, 'obsidian/import', [{ name: '手记.md', bytes: Buffer.from('# 手记\n\n只有正文') }]);
+      const plain = await postFiles(app, 'obsidian/import', [{ name: '手记.md', bytes: Buffer.from(`---\ncategory: ${store.site().articleCategories[0].id}\n---\n# 手记\n\n只有正文`) }]);
       expect(plain.statusCode).toBe(200);
-      expect(plain.json()[0]).toMatchObject({ entry: { body: { zh: '只有正文' } }, missing: [] });
+      expect(plain.json()[0]).toMatchObject({ entry: { body: { zh: expect.stringContaining('只有正文') } }, missing: [] });
       const attached = await postFiles(app, 'obsidian/import', [{ name: '照片.md', bytes: Buffer.from('![[照片.png]]') }]);
       expect(attached.statusCode).toBe(400);
       expect(attached.json().message).toBe(message);
@@ -587,12 +587,13 @@ describe('本地媒体与 Obsidian', () => {
   it('目录导入改写本地图，保留 YAML 并列出缺图；删除扫描草稿和关于页', async () => {
     const image = await png();
     const [imported] = await importObsidian([
-      { name: '笔记/文章.md', bytes: Buffer.from('---\r\ntags: [归档]\r\n---\r\n# 新文章\r\n\r\n![[图 一.png|一帧]]\r\n![相对](<图 一.png> "窗外")\r\n![[原图/图 一.png]]\r\n![[未选.png]]') },
+      { name: '笔记/文章.md', bytes: Buffer.from(`---\r\ntags: [归档]\r\ncategory: CATEGORY\r\n---\r\n# 新文章\r\n\r\n![[图 一.png|一帧]]\r\n![相对](<图 一.png> "窗外")\r\n![[原图/图 一.png]]\r\n![[未选.png]]`.replace('CATEGORY', store.site().articleCategories[0].id)) },
       { name: '笔记/图 一.png', bytes: image },
       { name: '归档/原图/图 一.png', bytes: image },
     ], library);
-    expect(imported.missing).toEqual(['原图/图 一.png', '未选.png']);
-    expect(imported.entry.body?.zh).toMatch(/^---\ntags: \[归档\]\n---\n/);
+    if (!('entry' in imported)) throw new Error(imported.error);
+    expect(imported.missing).toEqual(['图 一.png', '未选.png']);
+    expect(imported.entry.body?.zh).toMatch(/^---\ntags: \[归档\]\ncategory: .+\n---\n/);
     const ids = extractMarkdownMediaIds(splitMarkdown(imported.entry.body!.zh!).markdownText);
     expect(ids).toHaveLength(1);
     expect(imported.entry.body?.zh).toContain(`![一帧](media:${ids[0]})`);
@@ -610,7 +611,7 @@ describe('本地媒体与 Obsidian', () => {
     const vault = join(directory, '.vault');
     const note = join(vault, '旅行', '川边.md');
     const images = ['旅行/近景.png', 'Attachments/远景.png', '旧资料/云.png'];
-    const markdown = '# 川边\n\n先在河边走了一段。\n\n![[近景.png]]\n\n![[Attachments/远景.png]]\n\n![[云.png]]\n\n![[不存在/远景.png]]';
+    const markdown = '# 川边\n\n先在河边走了一段。\n\n![[近景.png]]\n\n![[Attachments/远景.png]]\n\n![[旧资料/云.png]]\n\n![[不存在/远景.png]]';
     for (const [index, file] of images.entries()) {
       const [folder, name] = file.split('/');
       mkdirSync(join(vault, folder), { recursive: true });
@@ -619,15 +620,16 @@ describe('本地媒体与 Obsidian', () => {
     writeFileSync(note, `---\ntags: [旅行]\n---\n${markdown}`);
     writeFileSync(join(vault, '川边.md'), '# 川边\n\n别处的正文。\n\n![[近景.png]]');
     writeFileSync(join(vault, '近景.png'), await sharp(await png()).resize(24).png().toBuffer());
-    const [result] = await importObsidian([{ name: '川边.md', bytes: Buffer.from(markdown.replaceAll('\n', '\r\n')) }], library, { obsidianDirectory: vault });
-    expect(result.missing).toEqual(['不存在/远景.png']);
+    const [result] = await importObsidian([{ name: '川边.md', bytes: Buffer.from(`---\ncategory: ${store.site().articleCategories[0].id}\n---\n${markdown}`.replaceAll('\n', '\r\n')) }], library, { obsidianDirectory: vault });
+    if (!('entry' in result)) throw new Error(result.error);
+    expect(result.missing).toEqual(['远景.png']);
     expect(result.entry.data).toMatchObject({ title: { zh: '川边' }, description: {} });
-    expect(result.entry.body?.zh).toMatch(/^先在河边走了一段。/);
+    expect(splitMarkdown(result.entry.body!.zh!).markdownText).toMatch(/^先在河边走了一段。/);
     const ids = extractMarkdownMediaIds(result.entry.body!.zh!);
     expect(ids).toHaveLength(3);
     expect(store.get('media', ids[0])?.data.width).toBe(32);
     expect(result.entry.body?.zh).toContain(`![](media:${ids[0]})`);
-    expect(result.entry.body?.zh).toContain('![[不存在/远景.png]]');
+    expect(result.entry.body?.zh).toContain('cairn-missing:');
   });
 
   it('多篇同名笔记正文仍相同时，将相对附件列为缺图', async () => {
@@ -640,40 +642,36 @@ describe('本地媒体与 Obsidian', () => {
       writeFileSync(join(path, '手记.md'), body);
       writeFileSync(join(path, '照片.png'), bytes);
     }
-    const [result] = await importObsidian([{ name: '手记.md', bytes: Buffer.from(body) }], library, { obsidianDirectory: vault });
+    const [result] = await importObsidian([{ name: '手记.md', bytes: Buffer.from(`---\ncategory: ${store.site().articleCategories[0].id}\n---\n${body}`) }], library, { obsidianDirectory: vault });
+    if (!('entry' in result)) throw new Error(result.error);
     expect(result.missing).toEqual(['照片.png']);
-    expect(result.entry.body?.zh).toBe('![[照片.png]]');
+    expect(result.entry.body?.zh).toContain('cairn-missing:');
   });
 
   it('保留 Obsidian 笔记嵌入，坏图进入缺图清单，后续笔记继续导入', async () => {
     const body = '# 导入\n\n![[另一篇笔记.md]]\n\n![[坏图.png]]\n\n![[可用.png]]';
     const imported = await importObsidian([
-      { name: '导入.md', bytes: Buffer.from(body) },
-      { name: '另一篇笔记.md', bytes: Buffer.from('# 另一篇\n\n正文') },
+      { name: '导入.md', bytes: Buffer.from(`---\ncategory: ${store.site().articleCategories[0].id}\n---\n${body}`) },
+      { name: '另一篇笔记.md', bytes: Buffer.from(`---\ncategory: ${store.site().articleCategories[0].id}\n---\n# 另一篇\n\n正文`) },
       { name: '坏图.png', bytes: Buffer.from('bad image') },
       { name: '可用.png', bytes: await png() },
     ], library);
     expect(imported).toHaveLength(2);
-    expect(imported[0].missing).toEqual(['坏图.png']);
-    expect(imported[0].entry.body?.zh).toMatch(/!\[\[另一篇笔记\.md\]\][\s\S]*!\[\[坏图\.png\]\][\s\S]*!\[\]\(media:media-/);
+    const note = imported.find(item => item.path === '导入.md')!;
+    if (!('entry' in note)) throw new Error(note.error);
+    expect(note.missing).toEqual(['坏图.png']);
+    expect(note.entry.body?.zh).toMatch(/!\[\[另一篇笔记\.md\]\][\s\S]*!\[\]\(cairn-missing:[^)]+\)[\s\S]*!\[\]\(media:media-/);
   });
 
-  it('处理 Obsidian 附图时移除首个分类，文章改用其后的首个分类', async () => {
-    const site = store.get('site', 'index')!;
-    const category = { id: 'field-notes', label: { zh: '观察' } };
-    store.save('site', 'index', { data: { ...site.data, articleCategories: [category, ...site.data.articleCategories] } });
-    const saveImage = library.image.bind(library);
-    vi.spyOn(library, 'image').mockImplementationOnce(async (...args) => {
-      const media = await saveImage(...args);
-      store.save('site', 'index', { data: site.data });
-      return media;
-    });
-    const [result] = await importObsidian([
-      { name: '观察.md', bytes: Buffer.from('# 观察\n\n![[画面.png]]') },
-      { name: '画面.png', bytes: await png() },
-    ], library);
-    expect(result.entry.data.category).toBe(site.data.articleCategories[0].id);
-    expect(extractMarkdownMediaIds(result.entry.body!.zh!)).toHaveLength(1);
+  it('多标签不推断分类，指定分类后沿用扫描结果导入', async () => {
+    const { ObsidianMigration } = await import('../src/server/migration.ts');
+    const migration = new ObsidianMigration(library, {}, { files: [{ name: '观察.md', bytes: Buffer.from('---\ntags: [旅行, 观察]\n---\n正文') }] });
+    expect(migration.rows[0].category).toBeUndefined();
+    expect((await migration.apply([{ path: '观察.md' }]))[0].error).toContain('分类');
+    const category = store.site().articleCategories[0].id;
+    const [result] = await migration.apply([{ path: '观察.md', category }]);
+    expect(store.get('articles', result.id)?.data.category).toBe(category);
+    expect(await migration.apply([{ path: '观察.md', category }])).toEqual([]);
   });
 
   it('R2 媒体删除需要确认线上已去引用，本地仍有引用时拒绝', async () => {
@@ -975,4 +973,42 @@ describe('发布与内容仓边界', () => {
       rmSync(fresh, { recursive: true, force: true });
     }
   });
+});
+
+it('浏览器授权完成后读取账号，切换设备码时先结束旧授权', async () => {
+  const { CloudflareAuthorization, cfAccounts, cfLoginArgs, cfSubdomainModules } = await import('../src/server/cloudflare.ts');
+  const accounts = [{ id: 'a'.repeat(32), name: '样本文档' }, { id: 'b'.repeat(32), name: '另一个账号' }];
+  const run = vi.fn<NonNullable<Parameters<typeof cfAccounts>[0]>>().mockRejectedValueOnce({ stderr: 'auth profile cairn not found' })
+    .mockRejectedValueOnce({ stderr: 'connection refused' }).mockResolvedValueOnce({ stdout: JSON.stringify(accounts) });
+  await expect(cfAccounts(run)).rejects.toThrow('尚未连接');
+  await expect(cfAccounts(run)).rejects.toThrow('检查网络');
+  await expect(cfAccounts(run)).resolves.toEqual(accounts);
+  expect(run.mock.calls[2][1]).toEqual(expect.arrayContaining(['--profile', 'cairn']));
+  expect(cfLoginArgs('browser')).toEqual(['auth', 'create', 'cairn', '--no-device', '--scopes', 'account:read', 'workers_scripts:write']);
+  expect(cfLoginArgs('device')).toContain('--device');
+  const [auth, oauth] = await Promise.all(cfSubdomainModules().map(path => import(path)));
+  expect(typeof auth.t).toBe('function');
+  expect(typeof oauth.h).toBe('function');
+  const events: string[] = [];
+  let complete!: () => void;
+  let fail!: (error: Error) => void;
+  const lookup = vi.fn(async () => accounts);
+  const login = new CloudflareAuthorization(lookup, (mode, device) => {
+    events.push(mode);
+    const done = new Promise<void>((resolve, reject) => { complete = resolve; fail = reject; });
+    const reject = fail;
+    if (mode === 'device') device({ url: 'https://dash.cloudflare.com/activate', code: 'FIXTURE' });
+    return { done, stop: () => { events.push('stop'); reject(new Error('已取消')); } };
+  });
+  expect(await login.start('browser')).toEqual({ state: 'waiting', mode: 'browser' });
+  expect(await login.start('device')).toMatchObject({ state: 'waiting', mode: 'device', code: 'FIXTURE' });
+  expect(events).toEqual(['browser', 'stop', 'device']);
+  fail(new Error('已拒绝'));
+  await vi.waitFor(() => expect(login.status).toEqual({ state: 'failed', mode: 'device', message: '已拒绝' }));
+  expect(lookup).not.toHaveBeenCalled();
+  await login.start('browser');
+  complete();
+  await vi.waitFor(() => expect(login.status).toEqual({ state: 'ready', accounts }));
+  await login.stop();
+  expect(login.status).toEqual({ state: 'idle' });
 });

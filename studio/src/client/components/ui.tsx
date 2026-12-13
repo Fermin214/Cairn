@@ -106,8 +106,8 @@ export function Select<T extends string>({ label, value, onChange, options, inli
   </select></div>;
 }
 
-export function Check({ label, value, onChange }: { label: string; value: boolean; onChange(value: boolean): void }) {
-  return <label className="check"><input type="checkbox" name={label} checked={value} onChange={event => onChange(event.target.checked)} />{label}</label>;
+export function Check({ label, value, onChange, hideLabel, disabled }: { label: string; value: boolean; onChange(value: boolean): void; hideLabel?: boolean; disabled?: boolean }) {
+  return <label className="check"><input type="checkbox" name={label} checked={value} disabled={disabled} aria-label={hideLabel ? label : undefined} onChange={event => onChange(event.target.checked)} />{!hideLabel && <span>{label}</span>}</label>;
 }
 
 export function TranslateButton({ text, translation, revision, onResult, visible = true, track }: {
