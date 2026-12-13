@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Camera, FileText, Folder, Gamepad2, House, LayoutDashboard, Menu, MessageSquare, Moon, Settings2, Square, Sun, Sprout, X } from 'lucide-react';
 import type { Locale } from '@cairn/shared';
 import type { Overview } from '../contracts.ts';
@@ -11,11 +11,10 @@ import { GamesView } from './views/GamesView.tsx';
 import { NotesView } from './views/NotesView.tsx';
 import { HomeView } from './views/HomeView.tsx';
 import { SettingsView } from './views/SettingsView.tsx';
-
-const ArticlesView = lazy(() => import('./views/ArticlesView.tsx').then(module => ({ default: module.ArticlesView })));
-const GalleryView = lazy(() => import('./views/GalleryView.tsx').then(module => ({ default: module.GalleryView })));
-const ProjectsView = lazy(() => import('./views/ProjectsView.tsx').then(module => ({ default: module.ProjectsView })));
-const AboutView = lazy(() => import('./views/AboutView.tsx').then(module => ({ default: module.AboutView })));
+import { ArticlesView } from './views/ArticlesView.tsx';
+import { GalleryView } from './views/GalleryView.tsx';
+import { ProjectsView } from './views/ProjectsView.tsx';
+import { AboutView } from './views/AboutView.tsx';
 
 const groups = [
   [{ id: 'overview', name: '概览', icon: LayoutDashboard, component: OverviewView }],
@@ -258,9 +257,9 @@ export function App() {
     <header className="mobile-bar"><Button className="icon-button" aria-label="打开导航" aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={22} /></Button>
       <strong>{overview?.siteName ?? 'Cairn'}</strong></header>
     {drawer && <Modal title="工作台导航" className="drawer" close={() => setDrawer(false)}>{navigation()}</Modal>}
-    <main className="workspace" id="workspace"><Suspense fallback={<p className="meta">正在读取</p>}>
+    <main className="workspace" id="workspace">
       {overview ? <ActiveView key={`${overview.workspaceId}:${section === 'articles' || section === 'gallery' || section === 'home' ? section : routePath}`} /> : <p className="meta">正在读取</p>}
-    </Suspense></main>
+    </main>
     {(undoNotice || toast) && <div className="toast-stack" role="region" aria-label="提示">
       {toast}
       {undoNotice && <div className="toast" onPointerEnter={event => { if (event.pointerType === 'mouse') setPaused(true); }}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
-import type { Kind, PendingChange, Pulse } from '../../contracts.ts';
+import type { Kind, PendingChange, PublishProgress, Pulse } from '../../contracts.ts';
 import { api, mediaUrl } from '../api.ts';
 import { useStudio } from '../context.ts';
 import { Publication } from '../components/EntryControls.tsx';
@@ -21,11 +21,26 @@ function editHref(kind: Kind, key: string) {
 }
 
 export function OverviewView() {
-  const { overview, revision, reloadWorkspace, notify } = useStudio();
+  const { overview, revision, reloadWorkspace, refresh, notify } = useStudio();
   const publication = usePublication();
   const [setup, setSetup] = useState(false);
   const [initBusy, setInitBusy] = useState(false);
   const [showSetup, setShowSetup] = useState(() => sessionStorage.getItem('cairn-hide-example-setup') !== '1');
+  const [livePublish, setLivePublish] = useState<PublishProgress | undefined>(overview?.activePublish);
+  useEffect(() => { setLivePublish(overview?.activePublish); }, [overview?.activePublish]);
+  const publishRunning = !!livePublish && !['done', 'failed'].includes(livePublish.stage);
+  useEffect(() => {
+    if (!publishRunning) return;
+    let active = true;
+    const timer = setInterval(() => {
+      void api<PublishProgress | null>('/publish/status').then(state => {
+        if (!active) return;
+        setLivePublish(state ?? undefined);
+        if (!state || state.stage === 'done' || state.stage === 'failed') refresh();
+      }).catch(() => {});
+    }, 1000);
+    return () => { active = false; clearInterval(timer); };
+  }, [publishRunning, refresh]);
   const pending = overview?.pending ?? [];
   const works = pending.filter(item => item.kind !== 'media');
   const media = pending.filter(item => item.kind === 'media');
@@ -124,7 +139,14 @@ export function OverviewView() {
         <a className="button" href="#home?panel=card&focus=greeting">完善名片</a>
       </section>}
 
-      {!overview?.usingExampleContent && state === 'unverified' && <p className="meta">待核对线上版本</p>}
+      {publishRunning && livePublish && <section className="publish-progress" role="status">
+        <span>{livePublish.message}</span>
+        <div className="publish-progress-bar">
+          <div className="publish-progress-fill" style={{ width: `${({ uploading: 25, deploying: 55, verifying: 80, finalizing: 92, done: 100, failed: 100 })[livePublish.stage]}%` }} />
+        </div>
+      </section>}
+
+      {!overview?.usingExampleContent && state === 'unverified' && !publishRunning && <p className="meta">待核对线上版本</p>}
 
       {showMetrics && overview && <div className="overview-intro">
         <nav className="overview-counts" aria-label="内容概数">{counts.map(kind =>

@@ -274,10 +274,45 @@
           if (performance.now() - inlineSyncAt > 1200) appearance.textContent = '';
         }
         let domChanged = false;
+        const patchHomeBlocks = (currentMain, nextMain) => {
+          const curBlocks = currentMain.querySelector('.home-blocks');
+          const nextBlocks = nextMain.querySelector('.home-blocks');
+          if (!curBlocks || !nextBlocks) return false;
+          const curMap = new Map([...curBlocks.children].map(el => [el.dataset.homeBlock, el]));
+          const nextChildren = [...nextBlocks.children];
+          const nextKeys = new Set(nextChildren.map(el => el.dataset.homeBlock));
+          for (const [key, el] of curMap) {
+            if (!nextKeys.has(key)) { el.remove(); domChanged = true; }
+          }
+          nextChildren.forEach((nextChild, idx) => {
+            const key = nextChild.dataset.homeBlock;
+            const existing = curMap.get(key);
+            const nextClone = nextChild.cloneNode(true);
+            for (const field of nextClone.querySelectorAll('[data-cairn-inline]')) {
+              const raw = field.dataset.cairnRaw;
+              if (raw !== undefined) field.textContent = raw;
+            }
+            let targetNode = existing;
+            if (!existing || normalizeForCompare(existing) !== nextClone.innerHTML || existing.className !== nextChild.className) {
+              const imported = document.importNode(nextChild, true);
+              if (existing) existing.replaceWith(imported);
+              else curBlocks.appendChild(imported);
+              targetNode = imported;
+              domChanged = true;
+            }
+            const refNode = curBlocks.children[idx];
+            if (targetNode && refNode !== targetNode) {
+              curBlocks.insertBefore(targetNode, refNode ?? null);
+              domChanged = true;
+            }
+          });
+          return true;
+        };
         for (const selector of ['header.site-header', 'main.main-wrap', 'footer.site-footer']) {
           const currentEl = document.querySelector(selector);
           const nextEl = doc.querySelector(selector);
           if (!currentEl || !nextEl) continue;
+          if (selector === 'main.main-wrap' && patchHomeBlocks(currentEl, nextEl)) continue;
           const nextClone = nextEl.cloneNode(true);
           for (const field of nextClone.querySelectorAll('[data-cairn-inline]')) {
             const raw = field.dataset.cairnRaw;
@@ -376,6 +411,44 @@
           yearNode.dataset.startYear = Number.isFinite(start) && start > 0 ? String(start) : '';
           yearNode.textContent = Number.isFinite(start) && start > 0 && start < nowYear
             ? `${start}–${nowYear}` : String(nowYear);
+        }
+      } else if (data.type === 'cairn:home-layout' && Array.isArray(data.order)) {
+        const blocksWrap = document.querySelector('.home-blocks');
+        if (blocksWrap && !data.cardOnly) {
+          let allPresent = true;
+          const desired = new Set(data.order);
+          for (const key of data.order) {
+            const node = blocksWrap.querySelector(`:scope > [data-home-block="${key}"]`);
+            if (!node) { allPresent = false; continue; }
+            node.hidden = false;
+            blocksWrap.appendChild(node);
+          }
+          for (const key of ['writing', 'games', 'gallery']) {
+            if (desired.has(key)) continue;
+            const node = blocksWrap.querySelector(`:scope > [data-home-block="${key}"]`);
+            if (node) node.hidden = true;
+          }
+          const nowRow = document.querySelector('#nowSignalRow');
+          if (nowRow && typeof data.showNow === 'boolean') nowRow.hidden = !data.showNow;
+          if (allPresent) inlineSyncAt = performance.now();
+        }
+      } else if (data.type === 'cairn:nav' && Array.isArray(data.items)) {
+        const navLinks = document.querySelector('.nav-links');
+        if (navLinks) {
+          let handledAll = true;
+          for (const item of data.items) {
+            const link = [...navLinks.querySelectorAll('a.nav-link')].find(a => {
+              const p = new URL(a.href).pathname.replace(/^\/en(?=\/|$)/, '');
+              return p === `/${item.section}` || p === `/${item.section}/`;
+            });
+            if (link) {
+              link.hidden = !item.visibleInHeader;
+              if (item.label) link.textContent = item.label;
+            } else if (item.visibleInHeader) {
+              handledAll = false;
+            }
+          }
+          if (handledAll) inlineSyncAt = performance.now();
         }
       }
     });

@@ -275,7 +275,13 @@ input[type="checkbox"] { inline-size: 16px; block-size: 16px; flex: none; accent
 dialog { background: var(--bg); color: var(--ink); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 22px; width: min(530px, calc(100% - 28px)); max-width: none; max-height: calc(100dvh - 28px); }
 dialog.wide { width: min(780px, calc(100% - 28px)); }
 dialog:modal { overscroll-behavior: contain; }
-dialog::backdrop { background: color-mix(in srgb, #181E1A 52%, transparent); overflow: hidden; overscroll-behavior: contain; }
+dialog::backdrop { background: color-mix(in srgb, #181E1A 32%, transparent); overflow: hidden; overscroll-behavior: contain; }
+@media (prefers-reduced-motion: no-preference) {
+  dialog:not(.sheet)[open] { animation: dialog-in 160ms cubic-bezier(.22, 1, .36, 1); }
+  dialog::backdrop { animation: backdrop-in 160ms ease; }
+  @keyframes dialog-in { from { opacity: 0; transform: translateY(6px); } }
+  @keyframes backdrop-in { from { opacity: 0; } }
+}
 .modal-head { display: flex; align-items: start; justify-content: space-between; gap: 12px; margin-bottom: 15px; }
 .modal-head h1 { font-size: var(--text-section); padding-block: 3px; }
 .modal-head .actions { flex-wrap: nowrap; }
@@ -835,3 +841,9 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .hero-size-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .site-missing-card { max-inline-size: 540px; }
 .publish-url-preview { font-family: var(--font-mono); font-size: 13px; color: var(--ink-muted); overflow-wrap: anywhere; }
+.contrast-advisory { padding-top: 8px; border-top: 1px solid var(--ink-ghost); gap: 8px; }
+.contrast-advisory-list { margin: 8px 0 0; padding-inline-start: 18px; display: grid; gap: 4px; }
+.publish-progress { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); display: grid; gap: 6px; }
+.publish-progress-bar { height: 4px; border-radius: 999px; background: var(--ink-ghost); overflow: hidden; }
+.publish-progress-fill { height: 100%; background: var(--accent); transition: width 260ms ease; }
+.publish-advanced { padding-top: 4px; }

@@ -328,18 +328,18 @@ input, textarea {
   max-width: 760px;
   margin: 0 auto;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 312px;
+  grid-template-columns: minmax(0, 400px) 312px;
   align-items: center;
   gap: 48px;
 }
 
 .home-hero-grid[data-hero-size="compact"] {
-  grid-template-columns: minmax(0, 1fr) 240px;
-  gap: 52px;
+  grid-template-columns: minmax(0, 400px) 240px;
+  gap: 48px;
 }
 
 .home-hero-grid[data-hero-size="large"] {
-  grid-template-columns: minmax(0, 1fr) 312px;
+  grid-template-columns: minmax(0, 400px) 312px;
   gap: 48px;
 }
 
@@ -509,7 +509,7 @@ a.signal-highlight:hover {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-self: end;
+  justify-self: start;
 }
 
 .home-hero-grid[data-hero-size="large"] .hero-portrait-col {
@@ -1875,11 +1875,11 @@ p.missing-media { padding: 12px; text-align: center; }
 
 @media (max-width: 1040px) {
   .home-hero-grid[data-hero-size="large"] {
-    grid-template-columns: minmax(0, 1fr) 312px;
-    gap: 40px;
+    grid-template-columns: minmax(0, 400px) 312px;
+    gap: 48px;
   }
   .home-hero-grid[data-hero-size="large"] .hero-portrait-col {
-    justify-self: end;
+    justify-self: start;
     width: auto;
   }
   .home-hero-grid[data-hero-size="large"] .hero-portrait-wrap {

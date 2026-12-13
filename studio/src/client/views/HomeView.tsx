@@ -13,6 +13,7 @@ import { CoverFrame } from '../components/CoverFrame.tsx';
 import { useWritingUploads } from '../components/useWritingUploads.ts';
 import { Button, Check, Header, Language, Localized, newKey, optionalText, SaveState, Select, showText, SortableList, TextField } from '../components/ui.tsx';
 import { useAutosave, useSaveQueue, useSaveShortcut } from '../components/useAutosave.ts';
+import type { SaveStatus } from '../components/useAutosave.ts';
 
 type DesignPanel = 'card' | 'structure' | 'appearance';
 type DeviceMode = 'desktop' | 'mobile';
@@ -290,6 +291,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const [touchedSocial, setTouchedSocial] = useState<Set<string>>(() => new Set());
   const [touchedFooter, setTouchedFooter] = useState<Set<string>>(() => new Set());
   const [focalDraft, setFocalDraft] = useState<Partial<Record<'light' | 'dark', { x: number; y: number }>>>({});
+  const [appearanceStatus, setAppearanceStatus] = useState<SaveStatus>('saved');
   const [workbenchWidth, setWorkbenchWidth] = useState(1440);
 
   const [previewBase, setPreviewBase] = useState<string>();
@@ -420,13 +422,23 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const data = site.entry.data;
   const update = (value: Partial<Site>) => site.setEntry(previous => ({ ...previous, data: { ...previous.data, ...value } }));
   const updateSection = (key: Section, change: NonNullable<Site['sections']>[Section]) =>
-    site.setEntry(previous => ({
-      ...previous,
-      data: {
-        ...previous.data,
-        sections: { ...previous.data.sections, [key]: { ...previous.data.sections?.[key], ...change } },
-      },
-    }));
+    site.setEntry(previous => {
+      const nextSections = { ...previous.data.sections, [key]: { ...previous.data.sections?.[key], ...change } };
+      const nextSite = { ...previous.data, sections: nextSections };
+      postToCanvas({
+        type: 'cairn:nav',
+        items: allSections.map(([sectionKey, zh, en]) => {
+          const vis = sectionVisibility(nextSite, sectionKey);
+          const customLabel = nextSections[sectionKey]?.label?.[locale]?.trim();
+          return {
+            section: sectionKey,
+            visibleInHeader: vis.nav && vis.navPosition === 'header',
+            label: customLabel || (locale === 'en' ? en : zh),
+          };
+        }),
+      });
+      return { ...previous, data: nextSite };
+    });
 
   const legacyHero = data.heroMediaId ? { mediaId: data.heroMediaId, alt: data.heroAlt, x: 50, y: 50 } : undefined;
   const hero = data.hero ?? (legacyHero ? { light: legacyHero } : {});
@@ -483,6 +495,12 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     const nextCardOnly = patch.cardOnly ?? resolvedHome.cardOnly;
     const nextShowNow = patch.showNow ?? resolvedHome.showNow;
     const nextBlocks = patch.blocks ?? resolvedHome.blocks;
+    postToCanvas({
+      type: 'cairn:home-layout',
+      cardOnly: nextCardOnly,
+      showNow: nextShowNow,
+      order: nextBlocks.map(item => item.key),
+    });
     update({
       home: {
         mode: nextCardOnly ? 'card' : 'manual',
@@ -507,7 +525,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   useNavigationGuard(leaving => save(leaving));
   useSaveShortcut(() => void save(false));
 
-  const states = [site.status, now.status];
+  const states = [site.status, now.status, appearanceStatus];
   const invalid = invalidHomeWithMeta(site.entry);
   const status = uploads.busy ? 'saving' : (['error', 'saving', 'pending'] as const).find(state => states.includes(state)) ?? 'saved';
   const isHomePage = isHomePathname(canvasRoute);
@@ -735,13 +753,11 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
                   postToCanvas({ type: 'cairn:sync-copy', values: { author: author[locale] ?? '' } });
                 }} />
                 <div className="copyright-controls" data-anchor="copyright">
-                  <div className="split">
-                    <span className="field-label">页脚年份</span>
-                    <div className="segmented" role="group" aria-label="页脚年份">
-                      <button type="button" aria-pressed={copyrightMode === 'auto'} onClick={() => updateCopyright(undefined)}>自动当年</button>
-                      <button type="button" aria-pressed={copyrightMode === 'range'} onClick={() => updateCopyright({ startYear: data.copyright?.startYear ?? new Date().getFullYear() })}>起始至今</button>
-                      <button type="button" aria-pressed={copyrightMode === 'hidden'} onClick={() => updateCopyright({ hidden: true })}>隐藏</button>
-                    </div>
+                  <span className="field-label">页脚年份</span>
+                  <div className="segmented align-start" role="group" aria-label="页脚年份">
+                    <button type="button" aria-pressed={copyrightMode === 'auto'} onClick={() => updateCopyright(undefined)}>自动当年</button>
+                    <button type="button" aria-pressed={copyrightMode === 'range'} onClick={() => updateCopyright({ startYear: data.copyright?.startYear ?? new Date().getFullYear() })}>起始至今</button>
+                    <button type="button" aria-pressed={copyrightMode === 'hidden'} onClick={() => updateCopyright({ hidden: true })}>隐藏</button>
                   </div>
                   {copyrightMode === 'range' && <div className="copyright-year-input">
                     <TextField label="起始年份" type="number" min={1970} max={9999} value={data.copyright?.startYear ?? ''}
@@ -1056,6 +1072,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
                 }}
                 ensureHeroSaved={() => save(false)}
                 onPreview={css => postToCanvas({ type: 'cairn:appearance', css })}
+                onStatusChange={setAppearanceStatus}
               />
             </div>
           </div>

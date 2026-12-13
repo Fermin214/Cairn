@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { defaultColors, safeThemeCss, themeCss, themeKeys, themeSchema, validateTheme } from '@cairn/shared/theme';
+import { adjustThemeContrast, defaultColors, safeThemeCss, themeCss, themeKeys, themeSchema, validateTheme } from '@cairn/shared/theme';
 import type { ColorMode, Theme } from '@cairn/shared/theme';
 type ColorKey = typeof themeKeys[number];
 import { api, subscribeWorkspace } from '../api.ts';
@@ -44,17 +44,15 @@ function buildPreviewCss(next: Appearance): string | undefined {
   }
 }
 
-function contrastWarning(theme: Theme): string {
+function syntaxError(theme: Theme): string {
   const parsed = themeSchema.safeParse(theme);
-  if (!parsed.success) return '颜色值格式无效，请检查色值格式（如 #2F5E4E）。';
-  const result = validateTheme(parsed.data);
-  if (!result.issues.length) return '';
-  return result.issues
-    .map(issue => {
-      const surface = issue.backgrounds?.length ? `在${issue.backgrounds.join('、')}上` : '';
-      return `${issue.mode === 'light' ? '浅色' : '深色'}「${colorLabels[issue.use as ColorKey] ?? issue.use}」${surface}对比度 ${issue.ratio.toFixed(2)}:1（最低 ${issue.minimum}:1，建议 ${issue.suggestion}）`;
-    })
-    .join('\n');
+  return parsed.success ? '' : '颜色值格式无效，请检查色值格式（如 #2F5E4E）。';
+}
+
+function contrastIssuesFor(theme: Theme) {
+  const parsed = themeSchema.safeParse(theme);
+  if (!parsed.success) return [];
+  return validateTheme(parsed.data).issues;
 }
 
 function Editor({
@@ -65,6 +63,7 @@ function Editor({
   onJumpToHero,
   ensureHeroSaved,
   onPreview,
+  onStatusChange,
 }: {
   initial: Appearance & { history: History[] };
   mode: ColorMode;
@@ -73,6 +72,7 @@ function Editor({
   onJumpToHero?(): void;
   ensureHeroSaved?(): Promise<boolean>;
   onPreview?(css: string): void;
+  onStatusChange?(status: SaveStatus): void;
 }) {
   const { refresh } = useStudio();
   const [value, setValue] = useState<Appearance>({ theme: initial.theme, css: initial.css });
@@ -82,12 +82,16 @@ function Editor({
   const [status, setStatus] = useState<SaveStatus>('saved');
   const [error, setError] = useState('');
   const [validationError, setValidationError] = useState('');
+  const [adjustHint, setAdjustHint] = useState('');
   const composing = useRef(false);
   const saved = useRef<Appearance>({ theme: initial.theme, css: initial.css });
   const pending = useRef<Promise<boolean>>(undefined);
   const gestureBase = useRef<Appearance | undefined>(undefined);
   const latest = useRef(value);
   latest.current = value;
+
+  useEffect(() => { onStatusChange?.(status); }, [status, onStatusChange]);
+  useEffect(() => () => { onStatusChange?.('saved'); }, [onStatusChange]);
 
   const isSameAppearance = (a: Appearance, b: Appearance) => JSON.stringify(a) === JSON.stringify(b);
   const changed = !isSameAppearance(value, saved.current);
@@ -97,7 +101,7 @@ function Editor({
     if (composing.current) return leaving;
     if (isSameAppearance(latest.current, saved.current)) return true;
     const snapshot = latest.current;
-    const issue = contrastWarning(snapshot.theme);
+    const issue = syntaxError(snapshot.theme);
     if (issue) {
       setValidationError(issue);
       setStatus('error');
@@ -161,9 +165,10 @@ function Editor({
       setUndoStack(stack => [...stack.slice(-19), previous]);
     }
     setSampled(undefined);
+    setAdjustHint('');
     setValue(next);
     setError('');
-    const issue = contrastWarning(next.theme);
+    const issue = syntaxError(next.theme);
     setValidationError(issue);
     setStatus(issue ? 'error' : 'pending');
     const css = buildPreviewCss(next);
@@ -183,8 +188,9 @@ function Editor({
       },
     };
     setSampled(undefined);
+    setAdjustHint('');
     setValue(next);
-    const issue = contrastWarning(next.theme);
+    const issue = syntaxError(next.theme);
     setValidationError(issue);
     setStatus(issue ? 'error' : 'pending');
     const css = buildPreviewCss(next);
@@ -275,6 +281,16 @@ function Editor({
     applyChange(saved.current, false);
   }
 
+  function handleAutoAdjustContrast() {
+    const { theme: adjusted, unresolvable } = adjustThemeContrast(value.theme, mode);
+    applyChange({ ...value, theme: adjusted }, true);
+    if (unresolvable.length) {
+      setAdjustHint('背景与纸面色明暗差距过大，部分文字色无法单独调至达标，可微调底色或直接保留当前配色。');
+    }
+  }
+
+  const contrastIssues = contrastIssuesFor(value.theme);
+  const currentModeIssues = contrastIssues.filter(issue => issue.mode === mode);
   const currentColor = (key: ColorKey) => value.theme.colors?.[mode]?.[key] ?? defaultColors[mode][key];
   const isDefaultAppearance = !value.theme.colors?.light && !value.theme.colors?.dark
     && (!value.theme.typography || value.theme.typography === 'paper')
@@ -283,7 +299,6 @@ function Editor({
   return <section className="paper-section form-stack appearance-panel" aria-label="外观"
     onCompositionStart={() => { composing.current = true; }}
     onCompositionEnd={() => { composing.current = false; void flush(false); }}>
-    {status !== 'saved' && <div className="split"><SaveState status={status} retry={() => void flush(false)} /></div>}
 
     <div className="appearance-group">
       <div className="split">
@@ -383,6 +398,24 @@ function Editor({
       <Button type="button" disabled={isDefaultAppearance} onClick={handleResetDefault}>恢复默认外观</Button>
     </div>
 
+    {contrastIssues.length > 0 && !validationError && <div className="contrast-advisory form-stack">
+      <details>
+        <summary className="meta">有 {contrastIssues.length} 处文字对比度偏低，阅读可能费眼</summary>
+        <ul className="contrast-advisory-list">
+          {contrastIssues.map((issue, idx) => {
+            const surface = issue.backgrounds?.length ? `在${issue.backgrounds.join('、')}上` : '';
+            return <li key={`${issue.mode}:${issue.use}:${idx}`} className="meta">
+              {issue.mode === 'light' ? '浅色' : '深色'}「{colorLabels[issue.use as ColorKey] ?? issue.use}」{surface} {issue.ratio.toFixed(2)}:1（建议 {issue.suggestion}）
+            </li>;
+          })}
+        </ul>
+      </details>
+      {currentModeIssues.length > 0 && <div className="actions">
+        <Button type="button" className="text-button" onClick={handleAutoAdjustContrast}>一键微调达标</Button>
+      </div>}
+      {adjustHint && <p className="meta" role="status">{adjustHint}</p>}
+    </div>}
+
     {validationError && <div className="form-stack">
       <p className="field-error" role="alert">{validationError}</p>
       <Button type="button" className="align-start" onClick={restoreLastValid}>恢复上次有效外观</Button>
@@ -398,6 +431,7 @@ export function AppearanceEditor({
   onJumpToHero,
   ensureHeroSaved,
   onPreview,
+  onStatusChange,
 }: {
   mode?: ColorMode;
   onModeChange?(mode: ColorMode): void;
@@ -405,6 +439,7 @@ export function AppearanceEditor({
   onJumpToHero?(): void;
   ensureHeroSaved?(): Promise<boolean>;
   onPreview?(css: string): void;
+  onStatusChange?(status: SaveStatus): void;
 }) {
   const value = useData(() => api<Appearance & { history: History[] }>('/appearance'));
   return value ? (
@@ -416,6 +451,7 @@ export function AppearanceEditor({
       onJumpToHero={onJumpToHero}
       ensureHeroSaved={ensureHeroSaved}
       onPreview={onPreview}
+      onStatusChange={onStatusChange}
     />
   ) : null;
 }

@@ -33,7 +33,7 @@ async function publishDialog(page: Page) {
   const dialog = page.getByRole('dialog');
   await button(dialog, '查看清单').click();
   const prepared = page.waitForResponse(response => response.url().endsWith('/api/publish/prepare'), { timeout: 45_000 });
-  await button(dialog, '生成访客版').click();
+  await button(dialog, '生成预览').click();
   const response = await prepared;
   assert(response.ok(), await response.text());
   await button(dialog, '确认发布').waitFor({ timeout: 45_000 });
@@ -253,12 +253,12 @@ try {
   await view(dependency, 'overview');
   await button(dependency, '发布').click();
   await button(dependency, '查看清单').click();
-  await button(dependency, '生成访客版').click();
+  await button(dependency, '生成预览').click();
   const decision = dependency.getByLabel(/下一篇手记 引用/);
   await decision.waitFor();
   await decision.selectOption('remove');
   await capture(dependency, '1440-dark-dependency-choice');
-  await button(dependency, '生成访客版').click();
+  await button(dependency, '生成预览').click();
   await button(dependency, '确认发布').waitFor({ timeout: 45_000 });
   await dependency.getByText(/下一篇手记.*解除引用/).waitFor();
   await capture(dependency, '1440-dark-dependency-candidate');
@@ -286,7 +286,7 @@ try {
       await button(page, '发布').click();
       const dialog = page.getByRole('dialog');
       await button(dialog, '查看清单').click();
-      await button(dialog, '生成访客版').hover();
+      await button(dialog, '生成预览').hover();
       await capture(page, '1920-dark-publish-dialog');
       await button(dialog, '关闭').click();
     }
@@ -1162,7 +1162,7 @@ try {
   await confirmed.click();
   await aboutPublish.getByText(/候选引用的内容已变化/).waitFor();
   await button(aboutPublish, '返回').click();
-  await button(aboutPublish, '生成访客版').click();
+  await button(aboutPublish, '生成预览').click();
   await confirmed.click({ timeout: 45_000 });
   await page.locator('.toast').getByText('已发布', { exact: true }).waitFor();
   assert.equal(publicationRequests.length, 2);
@@ -1217,7 +1217,7 @@ try {
   await syncDialog.getByText(/未完成的文章/).waitFor();
   await syncDialog.getByText(/未完成的影集/).waitFor();
   await capture(page, '1440-publish-dialog');
-  await button(syncDialog, '生成访客版').click();
+  await button(syncDialog, '生成预览').click();
   await button(syncDialog, '确认发布').waitFor({ timeout: 45_000 });
   await button(page, '确认发布').click();
   await page.locator('.toast').getByText('已发布', { exact: true }).waitFor();
@@ -1456,12 +1456,12 @@ try {
       await capture(shot, `${tag}-overview`);
       await button(shot, '发布').click();
       await button(shot, '查看清单').click();
-      await button(shot, '生成访客版').hover();
+      await button(shot, '生成预览').hover();
       await capture(shot, `${tag}-publish`);
       const diff = shot.getByText('查看差异', { exact: true }).first();
       await diff.click();
       await capture(shot, `${tag}-difference`);
-      await button(shot, '生成访客版').click();
+      await button(shot, '生成预览').click();
       await button(shot, '确认发布').waitFor({ timeout: 45_000 });
       await capture(shot, `${tag}-candidate`);
       await button(shot, '关闭').click();
@@ -1682,8 +1682,8 @@ try {
       await pv.locator('#cairnShare').waitFor();
       await capture(pv, `stage-e-${label}-preview-picking`);
       await pv.locator('#cairnShare').click();
-      await pv.locator('#cairnSharedChip').waitFor();
-      assert((await pv.locator('#cairnSharedLabel').textContent())?.includes('已交给助手：'));
+      await pv.locator('#cairnShare').waitFor({ state: 'hidden' });
+      assert.equal(await pv.locator('#cairnPick').getAttribute('aria-pressed'), 'false');
       await capture(pv, `stage-e-${label}-preview-shared`);
       if (label === '1440-light') {
         await pv.locator('#langToggle').click();
@@ -1704,8 +1704,7 @@ try {
         await capture(pv, 'stage-e-440-dark-preview-proposal');
         await pv.locator('#cairnExitProposal').click();
       }
-      await pv.locator('#cairnClearShare').click();
-      await pv.locator('#cairnSharedChip').waitFor({ state: 'hidden' });
+      assert.equal(await pv.locator('#cairnSharedChip').isVisible(), false);
     } else {
       await capture(pv, `stage-e-${label}-preview-selection`);
     }

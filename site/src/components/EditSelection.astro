@@ -258,6 +258,7 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
   }
 
   const sharedStorageKey = `cairn-shared:${key}`;
+  sessionStorage.removeItem(sharedStorageKey);
   const proposalParams = new URLSearchParams(location.search);
   const activeProposal = proposalParams.get('cairn-proposal') || undefined;
   if (activeProposal) {
@@ -282,32 +283,15 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
     return entry.labels?.[pageMeta.locale] || entry.label || fallback || '';
   }
 
-  function showSharedChip(entry) {
-    const text = labelForLocale(entry);
-    if (!text) {
-      sharedChip.hidden = true;
-      sharedLabel.textContent = '';
-      sharedLabel.removeAttribute('title');
-      sessionStorage.removeItem(sharedStorageKey);
-      return;
-    }
-    const full = `${messages.shared}${messages.sep}${text}`;
-    sharedLabel.textContent = full;
-    sharedLabel.title = full;
-    sharedChip.hidden = false;
-    sessionStorage.setItem(sharedStorageKey, typeof entry === 'string' ? entry : JSON.stringify(entry));
-  }
-  const rawSavedShared = sessionStorage.getItem(sharedStorageKey);
-  if (rawSavedShared) {
-    try { showSharedChip(JSON.parse(rawSavedShared)); } catch { showSharedChip(rawSavedShared); }
-    fetch(`/__cairn_selection?session=${encodeURIComponent(key)}`)
-      .then(r => (r.ok ? r.json() : null))
-      .then(state => { if (state && state.active === false) showSharedChip(''); })
-      .catch(() => {});
+  function showSharedChip() {
+    sharedChip.hidden = true;
+    sharedLabel.textContent = '';
+    sharedLabel.removeAttribute('title');
+    sessionStorage.removeItem(sharedStorageKey);
   }
   const handleExternalClear = detail => {
     if (!detail?.session || detail.session === key) {
-      showSharedChip('');
+      showSharedChip();
       status.textContent = messages.cleared;
     }
   };
@@ -388,9 +372,10 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
       const response = await send(payload);
       if (response.ok) {
         const label = labelForLocale(payload, field.textContent?.trim().slice(0, 24) || '');
-        showSharedChip({ label, labels: payload.labels });
+        showSharedChip();
         status.textContent = `${messages.shared}${messages.sep}${label}`;
         toggle(false);
+        pick.focus({ preventScroll: true });
       } else {
         status.textContent = messages.failed;
       }
@@ -398,7 +383,7 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
   });
   clearShare.addEventListener('click', async () => {
     pending = pending.then(() => send({ clear: true })).catch(() => {});
-    showSharedChip('');
+    showSharedChip();
     status.textContent = messages.cleared;
     pick.focus();
   });

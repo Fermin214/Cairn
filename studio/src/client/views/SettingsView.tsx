@@ -157,6 +157,12 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
     } catch (error) { setApplied(current => ({ ...current, [service]: { text: (error as Error).message, error: true } })); }
     finally { setBusy(false); }
   }
+  const serviceDirty = (service: Service | 'artalk') => {
+    if (service === 'artalk') return JSON.stringify([data.artalk, dashboards?.artalk]) !== JSON.stringify([base.site.data.artalk, base.local.dashboards?.artalk]);
+    if (service === 'umami') return JSON.stringify([data.umami, config.umamiToken, dashboards?.umami]) !== JSON.stringify([base.site.data.umami, base.local.umamiToken, base.local.dashboards?.umami]);
+    if (service === 'r2') return JSON.stringify([config.r2, dashboards?.r2]) !== JSON.stringify([base.local.r2, base.local.dashboards?.r2]);
+    return JSON.stringify(config[service]) !== JSON.stringify(base.local[service]);
+  };
   const applyButton = (service: Service | 'artalk') => <div className="actions"><Button disabled={busy} onClick={() => void apply(service)}>应用</Button>
     {applied[service] && <span className="meta" role={applied[service].error ? 'alert' : 'status'}>{applied[service].text}</span>}</div>;
   const setDashboard = (service: keyof NonNullable<LocalSettings['dashboards']>, url: string) =>
@@ -220,7 +226,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
           </div>;
         })}</div>
       </section>
-      <ServiceToggle title="Artalk 评论" label="启用 Artalk" enabled={!!data.artalk} onChange={enabled => update({ artalk: enabled ? {} : undefined })} actions={applyButton('artalk')}>
+      <ServiceToggle title="Artalk 评论" label="启用 Artalk" enabled={!!data.artalk} showActions={!!data.artalk || serviceDirty('artalk') || !!applied.artalk} onChange={enabled => update({ artalk: enabled ? {} : undefined })} actions={applyButton('artalk')}>
         {data.artalk && <>
           <div className="columns"><TextField label="Artalk 服务地址" type="url" value={data.artalk.server}
             onChange={server => update({ artalk: { ...data.artalk, server: server || undefined } })} />
@@ -228,7 +234,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
           <TextField label="Artalk 后台地址" type="url" placeholder="选填" value={dashboards?.artalk} onChange={url => setDashboard('artalk', url)} />
         </>}
       </ServiceToggle>
-      <ServiceToggle title="Umami 访问统计" label="启用 Umami" enabled={umami.mode !== 'disabled'} onChange={enabled => update({ umami: enabled ? { mode: 'cloud', websiteId: '' } : { mode: 'disabled' } })} actions={applyButton('umami')}>
+      <ServiceToggle title="Umami 访问统计" label="启用 Umami" enabled={umami.mode !== 'disabled'} showActions={umami.mode !== 'disabled' || serviceDirty('umami') || !!applied.umami} onChange={enabled => update({ umami: enabled ? { mode: 'cloud', websiteId: '' } : { mode: 'disabled' } })} actions={applyButton('umami')}>
         {umami.mode !== 'disabled' && <>
           <Select label="统计模式" options={umamiModes} value={umami.mode} onChange={mode => update({ umami: mode === 'cloud' ? { mode, websiteId: umami.websiteId }
             : { mode, websiteId: umami.websiteId, scriptUrl: '' } })} />
@@ -240,7 +246,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
           {connection('umami')}
         </>}
       </ServiceToggle>
-      <ServiceToggle title="Cloudflare R2 媒体存储" label="启用 R2" enabled={!!r2} onChange={enabled => setConfig({ ...config, r2: enabled ? emptyR2 : undefined })} actions={applyButton('r2')}>
+      <ServiceToggle title="Cloudflare R2 媒体存储" label="启用 R2" enabled={!!r2} showActions={!!r2 || serviceDirty('r2') || !!applied.r2} onChange={enabled => setConfig({ ...config, r2: enabled ? emptyR2 : undefined })} actions={applyButton('r2')}>
         {r2 && <>
           <div className="columns"><TextField label="账户标识" value={r2.accountId} onChange={accountId => setConfig({ ...config, r2: { ...r2, accountId } })} />
             <TextField label="存储桶" value={r2.bucket} onChange={bucket => setConfig({ ...config, r2: { ...r2, bucket } })} /></div>
@@ -251,13 +257,13 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
           {connection('r2')}
         </>}
       </ServiceToggle>
-      <ServiceToggle title="Moerise 导入" label="启用 Moerise 导入" enabled={!!moerise?.enabled} onChange={enabled => setConfig({ ...config, moerise: { ...(moerise ?? emptyMoerise), enabled } })} actions={applyButton('moerise')}>
+      <ServiceToggle title="Moerise 导入" label="启用 Moerise 导入" enabled={!!moerise?.enabled} showActions={!!moerise?.enabled || serviceDirty('moerise') || !!applied.moerise} onChange={enabled => setConfig({ ...config, moerise: { ...(moerise ?? emptyMoerise), enabled } })} actions={applyButton('moerise')}>
         {moerise?.enabled && <><div className="columns"><TextField label="Moerise 服务地址" type="url" value={moerise.baseUrl} onChange={baseUrl => setConfig({ ...config, moerise: { ...moerise, baseUrl } })} />
           <TextField label="只读令牌" type="password" autoComplete="off" value={moerise.token} onChange={token => setConfig({ ...config, moerise: { ...moerise, token } })} />
           <TextField label="导入标签" value={moerise.tag} onChange={tag => setConfig({ ...config, moerise: { ...moerise, tag } })} />
         </div>{connection('moerise')}</>}
       </ServiceToggle>
-      {data.bilingual && <ServiceToggle title="英文翻译服务" label="启用英文翻译" enabled={!!translation} onChange={enabled => setConfig({ ...config, translation: enabled ? emptyTranslation : undefined })} actions={applyButton('translation')}>
+      {data.bilingual && <ServiceToggle title="英文翻译服务" label="启用英文翻译" enabled={!!translation} showActions={!!translation || serviceDirty('translation') || !!applied.translation} onChange={enabled => setConfig({ ...config, translation: enabled ? emptyTranslation : undefined })} actions={applyButton('translation')}>
         {translation && <><div className="columns"><TextField label="翻译接口地址" type="url" value={translation.baseUrl} onChange={baseUrl => setConfig({ ...config, translation: { ...translation, baseUrl } })} />
           <TextField label="翻译密钥" type="password" autoComplete="off" value={translation.apiKey} onChange={apiKey => setConfig({ ...config, translation: { ...translation, apiKey } })} />
           <TextField label="模型名称" value={translation.model} onChange={model => setConfig({ ...config, translation: { ...translation, model } })} />

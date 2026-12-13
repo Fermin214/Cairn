@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CloudflareAccount, CloudflareLogin, DependencyChoice, PublicationReceipt, PublishChange, PublishDependency, PublishOptions } from '../../contracts.ts';
+import type { CloudflareAccount, CloudflareLogin, DependencyChoice, PublicationReceipt, PublishChange, PublishDependency, PublishOptions, PublishProgress } from '../../contracts.ts';
 import { api, ApiError } from '../api.ts';
 import { useStudio } from '../context.ts';
 import { discardIncompleteDrafts, findIncompleteDraftsForPublish } from './incompleteDrafts.ts';
@@ -18,6 +18,14 @@ const changeName = (change: PublishChange) => `${labels[change.action]} ${change
 const workerPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const normalizeWorkerInput = (value: string) => value.toLowerCase().replace(/\s+/g, '-');
 const workersSubdomain = (url?: string) => url?.match(/^https:\/\/[^.]+\.([^.]+)\.workers\.dev(?:\/|$)/i)?.[1];
+const progressPercent: Record<PublishProgress['stage'], number> = {
+  uploading: 25,
+  deploying: 55,
+  verifying: 80,
+  finalizing: 92,
+  done: 100,
+  failed: 100,
+};
 
 function PublishDialog({ promote, articles, close, finish, beforePublish }: { promote: PublishOptions['promote']; articles?: string[]; close(): void; finish(accessible?: boolean): Promise<void>; beforePublish?(): Promise<boolean> }) {
   const { overview, flushEdits, navigate } = useStudio();
@@ -37,7 +45,21 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
   const [resolutions, setResolutions] = useState<Record<string, DependencyChoice>>({});
   function resetDependencies() { setDependencies([]); setResolutions({}); }
   const [busy, setBusy] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [progress, setProgress] = useState<PublishProgress | undefined>(overview?.activePublish);
   const [error, setError] = useState('');
+  useEffect(() => {
+    if (!publishing) return;
+    let active = true;
+    const poll = () => {
+      void api<PublishProgress | null>('/publish/status').then(state => {
+        if (active && state) setProgress(state);
+      }).catch(() => {});
+    };
+    poll();
+    const timer = setInterval(poll, 900);
+    return () => { active = false; clearInterval(timer); };
+  }, [publishing]);
   async function task(work: () => Promise<void>) {
     setBusy(true); setError('');
     try { await work(); }
@@ -129,7 +151,7 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
     const { zh, en } = item.imageIssues ?? {};
     return [item.impact, writing && zh?.message, writing && (bilingual || en?.chineseFallback) && en?.message].filter(Boolean).join('；');
   }
-  return <Modal title={candidate ? '确认发布' : plan ? '选择发布内容' : '发布到 Cloudflare'} wide className="publication-dialog" closeDisabled={busy} close={() => { if (waiting) void api('/cloudflare/login', 'DELETE').catch(() => {}); if (candidate) void api(`/publish/candidate/${candidate.id}`, 'DELETE').catch(() => {}); close(); }}>
+  return <Modal title={candidate ? '发布前预览' : plan ? '选择发布内容' : '发布到 Cloudflare'} wide className="publication-dialog" closeDisabled={busy} close={() => { if (waiting) void api('/cloudflare/login', 'DELETE').catch(() => {}); if (candidate) void api(`/publish/candidate/${candidate.id}`, 'DELETE').catch(() => {}); close(); }}>
     <div className="form-stack">
       {!plan && <>
         <TextField label="站点标识（默认网址前缀）" value={worker} onChange={next => setWorker(normalizeWorkerInput(next))} aria-invalid={workerInvalid} />
@@ -157,8 +179,7 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
         </div>
       </>}
       {plan && !candidate && <>
-        {plan.replace && <p className="meta">此站点标识的线上版本与本地记录不同。整站发布将替换访客看到的内容。</p>}
-        {<label className="actions"><input type="checkbox" checked={full} onChange={event => { setFull(event.target.checked); resetDependencies(); }} />整站发布并建立线上基线</label>}
+        {plan.replace && <p className="meta">线上内容与本机记录不一致，本次将重新发布整站内容。</p>}
         <ul className="rows publish-list">{plan.changes.map(item => {
           const impact = impacts(item);
           return <li key={key(item)}><label className="publish-choice">
@@ -170,6 +191,10 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
             <div><span className="meta">本地稿</span><pre>{item.after || '空'}</pre></div></div>
         </details>}</li>;
         })}</ul>
+        {plan.last && !plan.replace && <details className="publish-advanced">
+          <summary className="meta">同步整站所有内容</summary>
+          <label className="actions" style={{ marginTop: 8 }}><input type="checkbox" checked={full} onChange={event => { setFull(event.target.checked); resetDependencies(); }} />重新发布整站全部公开内容</label>
+        </details>}
         {!!incompleteItems.length && <section className="form-stack" role="alert">
           <h2>发现未填完的本机输入</h2>
           <ul className="rows">{incompleteItems.map(item => <li key={item.label} className="split">
@@ -188,7 +213,7 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
             [choice, { keep: '保留旧值', remove: '解除引用', publish: '一并发布' }[choice]] as const)]}
             onChange={choice => { if (choice) setResolutions(current => ({ ...current, [item.id]: choice as DependencyChoice })); }} />)}</section>}
         <div className="actions modal-actions"><Button disabled={busy} onClick={() => { setIncompleteItems([]); setPlan(undefined); }}>返回</Button>
-          <Button primary disabled={busy || (!selected.length && !full) || dependencies.some(item => !item.choices.includes(resolutions[item.id]))} onClick={() => void task(() => prepare(false))}>{busy ? '正在准备…' : '生成访客版'}</Button></div>
+          <Button primary disabled={busy || (!selected.length && !full) || dependencies.some(item => !item.choices.includes(resolutions[item.id]))} onClick={() => void task(() => prepare(false))}>{busy ? '正在生成…' : '生成预览'}</Button></div>
       </>}
       {candidate && <>
         <p className="publish-address">{candidate.url}</p>
@@ -196,17 +221,29 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
         <ul className="rows publish-list">{candidate.changes.map((item, i) => <li key={i}>{changeName(item)}{item.impact && <span className="meta publish-impact">{item.impact}</span>}</li>)}</ul>
         {!!candidate.dependencyImpacts?.length && <ul className="rows publish-list">{candidate.dependencyImpacts.map(impact => <li key={impact}>{impact}</li>)}</ul>}
         <p className="meta">{candidate.media.length} 项媒体{candidate.r2?.uploads.length ? `，其中 ${candidate.r2.uploads.length} 项上传至 R2` : ''}</p>
-        {!!candidate.omittedNowLinks.length && <p className="meta">{candidate.omittedNowLinks.length} 条近况链接指向尚未公开的文章，访客版保留文字。</p>}
+        {!!candidate.omittedNowLinks.length && <p className="meta">{candidate.omittedNowLinks.length} 条近况链接指向尚未公开的文章，预览保留文字。</p>}
         {(['removedRoutes', 'addedRoutes'] as const).map(field => !!candidate[field].length && <details key={field}>
           <summary>{field === 'removedRoutes' ? '撤下网址' : '新增网址'}（{candidate[field].length}）</summary>
           <ul className="rows publish-routes">{candidate[field].map(route => <li key={route}>{route}</li>)}</ul>
         </details>)}
+        {publishing && <div className="publish-progress" role="status">
+          <span>{progress?.message ?? '正在准备发布…'}</span>
+          <div className="publish-progress-bar">
+            <div className="publish-progress-fill" style={{ width: `${progress ? progressPercent[progress.stage] : 15}%` }} />
+          </div>
+        </div>}
         <div className="actions modal-actions"><Button disabled={busy} onClick={() => void task(async () => { await api(`/publish/candidate/${candidate.id}`, 'DELETE'); setCandidate(undefined); })}>返回</Button>
-          <a className="button" href={candidate.preview} target="_blank" rel="noreferrer">打开访客版</a>
+          <a className="button" href={candidate.preview} target="_blank" rel="noreferrer">打开预览</a>
           <Button primary disabled={busy} onClick={() => void task(async () => {
             if (beforePublish ? !await beforePublish() : !await flushEdits()) return;
-            const result = await api<{ access?: { ok: boolean }[] }>('/publish', 'POST', { id: candidate.id });
-            await finish(result.access?.every(check => check.ok));
+            setPublishing(true);
+            setProgress({ id: candidate.id, worker: cleanWorker, stage: 'deploying', message: '正在发布到 Cloudflare…', startedAt: Date.now(), updatedAt: Date.now() });
+            try {
+              const result = await api<{ access?: { ok: boolean }[] }>('/publish', 'POST', { id: candidate.id });
+              await finish(result.access?.every(check => check.ok));
+            } finally {
+              setPublishing(false);
+            }
           })}>{busy ? '正在发布…' : '确认发布'}</Button></div>
       </>}
       {error && <p role="alert" className="field-error">{error}{error.includes('开通 workers.dev') && <> <a href="https://dash.cloudflare.com/" target="_blank" rel="noreferrer">打开 Cloudflare 控制台</a></>}</p>}

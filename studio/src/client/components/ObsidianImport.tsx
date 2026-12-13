@@ -416,7 +416,7 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
           {!!loaded && <span>已写入 {loaded} 篇</span>}
           {pending.some(item => item.images?.some(image => image.state !== 'matched')) && <Button disabled={busy} onClick={() => attachmentDirectory.current?.click()}>选择附件目录</Button>}
         </div>
-        {selected.some(item => !item.category && !mapping[item.path]) && <Select label="为未分类稿件指定分类" options={options} value={batch} onChange={setBatch} />}
+        {selected.filter(item => !item.category && !mapping[item.path]).length >= 2 && <Select label="为未分类稿件指定分类" options={options} value={batch} onChange={setBatch} />}
         {suggestions && <Check label="采用已绑定 Obsidian 库中的明确路径匹配" value={acceptSuggestions} onChange={setAcceptSuggestions} />}
         {scan.rows.some(item => item.previousPath) && <Check label="保留已知旧网址的重定向" value={redirects} onChange={setRedirects} />}
         <ul className="rows import-rows">{scan.rows.map(row)}</ul>
