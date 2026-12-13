@@ -10,7 +10,7 @@ import { validationMessage } from './validation.ts';
 import { validateThemeFile } from './theme-colors.ts';
 
 const siteGroups = {
-  identity: ['name', 'greeting', 'description', 'email', 'avatarMediaId', 'social', 'footer'],
+  identity: ['name', 'greeting', 'description', 'email', 'avatarMediaId', 'social', 'footer', 'copyright'],
   address: ['url'], author: ['author'], home: ['hero', 'heroMediaId', 'heroAlt', 'home', 'whispers'], navigation: [], visibility: [],
   categories: ['articleCategories', 'albumCategories'], services: ['artalk', 'umami'], display: ['bilingual', 'showReadTime', 'copy'],
 } as const satisfies Record<string, readonly (keyof Site)[]>;

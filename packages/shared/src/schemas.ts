@@ -24,8 +24,30 @@ export type MovableNavSection = typeof movableNavSections[number];
 const sectionOptions = z.object({ enabled: z.boolean().optional(), public: z.boolean().optional(), nav: z.boolean().optional(), label: localized.optional() });
 const movableSectionOptions = sectionOptions.extend({ navPosition: z.enum(navPositions).optional() });
 export const homeBlocks = ['intro', 'now', 'writing', 'gallery', 'games'] as const;
+export const homeContentBlocks = ['writing', 'games', 'gallery'] as const;
+export type HomeContentBlock = typeof homeContentBlocks[number];
 const homeBlock = z.object({ key: z.enum(homeBlocks), limit: z.number().int().min(1).max(20).optional() });
+export const heroSizes = ['compact', 'standard', 'large'] as const;
+export type HeroSize = typeof heroSizes[number];
 const heroImage = z.object({ mediaId: id, alt: localized.optional(), x: z.number().min(0).max(100).default(50), y: z.number().min(0).max(100).default(50) });
+
+export function resolveHomeConfig(site: Pick<Site, 'home' | 'sections'>) {
+  const defaults: { key: HomeContentBlock; limit: number }[] = [
+    { key: 'writing', limit: 5 },
+    { key: 'games', limit: 4 },
+    { key: 'gallery', limit: 2 },
+  ];
+  const home = site.home;
+  const cardOnly = home?.mode === 'card';
+  const showNow = home?.showNow ?? (home?.mode === 'manual' ? home.blocks.some(block => block.key === 'now') : true);
+  const blocks = home?.mode === 'manual'
+    ? home.blocks
+      .filter((block): block is { key: HomeContentBlock; limit?: number } =>
+        block.key === 'writing' || block.key === 'games' || block.key === 'gallery')
+      .map(block => ({ key: block.key, limit: block.limit ?? defaults.find(item => item.key === block.key)!.limit }))
+    : defaults.filter(block => sectionVisibility(site, block.key).home);
+  return { cardOnly, showNow, blocks };
+}
 
 export function sectionVisibility(site: Pick<Site, 'sections'>, key: Section) {
   const section = site.sections?.[key];
@@ -58,9 +80,14 @@ export const siteSchema = z.object({
   avatarMediaId: id.optional(),
   heroMediaId: id.optional(),
   heroAlt: localized.optional(),
-  hero: z.object({ light: heroImage.optional(), dark: heroImage.optional() }).optional(),
-  home: z.object({ mode: z.enum(['auto', 'card', 'manual']), blocks: z.array(homeBlock).default([])
-    .refine(blocks => new Set(blocks.map(block => block.key)).size === blocks.length, '首页区块不能重复') }).optional(),
+  hero: z.object({ light: heroImage.optional(), dark: heroImage.optional(), size: z.enum(heroSizes).optional() }).optional(),
+  copyright: z.object({ hidden: z.boolean().optional(), startYear: z.number().int().min(1970).max(9999).optional() }).optional(),
+  home: z.object({
+    mode: z.enum(['auto', 'card', 'manual']),
+    blocks: z.array(homeBlock).default([])
+      .refine(blocks => new Set(blocks.map(block => block.key)).size === blocks.length, '首页区块不能重复'),
+    showNow: z.boolean().optional(),
+  }).optional(),
   whispers: z.array(localized).default([]),
   articleCategories: z.array(albumCategory).min(1).refine(uniqueCategories, 'Category identifiers must be unique').prefault([
     { id: 'essay', label: { zh: '随笔', en: 'Essay' } },

@@ -307,7 +307,13 @@ export class ObsidianMigration {
     this.matchImages();
   }
 
-  async apply(items: { path: string; category?: string; date?: string }[], redirects = false, acceptSuggestions = false) {
+  readImage(path: string, reference: number): { name: string; bytes: Buffer } | undefined {
+    const match = this.notes.get(path)?.references.find(({ ref }) => ref.kind === 'image' && ref.start === reference);
+    if (!match?.asset) return undefined;
+    return { name: match.asset.path, bytes: match.asset.bytes() };
+  }
+
+  async apply(items: { path: string; category?: string; date?: string; slug?: string }[], redirects = false, acceptSuggestions = false) {
     if (this.busy) throw new StudioError(409, '正在写入这批稿件');
     this.busy = true;
     const store = this.library.store;

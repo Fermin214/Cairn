@@ -110,6 +110,16 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     const store = library.store;
     const id = workspaceId;
     const example = usingExampleContent;
+    if (!existsSync(store.path('site.json'))) {
+      return {
+        contentDirectory: store.root, workspaceId: id, usingExampleContent: example, siteMissing: true,
+        bilingual: true, counts: { articles: 0, gallery: 0, games: 0, notes: 0, media: 0 },
+        words: 0, missingEnglish: 0, months: [], issues: [], pending: [], recent: [],
+        mediaSummary: { total: 0, r2Published: 0, r2Pending: 0, local: 0 },
+        services: { umamiMode: 'disabled' }, git: { enabled: false },
+        previewUrl: preview.url, ffmpeg, r2: false, moerise: false, translation: false,
+      };
+    }
     const publicationState = publicationStatus(store);
     const issues: string[] = [];
     let publication: ReturnType<typeof validate> | undefined;
@@ -343,8 +353,15 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     batch.addAttachments(files, path && reference !== undefined ? { path, reference } : undefined);
     return { id, rows: batch.rows };
   });
+  app.get('/api/obsidian/image', (request, reply) => {
+    const { id, path, reference } = z.object({ id: operationId, path: z.string(), reference: z.coerce.number().int() }).parse(request.query);
+    if (migration?.id !== id) throw new StudioError(404, '导入清单已过期');
+    const image = migration.readImage(path, reference);
+    if (!image) throw new StudioError(404, '未找到预览图片');
+    return reply.type(lookup(image.name) ?? 'application/octet-stream').send(image.bytes);
+  });
   app.post('/api/obsidian/apply', async request => {
-    const input = z.object({ id: operationId, rows: z.array(z.object({ path: z.string(), category: z.string().optional(), date: z.iso.date().optional() })), redirects: z.boolean().optional(), acceptSuggestions: z.boolean().optional() }).parse(request.body);
+    const input = z.object({ id: operationId, rows: z.array(z.object({ path: z.string(), category: z.string().optional(), date: z.iso.date().optional(), slug: z.string().optional() })), redirects: z.boolean().optional(), acceptSuggestions: z.boolean().optional() }).parse(request.body);
     if (migration?.id !== input.id) throw new StudioError(409, '导入清单已更新，请重新扫描');
     const result = await migration.apply(input.rows, input.redirects, input.acceptSuggestions);
     await preview.notifyContentChanged();

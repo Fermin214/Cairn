@@ -7,14 +7,15 @@ const fieldNames: Record<string, string> = {
   author: '作者署名', greeting: '首屏问候', description: '简介',
   copy: '页面文案', homeRecentWriting: '最近文章标题', homeRecentGames: '近期游戏标题',
   homeFeaturedAlbums: '精选影集标题', gamesTitle: '游戏页标题',
-  hero: '昼夜主图', heroAlt: '主图替代文字', alt: '替代文字',
+  hero: '昼夜主图', heroAlt: '主图替代文字', alt: '替代文字', size: '主图尺寸',
+  copyright: '页脚年份', startYear: '起始年份',
   home: '首页组合', blocks: '首页区块', limit: '展示数量',
   sections: '栏目设置', navPosition: '导航位置',
   email: '联系邮箱', title: '标题', subtitle: '副标题', note: '短评', gotyQuote: '年度寄语', label: '名称', text: '正文', body: '正文',
   slug: '自定义链接', category: '分类', articleCategories: '文章分类', albumCategories: '影集分类', date: '日期', year: '年份',
   whispers: '耳语', social: '社交外链', footer: '页脚链接', icon: '平台', id: '条目标识', keys: '要发布的内容',
   websiteId: 'Umami 网站标识', scriptUrl: '统计脚本地址', umamiToken: 'Umami 访问令牌', mode: '统计模式',
-  server: 'Artalk 服务地址', site: '站点标识', baseUrl: '服务地址', token: '访问令牌', tag: '导入标签',
+  server: 'Artalk 服务地址', site: '站点标识', worker: '站点标识', baseUrl: '服务地址', token: '访问令牌', tag: '导入标签',
   publicBaseUrl: '公开媒体域名', accountId: '账户标识', bucket: '存储桶', accessKeyId: '访问密钥标识', secretAccessKey: '访问密钥',
   apiKey: '翻译密钥', model: '模型名称', directory: '数据目录', obsidianDirectory: 'Obsidian 仓库目录',
   mediaId: '媒体', coverMediaId: '封面', avatarMediaId: '头像', heroMediaId: '主视觉', posterMediaId: '视频封面',
@@ -72,6 +73,7 @@ export function validationMessage(error: unknown, directory: string) {
       if (issue.format === 'email') return [wrap('请输入有效的邮箱地址')];
       if (issue.format === 'date') return [wrap('请选择有效的日期')];
       if (field === 'slug') return [wrap('自定义链接请使用小写字母、数字和连字符')];
+      if (field === 'worker') return [wrap('站点标识只能包含小写英文字母、数字和横杠 -')];
       return [wrap(`请检查${name}的格式`)];
     }
     if (issue.code === 'too_small') return [wrap(issue.origin === 'array' ? `请至少选择或填写 ${issue.minimum} 项${name}`

@@ -27,13 +27,29 @@ export type Entry<K extends Kind = Kind> = K extends Kind ? {
   data: ContentData[K];
   body?: Bilingual;
   saved: boolean;
+  revision?: string;
 } : never;
 export type MediaListEntry = Entry<'media'> & { updatedAt: number };
 export interface MediaImportResult {
   imported: { name: string; entry: Entry<'media'> }[];
   failed: { name: string; message: string }[];
 }
-export type SaveEntry<K extends Kind> = Omit<Entry<K>, 'saved'>;
+export type SaveEntry<K extends Kind> = K extends Kind ? {
+  kind: K;
+  key: string;
+  data: ContentData[K];
+  body?: Bilingual;
+  baseRevision?: string;
+  before?: { data?: ContentData[K]; body?: Bilingual };
+} : never;
+export interface WorkspaceEvent {
+  workspaceId: string;
+  kind: Kind | 'theme' | 'preferences' | 'workspace';
+  key?: string;
+  revision?: string;
+  source?: 'studio' | 'local' | 'external';
+  at: number;
+}
 
 export interface LocalSettings {
   obsidianDirectory?: string;
@@ -64,6 +80,7 @@ export interface Overview {
   contentDirectory: string;
   workspaceId: string;
   usingExampleContent: boolean;
+  siteMissing?: boolean;
   siteName?: string;
   avatarMediaId?: string;
   profileReady?: boolean;
@@ -139,9 +156,9 @@ export type CloudflareLogin = { state: 'idle' } | { state: 'waiting'; mode: 'bro
   | { state: 'ready'; accounts: CloudflareAccount[] } | { state: 'failed'; mode: 'browser' | 'device'; message: string };
 
 export type ObsidianImageMatch = { id: number; line: number; name: string; alt: string;
-  state: 'matched' | 'suggested' | 'missing' | 'ambiguous' | 'outside'; source?: 'batch' | 'attachments' | 'vault' };
+  state: 'matched' | 'suggested' | 'missing' | 'ambiguous' | 'outside'; source?: 'batch' | 'attachments' | 'vault'; preview?: boolean };
 export type ObsidianScanRow = {
-  path: string; id: string; title: string; slug: string; previousPath?: string; date: string; dateIssue?: string; category?: string;
+  path: string; id: string; title: string; slug: string; autoSlug?: string; previousPath?: string; date: string; dateIssue?: string; category?: string;
   sourceCategory?: string; blocked?: boolean; images?: ObsidianImageMatch[]; state: 'ready' | 'existing' | 'review'; issues: string[]; locale: Locale;
 };
 export type ObsidianScan = { id: string; rows: ObsidianScanRow[] };

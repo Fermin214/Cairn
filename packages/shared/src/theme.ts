@@ -51,14 +51,19 @@ export function validateTheme(input: unknown) {
     const bg = opaque(c.bg, canvas);
     const surface = opaque(c.surface, bg);
     const accent = opaque(c.accent, bg);
-    const pair = (use: string, foreground: string, background: string, minimum = 4.5) => {
+    const pair = (use: string, foreground: string, background: string, surfaceLabel: string, minimum = 4.5) => {
       const ratio = contrast(foreground, background);
-      return ratio < minimum ? [{ mode, use, foreground, background, ratio, minimum, suggestion: defaultColors[mode][use as keyof ThemeColors] ?? defaultColors[mode].accent }] : [];
+      return ratio < minimum ? [{ mode, use, foreground, background, backgrounds: [surfaceLabel], ratio, minimum, suggestion: defaultColors[mode][use as keyof ThemeColors] ?? defaultColors[mode].accent }] : [];
+    };
+    const merged = (key: 'ink' | 'ink-secondary' | 'ink-muted' | 'ink-faint' | 'accent') => {
+      const failures = [...pair(key, c[key], bg, '背景'), ...pair(key, c[key], surface, '卡片底色')];
+      if (failures.length <= 1) return failures;
+      const worst = failures[0].ratio <= failures[1].ratio ? failures[0] : failures[1];
+      return [{ ...worst, backgrounds: failures.flatMap(item => item.backgrounds) }];
     };
     return [
-      ...(['ink', 'ink-secondary', 'ink-muted', 'ink-faint', 'accent'] as const).flatMap(key =>
-        [...pair(key, c[key], bg), ...pair(key, c[key], surface)]),
-      ...pair('按钮文字', bg, accent), ...pair('焦点边线', c.accent, surface, 3),
+      ...(['ink', 'ink-secondary', 'ink-muted', 'ink-faint', 'accent'] as const).flatMap(merged),
+      ...pair('按钮文字', bg, accent, '强调色'), ...pair('焦点边线', c.accent, surface, '卡片底色', 3),
     ];
   });
   return { colors, issues };
@@ -86,10 +91,15 @@ export function paletteFromImage(sample: [number, number, number], mode: ColorMo
 
 export function themeCss(theme: Theme) {
   const { colors, issues } = validateTheme(theme);
-  if (issues.length) throw new Error(issues.map(issue => `${issue.mode === 'light' ? '浅色' : '深色'} ${issue.use} 的对比度为 ${issue.ratio.toFixed(3)}∶1，至少需要 ${issue.minimum}∶1，建议 ${issue.suggestion}`).join('\n'));
+  if (issues.length) throw new Error(issues.map(issue => {
+    const surfaceText = issue.backgrounds?.length ? `（在${issue.backgrounds.join('、')}上）` : '';
+    return `${issue.mode === 'light' ? '浅色' : '深色'} ${issue.use}${surfaceText} 的对比度为 ${issue.ratio.toFixed(3)}∶1，至少需要 ${issue.minimum}∶1，建议 ${issue.suggestion}`;
+  }).join('\n'));
   return themeModes.map(mode => `[data-theme="${mode}"]{${Object.entries(colors[mode]).map(([key, value]) => `--${key}:${value}`).join(';')}}`).join('\n')
     + (theme.typography === 'sans' ? ':root{--font-serif:var(--font-sans)}' : '')
-    + (theme.density === 'compact' ? '.home-col{margin-block-start:32px}' : '');
+    + (theme.density === 'compact'
+      ? '.home-hero:not(.home-name-card){min-height:44vh;padding-block:28px 24px;margin-bottom:44px}.home-shelf-section{margin-top:40px}@media (max-width:860px){.home-hero:not(.home-name-card){min-height:auto;margin-bottom:32px}.home-shelf-section{margin-top:32px}}'
+      : '');
 }
 
 export function safeThemeCss(css: string) {
