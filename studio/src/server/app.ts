@@ -9,7 +9,7 @@ import { lookup } from 'mrmime';
 import { z } from 'zod';
 import { artalkBaseUrl, operationId, preferencePartitionSchema, sectionVisibility, siteSchema, themeSchema, themeModes } from '@cairn/shared';
 import { collections, isWritingCollection, workspaceHeader, writingPages } from '../contracts.ts';
-import type { Collection, Entry, MediaImportResult, Overview, WorkspaceEvent } from '../contracts.ts';
+import type { Collection, Entry, MediaImportResult, Overview, PublishProgress, WorkspaceEvent } from '../contracts.ts';
 import { canonicalJson, homeFieldLabel, homeFieldNames, homeFieldValue, setHomeField } from '../home-fields.ts';
 import { cleanupStaleProposals, mergeFields, recordArticleRefinementClues, withEditLock } from './edits.ts';
 import { hash, StudioError } from './fs-utils.ts';
@@ -27,7 +27,7 @@ import {
 import { editWritingSource, readWritingSource, syncWriting, writingActionNames, writingDirectory, writingPaths } from './writing-sources.ts';
 import { contentCounts, LocalCommands, saveStudioEntry, TrackedCandidatePreview } from './local-commands.ts';
 import type { Connection } from './local-commands.ts';
-import { applyCandidate, discardCandidate, candidateInput, prepareCandidate, publicationLock, reviewCandidateDependencies } from './candidate.ts';
+import { applyCandidate, discardCandidate, candidateFor, candidateInput, prepareCandidate, publicationLock, reviewCandidateDependencies } from './candidate.ts';
 import { backupStatus, createBackup } from './backup.ts';
 import { CloudflareAuthorization, cloudVersion, cfAccounts } from './cloudflare.ts';
 import { firstPublicationSelection, publicationChanges, publicationStatus, snapshot } from './publication-state.ts';
@@ -85,6 +85,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     }).catch(error => app.log.error(error));
   });
   const visitor = new TrackedCandidatePreview();
+  const publications = new Map<string, { progress: PublishProgress; result?: ReturnType<typeof applyCandidate> }>();
   const local = options.localOwner && new LocalCommands(visitor, broadcast);
   async function notifyChange(kind: WorkspaceEvent['kind'] = 'workspace', key?: string, revision?: string, target = store) {
     broadcast(target, { kind, key, revision, source: 'studio' });
@@ -151,7 +152,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
         words: 0, missingEnglish: 0, months: [], issues: [], pending: [], recent: [],
         mediaSummary: { total: 0, r2Published: 0, r2Pending: 0, local: 0 },
         services: { umamiMode: 'disabled' }, git: { enabled: false },
-        previewUrl: preview.url, ffmpeg, r2: false, moerise: false, translation: false,
+        previewUrl: preview.url, ffmpeg, r2: false, moerise: false, translation: false, activePublish: publications.get(id)?.progress,
       };
     }
     const publicationState = publicationStatus(store);
@@ -241,7 +242,8 @@ export async function createApp(options: { directory: string; clientDirectory?: 
       bilingual: site?.bilingual ?? true, mediaSummary, recent: recent.slice(0, 5), services,
       counts, ...overviewStats(entries, albumDates), issues, sections: site?.sections, pending, git: { enabled: false },
       publication: { state: publicationState.state, last: publicationState.last?.receipt, changes: changes.map(({ before, after, ...change }) => change) },
-      previewUrl: preview.url, ffmpeg, r2: !!config.r2, moerise: moeriseConfigured(config.moerise), translation: !!config.translation };
+      previewUrl: preview.url, ffmpeg, r2: !!config.r2, moerise: moeriseConfigured(config.moerise), translation: !!config.translation,
+      activePublish: publications.get(id)?.progress };
   });
   app.delete('/api/studio/window', request => {
     const windowId = typeof (request.query as { id?: unknown })?.id === 'string' ? (request.query as { id: string }).id : undefined;
@@ -674,10 +676,39 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     return prepareCandidate(store, visitor, input, options.deploy ? undefined : cloudVersion);
   });
   app.delete<{ Params: { id: string } }>('/api/publish/candidate/:id', request => discardCandidate(store, visitor, request.params.id));
+  app.get('/api/publish/status', () => publications.get(workspaceId)?.progress ?? null);
   app.post('/api/publish', request => {
     if (request.headers.origin !== `http://${request.headers.host}`) throw new StudioError(403, '请在工作台确认这次发布');
     const { id } = z.strictObject({ id: operationId }).parse(request.body);
-    return applyCandidate(store, id, false, async summary => summary.id === id, options.deploy, options.makeR2).then(async result => { await visitor.stop(); return result; });
+    const existing = publications.get(workspaceId);
+    if (existing?.result) {
+      if (existing.progress.id === id) return existing.result;
+      throw new StudioError(409, '这个站点正在发布，请等操作结束后再试');
+    }
+    const target = store;
+    const candidate = candidateFor(target, id);
+    const startedAt = Date.now();
+    const job: NonNullable<typeof existing> = { progress: {
+      id, worker: candidate.worker, stage: 'uploading', message: '正在准备发布', startedAt, updatedAt: startedAt,
+    } };
+    publications.set(workspaceId, job);
+    function update(stage: PublishProgress['stage'], message: string, details: Partial<PublishProgress> = {}) {
+      job.progress = { ...job.progress, ...details, stage, message, updatedAt: Date.now() };
+    }
+    job.result = applyCandidate(target, id, false, async summary => summary.id === id, options.deploy, options.makeR2, undefined, update)
+      .then(async result => {
+        await visitor.stop();
+        const access = 'access' in result ? result.access : undefined;
+        update('done', '发布完成', { url: result.url, accessOk: access?.every(route => route.ok) });
+        await notifyChange('workspace', undefined, undefined, target);
+        return result;
+      })
+      .catch(error => {
+        update('failed', '发布失败', { error: (error as Error).message });
+        throw error;
+      })
+      .finally(() => { job.result = undefined; });
+    return job.result;
   });
   app.post('/api/preview', async request => {
     parseAction(emptyInput, request);

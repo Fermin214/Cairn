@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -7,7 +7,7 @@ import {
   contrast, exampleContentDirectory, formatPreferences, loadContent, missingImageUrl, parsePreferences,
   PREFERENCE_HARD_LINES, planPreferenceChange, repositoryRoot, resolveHomeConfig, siteAuthor, siteSchema, themeCss, unicodeLength, validateTheme,
 } from '@cairn/shared';
-import { adoptDeployment, applyCandidate, CandidatePreview, checkAssetSizes, prepareCandidate, reviewCandidateDependencies } from '../src/server/candidate.ts';
+import { adoptDeployment, applyCandidate, CandidatePreview, checkAssetSizes, prepareCandidate, reviewCandidateDependencies, streamDeploy } from '../src/server/candidate.ts';
 import { backupFiles, restoreBackup } from '../src/server/backup.ts';
 import { createApp } from '../src/server/app.ts';
 import { workspaceHeader } from '../src/contracts.ts';
@@ -30,6 +30,11 @@ import type { WritingRoot } from '../src/server/shared-writing.ts';
 import { ObsidianMigration, originFor } from '../src/server/migration.ts';
 import { resolvePublishDependencies } from '../src/server/publish-dependencies.ts';
 import { editWritingSource, readWritingSource, syncWriting } from '../src/server/writing-sources.ts';
+
+vi.mock('node:fs', async original => {
+  const actual = await original<typeof import('node:fs')>();
+  return { ...actual, renameSync: vi.fn(actual.renameSync) };
+});
 
 let root: string;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'cairn-workflows-')); });
@@ -136,8 +141,24 @@ it('advances the snapshot only after a deployment receipt and keeps edits made d
       store.save('articles', b.key, { data: b.data, body: { zh: '乙部署时继续编辑' } });
       return { stdout: `Current Version ID: ${versionId}\nDeploy complete` };
     });
-    await applyCandidate(store, second.id, false, async () => true, run, r2);
+    const active = store.path('.cairn/public/active.json');
+    const previous = readJson(active);
+    const native = await vi.importActual<typeof import('node:fs')>('node:fs');
+    vi.mocked(renameSync).mockImplementation((source, destination) => {
+      if (destination === active) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+      native.renameSync(source, destination);
+    });
+    try {
+      await expect(applyCandidate(store, second.id, false, async () => true, run, r2)).rejects.toMatchObject({ code: 'EPERM' });
+    } finally { vi.mocked(renameSync).mockReset(); }
+    expect(readJson(active)).toEqual(previous);
+    expect(publicationStatus(store).last?.receipt.id).toBe(first.id);
+    expect(publicationStatus(store).last?.store.get('articles', a.key)?.body?.zh).toBe('线上甲');
+    expect(existsSync(frozen.path('site.json'))).toBe(true);
+    await applyCandidate(store, second.id, false, async () => true, run, r2,
+      async () => ({ versionId, message: `Cairn ${second.id}`, time: undefined }));
     expect(upload).toHaveBeenCalledTimes(1);
+    expect(existsSync(store.path(`${snapshotPath(accountId, worker)}/snapshots/${first.id}`))).toBe(false);
     expect(store.get('media', media)?.data).toMatchObject({ status: 'published', url: expect.stringContaining('https://media.example/') });
     expect(store.get('media', 'private-image')?.data.status).toBe('draft');
     const online = snapshot(store, accountId, worker)!.store;
@@ -219,28 +240,50 @@ it('recovers the original candidate by its deployed message even after the worki
   store.save('media', 'photo', { data: { id: 'photo', kind: 'image', file: 'photo.jpg', status: 'draft', width: 10, height: 10 } });
   const post = store.save('articles', 'published-post', { data: { id: 'published-post', slug: 'published-post',
     status: 'published', category: 'essay', title: { zh: '上线稿' }, date: '2026-12-12' }, body: { zh: '已确认的正文\n\n![](media:photo)' } });
+  const draft = store.save('articles', 'queued-draft', { data: { ...post.data, id: 'queued-draft', slug: 'queued-draft', status: 'draft' },
+    body: { zh: '已选中的草稿' } });
   const visitor = new CandidatePreview();
   const run = vi.fn<NonNullable<Parameters<typeof applyCandidate>[4]>>().mockRejectedValue(new Error('connection lost'));
   const deployed = vi.fn<typeof import('../src/server/cloudflare.ts').cloudDeployment>().mockResolvedValueOnce(undefined);
   const upload = vi.fn();
   const r2 = (() => ({ send: upload, destroy() {} })) as unknown as typeof r2Client;
   try {
-    const candidate = await prepareCandidate(store, visitor, { worker, accountId, full: true, select: [] });
+    const candidate = await prepareCandidate(store, visitor, { worker, accountId, full: true, select: [{ kind: 'articles', id: draft.key }] });
     await expect(applyCandidate(store, candidate.id, false, async () => true, run, r2, deployed)).rejects.toThrow(/Cloudflare/);
     expect(publicationStatus(store).last).toBeUndefined();
     store.save('articles', post.key, { data: post.data, body: { zh: '新的未发布正文' } });
     deployed.mockResolvedValueOnce({ versionId, message: 'Other deployment', time: undefined });
     await expect(applyCandidate(store, candidate.id, false, async () => true, run, r2, deployed)).rejects.toThrow(/线上版本已变化/);
-    deployed.mockResolvedValueOnce({ versionId, message: `Cairn ${candidate.id}`, time: '2026-12-12T00:01:00Z' });
+    const snapshotDir = `snapshots/${candidate.id}/input`;
+    cpSync(store.path(`.cairn/candidates/${candidate.id}/input`), store.path(`${snapshotPath(accountId, worker)}/${snapshotDir}`), { recursive: true });
+    recordReceipt(store, { id: candidate.id, versionId, accountId, worker, url: candidate.url, program: candidate.program,
+      routes: candidate.routes, media: candidate.media, time: '2026-12-12T00:01:00Z', snapshotDir });
+    deployed.mockResolvedValueOnce({ versionId, message: undefined, time: undefined });
     const receipt = await applyCandidate(store, candidate.id, false, async () => true, run, r2, deployed);
     expect(receipt).toMatchObject({ id: candidate.id, versionId, time: '2026-12-12T00:01:00Z' });
     expect(run).toHaveBeenCalledTimes(1);
     expect(upload).toHaveBeenCalledTimes(1);
     expect(snapshot(store, accountId, worker)?.store.get('articles', post.key)?.body?.zh).toBe(post.body?.zh);
     expect(store.get('articles', post.key)?.body?.zh).toBe('新的未发布正文');
+    expect(store.get('articles', draft.key)?.data.status).toBe('published');
     expect(store.get('media', 'photo')?.data).toMatchObject({ status: 'published', url: expect.stringContaining('https://media.example/') });
+    expect(existsSync(store.path(`.cairn/candidates/${candidate.id}`))).toBe(false);
   } finally { await visitor.stop(); }
 }, 60_000);
+
+it('确认线上版本后回收卡在完成回执后的部署进程', async () => {
+  const versionId = '19cf36aa-4536-4afb-8947-84498b449a26';
+  const online = { versionId, message: 'Cairn fixture', time: undefined };
+  const verify = vi.fn(async () => online);
+  const script = `console.log(process.pid); console.log('Current Version ID: ${versionId}');
+    process.stdout.write('Deploy com'); setTimeout(() => console.log('plete'), 20); setInterval(() => {}, 1000);`;
+  const { stdout, deployed } = await streamDeploy(process.execPath, ['-e', script], { cwd: root, env: process.env }, verify);
+  expect(deployed).toEqual(online);
+  expect(verify).toHaveBeenCalledOnce();
+  const pid = Number(stdout.split('\n')[0]);
+  expect(pid).toBeGreaterThan(0);
+  await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 2000 });
+}, 10_000);
 
 it('selects near-term order independently of edited, added and deleted entries', () => {
   const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://test.example' } }));

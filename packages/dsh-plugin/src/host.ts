@@ -202,6 +202,10 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
     const field = required[action as keyof typeof required];
     if (field && (data[field] === undefined || data[field] === '')) throw new Error(`缺少 args.${field}。示例 ${JSON.stringify(actions[action][1])}`);
     if (action === 'selection' && data.clear !== undefined && typeof data.clear !== 'boolean') throw new Error('args.clear 必须是布尔值。');
+    if (action === 'preferences' && (data.partition !== undefined || ['apply', 'confirm', 'delete', 'propose', 'clue'].includes(String(data.subaction))) &&
+        (typeof data.partition !== 'string' || !['视觉审美', '写作口吻', '翻译', '禁忌'].includes(data.partition))) {
+      throw new Error('请选择偏好分区：视觉审美、写作口吻、翻译、禁忌');
+    }
     return data;
   }
 
@@ -282,6 +286,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
               session,
               ...(payload.proposal ? { proposal: payload.proposal } : {}),
               ...(payload.route ? { route: payload.route } : {}),
+              ...(payload.entry ? { entry: payload.entry } : {}),
               ...(typeof payload.scrollY === 'number' ? { scrollY: payload.scrollY } : {}),
               refresh: payload.refresh, stop: payload.stop,
             });

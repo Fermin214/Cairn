@@ -34,17 +34,22 @@ export function editingPreview(directory, refresh) {
   let author = authorKey();
   return {
     name: 'cairn-editing-preview',
+    config() {
+      const excluded = ['.cairn/candidates', '.cairn/public'].map(path => normalizeFilePath(resolve(directory, path)));
+      return { server: { watch: { ignored: file => excluded.some(path => {
+        const normalized = normalizeFilePath(file);
+        return normalized === path || normalized.startsWith(`${path}/`);
+      }) } } };
+    },
     configureServer(server) {
       const contentFile = normalizeFilePath(resolve(import.meta.dirname, 'src/lib/content.ts'));
       const writingPaths = JSON.parse(process.env.CAIRN_PREVIEW_WRITING || '[]');
       const roots = new Set(['site.json', 'now.json', 'theme.json', 'theme.css', 'writing', 'articles', 'gallery', 'games', 'notes', 'pages', 'media', 'assets']);
-      server.watcher.add(directory);
-      server.watcher.add(writingPaths);
-      server.watcher.add(resolve(directory, '.cairn/obsidian/sources'));
+      const watched = [...roots, '.cairn/obsidian/sources', '.cairn/media-staging'].map(path => resolve(directory, path));
+      server.watcher.add([...new Set([...watched, ...writingPaths])]);
       let timer;
       let writingTimer;
       let pendingClearedProposal;
-      server.watcher.add(resolve(directory, '.cairn/media-staging'));
 
       const invalidateServer = () => {
         refresh();

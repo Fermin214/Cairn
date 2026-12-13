@@ -3,7 +3,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, rmSync, statSy
 import { z } from 'zod';
 import {
   changeSchema, fieldRevision, homeCopyFields, operationId, safeThemeCss, sessionSchema,
-  targetSchema, themeCss, themeSchema, validateTheme,
+  targetSchema, themeCss, themeSchema,
 } from '@cairn/shared';
 import type { EditTarget } from '@cairn/shared';
 import { hash, readJson, StudioError, writeJson } from './fs-utils.ts';
@@ -18,7 +18,7 @@ import type { ContentStore } from './store.ts';
 export const proposalInput = z.strictObject({
   session: sessionSchema.default('local'),
   label: z.string().trim().max(80).optional(),
-  changes: z.array(changeSchema).min(1),
+  changes: z.array(changeSchema).min(1, '请至少提供一项字段变更'),
   replace: operationId.optional(),
 });
 const recordedChange = changeSchema.extend({ before: z.string(), affected: z.array(z.string()).optional() });
@@ -49,15 +49,10 @@ function parseAppearanceChange(value: string) {
   try { parsed = JSON.parse(value); } catch { throw new StudioError(400, '外观提案须为包含 theme 与 css 的 JSON'); }
   const data = appearanceInputSchema.parse(parsed);
   try {
-    themeCss(data.theme);
+    themeCss(data.theme, { strict: true });
     if (data.theme.customCss !== false) safeThemeCss(data.css);
   } catch (error) {
     throw new StudioError(400, (error as Error).message);
-  }
-  const check = validateTheme(data.theme);
-  if (check.issues.length) {
-    throw new StudioError(400, check.issues.map(issue =>
-      `${issue.mode} ${issue.use}：${issue.ratio.toFixed(2)}:1，最低 ${issue.minimum}:1`).join('；'));
   }
   return data;
 }
@@ -147,7 +142,11 @@ export function readProposal(store: ContentStore, id: string) {
   } catch (error) {
     if (error instanceof StudioError) throw error;
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      if (existsSync(finishedProposal(store, id))) throw new StudioError(409, '提案已采纳或已放弃，请查看剩余提案');
+      const finished = finishedProposal(store, id);
+      if (existsSync(finished)) {
+        const { ended } = readJson(finished) as { ended: 'applied' | 'discarded' };
+        throw new StudioError(409, ended === 'applied' ? '提案已采纳' : '提案已放弃');
+      }
       throw new StudioError(404, '找不到该提案，请先列出提案');
     }
     throw new StudioError(500, '提案文件损坏，请重新生成提案');
