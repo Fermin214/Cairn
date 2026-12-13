@@ -42,20 +42,25 @@ export function useData<T>(load: () => Promise<T>) {
   return useDataState(load)[0];
 }
 
-const entriesCache = new Map<string, Entry<Collection>[]>();
+const entriesCache = new Map<string, { revision: number; items: Entry<Collection>[] }>();
 
 export function useEntries<K extends Collection>(kind: K): Entry<K>[] | undefined {
-  const { overview, revision, notify } = useStudio();
+  const { overview, revision, entryKey, notify } = useStudio();
   const cacheKey = overview?.workspaceId ? `${overview.workspaceId}:${kind}` : undefined;
-  const [data, setData] = useState<Entry<K>[] | undefined>(() =>
-    cacheKey ? (entriesCache.get(cacheKey) as Entry<K>[] | undefined) : undefined);
+  const [data, setData] = useState<Entry<K>[] | undefined>(() => {
+    const cached = cacheKey ? entriesCache.get(cacheKey) : undefined;
+    if (!cached) return undefined;
+    if (entryKey && cached.revision !== revision) return undefined;
+    return cached.items as Entry<K>[];
+  });
   useEffect(() => {
     let active = true;
-    if (cacheKey && entriesCache.has(cacheKey)) {
-      setData(entriesCache.get(cacheKey) as Entry<K>[]);
+    const cached = cacheKey ? entriesCache.get(cacheKey) : undefined;
+    if (cached && (!entryKey || cached.revision === revision)) {
+      setData(cached.items as Entry<K>[]);
     }
     api<Entry<K>[]>(`/entities/${kind}`).then(result => {
-      if (cacheKey) entriesCache.set(cacheKey, result);
+      if (cacheKey) entriesCache.set(cacheKey, { revision, items: result });
       if (active) setData(result);
     }).catch(error => { if (active) notify(error.message, true); });
     return () => { active = false; };

@@ -36,11 +36,15 @@ export function OverviewView() {
       void api<PublishProgress | null>('/publish/status').then(state => {
         if (!active) return;
         setLivePublish(state ?? undefined);
-        if (!state || state.stage === 'done' || state.stage === 'failed') refresh();
+        if (!state || state.stage === 'done' || state.stage === 'failed') {
+          refresh();
+          if (state?.stage === 'done') notify(state.accessOk === false ? '已成功部署上线，边缘域名正在生效，可稍后点击「访问线上站」打开。' : '已发布');
+          else if (state?.stage === 'failed') notify(state.error || '发布失败', true);
+        }
       }).catch(() => {});
     }, 1000);
     return () => { active = false; clearInterval(timer); };
-  }, [publishRunning, refresh]);
+  }, [publishRunning, refresh, notify]);
   const pending = overview?.pending ?? [];
   const works = pending.filter(item => item.kind !== 'media');
   const media = pending.filter(item => item.kind === 'media');

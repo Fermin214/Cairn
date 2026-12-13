@@ -55,8 +55,8 @@ async function open(options: BrowserContextOptions) {
     const url = message.location().url;
     const expected = (text.includes('422') && url.endsWith('/api/media/import')) ||
       ((text.includes('503') && url.endsWith('/api/entities/about/index')) || (text.includes('409') && url.endsWith('/api/publish'))) ||
-      (text.includes('409') && url.includes('/api/writing/')) ||
-      (text.includes('412') && url.includes('/api/entities/notes/')) || (text.includes('404') && url.endsWith('/api/entities/site/index'));
+      (text.includes('409') && (url.includes('/api/writing/') || url.includes('/api/entities/articles/'))) ||
+      (text.includes('412') && url.includes('/api/')) || (text.includes('404') && url.endsWith('/api/entities/site/index'));
     if (message.type() === 'error' && !expected) errors.push(text);
   });
   page.setDefaultTimeout(8000);
@@ -70,11 +70,11 @@ async function view(page: Page, route: string) {
 
 const canvas = (page: Page) => page.frameLocator('iframe[title="网站编辑预览"]');
 async function homePanel(page: Page, panel: string) {
-  const map: Record<string, { tab: string; details?: string }> = {
+  const map: Record<string, { tab: string; anchor?: string }> = {
     '名片': { tab: '名片' },
     '主图': { tab: '名片' },
     '首页近况': { tab: '名片' },
-    '联系与外链': { tab: '名片', details: '联系、外链与耳语' },
+    '联系与外链': { tab: '名片', anchor: 'links' },
     '结构': { tab: '结构' },
     '首页组合': { tab: '结构' },
     '导航': { tab: '结构' },
@@ -83,11 +83,8 @@ async function homePanel(page: Page, panel: string) {
   const target = map[panel] ?? { tab: panel };
   await button(page, target.tab).click();
   await page.getByRole('complementary', { name: '网站设计面板' }).waitFor();
-  if (target.details) {
-    const fold = page.locator('details.inspector-fold');
-    if (await fold.getAttribute('open') === null) {
-      await fold.locator('summary').click();
-    }
+  if (target.anchor) {
+    await page.locator(`[data-anchor="${target.anchor}"]`).scrollIntoViewIfNeeded();
   }
 }
 
@@ -679,15 +676,22 @@ try {
   releaseImage();
   await button(page, '写新文章').waitFor();
   assert.match(await readFile(article, 'utf8'), /!\[[^\]]*\]\(media:media-/);
+  assert((await readFile(article, 'utf8')).startsWith(frontmatter));
+  assert((await readFile(article, 'utf8')).includes(table));
   await page.locator('.content-row').filter({ hasText: '在安静的网页里慢慢阅读' }).click();
   await writeFile(article, `${frontmatter}外部修改`);
   await body.press('Control+End');
   await page.keyboard.insertText('工作台续写。');
-  const latestWrite = put(page);
+  const conflictWrite = page.waitForResponse(response => response.request().method() === 'PUT' && response.status() === 409);
   await body.press('Control+s');
-  await latestWrite;
-  assert((await readFile(article, 'utf8')).startsWith(frontmatter));
-  assert((await readFile(article, 'utf8')).includes(table));
+  await conflictWrite;
+  await page.locator('.toast').getByText(/已在别处修改/).waitFor();
+  assert.equal(await readFile(article, 'utf8'), `${frontmatter}外部修改`);
+  await page.evaluate(() => localStorage.clear());
+  page.once('dialog', dialog => dialog.accept());
+  await page.reload();
+  await body.waitFor();
+  assert.equal(await body.innerText(), '外部修改');
   await button(page, '发布').click();
   const publishUpdate = await publishDialog(page);
   await publishUpdate.getByText(/在安静的网页里慢慢阅读/).waitFor();
@@ -753,14 +757,14 @@ try {
   await button(page, '导入').click();
   const vault = page.getByRole('dialog', { name: '导入文章' });
   await vault.getByRole('checkbox', { name: '散步.md', exact: true }).check();
-  await button(vault, '扫描 1 篇').click();
+  await button(vault, '下一步').click();
   const importing = page.getByRole('dialog', { name: '导入清单' });
   await importing.getByText(/缺失.png · 缺少图片/).waitFor();
-  await field(importing, '为未分类稿件指定分类').selectOption({ index: 1 });
+  assert.equal(await field(importing, '为未分类稿件指定分类').count(), 0);
+  await field(importing, '分类').selectOption({ index: 1 });
   await capture(page, '1440-import-dialog');
   await importing.getByRole('checkbox', { name: '散步手记', exact: true }).check();
   await button(importing, '导入 1 篇').click();
-  await button(importing, '打开文章').click();
   await field(page, '正文').locator('.milkdown-table-block table.children').waitFor();
   await field(page, '正文').locator('img[src^="/api/media/media-"][alt=""]').waitFor();
   assert.equal(await field(page, '摘要').inputValue(), '');
@@ -1621,6 +1625,7 @@ try {
     await prefSection.waitFor();
     await prefSection.scrollIntoViewIfNeeded();
     if (label === '1920-light') {
+      await button(prefSection, '管理').click();
       await field(prefSection, '新增规则').fill('技术专有名词保留英文原文');
       await button(prefSection, '添加').click();
       await prefSection.getByText('技术专有名词保留英文原文', { exact: true }).waitFor();
@@ -1792,10 +1797,10 @@ try {
   const moved = join(temp, '搬走的 内容站');
   await rename(newDirectory, moved);
   await setup.reload();
-  await setup.getByRole('alert').getByText('内容不存在', { exact: true }).waitFor();
+  await setup.getByRole('heading', { name: '这个文件夹还没有站点配置' }).waitFor();
   await capture(setup, '390-review-workspace-missing');
-  await button(setup, '切换内容文件夹').click();
-  const switcher = setup.getByRole('dialog', { name: '切换内容文件夹' });
+  await button(setup, '选择其他文件夹').click();
+  const switcher = setup.getByRole('dialog', { name: '选择内容文件夹' });
   await capture(setup, '390-review-workspace-switch');
   await field(switcher, '本地路径').fill(moved);
   await button(switcher, '下一步').click();

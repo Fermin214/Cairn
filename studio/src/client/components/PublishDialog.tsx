@@ -44,22 +44,36 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
   const [dependencies, setDependencies] = useState<PublishDependency[]>([]);
   const [resolutions, setResolutions] = useState<Record<string, DependencyChoice>>({});
   function resetDependencies() { setDependencies([]); setResolutions({}); }
+  const finishRef = useRef(finish);
+  finishRef.current = finish;
+  const activeRunning = !!overview?.activePublish && !['done', 'failed'].includes(overview.activePublish.stage);
   const [busy, setBusy] = useState(false);
-  const [publishing, setPublishing] = useState(false);
-  const [progress, setProgress] = useState<PublishProgress | undefined>(overview?.activePublish);
+  const [publishing, setPublishing] = useState(activeRunning);
+  const [resumedPublish, setResumedPublish] = useState(activeRunning);
+  const [progress, setProgress] = useState<PublishProgress | undefined>(activeRunning ? overview?.activePublish : undefined);
   const [error, setError] = useState('');
   useEffect(() => {
     if (!publishing) return;
     let active = true;
     const poll = () => {
       void api<PublishProgress | null>('/publish/status').then(state => {
-        if (active && state) setProgress(state);
+        if (!active || !state) return;
+        setProgress(state);
+        if (resumedPublish && state.stage === 'done') {
+          setPublishing(false);
+          setResumedPublish(false);
+          void finishRef.current(state.accessOk);
+        } else if (resumedPublish && state.stage === 'failed') {
+          setPublishing(false);
+          setResumedPublish(false);
+          setError(state.error || '发布失败');
+        }
       }).catch(() => {});
     };
     poll();
     const timer = setInterval(poll, 900);
     return () => { active = false; clearInterval(timer); };
-  }, [publishing]);
+  }, [publishing, resumedPublish]);
   async function task(work: () => Promise<void>) {
     setBusy(true); setError('');
     try { await work(); }
@@ -151,9 +165,15 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
     const { zh, en } = item.imageIssues ?? {};
     return [item.impact, writing && zh?.message, writing && (bilingual || en?.chineseFallback) && en?.message].filter(Boolean).join('；');
   }
-  return <Modal title={candidate ? '发布前预览' : plan ? '选择发布内容' : '发布到 Cloudflare'} wide className="publication-dialog" closeDisabled={busy} close={() => { if (waiting) void api('/cloudflare/login', 'DELETE').catch(() => {}); if (candidate) void api(`/publish/candidate/${candidate.id}`, 'DELETE').catch(() => {}); close(); }}>
+  return <Modal title={resumedPublish ? '正在发布' : candidate ? '发布前预览' : plan ? '选择发布内容' : '发布到 Cloudflare'} wide className="publication-dialog" closeDisabled={busy} close={() => { if (waiting) void api('/cloudflare/login', 'DELETE').catch(() => {}); if (candidate) void api(`/publish/candidate/${candidate.id}`, 'DELETE').catch(() => {}); close(); }}>
     <div className="form-stack">
-      {!plan && <>
+      {resumedPublish && <div className="publish-progress" role="status">
+        <span>{progress?.message ?? '正在发布到 Cloudflare…'}</span>
+        <div className="publish-progress-bar">
+          <div className="publish-progress-fill" style={{ width: `${progress ? progressPercent[progress.stage] : 25}%` }} />
+        </div>
+      </div>}
+      {!resumedPublish && !plan && <>
         <TextField label="站点标识（默认网址前缀）" value={worker} onChange={next => setWorker(normalizeWorkerInput(next))} aria-invalid={workerInvalid} />
         {workerInvalid ? (
           <p className="field-error" role="alert">站点标识只能包含小写英文字母、数字和横杠 -</p>
