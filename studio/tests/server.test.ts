@@ -21,7 +21,7 @@ import { overviewStats } from '../src/server/insights.ts';
 import { validate } from '../src/server/publish.ts';
 import { backupFiles, blocksBackup } from '../src/server/backup.ts';
 import { Preview } from '../src/server/preview.ts';
-import { publicationStatus } from '../src/server/publication-state.ts';
+import { publicationStatus, selectionRevision } from '../src/server/publication-state.ts';
 import { ContentStore } from '../src/server/store.ts';
 import { editWritingSource, readWritingSource } from '../src/server/writing-sources.ts';
 import { inspectWorkspace, pickDirectory, saveWorkspaceDirectory } from '../src/server/workspace.ts';
@@ -699,8 +699,12 @@ describe('本地媒体与 Obsidian', () => {
         ['candidates/f4607eb3-77e1-441b-b466-34f549ef7c28', 'candidate.json', '待发布的访客版'],
       ]) {
         const path = store.path(`.cairn/${slot}`);
-        writeJson(join(path, record), { media: ['older-id'] });
-        writeJson(join(path, 'input/media/older-id.json'), { ...media.data, id: 'older-id' });
+        const snapshotDir = record === 'receipt.json' ? 'snapshots/f4607eb3-77e1-441b-b466-34f549ef7c28/input' : undefined;
+        writeJson(join(path, record), { media: ['older-id'], ...(snapshotDir && {
+          snapshotDir, id: 'f4607eb3-77e1-441b-b466-34f549ef7c28', accountId: 'other-account', worker: 'other-worker',
+          url: 'https://test.example', versionId: 'fixture', time: '2026-12-13', program: 'fixture', routes: ['/'],
+        }) });
+        writeJson(join(path, snapshotDir ?? 'input', 'media/older-id.json'), { ...media.data, id: 'older-id' });
         const blocked = await remove(true);
         expect(blocked.statusCode).toBe(409);
         expect(blocked.json().message).toContain(message);
@@ -765,6 +769,59 @@ describe('发布与内容仓边界', () => {
       expect((await app.inject({ method: 'POST', url: '/api/publish', headers: { ...headers, origin: 'http://localhost' }, payload: { confirmed: true } })).statusCode).toBe(400);
       expect(publicationStatus(store).state).toBe('unverified');
     } finally { await app.close(); }
+  });
+
+  it('同一候选在发布中复接结果，进度和完成状态随站点隔离', async () => {
+    const id = 'f4607eb3-77e1-441b-b466-34f549ef7c28';
+    const versionId = '19cf36aa-4536-4afb-8947-84498b449a26';
+    const path = store.path(`.cairn/candidates/${id}`);
+    writeJson(join(path, 'candidate.json'), { id, siteId: hash(directory), worker: 'test-site', accountId: '0123456789abcdef'.repeat(2),
+      url: 'https://test.example', revision: selectionRevision(store, [], []), select: [], dependencies: [], changes: [],
+      addedRoutes: [], removedRoutes: [], omittedNowLinks: [], routes: ['/'], media: [], blobs: [], localMedia: {}, program: 'fixture', scope: 'selected' });
+    mkdirSync(join(path, 'dist'));
+    writeJson(join(path, 'input/site.json'), store.site());
+    let finishDeploy!: (result: { stdout: string }) => void;
+    let firstEntered!: () => void;
+    let secondEntered!: () => void;
+    const paused = new Promise<{ stdout: string }>(resolve => { finishDeploy = resolve; });
+    const entered = new Promise<void>(resolve => { firstEntered = resolve; });
+    const reentered = new Promise<void>(resolve => { secondEntered = resolve; });
+    const deploy = vi.fn(() => { firstEntered(); return paused; });
+    const app = await createApp({ directory, ffmpeg: false, deploy });
+    let requests = 0;
+    app.addHook('preHandler', (request, _reply, done) => {
+      if (request.method === 'POST' && request.url === '/api/publish' && ++requests === 2) setImmediate(secondEntered);
+      done();
+    });
+    const headers = { ...workspaceHeaders(), origin: 'http://localhost' };
+    const publish = () => app.inject({ method: 'POST', url: '/api/publish', headers, payload: { id } });
+    let first: ReturnType<typeof publish> | undefined;
+    let second: ReturnType<typeof publish> | undefined;
+    try {
+      expect((await app.inject('/api/publish/status')).json()).toBeNull();
+      first = publish();
+      await entered;
+      second = publish();
+      await reentered;
+      const progress = (await app.inject('/api/publish/status')).json();
+      expect(progress).toMatchObject({ id, worker: 'test-site', stage: 'deploying' });
+      expect((await app.inject('/api/overview')).json().activePublish).toEqual(progress);
+      finishDeploy({ stdout: `Current Version ID: ${versionId}\nDeploy complete` });
+      const original = await first;
+      const duplicate = await second;
+      expect(original.statusCode).toBe(200);
+      expect(duplicate.json()).toEqual(original.json());
+      expect(deploy).toHaveBeenCalledOnce();
+      expect((await app.inject('/api/publish/status')).json()).toMatchObject({ id, stage: 'done', url: 'https://test.example' });
+      const other = join(directory, '另一站');
+      const switched = await app.inject({ method: 'POST', url: '/api/workspace/switch', headers, payload: { directory: other, site: { name: '另一站' } } });
+      expect(switched.statusCode).toBe(200);
+      expect((await app.inject('/api/publish/status')).json()).toBeNull();
+    } finally {
+      finishDeploy({ stdout: '' });
+      await Promise.allSettled([first, second]);
+      await app.close();
+    }
   });
 
   it('助手发布预检保留作者正在确认的访客版', async () => {
@@ -1125,15 +1182,23 @@ it('用规范外观值撤销提案，区分提案已结束、缺失和损坏', a
     await app.listen({ host: '127.0.0.1', port: 0 });
     const connection = connectionFor(store)!;
     const target = { kind: 'theme', field: 'appearance' } as const;
+    await expect(sendLocal(connection, { action: 'propose', input: { changes: [] } })).rejects
+      .toMatchObject({ statusCode: 400, message: '请至少提供一项字段变更' });
+    const draft = draftArticle('still-draft', '正文');
+    expect(await sendLocal(connection, { action: 'save', kind: 'articles', id: draft.key, baseRevision: draft.revision, data: { status: 'published' } }))
+      .toMatchObject({ data: { status: 'draft' }, message: '稿件状态将在作者确认发布后自动更新' });
     const original = await sendLocal(connection, { action: 'read', target });
     const { theme, css } = JSON.parse(original.value);
     const baseline = fieldRevision(target, JSON.stringify({ theme, css }));
     expect(original.baseRevision).toBe(baseline);
+    await expect(sendLocal(connection, { action: 'propose', input: { changes: [{ target, baseRevision: baseline,
+      value: JSON.stringify({ css: '', theme: { ...theme, colors: { light: { accent: '#ddd' } } } }) }] } }))
+      .rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining('对比度') });
     const proposal = await sendLocal(connection, { action: 'propose', input: { changes: [{ target, baseRevision: baseline,
       value: JSON.stringify({ css: '', theme: { ...theme, colors: { light: { accent: '#1f4e5f' } } } }) }] } });
     const applied = await sendLocal(connection, { action: 'apply', id: proposal.id });
-    await expect(sendLocal(connection, { action: 'apply', id: proposal.id })).rejects.toMatchObject({ statusCode: 409 });
-    await expect(sendLocal(connection, { action: 'discard', id: applied.id })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(sendLocal(connection, { action: 'apply', id: proposal.id })).rejects.toMatchObject({ statusCode: 409, message: '提案已采纳' });
+    await expect(sendLocal(connection, { action: 'discard', id: applied.id })).rejects.toMatchObject({ statusCode: 404, message: expect.stringContaining('找不到该提案') });
     writeFileSync(store.path(`.cairn/proposals/${applied.id}.json`), '{');
     await expect(sendLocal(connection, { action: 'apply', id: applied.id })).rejects.toMatchObject({ statusCode: 500 });
     expect((await sendLocal(connection, { action: 'undo', id: applied.id })).kept).toEqual([]);

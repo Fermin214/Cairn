@@ -1,5 +1,6 @@
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, createReadStream, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, cpSync, createReadStream, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -16,7 +17,7 @@ import { visit } from 'unist-util-visit';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { isExampleWorkspace } from './workspace.ts';
 import { accountIdSchema, cfEntrypoint, cfEnvironment, cfError, cfProfile, cloudDeployment, cloudVersion, workersAddress } from './cloudflare.ts';
-import { commitIdSchema, firstPublicationSelection, freezeContent, publicationChanges, publicationSelection, publicationStatus, recordReceipt, selectionRevision, snapshot, snapshotPath } from './publication-state.ts';
+import { commitIdSchema, firstPublicationSelection, freezeContent, publicationChanges, publicationSelection, publicationStatus, selectionRevision, snapshot, snapshotPath } from './publication-state.ts';
 import type { Receipt, Selection } from './publication-state.ts';
 import { assertInsideRoot, hash, identifier, readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
 import { privateDirectory, readSettings } from './local-settings.ts';
@@ -28,7 +29,7 @@ import { originPath, origins } from './migration.ts';
 import { syncWriting } from './writing-sources.ts';
 import { resolvePublishDependencies } from './publish-dependencies.ts';
 import { validateThemeFile } from './theme-colors.ts';
-import type { PublishDependency } from '../contracts.ts';
+import type { PublishDependency, PublishProgress } from '../contracts.ts';
 
 const root = join(repositoryRoot, 'site');
 const require = createRequire(join(root, 'package.json'));
@@ -482,13 +483,37 @@ export function candidateFor(store: ContentStore, id: string) {
   return manifestSchema.parse(readJson(path));
 }
 
-function saveSnapshot(store: ContentStore, frozen: ContentStore, receipt: Receipt) {
+function replaceFile(path: string, text: string) {
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    writeText(temporary, text);
+    renameSync(temporary, path);
+  } finally { rmSync(temporary, { force: true }); }
+}
+
+function saveSnapshot(store: ContentStore, frozen: ContentStore, receipt: Receipt, saved = false) {
   const path = store.path(snapshotPath(receipt.accountId, receipt.worker));
-  mkdirSync(path, { recursive: true });
-  rmSync(join(path, 'input'), { recursive: true, force: true });
-  renameSync(frozen.root, join(path, 'input'));
-  recordReceipt(store, receipt);
-  return new ContentStore(join(path, 'input'));
+  const snapshotDir = saved ? receipt.snapshotDir : `snapshots/${receipt.id}/input`;
+  const input = join(path, snapshotDir ?? 'input');
+  const receiptFile = join(path, 'receipt.json');
+  const text = `${JSON.stringify({ ...receipt, snapshotDir }, null, 2)}\n`;
+  const active = store.path('.cairn/public/active.json');
+  if (!saved) {
+    rmSync(dirname(input), { recursive: true, force: true });
+    cpSync(frozen.root, input, { recursive: true });
+    replaceFile(receiptFile, text);
+  }
+  if (!saved || readText(active) !== text) replaceFile(active, text);
+  rmSync(store.path('.cairn/public/verify.json'), { force: true });
+  const snapshots = join(path, 'snapshots');
+  for (const name of existsSync(snapshots) ? readdirSync(snapshots) : []) {
+    if (name === receipt.id || !operationId.safeParse(name).success) continue;
+    try { rmSync(join(snapshots, name), { recursive: true, force: true }); } catch {}
+  }
+  if (snapshotDir?.startsWith('snapshots/')) {
+    try { rmSync(join(path, 'input'), { recursive: true, force: true }); } catch {}
+  }
+  return new ContentStore(input);
 }
 
 export async function adoptDeployment(store: ContentStore, input: z.infer<typeof adoptionInput>, deployment = cloudDeployment,
@@ -544,10 +569,90 @@ export async function adoptDeployment(store: ContentStore, input: z.infer<typeof
   });
 }
 
+type Deployment = NonNullable<Awaited<ReturnType<typeof cloudDeployment>>>;
+
+function deploymentIn(stdout: string): Deployment | undefined {
+  const versionId = stdout.match(/Current Version ID:\s*([a-f0-9-]{36})/i)?.[1];
+  if (versionId && /Deploy complete/i.test(stdout)) return { versionId, message: undefined, time: undefined };
+}
+
+export async function streamDeploy(file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv },
+  verify?: () => Promise<Deployment | undefined>) {
+  const child = spawn(file, args, { ...options, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '', stderr = '';
+  let finished = false, timedOut = false;
+  let reported: Deployment | undefined;
+  let confirmOutput!: (deployed: Deployment) => void;
+  const confirmed = new Promise<Deployment>(resolve => { confirmOutput = resolve; });
+  let exitCode: number | null = null;
+  let failure: Error | undefined;
+  let lastOutput = Date.now(), lastCheck = lastOutput;
+  let wake: (() => void) | undefined;
+  const wait = (ms: number) => new Promise<void>(resolve => {
+    const timer = setTimeout(() => wake?.(), ms);
+    wake = () => { wake = undefined; clearTimeout(timer); resolve(); };
+  });
+  child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+    stdout = (stdout + chunk).slice(-32_768);
+    lastOutput = Date.now();
+    if (verify && !reported && (reported = deploymentIn(stdout))) {
+      confirmOutput(reported);
+      wake?.();
+    }
+  });
+  child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+    stderr = (stderr + chunk).slice(-32_768);
+    lastOutput = Date.now();
+  });
+  child.once('error', error => { failure = error; wake?.(); });
+  child.once('close', code => { finished = true; exitCode = code; wake?.(); });
+  const deadline = Date.now() + 180_000;
+  const hardTimeout = setTimeout(() => {
+    timedOut = true;
+    child.kill('SIGKILL');
+    wake?.();
+  }, 180_000);
+  try {
+    while (true) {
+      if (failure) throw cfError(failure);
+      const last = finished || timedOut;
+      const interval = verify ? Math.max(lastOutput, lastCheck) + 15_000 - Date.now() : deadline - Date.now();
+      if (!last && !reported && interval > 0) {
+        await wait(interval);
+        continue;
+      }
+      const timeout = () => new StudioError(504, 'Cloudflare 部署超时，已保留发布候选，请重试。');
+      if (!verify) {
+        if (timedOut) throw timeout();
+        if (!finished) { await wait(1); continue; }
+        if (exitCode !== 0) throw cfError({ stdout, stderr });
+        return { stdout };
+      }
+      const deployed = reported ?? await Promise.race([confirmed, verify().catch(error => {
+        if (last && !timedOut) throw error;
+      })]);
+      if (deployed) {
+        if (!finished && !timedOut) await wait(3000);
+        return { stdout, deployed };
+      }
+      if (timedOut) throw timeout();
+      if (last && exitCode !== 0) throw cfError({ stdout, stderr });
+      if (last) throw new StudioError(502, 'Cloudflare 尚未确认此版本上线，已保留发布候选，请核对后重试。');
+      lastCheck = Date.now();
+    }
+  } finally {
+    clearTimeout(hardTimeout);
+    if (!finished && !timedOut) child.kill('SIGKILL');
+  }
+}
+
+type PublishStage = Exclude<PublishProgress['stage'], 'done' | 'failed'>;
+
 export async function applyCandidate(store: ContentStore, id: string, dryRun: boolean,
   confirm: (summary: ReturnType<typeof candidateSummary>) => Promise<boolean>,
   run: (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => Promise<{ stdout: string }> = runFile,
-  makeR2 = r2Client, deployment: typeof cloudDeployment | undefined = run === runFile ? cloudDeployment : undefined) {
+  makeR2 = r2Client, deployment: typeof cloudDeployment | undefined = run === runFile ? cloudDeployment : undefined,
+  onProgress?: (stage: PublishStage, message: string) => void) {
   const manifest = candidateFor(store, id);
   if (!dryRun && !manifest.accountId) throw new StudioError(400, '请先连接 Cloudflare，再准备访客版');
   if (!await confirm(candidateSummary(manifest))) throw new StudioError(403, '需要作者输入这次候选的完整 ID');
@@ -555,26 +660,37 @@ export async function applyCandidate(store: ContentStore, id: string, dryRun: bo
     const location = store.path(`${candidateDir}/${id}`);
     const dist = join(location, 'dist');
     const base = snapshot(store, manifest.accountId, manifest.worker);
-    if (manifest.siteId !== hash(store.root) || manifest.baseline !== base?.receipt.versionId || !existsSync(dist)) {
+    const staged = base?.receipt.id === id ? base : snapshot(store, manifest.accountId, manifest.worker, id);
+    if (manifest.siteId !== hash(store.root) || (!staged && manifest.baseline !== base?.receipt.versionId)) {
       throw new StudioError(409, '候选引用的内容已变化，请重新准备并确认');
     }
-    const online = !dryRun && deployment ? await deployment(manifest.accountId!, manifest.worker, { id, previous: manifest.onlineVersion }) : undefined;
-    const recovered = online?.versionId !== 'split' && online?.message === `Cairn ${id}` ? online : undefined;
+    const readDeployment = () => deployment?.(manifest.accountId!, manifest.worker, { id, previous: manifest.onlineVersion });
+    const matches = (online: Deployment | undefined) => online && online.versionId !== 'split' &&
+      (online.message === `Cairn ${id}` || staged?.receipt.versionId === online.versionId);
+    const online = dryRun ? undefined : await readDeployment();
+    const recovered = matches(online) ? online : undefined;
+    const saved = recovered && staged?.receipt.versionId === recovered.versionId ? staged : undefined;
+    if ((!recovered && !existsSync(dist)) || (staged && !saved)) {
+      throw new StudioError(409, '候选引用的内容已变化，请重新准备并确认');
+    }
     if (!dryRun && deployment && !recovered && online?.versionId !== manifest.onlineVersion) {
       throw new StudioError(409, '线上版本已变化，请重新准备访客版并核对目标。');
     }
     let unchanged = false;
-    await syncWriting(new MediaLibrary(store, false), record => manifest.scope === 'full' && store.get('articles', record.id)?.data.status === 'published' ||
-      manifest.select.some(item => item.kind === 'articles' && item.id === record.id && (!item.part || item.part === record.locale)), true);
-    try { unchanged = manifest.revision === selectedRevision(store, manifest.select, manifest.dependencies, manifest.scope === 'full'); }
+    try {
+      await syncWriting(new MediaLibrary(store, false), record => manifest.scope === 'full' && store.get('articles', record.id)?.data.status === 'published' ||
+        manifest.select.some(item => item.kind === 'articles' && item.id === record.id && (!item.part || item.part === record.locale)), true);
+      unchanged = manifest.revision === selectedRevision(store, manifest.select, manifest.dependencies, manifest.scope === 'full');
+    }
     catch (error) { if (!recovered) throw error; }
     if (!recovered && !unchanged) throw new StudioError(409, '候选引用的内容已变化，请重新准备并确认');
     const frozen = new ContentStore(join(location, 'input'));
     const mediaBefore = new Map(manifest.media.map(id => [id, readText(store.path(`media/${id}.json`))]));
     const result = { id, worker: manifest.worker, dryRun, url: manifest.url };
-    let versionId = recovered?.versionId;
+    let deployed = recovered;
     if (!recovered) {
       if (!dryRun && manifest.r2) {
+        onProgress?.('uploading', '正在上传本次发布的媒体');
         const r2 = readSettings(store.root).r2;
         if (!r2 || r2.accountId !== manifest.r2.accountId || r2.bucket !== manifest.r2.bucket || r2.publicBaseUrl !== manifest.r2.publicBaseUrl) {
           throw new StudioError(409, '候选的 R2 目标需要重新确认，请重新准备');
@@ -596,27 +712,29 @@ export async function applyCandidate(store: ContentStore, id: string, dryRun: bo
       for (const config of ['cloudflare.config.ts', 'wrangler.config.ts']) {
         writeText(join(location, config), `export { default } from ${JSON.stringify(pathToFileURL(join(repositoryRoot, config)).href)};\n`);
       }
+      onProgress?.('deploying', '正在部署到 Cloudflare');
+      const args = [cfEntrypoint, 'deploy', dist, '--profile', cfProfile, '--message', `Cairn ${id}`, ...(dryRun ? ['--dry-run'] : [])];
+      const options = { cwd: location, env: cfEnvironment(manifest.accountId, manifest.worker) };
+      const verify = async () => {
+        onProgress?.('verifying', '正在确认线上版本');
+        const current = await readDeployment();
+        return matches(current) ? current : undefined;
+      };
       let stdout: string;
-      try {
-        ({ stdout } = await run(process.execPath, [cfEntrypoint, 'deploy', dist, '--profile', cfProfile,
-          '--message', `Cairn ${id}`, ...(dryRun ? ['--dry-run'] : [])], {
-          cwd: location, env: cfEnvironment(manifest.accountId, manifest.worker),
-        }));
-      } catch (error) { throw cfError(error); }
-      if (dryRun) return { ...result, summary: stdout.trim() };
-      versionId = stdout.match(/Current Version ID:\s*([a-f0-9-]{36})/i)?.[1];
-      const hasCompleteReceipt = !!versionId && /Deploy complete/i.test(stdout);
-      if (!hasCompleteReceipt && deployment) {
-        const verified = await deployment(manifest.accountId!, manifest.worker, { id, previous: manifest.onlineVersion });
-        if (verified && verified.versionId !== 'split' && verified.message === `Cairn ${id}`) {
-          versionId = verified.versionId;
-        }
+      if (run === runFile) {
+        ({ stdout, deployed } = await streamDeploy(process.execPath, args, options, dryRun ? undefined : verify));
+      } else {
+        try { ({ stdout } = await run(process.execPath, args, options)); }
+        catch (error) { throw cfError(error); }
+        if (!dryRun) deployed = deploymentIn(stdout) ?? (deployment ? await verify() : undefined);
       }
-      if (!versionId) throw new StudioError(502, 'Cloudflare 未返回成功部署回执，请先到控制台核对这个站点的部署记录。');
+      if (dryRun) return { ...result, summary: stdout.trim() };
+      if (!deployed) throw new StudioError(502, 'Cloudflare 未返回成功部署回执，请先到控制台核对这个站点的部署记录。');
     }
-    const receipt: Receipt = { id, worker: manifest.worker, accountId: manifest.accountId!, url: manifest.url, versionId: versionId!,
-      program: manifest.program, time: recovered?.time ?? new Date().toISOString(), routes: manifest.routes, media: manifest.media };
-    const published = saveSnapshot(store, frozen, receipt);
+    onProgress?.('finalizing', '正在保存快照并同步本地稿件');
+    const receipt: Receipt = saved?.receipt ?? { id, worker: manifest.worker, accountId: manifest.accountId!, url: manifest.url, versionId: deployed!.versionId,
+      program: manifest.program, time: deployed!.time ?? new Date().toISOString(), routes: manifest.routes, media: manifest.media };
+    const published = saveSnapshot(store, frozen, receipt, !!saved);
     for (const { file, objectKey, id } of manifest.r2?.uploads ?? []) {
       const cache = cachedMediaPath(store, id, objectKey);
       mkdirSync(dirname(cache), { recursive: true });
@@ -635,12 +753,16 @@ export async function applyCandidate(store: ContentStore, id: string, dryRun: bo
       }
       store.save('media', id, { data: after });
     }
-    for (const item of unchanged ? manifest.select : []) {
-      if (item.part || (item.kind !== 'articles' && item.kind !== 'gallery')) continue;
-      const current = store.get(item.kind, item.id);
+    const checked = new Set<string>();
+    for (const item of manifest.select) {
+      if (item.kind !== 'articles' && item.kind !== 'gallery') continue;
+      const key = `${item.kind}/${item.id}`;
+      if (checked.has(key)) continue;
+      checked.add(key);
+      const current = store.getValid(item.kind, item.id);
       const online = published.get(item.kind, item.id);
       if (current?.data.status === 'draft' && online && JSON.stringify({ ...current.data, status: 'published' }) === JSON.stringify(online.data) &&
-          Object.entries(current.body ?? {}).every(([locale, body]) => splitMarkdown(body ?? '').markdownText.trimEnd() === (online.body?.[locale as 'zh' | 'en'] ?? '').trimEnd())) {
+          (['zh', 'en'] as const).every(locale => splitMarkdown(current.body?.[locale] ?? '').markdownText.trimEnd() === (online.body?.[locale] ?? '').trimEnd())) {
         writeJson(store.path(store.files(item.kind, item.id)[0]), online.data);
       }
     }

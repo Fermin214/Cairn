@@ -28,10 +28,24 @@ export function mapPreviewToStudioHash(route = '') {
     ? section : 'overview';
 }
 
+export type StudioPreviewEntry = { kind: 'articles' | 'gallery'; id: string };
+
+export function mapStudioHashToPreviewRoute(hash: string): { route: string; entry?: StudioPreviewEntry } | undefined {
+  const [section, key] = hash.replace(/^#/, '').split('/');
+  if (section === 'articles' || section === 'gallery') {
+    const route = section === 'articles' ? 'writing' : 'gallery';
+    if (!key) return { route };
+    try { return { route, entry: { kind: section, id: decodeURIComponent(key) } }; }
+    catch { return { route }; }
+  }
+  if (['games', 'notes', 'projects', 'about'].includes(section)) return { route: section };
+}
+
 export function buildStudioSwitchUrl(studioUrl: string, viewState?: CairnViewState, selection?: CairnSelectionRef, studioKey?: string) {
   const url = new URL(studioUrl);
   const route = viewState?.route ?? '';
-  const destination = studioKey ? `articles/${encodeURIComponent(studioKey)}` : viewState ? mapPreviewToStudioHash(route) : '';
+  const mapped = viewState ? mapPreviewToStudioHash(route) : '';
+  const destination = studioKey ? `${mapped.startsWith('gallery/') ? 'gallery' : 'articles'}/${encodeURIComponent(studioKey)}` : mapped;
   if (viewState) {
     url.searchParams.set('siteRoute', route);
     if (viewState.locale) url.searchParams.set('locale', viewState.locale);

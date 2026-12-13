@@ -1,6 +1,6 @@
 {
   "name": "cairn-dsh-plugin",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "type": "module",
   "license": "MIT",
   "description": "Open a local Cairn site and share an explicit page selection with DeepSeek Harness.",

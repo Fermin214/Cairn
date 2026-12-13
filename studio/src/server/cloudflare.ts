@@ -127,19 +127,20 @@ export async function workersAddress(id: string, worker: string) {
   return `https://${worker}.${result.subdomain}.workers.dev`;
 }
 
-async function workerRecord(accountId: string, worker: string, command: string[]) {
+async function workerRecord(accountId: string, worker: string, command: string[], deadline: number) {
   const { stdout } = await runFile(process.execPath, [cfEntrypoint, 'workers', ...command, '--worker', worker, '--profile', cfProfile, '--quiet'],
-    { cwd: repositoryRoot, env: cfEnvironment(accountId) });
+    { cwd: repositoryRoot, env: cfEnvironment(accountId), timeout: Math.max(1, deadline - Date.now()), windowsHide: true });
   return JSON.parse(stdout) as unknown;
 }
 
 const annotations = z.object({ 'workers/message': z.string().optional() }).optional();
 
 export async function cloudDeployment(accountId: string, worker: string, candidate?: { id: string; previous?: string }) {
+  const deadline = Date.now() + 20_000;
   try {
     const parsed = z.object({ deployments: z.array(z.object({ created_on: z.string().optional(), annotations,
       versions: z.array(z.object({ version_id: z.string(), percentage: z.number() })) })) });
-    const raw = await workerRecord(accountId, worker, ['deployments', 'list']);
+    const raw = await workerRecord(accountId, worker, ['deployments', 'list'], deadline);
     const deployed = parsed.parse(Array.isArray(raw) ? { deployments: raw } : raw).deployments[0];
     if (!deployed?.versions.length) return;
     const { versions } = deployed;
@@ -147,7 +148,7 @@ export async function cloudDeployment(accountId: string, worker: string, candida
     const versionId = versions[0].version_id;
     let message = deployed.annotations?.['workers/message'];
     if (candidate && versionId !== candidate.previous && message !== `Cairn ${candidate.id}`) {
-      const version = z.object({ annotations }).parse(await workerRecord(accountId, worker, ['versions', 'get', versionId]));
+      const version = z.object({ annotations }).parse(await workerRecord(accountId, worker, ['versions', 'get', versionId], deadline));
       message = version.annotations?.['workers/message'];
     }
     return { versionId, message, time: deployed.created_on };

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Input, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client';
-import { buildStudioSwitchUrl } from './client-helpers.ts';
-import type { CairnViewState, DshSidebarRight } from './client-helpers.ts';
+import { buildStudioSwitchUrl, mapStudioHashToPreviewRoute } from './client-helpers.ts';
+import type { CairnViewState, DshSidebarRight, StudioPreviewEntry } from './client-helpers.ts';
 
-export { openCairn, buildStudioSwitchUrl, mapPreviewToStudioHash } from './client-helpers.ts';
+export { openCairn, buildStudioSwitchUrl, mapPreviewToStudioHash, mapStudioHashToPreviewRoute } from './client-helpers.ts';
 export const CAIRN_PACKAGE_ID = 'cairn-dsh-plugin';
 export const CAIRN_ROW_CONFIG_KEY = 'cairn-dsh-plugin#cairn';
 export const CAIRN_TAB_ID = 'cairn-dsh-plugin/preview';
@@ -319,12 +319,13 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
     activeChange.current = undefined;
     studioKey.current = undefined;
     lastPreviewDestination.current = undefined;
+    studioEntryHash.current = undefined;
   }
 
-  async function showPreview(proposal?: string, from = view.current, refresh = false) {
+  async function showPreview(proposal?: string, from = view.current, refresh = false, entry?: StudioPreviewEntry) {
     const revision = scope.current;
-    const result = await callApi('preview', { sessionId, proposal, route: from?.locale === 'en' ? `en/${from.route ?? ''}` : from?.route, scrollY: from?.scrollY, refresh });
-    if (revision !== scope.current || connection.current && result.generation !== connection.current.generation) return;
+    const result = await callApi('preview', { sessionId, proposal, route: from?.locale === 'en' ? `en/${from.route ?? ''}` : from?.route, entry, scrollY: from?.scrollY, refresh });
+    if (revision !== scope.current || connection.current && result.generation !== connection.current.generation) return false;
     connection.current = { generation: Number(result.generation), studioUrl: String(result.studioUrl), ready: true };
     studioKey.current = result.studioKey as string | undefined;
     const url = String(result.url);
@@ -332,6 +333,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
     setFrame({ url, studioUrl: String(result.studioUrl) });
     setActive(proposal);
     activeChange.current = proposal;
+    return true;
   }
 
   function studioAddress() {
@@ -339,6 +341,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
   }
 
   const lastPreviewDestination = useRef<string>(undefined);
+  const studioEntryHash = useRef<string>(undefined);
 
   function openStudio() {
     void task(async () => {
@@ -352,12 +355,27 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
       const address = studioAddress();
       if (!address) return;
       const url = new URL(address);
-      if (!studioFrame) setStudioFrame(address);
-      else if (url.hash && url.hash !== lastPreviewDestination.current) {
+      if (!studioFrame) {
+        studioEntryHash.current = url.hash;
+        setStudioFrame(address);
+      } else if (url.hash && url.hash !== lastPreviewDestination.current) {
+        studioEntryHash.current = url.hash;
         studio.current?.contentWindow?.postMessage({ type: 'cairn:studio-navigate', hash: url.hash }, url.origin);
+      } else {
+        studioEntryHash.current = studioLocation.current && new URL(studioLocation.current).hash;
       }
       lastPreviewDestination.current = url.hash;
       setMode('studio');
+    });
+  }
+
+  function openPreview() {
+    if (mode === 'preview') return;
+    const hash = studioLocation.current && new URL(studioLocation.current).hash;
+    const destination = hash && hash !== studioEntryHash.current ? mapStudioHashToPreviewRoute(hash) : undefined;
+    if (!destination) { setMode('preview'); return; }
+    void task(async () => {
+      if (await showPreview(active, { route: destination.route, locale: view.current?.locale }, false, destination.entry)) setMode('preview');
     });
   }
 
@@ -378,7 +396,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
     if (url) window.open(url, '_blank', 'noopener,noreferrer');
   }
 
-  async function task(work: () => Promise<void>) {
+  async function task(work: () => Promise<unknown>) {
     const revision = scope.current;
     setBusy(true); setError('');
     try { await work(); }
@@ -451,7 +469,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
   return <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, gap: 8, padding: 8, boxSizing: 'border-box' }}>
     <div style={{ ...toolbar, justifyContent: 'space-between' }}>
       <div role="group" aria-label="Cairn 视图" style={toolbar}>
-        <Button size="sm" variant={mode === 'preview' ? 'outline' : 'ghost'} aria-pressed={mode === 'preview'} onClick={() => setMode('preview')}>预览</Button>
+        <Button size="sm" variant={mode === 'preview' ? 'outline' : 'ghost'} aria-pressed={mode === 'preview'} disabled={busy} onClick={openPreview}>预览</Button>
         <Button size="sm" variant={mode === 'studio' ? 'outline' : 'ghost'} aria-pressed={mode === 'studio'} disabled={!frame || busy} onClick={openStudio}>工作台</Button>
       </div>
       <div style={toolbar}>
@@ -460,9 +478,9 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
         <Button size="sm" variant="ghost" onClick={() => setSettingsOpen(true)}>设置</Button>
       </div>
     </div>
-    {mode === 'preview' && selection && <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 4, border: '1px solid var(--dsw-alias-border-default)', borderRadius: 6, paddingInline: 8 }}>
+    {mode === 'preview' && retryQuote && selection && !selection.consumed && <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 4, border: '1px solid var(--dsw-alias-border-default)', borderRadius: 6, paddingInline: 8 }}>
       <span title={selection.label} style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selection.label || '页面选区'}</span>
-      {retryQuote && <Button size="sm" variant="ghost" style={{ flexShrink: 0 }} onClick={() => void task(() => quote(selection, true))}>引用到聊天</Button>}
+      <Button size="sm" variant="ghost" disabled={busy} style={{ flexShrink: 0 }} onClick={() => void task(() => quote(selection, true))}>引用到聊天</Button>
       <Button size="sm" variant="ghost" style={{ borderInlineStart: '1px solid var(--dsw-alias-border-default)', flexShrink: 0 }} aria-label="清除选区" onClick={() => void task(async () => {
         const revision = scope.current;
         await callApi('selection', { sessionId, clear: true });
@@ -511,7 +529,13 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
 const cairnQuoteIdentity = (selection: CairnSelection) => `版本 ${selection.baseRevision.slice(0, 8)} · ${new Date(selection.sharedAt).toLocaleTimeString()}`;
 
 function CairnHeaderButton({ open }: { open: () => void }) {
-  return <Button size="sm" variant="ghost" style={{ flexShrink: 0, whiteSpace: 'nowrap' }} onClick={open}>Cairn</Button>;
+  return <Button size="sm" variant="ghost" title="打开 Cairn 工作台" aria-label="打开 Cairn 工作台" style={{ flexShrink: 0 }} onClick={open}>
+    <svg width="18" height="18" viewBox="9 6 18 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <rect x="11" y="23" width="14" height="5" rx="2.5" />
+      <rect x="13" y="16" width="10" height="4.5" rx="2.25" />
+      <circle cx="18" cy="10.5" r="2.75" />
+    </svg>
+  </Button>;
 }
 
 export const inject = ['slots'];

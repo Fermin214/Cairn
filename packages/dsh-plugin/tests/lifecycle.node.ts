@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import vm from 'node:vm';
-import { buildStudioSwitchUrl, mapPreviewToStudioHash, openCairn } from '../src/client-helpers.ts';
+import { buildStudioSwitchUrl, mapPreviewToStudioHash, mapStudioHashToPreviewRoute, openCairn } from '../src/client-helpers.ts';
 import { discoverCairnSetup, readPluginOverride, siteIdOf, writePluginOverride } from '../src/discover.ts';
 import { ConnectionRejected, LocalStudio } from '../src/lifecycle.ts';
 
@@ -105,6 +105,10 @@ test('supports DSH 0.3.0-rc.1 compatibility, site discovery, switch URL mapping,
     assert.equal(mapPreviewToStudioHash('/'), 'home');
     assert.equal(mapPreviewToStudioHash('en/writing/hello-world'), 'articles/hello-world');
     assert.equal(mapPreviewToStudioHash('en/gallery/outer-wilds'), 'gallery/outer-wilds');
+    assert.deepEqual(mapStudioHashToPreviewRoute('#articles/%E6%9D%BE'), { route: 'writing', entry: { kind: 'articles', id: '松' } });
+    assert.deepEqual(mapStudioHashToPreviewRoute('#gallery/album-id'), { route: 'gallery', entry: { kind: 'gallery', id: 'album-id' } });
+    for (const route of ['games', 'notes', 'projects', 'about']) assert.deepEqual(mapStudioHashToPreviewRoute(`#${route}`), { route });
+    for (const route of ['overview', 'settings', 'home']) assert.equal(mapStudioHashToPreviewRoute(`#${route}`), undefined);
     assert.equal(
       buildStudioSwitchUrl('http://127.0.0.1:4322/', { route: '', locale: 'en' }),
       'http://127.0.0.1:4322/?siteRoute=&locale=en#home',
@@ -288,6 +292,8 @@ test('built host registers the workbench actions with examples and required argu
   assert.deepEqual(tool.parameters.properties.action.enum, actions);
   for (const action of actions) assert(tool.description.includes(`"action":"${action}","args":`));
   await assert.rejects(tool.execute({ action: 'preferences' }, { agent: { session: { id: 'fixture' } } }), /args\.subaction/);
+  await assert.rejects(tool.execute({ action: 'preferences', args: { subaction: 'apply', partition: '错误分区', text: '规则' } },
+    { agent: { session: { id: 'fixture' } } }), /视觉审美、写作口吻、翻译、禁忌/);
 });
 
 test('an interrupted write is not replayed and a response from the old configuration is discarded', async () => {

@@ -11,7 +11,7 @@ import { CandidatePreview, candidateInput, prepareCandidate, UnresolvedPublishDe
 import { discardSession, editsInput, cleanupStaleProposals, listProposals, readField, readProposal, runEdit,
   entryValues, mergeEntry, mergeFields, undoPath, withEditLock } from './edits.ts';
 import { preferenceCommandInput, preferenceSnapshot, preferenceUndoSchema, runPreferenceCommand, undoPreferences } from './preferences.ts';
-import { publicationChanges, publicationStatus, publishedMediaUsage } from './publication-state.ts';
+import { publicationChanges, publicationStatus, publishedMediaUsage, snapshotInputPath } from './publication-state.ts';
 import { obsidianVaultRoot, privateDirectory, readSettings } from './local-settings.ts';
 import type { Preview } from './preview.ts';
 import { ContentStore, kinds, revisionSchema, saveSchema } from './store.ts';
@@ -25,7 +25,7 @@ import { validateThemeFile } from './theme-colors.ts';
 import { validationMessage } from './validation.ts';
 import { isExampleWorkspace } from './workspace.ts';
 import { gameSchema, homeContentBlocks, homeCopyFields, locales, noteSchema, parseMarkdown, nowSchema, operationId,
-  publishedAlbumSchema, publishedArticleSchema, resolveHomeConfig, sessionSchema, siteSchema, targetLabel, targetSchema, themeSchema, validateTheme } from '@cairn/shared';
+  publishedAlbumSchema, publishedArticleSchema, resolveHomeConfig, sessionSchema, siteSchema, targetLabel, targetSchema, themeSchema } from '@cairn/shared';
 
 export const connectionSchema = z.object({ port: z.number().int().min(1).max(65535), token: z.string().regex(/^[a-f\d]{64}$/),
   pid: z.number().int().positive(), owner: z.enum(['studio', 'cli', 'plugin']) });
@@ -57,6 +57,7 @@ const localContentCommand = z.discriminatedUnion('action', [
 ]);
 const serviceCommand = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('preview'), session: sessionSchema.default('local'), proposal: operationId.optional(), route: z.string().max(400).optional(),
+    entry: z.strictObject({ kind: z.enum(['articles', 'gallery']), id: z.string().min(1) }).optional(),
     scrollY: z.number().min(0).optional(), refresh: z.boolean().optional(), stop: z.boolean().optional() }),
   z.strictObject({ action: z.literal('preview-stop') }),
   z.strictObject({ action: z.literal('connection') }),
@@ -81,6 +82,9 @@ export function parseLocalCommand(input: unknown) {
     }
   }
   const issues = variant.safeParse(input).error?.issues ?? parsed.error.issues;
+  if (action.data.action === 'propose' && issues.some(issue => issue.code === 'too_small' && issue.path.join('.') === 'input.changes')) {
+    throw new StudioError(400, '请至少提供一项字段变更');
+  }
   throw new StudioError(400, issues.map(issue => `${issue.path.join('.') || action.data.action}：${
     issue.code === 'invalid_type' ? `请填写有效的${({ string: '文字', number: '数字', boolean: '布尔值', array: '数组', object: '对象' } as Record<string, string>)[issue.expected] ?? '参数'}`
       : issue.code === 'unrecognized_keys' ? `不支持参数 ${issue.keys.join('、')}`
@@ -300,11 +304,12 @@ function mergeSave<T>(value: T, data: unknown, before: unknown, baseRevision: st
 
 async function saveContent(store: ContentStore, input: Extract<ContentCommand, { action: 'save' }>) {
   const { kind, group, baseRevision, before } = input;
+  const requestedPublish = z.object({ status: z.literal('published') }).safeParse(input.data).success;
+  const draftNotice = (data: unknown) => requestedPublish && z.object({ status: z.literal('draft') }).safeParse(data).success
+    ? { message: '稿件状态将在作者确认发布后自动更新' } : {};
   if (kind === 'appearance') {
     const current = appearance(store);
     const next = mergeSave(current, input.data, before?.data, baseRevision, z.object({ theme: themeSchema, css: z.string().max(100_000) }));
-    const issues = validateTheme(next.theme).issues;
-    if (issues.length) throw new StudioError(400, issues.map(issue => `${issue.mode} ${issue.use}：${issue.ratio.toFixed(2)}:1，最低 ${issue.minimum}:1`).join('；'));
     saveAppearance(store, next);
     const after = appearance(store);
     return { kind, data: after, revision: revisionOf(after), ...(revisionOf(current) !== revisionOf(after) ? recordOperation(store, { appearance: { before: current, after } }) : {}) };
@@ -323,7 +328,8 @@ async function saveContent(store: ContentStore, input: Extract<ContentCommand, {
     const next = current ? mergeSave(current, data, before?.data, baseRevision, schema) : schema.parse(data);
     const updated = current ? items.map(item => item.id === id ? next : item) : [...items, next];
     const entry = kind === 'now' ? store.save('now', 'index', { data: updated }) : store.save('site', 'index', { data: { ...site.data, [field]: updated } });
-    return { kind, id, data: next, revision: revisionOf(next), ...recordOperation(store, { entries: [entryChange(entry.kind, 'index', kind === 'now' ? now : site, entry)] }) };
+    return { kind, id, data: next, revision: revisionOf(next), ...draftNotice(next),
+      ...recordOperation(store, { entries: [entryChange(entry.kind, 'index', kind === 'now' ? now : site, entry)] }) };
   }
   const entry = store.get(kind, id);
   const baseline = entry?.revision === baseRevision ? entry?.data : input.before?.data ?? entry?.data;
@@ -376,7 +382,7 @@ async function saveContent(store: ContentStore, input: Extract<ContentCommand, {
     if (!operation.operationId) throw failure;
     return { ...saved, ...operation, partial: true, message: `部分改动已保存，可以撤销。${(failure as Error).message}` };
   }
-  return { ...saved, ...operation };
+  return { ...saved, ...operation, ...draftNotice(saved.data) };
 }
 
 const categorySchema = z.object({ id: identifier, label: z.object({ zh: z.string().trim().min(1).optional(), en: z.string().trim().min(1).optional() })
@@ -385,9 +391,18 @@ const nowItemSchema = nowSchema.element;
 
 function publishedSnapshots(store: ContentStore) {
   const directory = store.path('.cairn/public');
-  return existsSync(directory) ? readdirSync(directory, { withFileTypes: true }).flatMap(item =>
-    item.isDirectory() && existsSync(store.path(`.cairn/public/${item.name}/receipt.json`))
-      ? [new ContentStore(store.path(`.cairn/public/${item.name}/input`))] : []) : [];
+  return existsSync(directory) ? readdirSync(directory, { withFileTypes: true }).flatMap(item => {
+    const root = `.cairn/public/${item.name}`;
+    if (!item.isDirectory() || !existsSync(store.path(`${root}/receipt.json`))) return [];
+    const input = snapshotInputPath(store, root, 'receipt.json');
+    return existsSync(store.path(`${input}/site.json`)) ? [new ContentStore(store.path(input))] : [];
+  }) : [];
+}
+
+function studioKeyForRoute(store: ContentStore, route?: string) {
+  const match = route?.match(/^\/?(?:en\/)?(writing|gallery)\/([^/]+)/);
+  if (!match || match[1] === 'gallery' && match[2] === 'all') return undefined;
+  return store.list(match[1] === 'writing' ? 'articles' : 'gallery', true).find(entry => entry.data.slug === match[2])?.key;
 }
 
 function mediaUsage(store: ContentStore, entry: Entry<'media'>) {
@@ -766,6 +781,11 @@ export class LocalCommands extends WorkbenchCommands {
         const changed = await syncWriting(new MediaLibrary(store, false));
         const base = await preview.start(store.root, writingPaths(store));
         const address = new URL(command.route ? `./${command.route.replace(/^\/+/, '')}` : '', base);
+        if (command.entry) {
+          const { kind, id } = command.entry;
+          const entry = store.getValid(kind, id);
+          if (entry) address.pathname = `${address.pathname.replace(/\/+$/, '')}/${encodeURIComponent(entry.data.slug)}/`;
+        }
         if (proposal) {
           address.searchParams.set('cairn-proposal', proposal.id);
           address.searchParams.set('cairn-session', command.session);
@@ -777,12 +797,10 @@ export class LocalCommands extends WorkbenchCommands {
         this.sessions.add(command.session);
         if (changed) this.changed?.(store, { kind: 'articles', source: 'external' });
         if (command.refresh || changed) await preview.notifyContentChanged();
-        const articleSlug = address.pathname.match(/^\/(?:en\/)?writing\/([^/]+)/)?.[1];
-        const article = articleSlug && store.list('articles', true).find(entry => entry.data.slug === articleSlug);
         return {
           url: address.href,
           studioUrl: `http://127.0.0.1:${binding.connection.port}/`,
-          studioKey: article ? article.key : undefined,
+          studioKey: studioKeyForRoute(store, address.pathname),
           siteId: hash(store.root),
           session: command.session,
           proposals: listProposals(store, command.session, this.sessions).map(item => ({ id: item.id, label: item.label, count: item.changes.length })),
@@ -792,9 +810,7 @@ export class LocalCommands extends WorkbenchCommands {
       case 'selection': {
         if (command.clear) preview.clearSelection(command.session, true);
         const viewState = preview.viewState(command.session) ?? null;
-        const articleSlug = viewState?.route?.replace(/^\/+/, '').match(/^(?:en\/)?writing\/([^/]+)/)?.[1];
-        const article = articleSlug && store.list('articles', true).find(entry => entry.data.slug === articleSlug);
-        const studioKey = article ? article.key : undefined;
+        const studioKey = studioKeyForRoute(store, viewState?.route);
         if (command.viewOnly) return { viewState, studioKey };
         const selection = preview.selection(command.session);
         if (!selection) return { selection: null, message: selectionHelp, viewState, studioKey };

@@ -28,27 +28,36 @@ export const receiptSchema = z.object({ id: z.uuid(), accountId: z.string(), wor
 export type Receipt = z.infer<typeof receiptSchema>;
 const targetKey = (accountId: string | undefined, worker: string) => `${accountId ?? 'local'}-${worker}`;
 export const snapshotPath = (accountId: string | undefined, worker: string) => `.cairn/public/${targetKey(accountId, worker)}`;
+function readReceipt(store: ContentStore, path: string) {
+  const file = store.path(path);
+  return existsSync(file) ? receiptSchema.parse(readJson(file)) : undefined;
+}
+function snapshotReceipt(store: ContentStore, root: string) {
+  const active = readReceipt(store, '.cairn/public/active.json');
+  return active && snapshotPath(active.accountId, active.worker) === root ? active : readReceipt(store, `${root}/receipt.json`);
+}
 export function snapshotInputPath(store: ContentStore, root: string, manifest: string) {
   if (manifest === 'receipt.json') {
     try {
-      const receipt = receiptSchema.parse(readJson(store.path(`${root}/${manifest}`)));
-      return `${root}/${receipt.snapshotDir ?? 'input'}`;
+      const receipt = snapshotReceipt(store, root);
+      return `${root}/${receipt?.snapshotDir ?? 'input'}`;
     } catch { return `${root}/input`; }
   }
   return `${root}/input`;
 }
-export function snapshot(store: ContentStore, accountId: string | undefined, worker: string) {
-  const path = snapshotPath(accountId, worker);
-  if (!existsSync(store.path(`${path}/receipt.json`))) return undefined;
-  const receipt = receiptSchema.parse(readJson(store.path(`${path}/receipt.json`)));
-  const inputDir = store.path(`${path}/${receipt.snapshotDir ?? 'input'}`);
+function snapshotFromReceipt(store: ContentStore, receipt: Receipt) {
+  const inputDir = store.path(`${snapshotPath(receipt.accountId, receipt.worker)}/${receipt.snapshotDir ?? 'input'}`);
   if (!existsSync(`${inputDir}/site.json`)) return undefined;
   return { receipt, store: new ContentStore(inputDir) };
 }
+export function snapshot(store: ContentStore, accountId: string | undefined, worker: string, pendingId?: string) {
+  const path = snapshotPath(accountId, worker);
+  const receipt = pendingId ? readReceipt(store, `${path}/receipt.json`) : snapshotReceipt(store, path);
+  if (receipt && (!pendingId || receipt.id === pendingId)) return snapshotFromReceipt(store, receipt);
+}
 export function publicationStatus(store: ContentStore) {
-  const file = store.path('.cairn/public/active.json');
-  const active = existsSync(file) ? receiptSchema.parse(readJson(file)) : undefined;
-  const last = active && snapshot(store, active.accountId, active.worker);
+  const active = readReceipt(store, '.cairn/public/active.json');
+  const last = active && snapshotFromReceipt(store, active);
   const pending = existsSync(store.path('.cairn/public/verify.json'));
   return { state: (pending ? 'unverified' : last ? 'live' : existsSync(store.path('.cairn/new-site.json')) ? 'new' : 'unverified') as 'live' | 'new' | 'unverified', last };
 }
