@@ -1034,9 +1034,10 @@ it('首次部署缺少英文回执短语时通过云端部署记录匹配标记�
   const candidate = await prepareCandidate(store, visitor, {
     worker: 'cairn',
     accountId: '0123456789abcdef0123456789abcdef',
+    url: 'https://cairn.example.workers.dev',
     select: changes.filter(c => !c.error).map(({ kind, id, part }) => ({ kind, id, part })),
     full: true,
-  }, async () => undefined, async () => 'https://cairn.example.workers.dev');
+  }, async () => undefined);
   await visitor.stop();
   let deployCalls = 0;
   let verifyCalls = 0;
@@ -1053,11 +1054,11 @@ it('首次部署缺少英文回执短语时通过云端部署记录匹配标记�
     async (_accountId, _worker, check) => {
       verifyCalls++;
       if (verifyCalls === 1) return undefined;
-      return { versionId: '11111111-2222-3333-4444-555555555555', message: `Cairn ${check?.id}` };
+      return { versionId: '11111111-2222-3333-4444-555555555555', message: `Cairn ${check?.id}`, time: undefined };
     },
   );
   expect(deployCalls).toBe(1);
-  expect(deployed.versionId).toBe('11111111-2222-3333-4444-555555555555');
+  expect(deployed).toMatchObject({ versionId: '11111111-2222-3333-4444-555555555555' });
 }, 30_000);
 
 it('合并重复前景对比度告警、收紧紧凑首页间距并兼容旧首页配置', () => {

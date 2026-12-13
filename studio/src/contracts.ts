@@ -98,6 +98,7 @@ export interface Overview {
   };
   git: { enabled: boolean; branch?: string; remote?: string; unpushed?: boolean };
   publication?: { state: 'live' | 'new' | 'unverified'; last?: PublicationReceipt; changes: PublishChange[] };
+  activePublish?: PublishProgress;
   previewUrl?: string;
   ffmpeg: boolean;
   r2: boolean;
@@ -150,6 +151,17 @@ export interface PublishChange extends PublishSelection {
   after?: string;
 }
 export interface PublicationReceipt { accountId: string; worker: string; url: string; time: string }
+export interface PublishProgress {
+  id: string;
+  worker: string;
+  stage: 'uploading' | 'deploying' | 'verifying' | 'finalizing' | 'done' | 'failed';
+  message: string;
+  startedAt: number;
+  updatedAt: number;
+  url?: string;
+  accessOk?: boolean;
+  error?: string;
+}
 
 export type CloudflareAccount = { id: string; name: string };
 export type CloudflareLogin = { state: 'idle' } | { state: 'waiting'; mode: 'browser' | 'device'; url?: string; code?: string }

@@ -23,15 +23,27 @@ export type Change = PublishChange;
 export const commitIdSchema = z.string().regex(/^[a-f0-9]{40}$/i);
 export const receiptSchema = z.object({ id: z.uuid(), accountId: z.string(), worker: identifier, url: z.url(), versionId: z.string().min(1),
   program: z.string(), time: z.string(), routes: z.array(z.string()), media: z.array(z.string()),
+  snapshotDir: z.string().regex(/^(?:input|snapshots\/[a-z0-9-]+\/input)$/i).optional(),
   actions: z.object({ contentCommit: commitIdSchema, run: z.url() }).optional() });
 export type Receipt = z.infer<typeof receiptSchema>;
 const targetKey = (accountId: string | undefined, worker: string) => `${accountId ?? 'local'}-${worker}`;
 export const snapshotPath = (accountId: string | undefined, worker: string) => `.cairn/public/${targetKey(accountId, worker)}`;
+export function snapshotInputPath(store: ContentStore, root: string, manifest: string) {
+  if (manifest === 'receipt.json') {
+    try {
+      const receipt = receiptSchema.parse(readJson(store.path(`${root}/${manifest}`)));
+      return `${root}/${receipt.snapshotDir ?? 'input'}`;
+    } catch { return `${root}/input`; }
+  }
+  return `${root}/input`;
+}
 export function snapshot(store: ContentStore, accountId: string | undefined, worker: string) {
   const path = snapshotPath(accountId, worker);
   if (!existsSync(store.path(`${path}/receipt.json`))) return undefined;
   const receipt = receiptSchema.parse(readJson(store.path(`${path}/receipt.json`)));
-  return { receipt, store: new ContentStore(store.path(`${path}/input`)) };
+  const inputDir = store.path(`${path}/${receipt.snapshotDir ?? 'input'}`);
+  if (!existsSync(`${inputDir}/site.json`)) return undefined;
+  return { receipt, store: new ContentStore(inputDir) };
 }
 export function publicationStatus(store: ContentStore) {
   const file = store.path('.cairn/public/active.json');
@@ -61,7 +73,9 @@ export function publishedMediaUsage(store: ContentStore, objectKey: string) {
       if (!entry.isDirectory()) continue;
       const root = `${directory}/${entry.name}`;
       if (!existsSync(store.path(`${root}/${manifest}`))) continue;
-      const input = new ContentStore(store.path(`${root}/input`));
+      const inputPath = snapshotInputPath(store, root, manifest);
+      if (!existsSync(store.path(inputPath))) continue;
+      const input = new ContentStore(store.path(inputPath));
       if (input.list('media').some(({ data }) => data.objectKey === objectKey)) return usage;
     }
   }

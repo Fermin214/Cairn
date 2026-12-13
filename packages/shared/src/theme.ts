@@ -89,9 +89,47 @@ export function paletteFromImage(sample: [number, number, number], mode: ColorMo
   return palette;
 }
 
-export function themeCss(theme: Theme) {
+export function adjustThemeContrast(theme: Theme, mode: ColorMode) {
+  const parsed = themeSchema.parse(theme);
+  const base = { ...defaultColors[mode], ...parsed.colors?.[mode] };
+  const next: Partial<ThemeColors> = { ...parsed.colors?.[mode] };
+  const unresolvable: (typeof themeKeys[number])[] = [];
+  const bg = base.bg;
+  const surface = base.surface;
+
+  for (const key of ['ink', 'ink-secondary', 'ink-muted', 'ink-faint', 'accent'] as const) {
+    const current = base[key];
+    const meets = (candidate: string) => {
+      if (Math.min(contrast(candidate, bg), contrast(candidate, surface)) < 4.5) return false;
+      if (key === 'accent' && (contrast(bg, candidate) < 4.5 || contrast(candidate, surface) < 3)) return false;
+      return true;
+    };
+    if (meets(current)) continue;
+    const start = oklch(current);
+    if (!start) { unresolvable.push(key); continue; }
+    let best: { hex: string; delta: number } | undefined;
+    for (let step = 0; step <= 100; step++) {
+      const l = step / 100;
+      const hex = formatHex({ mode: 'oklch', l, c: start.c ?? 0, h: start.h });
+      if (!hex || !meets(hex)) continue;
+      const delta = Math.abs(l - start.l);
+      if (!best || delta < best.delta) best = { hex, delta };
+    }
+    if (best) next[key] = best.hex;
+    else unresolvable.push(key);
+  }
+  return {
+    theme: {
+      ...parsed,
+      colors: { ...parsed.colors, [mode]: next },
+    } as Theme,
+    unresolvable,
+  };
+}
+
+export function themeCss(theme: Theme, options?: { strict?: boolean }) {
   const { colors, issues } = validateTheme(theme);
-  if (issues.length) throw new Error(issues.map(issue => {
+  if (options?.strict && issues.length) throw new Error(issues.map(issue => {
     const surfaceText = issue.backgrounds?.length ? `（在${issue.backgrounds.join('、')}上）` : '';
     return `${issue.mode === 'light' ? '浅色' : '深色'} ${issue.use}${surfaceText} 的对比度为 ${issue.ratio.toFixed(3)}∶1，至少需要 ${issue.minimum}∶1，建议 ${issue.suggestion}`;
   }).join('\n'));

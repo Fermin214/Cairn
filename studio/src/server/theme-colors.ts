@@ -10,10 +10,10 @@ export async function colorsFromHero(file: string | Buffer, mode: ColorMode) {
   return paletteFromImage([r, g, b], mode);
 }
 
-export function validateThemeFile(directory: string) {
+export function validateThemeFile(directory: string, options?: { strict?: boolean }) {
   const text = readText(join(directory, 'theme.json'));
   const result = validateTheme(text ? JSON.parse(text) : { version: 1 });
-  if (result.issues.length) throw new StudioError(400, result.issues.map(issue =>
+  if (options?.strict && result.issues.length) throw new StudioError(400, result.issues.map(issue =>
     `theme.json ${issue.mode} ${issue.use}：${issue.ratio.toFixed(3)}∶1，最低 ${issue.minimum}∶1，建议 ${issue.suggestion}`).join('\n'));
   return result;
 }
