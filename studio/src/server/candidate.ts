@@ -496,7 +496,6 @@ function saveSnapshot(store: ContentStore, frozen: ContentStore, receipt: Receip
   const snapshotDir = saved ? receipt.snapshotDir : `snapshots/${receipt.id}/input`;
   const input = join(path, snapshotDir ?? 'input');
   const receiptFile = join(path, 'receipt.json');
-  const previous = readText(receiptFile);
   const text = `${JSON.stringify({ ...receipt, snapshotDir }, null, 2)}\n`;
   const active = store.path('.cairn/public/active.json');
   if (!saved) {
@@ -504,14 +503,7 @@ function saveSnapshot(store: ContentStore, frozen: ContentStore, receipt: Receip
     cpSync(frozen.root, input, { recursive: true });
     replaceFile(receiptFile, text);
   }
-  try { if (!saved || readText(active) !== text) replaceFile(active, text); }
-  catch (error) {
-    if (!saved) {
-      if (previous === undefined) rmSync(receiptFile, { force: true });
-      else replaceFile(receiptFile, previous);
-    }
-    throw error;
-  }
+  if (!saved || readText(active) !== text) replaceFile(active, text);
   rmSync(store.path('.cairn/public/verify.json'), { force: true });
   const snapshots = join(path, 'snapshots');
   for (const name of existsSync(snapshots) ? readdirSync(snapshots) : []) {
@@ -577,14 +569,21 @@ export async function adoptDeployment(store: ContentStore, input: z.infer<typeof
   });
 }
 
-const versionIn = (stdout: string) => stdout.match(/Current Version ID:\s*([a-f0-9-]{36})/i)?.[1];
 type Deployment = NonNullable<Awaited<ReturnType<typeof cloudDeployment>>>;
+
+function deploymentIn(stdout: string): Deployment | undefined {
+  const versionId = stdout.match(/Current Version ID:\s*([a-f0-9-]{36})/i)?.[1];
+  if (versionId && /Deploy complete/i.test(stdout)) return { versionId, message: undefined, time: undefined };
+}
 
 export async function streamDeploy(file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv },
   verify?: () => Promise<Deployment | undefined>) {
   const child = spawn(file, args, { ...options, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '', stderr = '';
-  let finished = false, timedOut = false, complete = false, checkedComplete = false;
+  let finished = false, timedOut = false;
+  let reported: Deployment | undefined;
+  let confirmOutput!: (deployed: Deployment) => void;
+  const confirmed = new Promise<Deployment>(resolve => { confirmOutput = resolve; });
   let exitCode: number | null = null;
   let failure: Error | undefined;
   let lastOutput = Date.now(), lastCheck = lastOutput;
@@ -596,8 +595,8 @@ export async function streamDeploy(file: string, args: string[], options: { cwd:
   child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
     stdout = (stdout + chunk).slice(-32_768);
     lastOutput = Date.now();
-    if (!complete && versionIn(stdout) && /Deploy complete/i.test(stdout)) {
-      complete = true;
+    if (verify && !reported && (reported = deploymentIn(stdout))) {
+      confirmOutput(reported);
       wake?.();
     }
   });
@@ -618,7 +617,7 @@ export async function streamDeploy(file: string, args: string[], options: { cwd:
       if (failure) throw cfError(failure);
       const last = finished || timedOut;
       const interval = verify ? Math.max(lastOutput, lastCheck) + 15_000 - Date.now() : deadline - Date.now();
-      if (!last && !(verify && complete && !checkedComplete) && interval > 0) {
+      if (!last && !reported && interval > 0) {
         await wait(interval);
         continue;
       }
@@ -629,10 +628,9 @@ export async function streamDeploy(file: string, args: string[], options: { cwd:
         if (exitCode !== 0) throw cfError({ stdout, stderr });
         return { stdout };
       }
-      if (complete) checkedComplete = true;
-      const deployed = await verify().catch(error => {
+      const deployed = reported ?? await Promise.race([confirmed, verify().catch(error => {
         if (last && !timedOut) throw error;
-      });
+      })]);
       if (deployed) {
         if (!finished && !timedOut) await wait(3000);
         return { stdout, deployed };
@@ -662,16 +660,17 @@ export async function applyCandidate(store: ContentStore, id: string, dryRun: bo
     const location = store.path(`${candidateDir}/${id}`);
     const dist = join(location, 'dist');
     const base = snapshot(store, manifest.accountId, manifest.worker);
-    if (manifest.siteId !== hash(store.root) || (base?.receipt.id !== id && manifest.baseline !== base?.receipt.versionId)) {
+    const staged = base?.receipt.id === id ? base : snapshot(store, manifest.accountId, manifest.worker, id);
+    if (manifest.siteId !== hash(store.root) || (!staged && manifest.baseline !== base?.receipt.versionId)) {
       throw new StudioError(409, '候选引用的内容已变化，请重新准备并确认');
     }
     const readDeployment = () => deployment?.(manifest.accountId!, manifest.worker, { id, previous: manifest.onlineVersion });
     const matches = (online: Deployment | undefined) => online && online.versionId !== 'split' &&
-      (online.message === `Cairn ${id}` || base?.receipt.id === id && base.receipt.versionId === online.versionId);
+      (online.message === `Cairn ${id}` || staged?.receipt.versionId === online.versionId);
     const online = dryRun ? undefined : await readDeployment();
     const recovered = matches(online) ? online : undefined;
-    const saved = recovered && base?.receipt.id === id && base.receipt.versionId === recovered.versionId ? base : undefined;
-    if ((!recovered && !existsSync(dist)) || (base?.receipt.id === id && !saved)) {
+    const saved = recovered && staged?.receipt.versionId === recovered.versionId ? staged : undefined;
+    if ((!recovered && !existsSync(dist)) || (staged && !saved)) {
       throw new StudioError(409, '候选引用的内容已变化，请重新准备并确认');
     }
     if (!dryRun && deployment && !recovered && online?.versionId !== manifest.onlineVersion) {
@@ -727,11 +726,7 @@ export async function applyCandidate(store: ContentStore, id: string, dryRun: bo
       } else {
         try { ({ stdout } = await run(process.execPath, args, options)); }
         catch (error) { throw cfError(error); }
-        if (!dryRun) {
-          const versionId = versionIn(stdout);
-          deployed = deployment ? await verify() : versionId && /Deploy complete/i.test(stdout)
-            ? { versionId, message: undefined, time: undefined } : undefined;
-        }
+        if (!dryRun) deployed = deploymentIn(stdout) ?? (deployment ? await verify() : undefined);
       }
       if (dryRun) return { ...result, summary: stdout.trim() };
       if (!deployed) throw new StudioError(502, 'Cloudflare 未返回成功部署回执，请先到控制台核对这个站点的部署记录。');
@@ -758,8 +753,12 @@ export async function applyCandidate(store: ContentStore, id: string, dryRun: bo
       }
       store.save('media', id, { data: after });
     }
+    const checked = new Set<string>();
     for (const item of manifest.select) {
-      if (item.part || (item.kind !== 'articles' && item.kind !== 'gallery')) continue;
+      if (item.kind !== 'articles' && item.kind !== 'gallery') continue;
+      const key = `${item.kind}/${item.id}`;
+      if (checked.has(key)) continue;
+      checked.add(key);
       const current = store.getValid(item.kind, item.id);
       const online = published.get(item.kind, item.id);
       if (current?.data.status === 'draft' && online && JSON.stringify({ ...current.data, status: 'published' }) === JSON.stringify(online.data) &&
