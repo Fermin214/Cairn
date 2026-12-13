@@ -1,11 +1,49 @@
-import type { Entry, Kind, MediaImportResult, SaveEntry } from '../contracts.ts';
+import type { Entry, Kind, MediaImportResult, SaveEntry, WorkspaceEvent } from '../contracts.ts';
 import { workspaceHeader } from '../contracts.ts';
 
+if (typeof window !== 'undefined' && window.parent !== window) {
+  let parentOrigin: string | undefined;
+  const sendLocation = () => {
+    if (parentOrigin) window.parent.postMessage({ type: 'cairn:studio-location', url: location.href }, parentOrigin);
+  };
+  window.addEventListener('message', event => {
+    if (event.source !== window.parent || event.origin === 'null') return;
+    if (event.data?.type === 'cairn:studio-connect') {
+      parentOrigin = event.origin;
+      sendLocation();
+    }
+    if (event.origin === parentOrigin && event.data?.type === 'cairn:studio-refresh') location.reload();
+  });
+  window.addEventListener('hashchange', sendLocation);
+}
+
 let workspaceId: string | undefined;
+const workspaceListeners = new Set<(event: WorkspaceEvent) => void>();
+let events: EventSource | undefined;
+
+function connectEvents() {
+  events?.close();
+  events = undefined;
+  if (!workspaceId || !workspaceListeners.size) return;
+  events = new EventSource(`/api/events?workspace=${encodeURIComponent(workspaceId)}`);
+  events.onmessage = message => {
+    const event = JSON.parse(message.data) as WorkspaceEvent;
+    if (event.workspaceId === workspaceId) for (const listener of workspaceListeners) listener(event);
+  };
+}
+
+export function subscribeWorkspace(listener: (event: WorkspaceEvent) => void) {
+  workspaceListeners.add(listener);
+  if (!events) connectEvents();
+  return () => {
+    workspaceListeners.delete(listener);
+    if (!workspaceListeners.size) connectEvents();
+  };
+}
 
 export function bindWorkspace(id: string, switching = false) {
   if (!switching && workspaceId && workspaceId !== id) return false;
-  workspaceId = id;
+  if (workspaceId !== id) { workspaceId = id; connectEvents(); }
   return true;
 }
 
@@ -27,7 +65,10 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, keepa
 
 export const entryPath = (kind: Kind, key = 'index') => `/entities/${kind}/${encodeURIComponent(key)}`;
 export const getEntry = <K extends Kind>(kind: K, key?: string) => api<Entry<K>>(entryPath(kind, key));
-export const saveEntry = <K extends Kind>({ kind, key, data, body }: SaveEntry<K>) => api<Entry<K>>(entryPath(kind, key), 'PUT', { data, body });
+export function saveEntry<K extends Kind>(entry: SaveEntry<K>) {
+  const { kind, key, data, body, baseRevision, before, revision } = entry as SaveEntry<Kind> & { revision?: string };
+  return api<Entry<K>>(entryPath(kind, key), 'PUT', { data, body, baseRevision: baseRevision ?? revision, before });
+}
 export const mediaUrl = (id: string) => `/api/media/${encodeURIComponent(id)}/file`;
 
 export function upload<T>(path: string, files: File[]) {

@@ -28,15 +28,21 @@ export function mapPreviewToStudioHash(route = '') {
     ? section : 'overview';
 }
 
-export function buildStudioSwitchUrl(studioUrl: string, viewState?: CairnViewState, selection?: CairnSelectionRef) {
+export function buildStudioSwitchUrl(studioUrl: string, viewState?: CairnViewState, selection?: CairnSelectionRef, studioKey?: string) {
   const url = new URL(studioUrl);
   const route = viewState?.route ?? '';
+  const destination = studioKey ? `articles/${encodeURIComponent(studioKey)}` : viewState ? mapPreviewToStudioHash(route) : '';
   if (viewState) {
     url.searchParams.set('siteRoute', route);
     if (viewState.locale) url.searchParams.set('locale', viewState.locale);
     if (viewState.scrollY) url.searchParams.set('scrollY', String(Math.round(viewState.scrollY)));
   }
-  if (selection?.target) url.searchParams.set('selection', JSON.stringify(selection.target));
-  url.hash = viewState ? `#${mapPreviewToStudioHash(route)}` : '';
+  const target = selection?.target;
+  if (target) {
+    const selected = target.kind === 'articles' && typeof target.id === 'string' ? `articles/${encodeURIComponent(target.id)}`
+      : target.kind === 'theme' || target.kind === 'site' ? 'home' : '';
+    if (!destination || !selected || selected === destination) url.searchParams.set('selection', JSON.stringify(target));
+  }
+  url.hash = destination;
   return url.href;
 }

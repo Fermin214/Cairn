@@ -6,20 +6,17 @@ import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { inspect, parseArgs } from 'node:util';
 import { z } from 'zod';
-import { collections, isWritingCollection } from '../contracts.ts';
 import type { Locale } from '@cairn/shared';
-import { contentDirectory, operationId, repositoryRoot, sessionSchema, targetSchema } from '@cairn/shared';
-import { preferencePartitionSchema, targetLabel } from '@cairn/shared';
+import { contentDirectory, operationId, repositoryRoot, sessionSchema } from '@cairn/shared';
+import { targetLabel } from '@cairn/shared';
 import { adoptDeployment, adoptionInput, applyCandidate, candidateInput } from './candidate.ts';
-import { editsInput, proposalInput, runEdit } from './edits.ts';
 import { StudioError } from './fs-utils.ts';
-import { connectionFile, connectionFor, sendLocal, siteStatus } from './local-commands.ts';
-import type { Connection, LocalCommand } from './local-commands.ts';
+import { connectionFile, connectionFor, parseLocalCommand, selectionHelp, sendLocal, siteStatus, WorkbenchCommands } from './local-commands.ts';
+import type { Connection } from './local-commands.ts';
 import { readSettings } from './local-settings.ts';
 import { privateDirectory } from './local-settings.ts';
 import { hasFfmpeg, MediaLibrary } from './media.ts';
 import { importNotePath, ObsidianMigration, origins, vaultFiles } from './migration.ts';
-import { preferenceCommandInput, runPreferenceCommand } from './preferences.ts';
 import { validate } from './publish.ts';
 import { createBackup, restoreBackup } from './backup.ts';
 import { cfAccounts, startCfLogin } from './cloudflare.ts';
@@ -33,19 +30,28 @@ const help = `Cairn Studio
   无参数启动工作台，可加 --dev 或 --no-open
   doctor [--video]
   init --name 名称 [--url 网址] [--bilingual]
-  status | validate | list [articles|gallery|games|notes|media]
-  read --target JSON
+  status | validate
+  list [articles|gallery|games|notes|media|now|categories|home] [--input JSON]
+    筛选参数：category、group、status、locale、year、query、offset、limit
+  get 集合 [ID] [--input JSON] | read --target JSON
+    get 支持 site、appearance、publish-plan、about、projects 等单对象，group 选择分类组，field 读单字段
+  save 集合 [ID] --input JSON | delete 集合 ID [--input JSON]
+    save 参数：data、body、baseRevision、before、group、sourceRevisions
+  reorder 集合 --input JSON（ids、baseRevision）
+  import-media 路径 | import-notes [--input JSON]（paths 预查，rows 导入，可选 redirects、acceptSuggestions）
+  publish-check [--input JSON]（worker、accountId、url、full、select、resolutions）
   propose --input JSON | propose list | propose discard 提案ID
   apply 候选提案ID [--indexes JSON] | undo 操作ID
-  preview [--proposal ID] [--route 路径] [--stop] | selection [--clear]
+  preview [--proposal ID] [--route 路径] [--refresh|--stop] | selection [--clear]
   import [--source 目录] [--apply] [--select JSON] [--category 分类ID] [--redirects]
   handoff [status|enable|pull|push|export|bind|compare|detach|rename] [--id 文章ID] [--locale zh|en] [--path 路径] [--revision SHA]
-  preferences [get] [--partition 分类]
+  偏好分区：视觉审美、写作口吻、翻译、禁忌
+  preferences [get] [--partition 分类] [--for-assistant]
   preferences propose --partition 分类 --text 规则 [--scope 范围]
-  preferences apply --partition 分类 --text 规则 [--scope 范围] [--confirmed]
+  preferences apply --partition 分类 --text 规则 [--scope 范围] [--revision SHA] [--confirmed]
   preferences confirm --partition 分类 --text 规则 | preferences delete --partition 分类 --text 规则
   preferences clue --signature 标识 --partition 分类 --text 描述 --work 作品Key [--scope 范围]
-  preferences suggestion --decision <adopt|rewrite|ignore|disable|enable> [--signature ID] [--text 规则]
+  preferences suggestion --decision <adopt|rewrite|ignore|disable|enable> [--signature ID] [--text 规则] [--partition 分类] [--scope 范围] [--revision SHA] [--confirmed]
   publish login [--device]
   publish prepare --worker 名称 [--url 网址] [--account 名称] [--select JSON] [--resolutions JSON] [--full]
   publish prepare --worker 名称 --url 网址 --dry-run
@@ -57,7 +63,7 @@ const help = `Cairn Studio
 async function activeConnection(store: ContentStore) {
   const connection = connectionFor(store);
   if (!connection) return;
-  try { await sendLocal(connection, { action: 'status' }); return connection; }
+  try { await sendLocal(connection, { action: 'connection' }); return connection; }
   catch (error) {
     if (!(error instanceof TypeError)) throw error;
     rmSync(connectionFile(store), { force: true });
@@ -102,8 +108,8 @@ function formatHuman(command: string | undefined, result: unknown): string {
     ].join('\n');
   }
   if (command === 'status') {
-    const counts = (data.counts ?? {}) as { articles?: number; gallery?: number };
-    return `站点「${data.name}」（${data.bilingual ? '双语' : '单语'}） · 文章 ${counts.articles ?? 0} · 相册 ${counts.gallery ?? 0} · 状态：${data.publication === 'live' ? '已公开过' : '未公开'}`;
+    const counts = (data.counts ?? {}) as Record<string, number | boolean>;
+    return `站点「${data.name}」（${data.bilingual ? '双语' : '单语'}） · 文章 ${counts.articles} · 相册 ${counts.gallery} · 游戏 ${counts.games} · 动态 ${counts.notes} · 近况 ${counts.now} · 待发布 ${data.pendingCount} · Obsidian ${data.obsidianBound ? '已绑定' : '未绑定'} · 状态：${data.publication === 'live' ? '已公开过' : '未公开'}${Array.isArray(data.issues) && data.issues.length ? `\n${data.issues.join('\n')}` : ''}`;
   }
   if (command === 'import' && Array.isArray(data.results)) {
     const results = data.results as { path: string; error?: string }[];
@@ -112,7 +118,7 @@ function formatHuman(command: string | undefined, result: unknown): string {
   }
   if (command === 'selection') {
     const sel = data.selection as { label?: string; target?: Parameters<typeof targetLabel>[0]; displayedLocale?: 'zh' | 'en' } | null | undefined;
-    if (!sel) return '当前没有待处理的页面选区。';
+    if (!sel) return String(data.message ?? selectionHelp);
     const label = sel.label ?? (sel.target ? targetLabel(sel.target, sel.displayedLocale) : '页面选区');
     return `已选中页面对象：${label}`;
   }
@@ -177,10 +183,11 @@ export async function runCli(args: string[]) {
   try {
     const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
       dir: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean' }, name: { type: 'string' },
-      url: { type: 'string' }, bilingual: { type: 'boolean' }, video: { type: 'boolean' }, device: { type: 'boolean' }, stop: { type: 'boolean' },
+      url: { type: 'string' }, bilingual: { type: 'boolean' }, video: { type: 'boolean' }, device: { type: 'boolean' }, stop: { type: 'boolean' }, refresh: { type: 'boolean' },
       session: { type: 'string' }, target: { type: 'string' }, proposal: { type: 'string' }, input: { type: 'string' }, indexes: { type: 'string' },
       route: { type: 'string' }, clear: { type: 'boolean' },
       partition: { type: 'string' }, text: { type: 'string' }, scope: { type: 'string' }, work: { type: 'string' },
+      'for-assistant': { type: 'boolean' },
       signature: { type: 'string' }, decision: { type: 'string' }, confirmed: { type: 'boolean' },
       id: { type: 'string' }, locale: { type: 'string' }, path: { type: 'string' }, revision: { type: 'string' },
       apply: { type: 'boolean' }, category: { type: 'string' }, redirects: { type: 'boolean' },
@@ -190,7 +197,7 @@ export async function runCli(args: string[]) {
     } });
     const [command, operand, id, ...extras] = positionals;
     if (values.help) { show(help, !!values.json); return; }
-    if (extras.length || (command !== 'publish' && command !== 'propose' && id)) throw new StudioError(400, '参数过多，请查看 --help');
+    if (extras.length || (!['publish', 'propose', 'get', 'save', 'delete'].includes(command ?? '') && id)) throw new StudioError(400, '参数过多，请查看 --help');
     const store = new ContentStore(contentDirectory(values.dir));
     const output = (result: unknown) => show(result, !!values.json, command);
     const session = sessionSchema.parse(values.session ?? 'local');
@@ -224,22 +231,6 @@ export async function runCli(args: string[]) {
       validate(store);
       validateThemeFile(store.root);
       output({ valid: true }); return;
-    }
-    if (command === 'list') {
-      const targetKinds = operand ? [z.enum(collections).parse(operand)] : [...collections];
-      const items = targetKinds.flatMap(kind => store.list(kind).map(entry => {
-        const data = entry.data as { id?: string; slug?: string; status?: string; date?: string; title?: { zh?: string; en?: string } };
-        return {
-          kind,
-          id: entry.key,
-          ...(data.slug ? { slug: data.slug } : {}),
-          title: data.title?.zh || data.title?.en || entry.key,
-          status: data.status ?? (isWritingCollection(kind) ? 'draft' : 'published'),
-          ...(data.date ? { date: data.date } : {}),
-        };
-      }));
-      output({ items });
-      return;
     }
     if (command === 'import') {
       if (isExampleWorkspace(store.root)) throw new StudioError(403, '请先建立自己的站点');
@@ -317,29 +308,41 @@ export async function runCli(args: string[]) {
         directory: values.source, contentCommit: values['content-commit'], programCommit: values['program-commit'], versionId: values.version, run: values.run })));
       return;
     }
-    let request: LocalCommand;
+    const input = () => z.looseObject({}).parse(parse(values.input, '--input'));
+    let request: unknown;
     switch (command) {
       case 'status': request = { action: 'status' }; break;
-      case 'read': request = { action: 'read', target: targetSchema.parse(parse(values.target, '--target')) }; break;
+      case 'list': request = { ...(values.input ? input() : {}), ...(operand ? { kind: operand } : {}), action: command }; break;
+      case 'get': case 'save': case 'delete': case 'reorder':
+        request = { ...(values.input || command === 'save' || command === 'reorder' ? input() : {}), kind: operand, ...(id ? { id } : {}), action: command }; break;
+      case 'import-media': request = { action: command, path: operand ?? values.path }; break;
+      case 'import-notes': request = { ...(values.input ? input() : {}), action: command }; break;
+      case 'publish-check': request = { action: command, input: values.input ? input() : undefined }; break;
+      case 'read': request = { action: 'read', target: parse(values.target, '--target') }; break;
       case 'propose':
         if (operand === 'list') request = { action: 'proposals', session };
         else if (operand === 'discard') request = { action: 'discard', id: operationId.parse(id), session };
-        else request = { action: 'propose', input: proposalInput.parse({ session, ...z.looseObject({}).parse(parse(values.input, '--input')) }) };
+        else request = { action: 'propose', input: { ...input(), session } };
         break;
       case 'apply': request = { action: 'apply', id: operationId.parse(operand), session, indexes: values.indexes ? z.array(z.number()).parse(parse(values.indexes, '--indexes')) : undefined }; break;
       case 'undo': request = { action: 'undo', id: operationId.parse(operand) }; break;
       case 'selection': request = { action: 'selection', session, ...(values.clear ? { clear: true } : {}) }; break;
-      case 'preview': request = values.stop ? { action: 'preview-stop' } : { action: 'preview', session, proposal: values.proposal ? operationId.parse(values.proposal) : undefined, route: values.route }; break;
+      case 'preview': request = { action: 'preview', session, proposal: values.proposal, route: values.route, refresh: values.refresh, stop: values.stop }; break;
       case 'preferences': {
         const sub = operand ?? 'get';
-        if (sub === 'get') request = { action: 'preferences', input: { subaction: 'get', ...(values.partition ? { partition: preferencePartitionSchema.parse(values.partition) } : {}) } };
-        else if (sub === 'propose') request = { action: 'preferences', input: { subaction: 'propose', partition: preferencePartitionSchema.parse(values.partition), text: z.string().trim().min(1).parse(values.text), ...(values.scope ? { scope: values.scope } : {}) } };
-        else if (sub === 'apply') request = { action: 'preferences', input: { subaction: 'apply', partition: preferencePartitionSchema.parse(values.partition), text: z.string().trim().min(1).parse(values.text), ...(values.scope ? { scope: values.scope } : {}), ...(values.confirmed ? { confirmed: true, confirmedReplace: true } : {}) } };
-        else if (sub === 'delete') request = { action: 'preferences', input: { subaction: 'delete', partition: preferencePartitionSchema.parse(values.partition), text: z.string().trim().min(1).parse(values.text) } };
-        else if (sub === 'confirm') request = { action: 'preferences', input: { subaction: 'confirm', partition: preferencePartitionSchema.parse(values.partition), text: z.string().trim().min(1).parse(values.text) } };
-        else if (sub === 'clue') request = { action: 'preferences', input: { subaction: 'clue', signature: z.string().trim().min(1).max(80).parse(values.signature), partition: preferencePartitionSchema.parse(values.partition), statement: z.string().trim().min(1).max(300).parse(values.text), workKey: z.string().trim().min(1).max(160).parse(values.work), ...(values.scope ? { scope: values.scope } : {}) } };
-        else if (sub === 'suggestion') request = { action: 'preferences', input: { subaction: 'suggestion', decision: z.enum(['adopt', 'rewrite', 'ignore', 'disable', 'enable']).parse(values.decision), ...(values.signature ? { signature: values.signature } : {}), ...(values.text ? { text: values.text } : {}), ...(values.partition ? { partition: preferencePartitionSchema.parse(values.partition) } : {}), ...(values.confirmed ? { confirmed: true, confirmedReplace: true } : {}) } };
-        else throw new StudioError(400, 'preferences 支持 get、propose、apply、confirm、delete、clue 或 suggestion');
+        const { partition, text, scope, signature, decision, revision } = values;
+        const confirmed = values.confirmed ? { confirmed: true, confirmedReplace: true } : {};
+        const rule = { partition, text };
+        const args: Record<string, unknown> = {
+          get: { partition, forAssistant: values['for-assistant'] },
+          propose: { ...rule, scope },
+          apply: { ...rule, scope, expectedRevision: revision, ...confirmed },
+          delete: rule,
+          confirm: rule,
+          clue: { partition, scope, signature, statement: text, workKey: values.work },
+          suggestion: { ...rule, scope, signature, decision, expectedRevision: revision, ...confirmed },
+        };
+        request = { action: 'preferences', input: { subaction: sub, ...(args[sub] as object | undefined) } };
         break;
       }
       case 'publish': {
@@ -353,33 +356,24 @@ export async function runCli(args: string[]) {
       }
       default: throw new StudioError(400, '未知命令，请查看 --help');
     }
+    const parsed = parseLocalCommand(request);
     let connection = await activeConnection(store);
-    if (!connection && (request.action === 'preview' || request.action === 'publish-prepare')) connection = await startService(store);
+    if (!connection && (parsed.action === 'preview' && !parsed.stop || parsed.action === 'publish-prepare' || parsed.action === 'publish-check' && parsed.input)) {
+      connection = await startService(store);
+    }
     if (connection) {
-      if (request.action === 'preview-stop') {
+      const result = await sendLocal(connection, parsed);
+      if (parsed.action === 'preview' && parsed.stop) {
         await sendLocal(connection, { action: 'end-session', session });
-        const result = await sendLocal(connection, request);
         if (connection.owner === 'cli') await sendLocal(connection, { action: 'shutdown' });
-        output(result);
-      } else {
-        const result = await sendLocal(connection, request);
-        if (request.action === 'publish-prepare' && result.status === 'needs-resolutions') {
-          if (!values.json) console.error('请用 --resolutions 传入各项选择，例如 {"依赖ID":"remove"}');
-          process.exitCode = 1;
-        }
-        output(result);
       }
-    } else if (request.action === 'status') output(siteStatus(store));
-    else if (request.action === 'preview-stop') output({ stopped: true });
-    else if (request.action === 'selection') output({ selection: null });
-    else if (request.action === 'preferences') {
-      if (isExampleWorkspace(store.root) && request.input.subaction !== 'get') throw new StudioError(403, '请先建立自己的站点');
-      output(runPreferenceCommand(store, preferenceCommandInput.parse(request.input)));
-    }
-    else {
-      if (isExampleWorkspace(store.root) && request.action !== 'read') throw new StudioError(403, '请先建立自己的站点');
-      output(runEdit(store, editsInput.parse(request)));
-    }
+      if (parsed.action === 'publish-prepare' && result.status === 'needs-resolutions') {
+        if (!values.json) console.error('请用 --resolutions 传入各项选择，例如 {"依赖ID":"remove"}');
+        process.exitCode = 1;
+      }
+      output(result);
+    } else if (parsed.action === 'preview' && parsed.stop) output({ stopped: true });
+    else output(await new WorkbenchCommands().run(store, parsed));
   } catch (error) {
     const message = validationMessage(error, contentDirectory()) ?? (error instanceof Error ? error.message : String(error));
     const code = error instanceof StudioError ? error.statusCode : 400;

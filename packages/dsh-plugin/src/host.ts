@@ -36,6 +36,10 @@ export const Config = Schema.object({
 });
 const sessionKey = (id: string) => createHash('sha256').update(id).digest('hex');
 
+class CairnError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
 const pluginPackageRoot = resolve(import.meta.dirname, '..');
 
 export function apply(ctx: Context, initialConfig: Configuration = {}) {
@@ -55,7 +59,10 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
     return { programDirectory, contentDirectory, node, discovery, sources };
   };
 
-  function location(setup = resolveSetup()) {
+  let resolved: ReturnType<typeof resolveSetup> | undefined;
+  const currentSetup = () => resolved ??= resolveSetup();
+
+  function location(setup = currentSetup()) {
     const { programDirectory, contentDirectory, node } = setup;
     if (!isAbsolute(programDirectory) || !statSync(programDirectory, { throwIfNoEntry: false })?.isDirectory()) throw new Error('请填写有效的 Cairn 程序目录。');
     const entry = join(programDirectory, 'studio', 'start.ts');
@@ -82,12 +89,12 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
     });
     const result = await reply.json().catch(() => { throw new ConnectionRejected('Cairn 本机连接已失效。'); });
     if (reply.status === 403 && /站点连接已失效/.test(result.message)) throw new ConnectionRejected(result.message);
-    if (!reply.ok) throw new Error(result.message);
+    if (!reply.ok) throw new CairnError(reply.status, result.message);
     return result;
   };
 
   async function checkSite(connection: Connection, target: ReturnType<typeof location>) {
-    const status = await call(connection, { action: 'status' });
+    const status = await call(connection, { action: 'connection' });
     if (status.id !== target.expectedSite || status.name !== target.name) {
       throw new ConnectionRejected('工作台连接指向其他站点，请检查插件配置的站点目录。');
     }
@@ -138,8 +145,10 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
   }
   ctx.on('internal/update', async value => {
     const next = { ...(value as Configuration) };
-    checkSetup(resolveSetup(undefined, next));
+    const setup = resolveSetup(undefined, next);
+    checkSetup(setup);
     config = next;
+    resolved = setup;
     await reconnect();
   });
 
@@ -153,21 +162,29 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
   const greeting = { kind: 'site', field: 'greeting', locale: 'zh' };
   const id = '00000000-0000-4000-8000-000000000000';
   const actions = {
-    status: ['读取实际站点摘要。', {}],
-    preview: ['打开本机预览。可传 route、scrollY 和 proposal。', { route: 'en/writing/hello-world' }],
-    selection: ['读取明确分享的选区。清除时传 clear: true。', { clear: true }],
-    read: ['读取字段和版本。target 支持 site、articles、theme。外观值使用 JSON 字符串。', { target: greeting }],
-    propose: ['用 read 返回的 baseRevision 生成差异。可传 label 或 replace。', { changes: [{ target: greeting, baseRevision: '0'.repeat(64), value: '你好' }] }],
-    proposals: ['列出会话中的提案。', {}],
+    status: ['读站点、内容数量、待发布项、健康问题和 Obsidian 绑定状态。', {}],
+    list: ['列出轻量条目。kind 可为 articles、games、gallery、notes、media、now、categories、home。可选 category、group（articles 或 gallery）、status（draft 或 published）、locale（zh 或 en）、year、query、offset、limit（1–200）。排序使用集合 revision。', { kind: 'articles', locale: 'zh', limit: 20 }],
+    get: ['按 kind、id 读取实体及 revision。另支持 about、projects、site、appearance、publish-plan；单对象省略 id。分类用 group，单字段用 field。共享稿看 sources 中的正文和版本。', { kind: 'articles', id: 'hello-world' }],
+    read: ['读取单字段。target 用 kind、field，可带 id、locale、group。原有 theme.appearance 提案字段的值是 JSON 字符串。', { target: greeting }],
+    save: ['新建或更新 articles、about、projects、games、gallery、notes、now、categories、site、appearance。参数 kind、id（单对象可省）、group（分类用）、data（结构化字段）、body（zh/en Markdown）、baseRevision（读到的版本）、before（原 data/body，用于异字段合并）、sourceRevisions（改共享正文时提供对应语言的外部稿版本）。已有作品保留状态；影集正文可使用 media:ID。', { kind: 'articles', id: 'hello-world', baseRevision: '0'.repeat(64), body: { zh: '新正文' } }],
+    delete: ['删除 articles、games、gallery、notes、now、categories、media 本地条目。传 kind、id，分类可传 group，版本可传 baseRevision。遇到引用须先处理，成功返回 operationId。', { kind: 'notes', id: 'first-note' }],
+    reorder: ['在 games、gallery、now、home 按完整的稳定 ids 排序，baseRevision 用 list 的集合版本。', { kind: 'home', ids: ['writing', 'games', 'gallery'], baseRevision: '0'.repeat(64) }],
+    'import-media': ['传 path，使用作者点名的完整文件路径，或已绑定库内相对路径；返回 mediaId、reference 和 operationId。', { path: '附件/封面.jpg' }],
+    'import-notes': ['省略参数浏览 Obsidian 目录，paths 预查所选相对路径，rows 实际导入。每行传 path，可填 category、date（YYYY-MM-DD）、slug；可选 redirects、acceptSuggestions。', { rows: [{ path: '文章/旅行.md', category: 'life', date: '2026-12-13', slug: 'trip' }] }],
+    'publish-check': ['省略参数查询清单。准备本机访客版可传 accountId、worker、url、full、select（每项传 kind、id，可带 part 指定语言或字段）、resolutions（按依赖 ID 传选择）。', {}],
+    preview: ['打开本机预览。可传 route、scrollY、proposal、refresh: true 或 stop: true。', { route: 'en/writing/hello-world', refresh: true }],
+    selection: ['读取本对话选区，空时读取站点共享选区。清除时传 clear: true。', {}],
+    propose: ['传 changes 数组，每项含 target、baseRevision、value，可选 label 和 replace（待替换的提案 ID）。主题候选用 theme.appearance，value 为含 theme、css 的 JSON 字符串。', { changes: [{ target: greeting, baseRevision: '0'.repeat(64), value: '你好' }] }],
+    proposals: ['列出本对话提案。', {}],
     discard: ['按提案 id 放弃。', { id }],
     apply: ['按提案 id 采纳。indexes 从零开始，省略时采纳整份。', { id, indexes: [0] }],
-    undo: ['按 apply 返回的操作 id 撤销。', { id }],
-    preferences: ['读取或按确认规则维护个人偏好。', { subaction: 'get' }],
+    undo: ['传操作 id，取自 apply 的 id 或其他操作的 operationId。', { id }],
+    preferences: ['分区为「视觉审美」「写作口吻」「翻译」「禁忌」。get 可传 partition、forAssistant；propose 传 partition、text，可传 scope；apply 同上，可传 expectedRevision、confirmedReplace、confirmed；confirm/delete 传 partition、text，删除有多个匹配时先让作者选准。按作者明确授意执行的 apply/confirm/delete 传 authorRequest: true。模型归纳只用 clue（signature、partition、statement、workKey，可选 scope）。suggestion 传 decision（adopt、rewrite、ignore、disable、enable），可选 signature、text、partition、scope、expectedRevision、confirmedReplace、confirmed，决策须由作者明确授意并传 authorRequest: true。', { subaction: 'get', partition: '写作口吻' }],
   } as const;
   function toolArgs(action: keyof typeof actions, value: unknown) {
     if (value != null && (typeof value !== 'object' || Array.isArray(value))) throw new Error('args 必须是 JSON 对象。');
     const data = (value ?? {}) as Record<string, unknown>;
-    const required = { read: 'target', propose: 'changes', discard: 'id', apply: 'id', undo: 'id', preferences: 'subaction' };
+    const required = { get: 'kind', save: 'kind', delete: 'kind', reorder: 'kind', 'import-media': 'path', read: 'target', propose: 'changes', discard: 'id', apply: 'id', undo: 'id', preferences: 'subaction' };
     const field = required[action as keyof typeof required];
     if (field && (data[field] === undefined || data[field] === '')) throw new Error(`缺少 args.${field}。示例 ${JSON.stringify(actions[action][1])}`);
     if (action === 'selection' && data.clear !== undefined && typeof data.clear !== 'boolean') throw new Error('args.clear 必须是布尔值。');
@@ -188,17 +205,11 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
       const key = sessionKey(session);
       const action = args.action as keyof typeof actions;
       const data = toolArgs(action, args.args);
-      const command = action === 'propose'
-        ? { action, input: { session: key, label: data.label, changes: data.changes, replace: data.replace } }
-        : action === 'read' ? { action, target: data.target }
-        : action === 'proposals' ? { action, session: key }
-        : action === 'discard' ? { action, id: data.id, session: key }
-        : action === 'apply' ? { action, id: data.id, indexes: data.indexes, session: key }
-        : action === 'undo' ? { action, id: data.id }
-        : action === 'preview' ? { action, session: key, proposal: data.proposal, route: data.route, scrollY: data.scrollY }
-        : action === 'selection' ? { action, session: key, clear: Boolean(data.clear) }
+      const command = action === 'propose' ? { action, input: { ...data, session: key } }
         : action === 'preferences' ? { action, input: { ...data, actor: 'tool' } }
-        : { action: 'status' };
+        : action === 'publish-check' ? { action, input: Object.keys(data).length ? data : undefined }
+        : ['preview', 'selection', 'proposals', 'discard', 'apply'].includes(action) ? { ...data, action, session: key }
+        : { ...data, action };
       return JSON.stringify(await callStudio(key, command));
     },
   }));
@@ -211,14 +222,14 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
       async fetch(request: Request) {
         try {
           const url = new URL(request.url, 'http://127.0.0.1');
-          const setup = resolveSetup();
           const payload = request.method === 'POST'
             ? await request.json().catch(() => ({})) as Record<string, unknown>
             : { action: url.searchParams.get('action') ?? 'status', sessionId: url.searchParams.get('sessionId') ?? undefined, proposal: url.searchParams.get('proposal') ?? undefined };
           const action = String(payload.action ?? 'status');
           const session = typeof payload.sessionId === 'string' && payload.sessionId ? sessionKey(payload.sessionId) : 'sidebar';
 
-          if (action === 'status' || action === 'discover') {
+          if (action === 'status' || action === 'discover' || action === 'sidebar-status') {
+            const setup = action === 'discover' ? resolved = resolveSetup() : currentSetup();
             const revision = generation;
             const { discovery, ...effective } = setup;
             const base = { ...effective, discovered: discovery, generation: revision };
@@ -231,9 +242,11 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
             if (conn) {
               try {
                 await checkSite(conn, target);
-                const sel = await call(conn, { action: 'selection', session });
-                const proposals = await call(conn, { action: 'proposals', session });
-                live = { running: true, studioUrl: `http://127.0.0.1:${conn.port}/`, selection: sel.selection ?? null, viewState: sel.viewState ?? null, proposals };
+                const poll = action === 'sidebar-status';
+                const sel = poll ? await call(conn, { action: 'selection', session, ...(payload.skipSelection ? { viewOnly: true } : {}) }) : undefined;
+                const proposals = poll ? await call(conn, { action: 'proposals', session }) : undefined;
+                live = { running: true, studioUrl: `http://127.0.0.1:${conn.port}/`, selection: sel?.selection,
+                  viewState: sel?.viewState, studioKey: sel?.studioKey, proposals };
               } catch (error) { if (!disconnected(error)) throw error; }
             }
             if (revision !== generation) return Response.json({ message: '站点配置已改变，请重新读取。' }, { status: 409 });
@@ -247,12 +260,17 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
               ...(payload.proposal ? { proposal: payload.proposal } : {}),
               ...(payload.route ? { route: payload.route } : {}),
               ...(typeof payload.scrollY === 'number' ? { scrollY: payload.scrollY } : {}),
+              refresh: payload.refresh, stop: payload.stop,
             });
             return Response.json({ ...(result as object), generation });
           }
 
           if (action === 'selection') {
             return Response.json(await callStudio(session, { action: 'selection', session, ...(payload.clear ? { clear: true } : {}) }));
+          }
+
+          if (action === 'quote') {
+            return Response.json(await callStudio(session, { action, session, sharedAt: payload.sharedAt, baseRevision: payload.baseRevision, result: payload.result }));
           }
 
           if (action === 'proposals') {
@@ -277,6 +295,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
           }
 
           if (action === 'save-setup') {
+            const setup = currentSetup();
             const saved = readPluginOverride();
             for (const field of fields) {
               const value = payload[field];
@@ -285,6 +304,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
             const next = resolveSetup(saved);
             checkSetup(next);
             writePluginOverride(saved);
+            resolved = next;
             if (fields.some(field => setup[field] !== next[field])) await reconnect();
             else setupError = undefined;
             return Response.json({ saved: true });
@@ -292,7 +312,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
 
           return Response.json({ message: '不支持的 Cairn 插件操作' }, { status: 400 });
         } catch (error) {
-          return Response.json({ message: error instanceof Error ? error.message : '操作失败' }, { status: 400 });
+          return Response.json({ message: error instanceof Error ? error.message : '操作失败' }, { status: error instanceof CairnError ? error.status : 400 });
         }
       },
     }), 'cairn: /api/cairn');

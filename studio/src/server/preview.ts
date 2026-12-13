@@ -25,28 +25,72 @@ const selectionSchema = z.object({
   label: z.string().max(120).optional(),
 });
 
+type SelectionData = z.infer<typeof selectionSchema> & { sharedAt: number };
+type PendingSelection = { data: SelectionData; expires: number; claimedBy?: string; consumedBy?: string };
+
 export class Preview {
   private readonly writingChanged?: () => void;
   constructor(writingChanged?: () => void) { this.writingChanged = writingChanged; }
   private child?: ChildProcess;
   private directory?: string;
   private writingPaths: string[] = [];
-  private selections = new Map<string, { data: z.infer<typeof selectionSchema> & { sharedAt: number }; expires: number }>();
+  private selections = new Map<string, PendingSelection>();
+  private sharedAt = 0;
   private viewStates = new Map<string, { route?: string; locale?: 'zh' | 'en'; scrollY?: number; proposal?: string }>();
   private invalidationSeq = 0;
   private invalidationWaiters = new Map<number, () => void>();
 
-  selection(session: string) {
+  private pending(session: string) {
     const selection = this.selections.get(session);
-    if (selection && selection.expires > Date.now()) return selection.data;
+    if (selection && selection.expires > Date.now()) return selection;
     this.selections.delete(session);
+  }
+
+  private selectionFor(session: string) {
+    const own = this.pending(session);
+    if (own) return own;
+    const shared = this.pending('local');
+    if (!shared || shared.consumedBy && shared.consumedBy !== session) return;
+    return shared;
+  }
+
+  selection(session: string) {
+    const selection = this.selectionFor(session);
+    if (selection) return { ...selection.data, consumed: Boolean(selection.consumedBy) };
+  }
+
+  shareSelection(data: z.infer<typeof selectionSchema>) {
+    this.sharedAt = Math.max(Date.now(), this.sharedAt + 1);
+    this.selections.set(data.session, { data: { ...data, sharedAt: this.sharedAt }, expires: Date.now() + 30 * 60_000 });
+  }
+
+  quoteSelection(session: string, { sharedAt, baseRevision, result }: { sharedAt: number; baseRevision: string; result: 'claim' | 'consumed' | 'retry' }) {
+    const selection = this.selectionFor(session);
+    if (!selection || selection.consumedBy || selection.data.sharedAt !== sharedAt || selection.data.baseRevision !== baseRevision) return false;
+    if (result === 'claim') {
+      if (selection.claimedBy) return false;
+      selection.claimedBy = session;
+    } else {
+      if (selection.claimedBy !== session) return false;
+      selection.claimedBy = undefined;
+      if (result === 'consumed') selection.consumedBy = session;
+    }
+    return true;
   }
 
   viewState(session: string) { return this.viewStates.get(session); }
 
-  clearSelection(session: string) {
-    const existed = this.selections.delete(session);
-    if (existed && this.child?.connected) this.child.send({ type: 'selection-cleared', session });
+  clearSelection(session: string, includeShared = false) {
+    const owner = (includeShared ? this.selectionFor(session)?.data.session : undefined) ?? session;
+    const existed = this.selections.delete(owner);
+    if (existed && this.child?.connected) this.child.send({ type: 'selection-cleared', session: owner });
+  }
+
+  endSession(session: string) {
+    this.clearSelection(session);
+    this.viewStates.delete(session);
+    const shared = this.pending('local');
+    if (shared?.claimedBy === session) shared.claimedBy = undefined;
   }
 
   notifyContentChanged(options?: { clearedProposal?: string }): Promise<void> {
@@ -122,7 +166,7 @@ export class Preview {
       const cleared = clearedSelection.safeParse(message.data);
       if (cleared.success) { this.clearSelection(cleared.data.session); return; }
       const selection = selectionSchema.safeParse(message.data);
-      if (selection.success) this.selections.set(selection.data.session, { data: { ...selection.data, sharedAt: Date.now() }, expires: Date.now() + 30 * 60_000 });
+      if (selection.success) this.shareSelection(selection.data);
     });
     child.once('close', () => { if (child === this.child) { this.child = undefined; this.url = undefined; } });
     try {

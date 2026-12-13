@@ -1,4 +1,5 @@
 import { createReadStream, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import type { ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import Fastify from 'fastify';
 import type { FastifyRequest } from 'fastify';
@@ -8,9 +9,9 @@ import { lookup } from 'mrmime';
 import { z } from 'zod';
 import { artalkBaseUrl, operationId, preferencePartitionSchema, sectionVisibility, siteSchema, themeSchema, themeModes } from '@cairn/shared';
 import { collections, isWritingCollection, workspaceHeader, writingPages } from '../contracts.ts';
-import type { Collection, Entry, MediaImportResult, Overview } from '../contracts.ts';
+import type { Collection, Entry, MediaImportResult, Overview, WorkspaceEvent } from '../contracts.ts';
 import { canonicalJson, homeFieldLabel, homeFieldNames, homeFieldValue, setHomeField } from '../home-fields.ts';
-import { cleanupStaleProposals, recordArticleRefinementClues } from './edits.ts';
+import { cleanupStaleProposals, recordArticleRefinementClues, withEditLock } from './edits.ts';
 import { hash, StudioError } from './fs-utils.ts';
 import { importMoerise, moeriseConfigured, moeriseNotes, translate } from './external.ts';
 import { integrations, overviewStats, sitePulse, testIntegration } from './insights.ts';
@@ -18,15 +19,15 @@ import { obsidianVaultRoot, readSettings, saveSettings, settingsSchema } from '.
 import { cachedMediaPath, hasFfmpeg, MediaLibrary, mediaFile, r2Client } from './media.ts';
 import { importObsidian } from './obsidian.ts';
 import type { ImportFile } from './obsidian.ts';
-import { importNotePath, ObsidianMigration, originFor, vaultFiles } from './migration.ts';
+import { importNotePath, ObsidianMigration, vaultFiles } from './migration.ts';
 import {
   applyPreferenceRule, confirmPreferenceRule, confirmedPreferenceRules, deletePreferenceRule, getPreferencesState,
   preferenceRuleInput, proposePreferenceRule, recordPreferenceClue, resolvePreferenceSuggestion, savePreferencesRaw,
 } from './preferences.ts';
 import { editWritingSource, readWritingSource, syncWriting, writingActionNames, writingDirectory, writingPaths } from './writing-sources.ts';
-import { LocalCommands } from './local-commands.ts';
+import { contentCounts, LocalCommands, saveStudioEntry, TrackedCandidatePreview } from './local-commands.ts';
 import type { Connection } from './local-commands.ts';
-import { applyCandidate, CandidatePreview, discardCandidate, candidateInput, prepareCandidate, publicationLock, reviewCandidateDependencies } from './candidate.ts';
+import { applyCandidate, discardCandidate, candidateInput, prepareCandidate, publicationLock, reviewCandidateDependencies } from './candidate.ts';
 import { backupStatus, createBackup } from './backup.ts';
 import { CloudflareAuthorization, cloudVersion, cfAccounts } from './cloudflare.ts';
 import { firstPublicationSelection, publicationChanges, publicationStatus, snapshot } from './publication-state.ts';
@@ -64,9 +65,24 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   let library = mediaLibrary(store);
   let usingExampleContent = !options.configuredDirectory && isExampleWorkspace(store.root);
   let migration: ObsidianMigration | undefined;
-  const preview = new Preview(() => { void syncWriting(library); });
-  const visitor = new CandidatePreview();
-  const local = options.localOwner && new LocalCommands();
+  const eventClients = new Map<ServerResponse, string>();
+  function broadcast(target: ContentStore, change: Omit<WorkspaceEvent, 'workspaceId' | 'at'>) {
+    const id = hash(target.root);
+    const event: WorkspaceEvent = { ...change, workspaceId: id, at: Date.now() };
+    for (const [client, workspace] of eventClients) if (workspace === id) client.write(`data: ${JSON.stringify(event)}\n\n`);
+  }
+  const preview = new Preview(() => {
+    const target = library;
+    void syncWriting(target).then(changed => {
+      if (changed && target === library) broadcast(target.store, { kind: 'articles', source: 'external' });
+    }).catch(error => app.log.error(error));
+  });
+  const visitor = new TrackedCandidatePreview();
+  const local = options.localOwner && new LocalCommands(visitor, broadcast);
+  async function notifyChange(kind: WorkspaceEvent['kind'] = 'workspace', key?: string, revision?: string, target = store) {
+    broadcast(target, { kind, key, revision, source: 'studio' });
+    if (target === store) await preview.notifyContentChanged();
+  }
   const bindLocal = () => {
     if (!local) return;
     const address = app.server.address() as { port: number };
@@ -90,9 +106,10 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     } else done();
   });
   app.addHook('onListen', async () => bindLocal());
-  app.addHook('onClose', async () => { await authorization.stop(); await preview.stop(); await visitor.stop(); if (local) { local.unbind(); await local.visitor.stop(); } });
+  app.addHook('preClose', async () => { for (const client of eventClients.keys()) client.end(); });
+  app.addHook('onClose', async () => { await authorization.stop(); await preview.stop(); await visitor.stop(); if (local) local.unbind(); });
   if (local) app.post('/local/cairn', async (request, reply) => {
-    const result = await local.run(store, preview, request.headers.authorization, request.body);
+    const result = await local.dispatch(store, preview, request.headers.authorization, request.body);
     if (result && 'shutdown' in result && result.shutdown) reply.raw.once('finish', () => void app.close());
     return result;
   });
@@ -104,6 +121,16 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   });
   await app.register(multipart, { limits: { fileSize: 256 * 1024 * 1024, files: 1000 } });
 
+  app.get('/api/events', (request, reply) => {
+    const { workspace } = z.object({ workspace: z.string() }).parse(request.query);
+    if (workspace !== workspaceId) throw new StudioError(412, '内容目录已切换，请刷新工作台。');
+    if (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) throw new StudioError(403, '事件订阅须来自工作台');
+    reply.hijack();
+    reply.raw.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+    reply.raw.write(': cairn\n\n');
+    eventClients.set(reply.raw, workspace);
+    reply.raw.on('close', () => eventClients.delete(reply.raw));
+  });
   app.get('/api/overview', async (request): Promise<Overview> => {
     const windowId = typeof (request.query as { window?: unknown })?.window === 'string' ? (request.query as { window: string }).window : undefined;
     if (local && windowId) local.openedStudio(windowId);
@@ -134,10 +161,12 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     try { config = readSettings(store.root); } catch (error) { issues.push(validationMessage(error, store.root) ?? (error as Error).message); }
     const siteEntry = read(() => store.get('site', 'index'), undefined);
     const site = siteEntry?.data;
-    const counts = Object.fromEntries(collections.map(kind => [kind, 0])) as Overview['counts'];
+    const aboutEntry = read(() => store.get('about', 'index'), undefined);
+    const projectsEntry = read(() => store.get('projects', 'index'), undefined);
+    const nowEntry = read(() => store.get('now', 'index'), undefined);
+    const counts = contentCounts([...entries, ...[aboutEntry, projectsEntry, nowEntry].filter(entry => entry !== undefined)]);
     const mediaSummary = { total: 0, r2Published: 0, r2Pending: 0, local: 0 };
     for (const { kind, data } of entries) {
-      counts[kind]++;
       if (kind !== 'media') continue;
       mediaSummary.total++;
       if (data.objectKey && data.status === 'published') mediaSummary.r2Published++;
@@ -146,9 +175,6 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     }
     const albumDates = new Map<string, string>();
     const recent: Overview['recent'] = [];
-    const aboutEntry = store.get('about', 'index');
-    const projectsEntry = store.get('projects', 'index');
-    const nowEntry = read(() => store.get('now', 'index'), undefined);
     for (const entry of [...entries, aboutEntry, projectsEntry, nowEntry]) {
       if (!entry || entry.kind === 'media' || (!entry.saved || (entry.kind === 'now' && !entry.data.length) || ((entry.kind === 'about' || entry.kind === 'projects') && !Object.values(entry.body ?? {}).some(body => body.trim())))) continue;
       const { kind, key, label, draft } = describeChange(entry);
@@ -235,54 +261,47 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     if (kind === 'media') throw new StudioError(400, '请使用媒体库导入媒体');
     const { key } = request.params;
     const input = saveSchema.parse(request.body);
-    if (kind === 'articles' && input.body) for (const locale of ['zh', 'en'] as const) {
-      if (originFor(store, key, locale)?.mode !== 'shared') continue;
-      if (input.body[locale] !== undefined && input.body[locale] !== store.get('articles', key)?.body?.[locale]) {
-        throw new StudioError(409, '共享正文请从共享稿编辑器保存');
-      }
-      delete input.body[locale];
-    }
-    if (isWritingCollection(kind)) {
-      const status = store.get(kind, key)?.data.status ?? 'draft';
-      input.data = { ...z.looseObject({}).parse(input.data), status };
-    }
-    const savedEntry = store.save(kind, key, input);
-    if (kind === 'articles' && !usingExampleContent) {
-      const savedData = savedEntry.data as { title?: Record<string, string | undefined>; subtitle?: Record<string, string | undefined>; description?: Record<string, string | undefined> };
-      recordArticleRefinementClues(store, key, savedData);
-    }
-    await preview.notifyContentChanged();
+    const savedEntry = withEditLock(store, () => {
+      const saved = saveStudioEntry(store, kind, key, input);
+      if (saved.kind === 'articles' && !usingExampleContent) recordArticleRefinementClues(store, key, saved.data);
+      return saved;
+    });
+    await notifyChange(kind, key, savedEntry.revision);
     return savedEntry;
   });
   app.patch('/api/home', async request => {
     const changes = z.array(z.strictObject({ field: z.enum(homeFieldNames), before: z.json(), value: z.json() })).parse(request.body);
-    const site = store.site();
-    for (const { field, before, value } of changes) {
-      const current = canonicalJson(homeFieldValue(site, field));
-      if (current !== canonicalJson(before) && current !== canonicalJson(value)) {
-        throw new StudioError(409, `「${homeFieldLabel(field)}」已在别处修改。你的输入已保留。`);
+    const saved = withEditLock(store, () => {
+      const site = store.site();
+      for (const { field, before, value } of changes) {
+        const current = canonicalJson(homeFieldValue(site, field));
+        if (current !== canonicalJson(before) && current !== canonicalJson(value)) {
+          throw new StudioError(409, `「${homeFieldLabel(field)}」已在别处修改。你的输入已保留。`);
+        }
       }
-    }
-    const heroMediaId = site.heroMediaId;
-    for (const { field, value } of changes) setHomeField(site, field, value);
-    if (site.heroMediaId !== heroMediaId) delete site.heroAlt;
-    const saved = store.save('site', 'index', { data: site });
-    await preview.notifyContentChanged();
+      const heroMediaId = site.heroMediaId;
+      for (const { field, value } of changes) setHomeField(site, field, value);
+      if (site.heroMediaId !== heroMediaId) delete site.heroAlt;
+      return store.save('site', 'index', { data: site });
+    });
+    await notifyChange('site', 'index', saved.revision);
     return saved;
   });
   app.delete<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key', async request => {
     const kind = z.enum(collections).parse(request.params.kind);
+    const target = store;
     if (kind === 'media') {
       const { referencesRemovedOnline } = z.object({ referencesRemovedOnline: z.boolean().optional() }).parse(request.body ?? {});
       await library.remove(request.params.key, settings().r2, referencesRemovedOnline);
-    } else store.remove(kind, request.params.key);
-    await preview.notifyContentChanged();
+    } else withEditLock(store, () => store.remove(kind, request.params.key));
+    await notifyChange(kind, request.params.key, undefined, target);
     return { removed: true };
   });
 
   app.put<{ Params: { kind: string } }>('/api/order/:kind', async request => {
-    const result = store.reorder(z.enum(['games', 'gallery']).parse(request.params.kind), z.array(z.string()).min(2).parse(request.body));
-    await preview.notifyContentChanged();
+    const kind = z.enum(['games', 'gallery']).parse(request.params.kind);
+    const result = withEditLock(store, () => store.reorder(kind, z.array(z.string()).min(2).parse(request.body)));
+    await notifyChange(kind);
     return result;
   });
 
@@ -301,7 +320,13 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   app.get('/api/media/referenced', () => [...new Set([...library.references().values()].flatMap(ids => [...ids]))]);
   app.get<{ Params: { id: string } }>('/api/media/:id/locations', request =>
     store.mediaReferenceLocations(request.params.id, library.references()));
-  app.post('/api/media/remove-local', request => library.removeBatch(z.array(z.string()).min(1).parse(request.body)));
+  app.post('/api/media/remove-local', async request => {
+    const ids = z.array(z.string()).min(1).parse(request.body);
+    const target = library;
+    const result = await withEditLock(target.store, () => target.removeBatch(ids));
+    await notifyChange('media', undefined, undefined, target.store);
+    return result;
+  });
   app.get('/api/media/remote', () => library.remoteItems());
   app.delete('/api/media/remote', request => {
     const { objectKey } = z.object({ objectKey: z.string(), confirmed: z.literal(true) }).parse(request.body);
@@ -319,19 +344,23 @@ export async function createApp(options: { directory: string; clientDirectory?: 
       try {
         const bytes = await file.toBuffer();
         if (file.file.truncated) throw new StudioError(400, '文件超过 256 MB');
-        result.imported.push({ name, entry: await target.import(bytes, name, r2) });
+        result.imported.push({ name, entry: await withEditLock(target.store, () => target.import(bytes, name, r2)) });
       } catch (error) {
         const message = error instanceof StudioError ? error.message : validationMessage(error, target.store.root) ?? '无法导入文件';
         result.failed.push({ name, message });
       }
     }
     if (!result.imported.length && !result.failed.length) throw new StudioError(400, '请选择文件');
+    if (result.imported.length) await notifyChange('media', undefined, undefined, target.store);
     return result;
   });
   app.post('/api/obsidian/import', async request => {
     const target = library;
     const config = settings();
-    return importObsidian(await uploaded(request), target, config);
+    const files = await uploaded(request);
+    const result = await withEditLock(target.store, () => importObsidian(files, target, config));
+    await notifyChange('articles', undefined, undefined, target.store);
+    return result;
   });
   const pathsInput = z.object({ paths: z.array(z.string()).min(1) });
   app.get('/api/obsidian/paths', () => [...vaultFiles(obsidianVaultRoot(settings().obsidianDirectory ?? '')).keys()]
@@ -363,8 +392,10 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   app.post('/api/obsidian/apply', async request => {
     const input = z.object({ id: operationId, rows: z.array(z.object({ path: z.string(), category: z.string().optional(), date: z.iso.date().optional(), slug: z.string().optional() })), redirects: z.boolean().optional(), acceptSuggestions: z.boolean().optional() }).parse(request.body);
     if (migration?.id !== input.id) throw new StudioError(409, '导入清单已更新，请重新扫描');
-    const result = await migration.apply(input.rows, input.redirects, input.acceptSuggestions);
-    await preview.notifyContentChanged();
+    const batch = migration;
+    const target = store;
+    const result = await withEditLock(target, () => batch.apply(input.rows, input.redirects, input.acceptSuggestions));
+    await notifyChange('articles', undefined, undefined, target);
     return result;
   });
   app.delete('/api/obsidian/scan', request => {
@@ -375,11 +406,13 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   app.post('/api/articles/categories', async request => {
     const { ids, category } = z.object({ ids: z.array(z.string()), category: z.string() }).parse(request.body);
     if (!store.site().articleCategories.some(item => item.id === category)) throw new StudioError(400, '请选择已有分类');
-    for (const id of ids) {
-      const article = store.get('articles', id);
-      if (article) store.save('articles', id, { data: { ...article.data, category } });
-    }
-    await preview.notifyContentChanged();
+    withEditLock(store, () => {
+      for (const id of ids) {
+        const article = store.get('articles', id);
+        if (article) store.save('articles', id, { data: { ...article.data, category } });
+      }
+    });
+    await notifyChange('articles');
     return { count: ids.length };
   });
   app.get('/api/writing/paths', () => [...vaultFiles(writingDirectory(store, settings(), true).directory).keys()].filter(path => /\.md$/i.test(path)).sort());
@@ -388,8 +421,9 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   app.post<{ Params: { id: string; locale: string } }>('/api/writing/:id/:locale', async request => {
     const input = z.object({ action: z.enum(writingActionNames), path: z.string().optional(), body: z.string().optional(), revision: z.string().optional(),
       resolution: z.enum(['source', 'cairn']).optional() }).parse(request.body);
-    const result = await editWritingSource(library, request.params.id, z.enum(['zh', 'en']).parse(request.params.locale), input);
-    await preview.notifyContentChanged();
+    const target = library;
+    const result = await editWritingSource(target, request.params.id, z.enum(['zh', 'en']).parse(request.params.locale), input);
+    await notifyChange('articles', request.params.id, target.store.get('articles', request.params.id)?.revision, target.store);
     return result;
   });
   app.put('/api/settings/writing', async request => {
@@ -404,7 +438,14 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     if (!config) throw new StudioError(400, '请先在设置中启用 Moerise');
     return moeriseNotes(config, library, fetcher);
   });
-  app.post('/api/moerise/import', request => importMoerise(z.array(z.string()).parse(request.body), settings(), library, fetcher));
+  app.post('/api/moerise/import', async request => {
+    const ids = z.array(z.string()).parse(request.body);
+    const target = library;
+    const config = settings();
+    const result = await withEditLock(target.store, () => importMoerise(ids, config, target, fetcher));
+    await notifyChange('notes', undefined, undefined, target.store);
+    return result;
+  });
   app.post('/api/translate', async request => ({
     text: await translate(z.string().trim().min(1).parse(request.body), settings().translation, fetcher,
       confirmedPreferenceRules(store, '翻译').map(rule => rule.text)),
@@ -412,26 +453,27 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   app.get('/api/preferences', () => getPreferencesState(store));
   app.post('/api/preferences/propose', request =>
     proposePreferenceRule(store, preferenceRuleInput.pick({ partition: true, text: true, scope: true }).parse(request.body)));
-  app.post('/api/preferences/apply', request => {
+  const changePreferences = <T>(change: () => T) => {
     if (usingExampleContent) throw new StudioError(403, '请先创建自己的站点');
+    const result = withEditLock(store, change);
+    broadcast(store, { kind: 'preferences', source: 'studio' });
+    return result;
+  };
+  app.post('/api/preferences/apply', request => changePreferences(() => {
     return applyPreferenceRule(store, preferenceRuleInput.parse(request.body));
-  });
-  app.put('/api/preferences/raw', request => {
-    if (usingExampleContent) throw new StudioError(403, '请先创建自己的站点');
+  }));
+  app.put('/api/preferences/raw', request => changePreferences(() => {
     return savePreferencesRaw(store, z.strictObject({ raw: z.string().max(20_000) }).parse(request.body).raw);
-  });
-  app.delete('/api/preferences/rule', request => {
-    if (usingExampleContent) throw new StudioError(403, '请先创建自己的站点');
+  }));
+  app.delete('/api/preferences/rule', request => changePreferences(() => {
     const body = z.strictObject({ partition: preferencePartitionSchema, text: z.string().trim().min(1) }).parse(request.body);
     return deletePreferenceRule(store, body.partition, body.text);
-  });
-  app.post('/api/preferences/confirm', request => {
-    if (usingExampleContent) throw new StudioError(403, '请先创建自己的站点');
+  }));
+  app.post('/api/preferences/confirm', request => changePreferences(() => {
     const body = z.strictObject({ partition: preferencePartitionSchema, text: z.string().trim().min(1) }).parse(request.body);
     return confirmPreferenceRule(store, body.partition, body.text);
-  });
-  app.post('/api/preferences/clue', request => {
-    if (usingExampleContent) throw new StudioError(403, '请先创建自己的站点');
+  }));
+  app.post('/api/preferences/clue', request => changePreferences(() => {
     const body = z.strictObject({
       signature: z.string().trim().min(1).max(80),
       partition: preferencePartitionSchema,
@@ -440,9 +482,8 @@ export async function createApp(options: { directory: string; clientDirectory?: 
       scope: z.string().trim().max(40).optional(),
     }).parse(request.body);
     return recordPreferenceClue(store, body);
-  });
-  app.post('/api/preferences/suggestion', request => {
-    if (usingExampleContent) throw new StudioError(403, '请先创建自己的站点');
+  }));
+  app.post('/api/preferences/suggestion', request => changePreferences(() => {
     const body = z.strictObject({
       signature: z.string().trim().min(1).max(80).optional(),
       decision: z.enum(['adopt', 'rewrite', 'ignore', 'disable', 'enable']),
@@ -454,7 +495,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
       confirmed: z.boolean().optional(),
     }).parse(request.body);
     return resolvePreferenceSuggestion(store, body);
-  });
+  }));
   app.get('/api/settings', settings);
   app.put('/api/settings', request => saveSettings(store.root, request.body));
   app.put('/api/settings/obsidian', async request => {
@@ -477,7 +518,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
       mergedSections = nextSections as typeof current.sections;
     }
     const saved = store.save('site', 'index', { data: siteSchema.parse({ ...current, ...patch, ...(patch.sections ? { sections: mergedSections } : {}) }) });
-    await preview.notifyContentChanged();
+    await notifyChange();
     return saved;
   });
   app.patch('/api/settings/service', async request => {
@@ -487,29 +528,30 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     const local = settingsSchema.parse(assign(before, { ...input.local, ...(input.local.dashboards ? { dashboards: assign(before.dashboards ?? {}, z.record(z.string(), z.unknown()).parse(input.local.dashboards)) } : {}) }));
     const site = siteSchema.parse(assign(store.site(), input.site));
     const result = { site: store.save('site', 'index', { data: site }), local: saveSettings(store.root, local) };
-    await preview.notifyContentChanged();
+    await notifyChange();
     return result;
   });
   app.put('/api/settings/all', async request => {
     const { site, local } = z.object({ site: saveSchema, local: settingsSchema }).parse(request.body);
-    const path = store.path('site.json');
-    const previous = existsSync(path) ? readFileSync(path) : undefined;
-    const entry = store.save('site', 'index', site);
-    try {
-      const result = { site: entry, local: saveSettings(store.root, local) };
-      await preview.notifyContentChanged();
-      return result;
-    }
-    catch (error) {
-      if (previous) writeFileSync(path, previous);
-      else rmSync(path, { force: true });
-      throw error;
-    }
+    const result = withEditLock(store, () => {
+      const path = store.path('site.json');
+      const previous = existsSync(path) ? readFileSync(path) : undefined;
+      const entry = store.save('site', 'index', site);
+      try { return { site: entry, local: saveSettings(store.root, local) }; }
+      catch (error) {
+        if (previous) writeFileSync(path, previous);
+        else rmSync(path, { force: true });
+        throw error;
+      }
+    });
+    await notifyChange('site', 'index', result.site.revision);
+    return result;
   });
   app.post('/api/categories/reassign', async request => {
     const { site, moves, field } = z.object({ site: saveSchema, field: z.enum(['articleCategories', 'albumCategories']).optional(), moves: z.record(z.string(), z.record(z.string(), z.string())) }).parse(request.body);
-    const saved = store.save('site', 'index', field ? { data: { ...store.site(), [field]: siteSchema.parse(site.data)[field] } } : site, moves);
-    await preview.notifyContentChanged();
+    const saved = withEditLock(store, () =>
+      store.save('site', 'index', field ? { data: { ...store.site(), [field]: siteSchema.parse(site.data)[field] } } : site, moves));
+    await notifyChange();
     return saved;
   });
   app.post('/api/integrations/test', request => {
@@ -532,8 +574,8 @@ export async function createApp(options: { directory: string; clientDirectory?: 
       ...(input.css === undefined && input.theme.customCss === undefined && current.theme.customCss !== undefined
         ? { customCss: current.theme.customCss } : {}),
     };
-    const saved = saveAppearance(store, { theme: nextTheme, css: input.css ?? current.css });
-    await preview.notifyContentChanged();
+    const saved = withEditLock(store, () => saveAppearance(store, { theme: nextTheme, css: input.css ?? current.css }));
+    await notifyChange('theme');
     return saved;
   });
   app.patch('/api/appearance', async request => {
@@ -550,17 +592,17 @@ export async function createApp(options: { directory: string; clientDirectory?: 
       if (input[key] === null) delete nextTheme[key];
       else if (input[key] !== undefined) nextTheme[key] = input[key];
     }
-    const saved = saveAppearance(store, {
+    const saved = withEditLock(store, () => saveAppearance(store, {
       theme: themeSchema.parse(nextTheme),
       css: input.css ?? current.css,
-    });
-    await preview.notifyContentChanged();
+    }));
+    await notifyChange('theme');
     return saved;
   });
   app.post('/api/appearance/restore', async request => {
     const { index, group } = z.object({ index: z.number().int().min(0).optional(), group: z.enum(['all', 'colors', 'typography', 'density', 'css']) }).parse(request.body);
-    const restored = restoreAppearance(store, index, group);
-    await preview.notifyContentChanged();
+    const restored = withEditLock(store, () => restoreAppearance(store, index, group));
+    await notifyChange('theme');
     return restored;
   });
   app.post('/api/appearance/sample', async request => {
@@ -620,8 +662,10 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   });
   app.post('/api/preview', async request => {
     parseAction(emptyInput, request);
-    await syncWriting(library);
-    return { url: await preview.start(store.root, writingPaths(store)) };
+    const target = library;
+    if (await syncWriting(target)) broadcast(target.store, { kind: 'articles', source: 'external' });
+    if (target !== library) throw new StudioError(409, '内容目录已切换，请重新打开预览');
+    return { url: await preview.start(target.store.root, writingPaths(target.store)) };
   });
   app.delete('/api/preview', async request => {
     parseAction(emptyInput, request);
@@ -636,6 +680,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     const directory = initializeWorkspace(switchInput.parse(request.body));
     if (options.envFile) saveWorkspaceDirectory(options.envFile, directory);
     local?.unbind();
+    for (const client of eventClients.keys()) client.end();
     store = new ContentStore(directory);
     cleanupStaleProposals(store);
     const id = workspaceId = hash(directory);
@@ -643,7 +688,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     migration = undefined;
     usingExampleContent = false;
     await preview.stop();
-    if (local) { await local.visitor.stop(); bindLocal(); }
+    if (local) bindLocal();
     return { directory, workspaceId: id };
   });
 

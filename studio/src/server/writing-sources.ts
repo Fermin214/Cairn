@@ -12,6 +12,7 @@ import { markdownReferences, normalizedPath, originalAsset, originFor, origins, 
 import type { Origin, Reference } from './migration.ts';
 import { decodeImagePath } from './obsidian.ts';
 import { sharedWriting } from './shared-writing.ts';
+import { withEditLock } from './edits.ts';
 import type { ContentStore } from './store.ts';
 
 export function writingDirectory(store: ContentStore, settings = readSettings(store.root), create = false) {
@@ -194,7 +195,11 @@ export function readWritingSource(store: ContentStore, id: string, locale: Local
 export const writingActionNames = ['enable', 'pull', 'push', 'export', 'bind', 'compare', 'detach', 'rename', 'save'] as const;
 type WritingAction = { action: typeof writingActionNames[number]; path?: string; body?: string; revision?: string; resolution?: 'source' | 'cairn' };
 
-export async function editWritingSource(library: MediaLibrary, id: string, locale: Locale, input: WritingAction): Promise<WritingSource | null> {
+export function editWritingSource(library: MediaLibrary, id: string, locale: Locale, input: WritingAction): Promise<WritingSource | null> {
+  return withEditLock(library.store, () => writeSource(library, id, locale, input));
+}
+
+export async function writeSource(library: MediaLibrary, id: string, locale: Locale, input: WritingAction): Promise<WritingSource | null> {
   const store = library.store;
   const entry = store.get('articles', id);
   if (!entry) throw new StudioError(404, '请先保存文章');
