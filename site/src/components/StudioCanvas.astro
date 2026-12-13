@@ -75,7 +75,7 @@
       input.className = 'cairn-canvas-copy';
       input.rows = 1;
       input.setAttribute('aria-label', copy[key]);
-      input.value = raw || field.textContent;
+      input.value = raw !== undefined ? raw : field.textContent;
       input.placeholder = copy[key];
       let composing = false;
       let previous = input.value;

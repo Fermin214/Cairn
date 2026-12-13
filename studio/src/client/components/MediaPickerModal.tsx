@@ -44,9 +44,10 @@ export function MediaPickerModal({ close, select, imagesOnly = false, multiple =
   trackUpload?(task: Promise<boolean>): void;
 }) {
   const media = useMedia();
-  const { refresh, notify } = useStudio();
+  const { refresh } = useStudio();
   const [selected, setSelected] = useState<Media[]>([]);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   const filtered = media?.filter(({ data }) => !imagesOnly || data.kind !== 'video');
   const choose = (item: Media) => {
     if (multiple) setSelected(list => list.some(media => media.id === item.id) ? list.filter(media => media.id !== item.id) : [...list, item]);
@@ -54,18 +55,20 @@ export function MediaPickerModal({ close, select, imagesOnly = false, multiple =
   };
   function importFiles(files: File[]) {
     setBusy(true);
+    setError('');
     const task = importMedia(files).then(({ imported, failed }) => {
-      if (failed.length) notify(mediaImportMessage(failed), true);
+      if (failed.length) setError(mediaImportMessage(failed));
       if (!imported.length) return false;
       refresh();
       select(imported.map(({ entry }) => entry.data));
       close();
       return true;
-    }).catch(error => { notify(error.message, true); return false; }).finally(() => setBusy(false));
+    }).catch(err => { setError((err as Error).message); return false; }).finally(() => setBusy(false));
     trackUpload?.(task);
   }
   return <Modal title="从媒体库选择" close={close} closeDisabled={busy} wide
     tools={<Files label={busy ? '正在上传…' : '上传文件'} accept={imagesOnly ? imageFiles : mediaFiles} multiple={multiple} onFiles={importFiles} disabled={busy} />}>
+    {error && <p className="field-error" role="alert">{error}</p>}
     <MediaMonthGrid entries={filtered ?? []} picker render={({ data }) => <button type="button" className="picker-tile" key={data.id} aria-label={mediaType(data)}
       disabled={busy} aria-pressed={multiple ? selected.some(item => item.id === data.id) : undefined} onClick={() => choose(data)}>
       <MediaThumb media={data} />

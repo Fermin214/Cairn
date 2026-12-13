@@ -23,20 +23,68 @@ const homeCopy = [
 const blockNames = { intro: '个人介绍', now: '近况', writing: '文章', games: '游戏', gallery: '影集' };
 const platforms = new Map(socialIcons);
 
-function prepareHome(entry: Entry<'site'>): Entry<'site'> {
+function isSocialRowEmpty(link: Site['social'][number]) {
+  return !link.url.trim() && !optionalText(link.label);
+}
+
+function isSocialRowValid(link: Site['social'][number]) {
+  return siteSchema.shape.social.safeParse([{
+    ...link,
+    url: link.url.trim(),
+    label: optionalText(link.label),
+  }]).success;
+}
+
+function isFooterRowEmpty(link: Site['footer'][number]) {
+  return !link.label.trim() && !link.url.trim();
+}
+
+function isFooterRowValid(link: Site['footer'][number]) {
+  return siteSchema.shape.footer.safeParse([{
+    label: link.label.trim(),
+    url: link.url.trim(),
+  }]).success;
+}
+
+function prepareHome(entry: Entry<'site'>, previous: Entry<'site'>): Entry<'site'> {
   const { data } = entry;
   const copy = { ...data.copy };
   for (const [key] of homeCopy) copy[key] = optionalText(copy[key]);
-  const email = data.email?.trim();
-  const social = data.social.map(link => ({ ...link, url: link.url.trim(), label: optionalText(link.label) }));
-  const footer = data.footer.map(link => ({ label: link.label.trim(), url: link.url.trim() }));
-  return { ...entry, data: { ...data, copy, heroAlt: optionalText(data.heroAlt),
+  const name = data.name.trim() ? data.name.trim() : previous.data.name;
+  const rawEmail = data.email?.trim() || undefined;
+  const emailValid = rawEmail === undefined || siteSchema.shape.email.safeParse(rawEmail).success;
+  const social: Site['social'] = [];
+  data.social.forEach((link, index) => {
+    if (isSocialRowEmpty(link)) return;
+    const normalized = { ...link, url: link.url.trim(), label: optionalText(link.label) };
+    if (siteSchema.shape.social.safeParse([normalized]).success) {
+      social.push(normalized as Site['social'][number]);
+    } else if (previous.data.social[index]) {
+      social.push(previous.data.social[index]);
+    }
+  });
+  const footer: Site['footer'] = [];
+  data.footer.forEach((link, index) => {
+    if (isFooterRowEmpty(link)) return;
+    const normalized = { label: link.label.trim(), url: link.url.trim() };
+    if (siteSchema.shape.footer.safeParse([normalized]).success) {
+      footer.push(normalized);
+    } else if (previous.data.footer[index]) {
+      footer.push(previous.data.footer[index]);
+    }
+  });
+  return { ...entry, data: { ...data, name, copy, heroAlt: optionalText(data.heroAlt),
     author: optionalText(data.author) ?? {}, greeting: optionalText(data.greeting) ?? {}, description: optionalText(data.description) ?? {},
-    email: email || undefined,
+    email: emailValid ? rawEmail : previous.data.email,
     whispers: data.whispers.flatMap(value => optionalText(value) ?? []),
-    social: social.filter(link => link.url || link.label) as Site['social'],
-    footer: footer.filter(link => link.label || link.url),
+    social,
+    footer,
   } };
+}
+
+function isNowRowIncomplete(item: NowItem, savedIds: ReadonlySet<string>) {
+  if (optionalText(item.text)) return false;
+  return savedIds.has(item.id) || item.active || !!item.postId || !!item.gameId;
 }
 
 function prepareNow(entry: Entry<'now'>, previous: Entry<'now'>): Entry<'now'> {
@@ -48,8 +96,14 @@ function prepareNow(entry: Entry<'now'>, previous: Entry<'now'>): Entry<'now'> {
 }
 
 function invalidHome(entry: Entry<'site'>) {
-  const result = siteSchema.pick({ email: true, social: true, footer: true }).safeParse(prepareHome(entry).data);
-  return new Set(result.success ? [] : result.error.issues.map(issue => String(issue.path[0])));
+  const fields = new Set<string>();
+  const { data } = entry;
+  if (!data.name.trim()) fields.add('name');
+  const email = data.email?.trim();
+  if (email && !siteSchema.shape.email.safeParse(email).success) fields.add('email');
+  if (data.social.some(link => !isSocialRowEmpty(link) && !isSocialRowValid(link))) fields.add('social');
+  if (data.footer.some(link => !isFooterRowEmpty(link) && !isFooterRowValid(link))) fields.add('footer');
+  return fields;
 }
 
 async function saveHome(entry: Entry<'site'>, previous: Entry<'site'>) {
@@ -58,14 +112,8 @@ async function saveHome(entry: Entry<'site'>, previous: Entry<'site'>) {
     const value = homeFieldValue(entry.data, field);
     return JSON.stringify(before) === JSON.stringify(value) ? [] : [{ field, before, value }];
   });
-  const invalid = invalidHome(entry);
-  const ready = changes.filter(({ field }) => !invalid.has(field));
-  if (ready.length) await api('/home', 'PATCH', ready);
-  const data = { ...entry.data };
-  for (const field of ['email', 'social', 'footer'] as const) {
-    if (invalid.has(field)) Object.assign(data, { [field]: previous.data[field] });
-  }
-  return { ...entry, data };
+  if (changes.length) await api('/home', 'PATCH', changes);
+  return entry;
 }
 
 function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNow: Entry<'now'> }) {
@@ -103,8 +151,9 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     return () => removeEventListener('message', listener);
   }, []);
   const enqueue = useSaveQueue();
+  const savedNowIds = new Set((initialNow.data ?? []).map(item => item.id));
   const site = useAutosave(initial, prepareHome, enqueue, saveHome, entry => invalidHome(entry).size > 0);
-  const now = useAutosave(initialNow, prepareNow, enqueue, undefined, entry => entry.data.some(item => !optionalText(item.text)));
+  const now = useAutosave(initialNow, prepareNow, enqueue, undefined, entry => entry.data.some(item => isNowRowIncomplete(item, savedNowIds)));
   const media = useEntries('media');
   const articles = useEntries('articles');
   const games = useEntries('games');
@@ -119,12 +168,12 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const setItem = (id: string, change: Partial<NowItem>) => now.setEntry(previous => ({ ...previous,
     data: previous.data.map(item => item.id === id ? { ...item, ...change, status: 'published' } : item) }));
   const uploads = useWritingUploads();
-  const save = async () => await uploads.finish() && (await Promise.all([site.flush(), now.flush()])).every(Boolean);
-  useNavigationGuard(save);
-  useSaveShortcut(() => void save());
+  const save = async (leaving = false) => await uploads.finish() && (await Promise.all([site.flush(leaving), now.flush(leaving)])).every(Boolean);
+  useNavigationGuard(leaving => save(leaving));
+  useSaveShortcut(() => void save(false));
   const states = [site.status, now.status];
   const invalid = invalidHome(site.entry);
-  const status = invalid.size ? 'error' : uploads.busy ? 'saving' : (['error', 'saving', 'pending'] as const).find(state => states.includes(state)) ?? 'saved';
+  const status = uploads.busy ? 'saving' : (['error', 'saving', 'pending'] as const).find(state => states.includes(state)) ?? 'saved';
 
   const panels = [['hero', '主图'], ['home', '首页组合'], ['now', '首页近况'], ['links', '联系与外链'], ['nav', '导航'], ['appearance', '外观']] as const;
   packet.current = event => {
@@ -165,7 +214,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
           }}>
             <Trash2 size={17} />
           </Button>
-          {!optionalText(item.text) && <p className="field-error" role="alert">请填写近况正文，或移除这条近况。</p>}
+          {isNowRowIncomplete(item, savedNowIds) && <p className="field-error" role="alert">请填写近况正文，或移除这条近况。</p>}
           <div className="now-options"><Check label="进行中" value={item.active} onChange={active => setItem(item.id, { active })} />
             <Select label="链接到" inline value={item.postId ? `post/${item.postId}` : item.gameId ? `game/${item.gameId}` : ''}
               onChange={target => {

@@ -157,10 +157,24 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
   }
   if (!document.documentElement.classList.contains('cairn-canvas')) {
     const hot = createHotContext('/cairn-editing-preview');
-    hot.on('cairn:author-changed', () => {
+    let reloading = false;
+    const reloadKeepingScroll = data => {
+      if (reloading) return;
+      reloading = true;
+      const current = new URL(location.href);
+      const proposal = current.searchParams.get('cairn-proposal');
+      if (proposal && data?.clearedProposal === proposal) {
+        current.searchParams.delete('cairn-proposal');
+        current.searchParams.delete('cairn-session');
+        sessionStorage.setItem('cairn-pending-scroll', String(Math.round(scrollY)));
+        location.replace(current.href);
+        return;
+      }
       sessionStorage.setItem(scrollKey, JSON.stringify({ url: location.href, x: scrollX, y: scrollY }));
       location.reload();
-    });
+    };
+    hot.on('cairn:content-changed', reloadKeepingScroll);
+    hot.on('cairn:author-changed', () => reloadKeepingScroll());
     hot.on('cairn:selection-cleared', data => {
       window.dispatchEvent(new CustomEvent('cairn:selection-cleared', { detail: data }));
     });

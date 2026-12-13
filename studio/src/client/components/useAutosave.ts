@@ -35,6 +35,7 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
   const olderDraft = useRef(!!save && !!draft && !draft.base);
   const [entry, setRenderEntry] = useState(draft?.entry ?? initial);
   const [conflict, setConflict] = useState(olderDraft.current ? '找到一份旧草稿。你的输入已保留，请先和已保存版本核对。' : '');
+  const [writeError, setWriteError] = useState('');
   const [status, setStatus] = useState<SaveStatus>(conflict ? 'error' : entry === initial ? 'saved' : 'pending');
   const current = useRef(entry);
   const written = useRef(initial);
@@ -43,10 +44,11 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
   const composing = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const inputFor = (snapshot: Entry<K>) => prepare({ ...snapshot, saved: committed.current.saved }, committed.current);
+  const hasIncomplete = (snapshot: Entry<K>) => !!incomplete?.(snapshot);
 
   function persistDraft() {
     try {
-      if (current.current !== written.current) {
+      if (current.current !== written.current || hasIncomplete(current.current)) {
         localStorage.setItem(key, JSON.stringify({ ...current.current, saved: committed.current.saved,
           base: save && !olderDraft.current ? committed.current : undefined }));
       } else localStorage.removeItem(key);
@@ -59,7 +61,7 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
     current.current = next;
     setRenderEntry(next);
     if (!task.current) setStatus('pending');
-    if (!persistDraft()) void flush();
+    if (!persistDraft()) void flush(false);
   }
 
   async function reload() {
@@ -69,17 +71,22 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
       olderDraft.current = false;
       persistDraft();
       setConflict('');
+      setWriteError('');
       setRenderEntry(next);
       setStatus('saved');
       refresh();
     } catch (error) { notify((error as Error).message, true); }
   }
 
-  function flush(): Promise<boolean> {
+  function flush(leaving = false): Promise<boolean> {
     clearTimeout(timer.current);
     if (task.current) return task.current;
-    if (olderDraft.current || composing.current) return Promise.resolve(false);
-    if (written.current === current.current || !inputFor(current.current)) return Promise.resolve(true);
+    if (olderDraft.current) return Promise.resolve(leaving && persistDraft());
+    if (composing.current) return Promise.resolve(leaving && persistDraft());
+    if (written.current === current.current || !inputFor(current.current)) {
+      const preserved = persistDraft();
+      return Promise.resolve(leaving ? preserved : !writeError);
+    }
     const write = async () => {
       setStatus('saving');
       try {
@@ -88,23 +95,33 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
           const input = inputFor(snapshot);
           if (!input) break;
           committed.current = await (save ? save(input, committed.current) : saveEntry<K>(input));
-          if (current.current === snapshot && incomplete?.(snapshot)) {
-            persistDraft();
-            setStatus('error');
-            refresh();
-            return false;
-          }
           written.current = snapshot;
-          persistDraft();
+          const preserved = persistDraft();
+          if (current.current === snapshot && hasIncomplete(snapshot)) {
+            setConflict('');
+            setWriteError('');
+            setStatus('saved');
+            refresh();
+            return leaving ? preserved : true;
+          }
         }
         setConflict('');
+        setWriteError('');
         setStatus('saved');
         refresh();
         return true;
       } catch (error) {
+        const message = (error as Error).message;
         setStatus('error');
-        if (save && error instanceof ApiError && error.status === 409) setConflict(error.message);
-        else { setConflict(''); notify((error as Error).message, true); }
+        persistDraft();
+        if (save && error instanceof ApiError && error.status === 409) {
+          setConflict(message);
+          setWriteError('');
+        } else {
+          setConflict('');
+          setWriteError(message);
+          notify(message, true);
+        }
         return false;
       }
     };
@@ -114,12 +131,21 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
 
   useEffect(() => {
     if (entry === written.current || !inputFor(entry)) return;
-    timer.current = setTimeout(() => void flush(), 600);
+    timer.current = setTimeout(() => void flush(false), 600);
     return () => clearTimeout(timer.current);
   }, [entry]);
 
-  return { composition: { onCompositionStart: () => { composing.current = true; }, onCompositionEnd: () => { composing.current = false; timer.current = setTimeout(() => void flush(), 600); }, onBlur: () => { if (!composing.current) void flush(); } }, entry, setEntry, flush, reload, status, conflict, saved: committed.current.saved,
-    lastSaved: () => committed.current.saved ? committed.current : undefined };
+  return {
+    composition: {
+      onCompositionStart: () => { composing.current = true; },
+      onCompositionEnd: () => { composing.current = false; timer.current = setTimeout(() => void flush(false), 600); },
+      onBlur: () => { if (!composing.current) void flush(false); },
+    },
+    entry, setEntry, flush, reload, status, conflict, writeError,
+    incomplete: hasIncomplete(entry),
+    saved: committed.current.saved,
+    lastSaved: () => committed.current.saved ? committed.current : undefined,
+  };
 }
 
 export function useSaveShortcut(save: () => void) {

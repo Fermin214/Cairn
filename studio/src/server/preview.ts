@@ -33,6 +33,8 @@ export class Preview {
   private writingPaths: string[] = [];
   private selections = new Map<string, { data: z.infer<typeof selectionSchema> & { sharedAt: number }; expires: number }>();
   private viewStates = new Map<string, { route?: string; locale?: 'zh' | 'en'; scrollY?: number; proposal?: string }>();
+  private invalidationSeq = 0;
+  private invalidationWaiters = new Map<number, () => void>();
 
   selection(session: string) {
     const selection = this.selections.get(session);
@@ -45,6 +47,26 @@ export class Preview {
   clearSelection(session: string) {
     const existed = this.selections.delete(session);
     if (existed && this.child?.connected) this.child.send({ type: 'selection-cleared', session });
+  }
+
+  notifyContentChanged(options?: { clearedProposal?: string }): Promise<void> {
+    const child = this.child;
+    if (!child?.connected) return Promise.resolve();
+    const seq = ++this.invalidationSeq;
+    return new Promise<void>(resolve => {
+      const done = () => {
+        clearTimeout(timer);
+        this.invalidationWaiters.delete(seq);
+        resolve();
+      };
+      const timer = setTimeout(done, 500);
+      this.invalidationWaiters.set(seq, done);
+      try {
+        child.send({ type: 'content-changed', seq, clearedProposal: options?.clearedProposal });
+      } catch {
+        done();
+      }
+    });
   }
   private changing: Promise<unknown> = Promise.resolve();
   url?: string;
@@ -60,16 +82,31 @@ export class Preview {
     await this.close();
     const astroPackage = require.resolve('astro/package.json');
     const astro = join(dirname(astroPackage), require(astroPackage).bin.astro);
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      CAIRN_CONTENT_DIR: contentDirectory,
+      CAIRN_PREVIEW_DRAFTS: '1',
+      CAIRN_PREVIEW_WRITING: JSON.stringify(writingPaths),
+      ASTRO_DEV_BACKGROUND: '0',
+      ASTRO_TELEMETRY_DISABLED: '1',
+      NO_COLOR: '1',
+    };
+    for (const key of Object.keys(env)) {
+      if (key === 'VITEST' || key.startsWith('VITEST_')) delete env[key];
+    }
     const child = spawn(process.execPath, [astro, 'dev', '--host', '127.0.0.1', '--port', process.env.CAIRN_PREVIEW_PORT || '4323'], {
-      cwd: site, env: { ...process.env, CAIRN_CONTENT_DIR: contentDirectory, CAIRN_PREVIEW_DRAFTS: '1', CAIRN_PREVIEW_WRITING: JSON.stringify(writingPaths),
-        ASTRO_DEV_BACKGROUND: '0', ASTRO_TELEMETRY_DISABLED: '1', NO_COLOR: '1' },
+      cwd: site, env,
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true,
     });
     this.child = child;
     this.directory = contentDirectory;
     this.writingPaths = writingPaths;
-    child.on('message', (message: { type?: string; data?: unknown }) => {
+    child.on('message', (message: { type?: string; data?: unknown; seq?: number }) => {
       if (child !== this.child) return;
+      if (message?.type === 'content-invalidated' && typeof message.seq === 'number') {
+        this.invalidationWaiters.get(message.seq)?.();
+        return;
+      }
       if (message?.type === 'writing-change') { this.writingChanged?.(); return; }
       if (message?.type !== 'selection') return;
       const view = viewStateSchema.safeParse(message.data);
@@ -119,6 +156,8 @@ export class Preview {
   private async close() {
     this.selections.clear();
     this.viewStates.clear();
+    for (const done of [...this.invalidationWaiters.values()]) done();
+    this.invalidationWaiters.clear();
     const child = this.child;
     if (!child) return;
     child.kill();

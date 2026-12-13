@@ -1,5 +1,4 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { BookOpen, Camera, FileText, Folder, Gamepad2, House, LayoutDashboard, Menu, MessageSquare, Moon, Settings2, Square, Sun, Sprout, X } from 'lucide-react';
 import type { Locale } from '@cairn/shared';
 import type { Overview } from '../contracts.ts';
@@ -214,7 +213,6 @@ export function App() {
   const navigate = (target: string) => { location.hash = target; setDrawer(false); };
   const component = items.find(item => item.id === view)!;
   const ActiveView = component.component;
-  const modal = notice?.error && [...document.querySelectorAll<HTMLDialogElement>('dialog[open]')].at(-1);
   const toast = notice && <div className="toast">
     <span role={notice.error ? 'alert' : 'status'}>{notice.message}</span>
     <Button className="icon-button" aria-label="关闭提示" onClick={() => setNotice(undefined)}><X size={18} /></Button></div>;
@@ -252,9 +250,8 @@ export function App() {
     <main className="workspace" id="workspace"><Suspense fallback={<p className="meta">正在读取</p>}>
       {overview ? <ActiveView key={`${overview.workspaceId}:${section === 'articles' || section === 'gallery' ? section : route}`} /> : <p className="meta">正在读取</p>}
     </Suspense></main>
-    {modal && createPortal(toast, modal)}
-    {(undoNotice || (toast && !modal)) && <div className="toast-stack" role="region" aria-label="提示">
-      {!modal && toast}
+    {(undoNotice || toast) && <div className="toast-stack" role="region" aria-label="提示">
+      {toast}
       {undoNotice && <div className="toast" onPointerEnter={event => { if (event.pointerType === 'mouse') setPaused(true); }}
         onPointerLeave={() => setPaused(false)}>
         <span role="status">{undoNotice.actions.length > 1 ? `已移除 ${undoNotice.actions.length} 项` : undoNotice.message}</span>

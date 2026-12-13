@@ -66,6 +66,8 @@ export interface Overview {
   usingExampleContent: boolean;
   siteName?: string;
   avatarMediaId?: string;
+  profileReady?: boolean;
+  hasContent?: boolean;
   bilingual: boolean;
   mediaSummary: { total: number; r2Published: number; r2Pending: number; local: number };
   recent: RecentEdit[];

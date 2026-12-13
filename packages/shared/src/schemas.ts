@@ -17,7 +17,12 @@ const albumCategory = z.object({ id: categoryId, label: localized });
 const uniqueCategories = (values: { id: string }[]) => new Set(values.map(category => category.id)).size === values.length;
 export const sectionKeys = ['writing', 'games', 'gallery', 'notes', 'projects', 'about'] as const;
 export type Section = typeof sectionKeys[number];
+export const navPositions = ['header', 'footer'] as const;
+export type NavPosition = typeof navPositions[number];
+export const movableNavSections = ['projects', 'about'] as const;
+export type MovableNavSection = typeof movableNavSections[number];
 const sectionOptions = z.object({ enabled: z.boolean().optional(), public: z.boolean().optional(), nav: z.boolean().optional(), label: localized.optional() });
+const movableSectionOptions = sectionOptions.extend({ navPosition: z.enum(navPositions).optional() });
 export const homeBlocks = ['intro', 'now', 'writing', 'gallery', 'games'] as const;
 const homeBlock = z.object({ key: z.enum(homeBlocks), limit: z.number().int().min(1).max(20).optional() });
 const heroImage = z.object({ mediaId: id, alt: localized.optional(), x: z.number().min(0).max(100).default(50), y: z.number().min(0).max(100).default(50) });
@@ -25,10 +30,15 @@ const heroImage = z.object({ mediaId: id, alt: localized.optional(), x: z.number
 export function sectionVisibility(site: Pick<Site, 'sections'>, key: Section) {
   const section = site.sections?.[key];
   const legacyHidden = section?.enabled === false;
+  const movable = key === 'projects' || key === 'about';
+  const navPosition: NavPosition = movable
+    ? ((section && 'navPosition' in section && section.navPosition) || 'footer')
+    : 'header';
   return {
     public: section?.public ?? (!legacyHidden || ['writing', 'games', 'gallery'].includes(key)),
     nav: section?.nav ?? !legacyHidden,
     home: !legacyHidden,
+    navPosition,
   };
 }
 
@@ -61,7 +71,14 @@ export const siteSchema = z.object({
     { id: 'game', label: { zh: '游戏截图', en: 'Screenshots' } },
     { id: 'photo', label: { zh: '摄影', en: 'Photography' } },
   ]),
-  sections: z.partialRecord(z.enum(sectionKeys), sectionOptions).optional(),
+  sections: z.object({
+    writing: sectionOptions.optional(),
+    games: sectionOptions.optional(),
+    gallery: sectionOptions.optional(),
+    notes: sectionOptions.optional(),
+    projects: movableSectionOptions.optional(),
+    about: movableSectionOptions.optional(),
+  }).optional(),
   copy: z.object({
     homeRecentWriting: localized.optional(), homeRecentGames: localized.optional(), homeFeaturedAlbums: localized.optional(),
     gamesTitle: localized.optional(),

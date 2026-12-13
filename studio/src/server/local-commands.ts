@@ -152,9 +152,17 @@ export class LocalCommands {
         if (!this.binding || this.binding.connection.owner === 'studio') throw new StudioError(403, '请从工作台关闭此进程');
         return { shutdown: !this.sessions.size && !(this.binding.connection.owner === 'plugin' && this.studioWindows.size > 0) };
       }
-      default:
+      default: {
         if (isExampleWorkspace(store.root) && command.action !== 'read') throw new StudioError(403, '请先建立自己的站点');
-        return runEdit(store, command, this.sessions);
+        const result = runEdit(store, command, this.sessions);
+        if (command.action === 'apply') {
+          const remaining = result && typeof result === 'object' && 'remaining' in result ? Number(result.remaining) : 0;
+          await preview.notifyContentChanged(remaining === 0 ? { clearedProposal: command.id } : undefined);
+        } else if (command.action === 'undo') {
+          await preview.notifyContentChanged();
+        }
+        return result;
+      }
     }
   }
 }

@@ -802,4 +802,123 @@ describe('发布与内容仓边界', () => {
     expect(blocksBackup('on: [push, pull_request]')).toBe(true);
     expect(blocksBackup('on:\n  push:\n    branches: [publish]')).toBe(false);
   });
+
+  it('清空最后一种区块标题译文后清理空对象，且支持站名与项目/关于导航位置补丁', async () => {
+    const app = await createApp({ directory, ffmpeg: false });
+    try {
+      const patch = (payload: unknown[]) => app.inject({ method: 'PATCH', url: '/api/home', headers: workspaceHeaders(), payload });
+      const initial = store.site();
+      expect((await patch([
+        { field: 'copy.homeRecentWriting.zh', before: initial.copy?.homeRecentWriting?.zh ?? null, value: '近作' },
+        { field: 'copy.homeRecentWriting.en', before: initial.copy?.homeRecentWriting?.en ?? null, value: null },
+      ])).statusCode).toBe(200);
+      expect(store.site().copy?.homeRecentWriting).toEqual({ zh: '近作' });
+
+      const cleared = await patch([{ field: 'copy.homeRecentWriting.zh', before: '近作', value: null }]);
+      expect(cleared.statusCode).toBe(200);
+      expect(store.site().copy?.homeRecentWriting).toBeUndefined();
+
+      const positioned = await patch([
+        { field: 'name', before: initial.name, value: '新站名' },
+        { field: 'sections.projects.nav', before: initial.sections?.projects?.nav ?? null, value: true },
+        { field: 'sections.projects.navPosition', before: initial.sections?.projects?.navPosition ?? null, value: 'header' },
+        { field: 'sections.about.navPosition', before: initial.sections?.about?.navPosition ?? null, value: 'footer' },
+      ]);
+      expect(positioned.statusCode).toBe(200);
+      expect(store.site().name).toBe('新站名');
+      expect(store.site().sections?.projects?.navPosition).toBe('header');
+      expect(store.site().sections?.about?.navPosition).toBe('footer');
+    } finally { await app.close(); }
+  });
+
+  it('校验错误按字段名和行号提示，不误归为请填写正文', async () => {
+    const { validationMessage } = await import('../src/server/validation.ts');
+    const { siteSchema, nowSchema } = await import('@cairn/shared');
+    const siteResult = siteSchema.safeParse({ ...store.site(), copy: { homeRecentWriting: {} } });
+    expect(siteResult.success).toBe(false);
+    if (!siteResult.success) {
+      const message = validationMessage(siteResult.error, directory);
+      expect(message).toContain('最近文章标题');
+      expect(message).not.toContain('请填写正文');
+    }
+    const nowResult = nowSchema.safeParse([
+      { id: 'one', active: false, text: { zh: '有效近况' }, status: 'published' },
+      { id: 'two', active: true, text: {}, status: 'published' },
+    ]);
+    expect(nowResult.success).toBe(false);
+    if (!nowResult.success) {
+      const { ContentValidationError } = await import('@cairn/shared');
+      const message = validationMessage(new ContentValidationError(join(directory, 'now.json'), nowResult.error), directory);
+      expect(message).toContain('第 2 条近况');
+    }
+  });
+
+  it('预览模块查找兼容 Windows 反斜杠和盘符大小写差异', async () => {
+    const previewVite = await import(new URL('../../site/preview-vite.mjs', import.meta.url).href) as {
+      findModulesByFile: (graph: unknown, targetPath: string) => Iterable<unknown>;
+    };
+    const fakeMod = { id: 'content' };
+    const graph = {
+      fileToModulesMap: new Map([['c:/Users/Fermin/Cairn/site/src/lib/content.ts', new Set([fakeMod])]]),
+      getModulesByFile(path: string) { return this.fileToModulesMap.get(path); },
+    };
+    const found = previewVite.findModulesByFile(graph, 'C:\\Users\\Fermin\\Cairn\\site\\src\\lib\\content.ts');
+    expect([...found]).toEqual([fakeMod]);
+  });
+
+  it('同一预览进程在保存、提案采纳和撤销后直接 HTTP 生效', async () => {
+    const app = await createApp({ directory, localOwner: 'plugin', ffmpeg: false });
+    try {
+      await app.listen({ host: '127.0.0.1', port: 0 });
+      const conn = connectionFor(store)!;
+      const previewRes = await sendLocal(conn, { action: 'preview', session: 'live-refresh' });
+      const baseUrl = new URL(previewRes.url);
+      baseUrl.hash = '';
+      baseUrl.search = '';
+
+      const homeBefore = await (await fetch(baseUrl.href)).text();
+      expect(homeBefore).toContain(store.site().greeting.zh!);
+
+      const beforeGreeting = store.site().greeting.zh ?? null;
+      const homePatch = await app.inject({
+        method: 'PATCH',
+        url: '/api/home',
+        headers: workspaceHeaders(),
+        payload: [{ field: 'greeting.zh', before: beforeGreeting, value: '实时刷新问候验证' }],
+      });
+      expect(homePatch.statusCode).toBe(200);
+      const homeAfterPatch = await (await fetch(baseUrl.href)).text();
+      expect(homeAfterPatch).toContain('实时刷新问候验证');
+
+      const article = store.list('articles')[0];
+      const titleTarget = { kind: 'articles', id: article.key, field: 'title', locale: 'zh' } as const;
+      const titleRead = await sendLocal(conn, { action: 'read', target: titleTarget });
+      const proposal = await sendLocal(conn, {
+        action: 'propose',
+        input: {
+          session: 'live-refresh',
+          changes: [{ target: titleTarget, baseRevision: titleRead.baseRevision, value: '提案实时更新标题' }],
+        },
+      });
+      const applied = await sendLocal(conn, { action: 'apply', id: proposal.id, session: 'live-refresh' });
+      const postUrl = new URL(`writing/${article.data.slug}/`, baseUrl).href;
+      expect(await (await fetch(postUrl)).text()).toContain('提案实时更新标题');
+
+      await sendLocal(conn, { action: 'undo', id: applied.id });
+      const revertedHtml = await (await fetch(postUrl)).text();
+      expect(revertedHtml).toContain(titleRead.value);
+      expect(revertedHtml).not.toContain('提案实时更新标题');
+
+      const appearanceRes = await app.inject({
+        method: 'PUT',
+        url: '/api/appearance',
+        headers: workspaceHeaders(),
+        payload: { theme: { version: 1, colors: { light: { accent: '#1f4e5f' } } }, css: '' },
+      });
+      expect(appearanceRes.statusCode).toBe(200);
+      expect(await (await fetch(baseUrl.href)).text()).toContain('#1f4e5f');
+    } finally {
+      await app.close();
+    }
+  }, 60_000);
 });

@@ -182,7 +182,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     if (!result) throw new StudioError(404, '内容不存在');
     return result;
   });
-  app.put<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key', request => {
+  app.put<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key', async request => {
     const kind = kinds.parse(request.params.kind);
     if (kind === 'media') throw new StudioError(400, '请使用媒体库导入媒体');
     const { key } = request.params;
@@ -203,9 +203,10 @@ export async function createApp(options: { directory: string; clientDirectory?: 
       const savedData = savedEntry.data as { title?: Record<string, string | undefined>; subtitle?: Record<string, string | undefined>; description?: Record<string, string | undefined> };
       recordArticleRefinementClues(store, key, savedData);
     }
+    await preview.notifyContentChanged();
     return savedEntry;
   });
-  app.patch('/api/home', request => {
+  app.patch('/api/home', async request => {
     const changes = z.array(z.strictObject({ field: z.enum(homeFieldNames), before: z.json(), value: z.json() })).parse(request.body);
     const site = store.site();
     for (const { field, before, value } of changes) {
@@ -217,7 +218,9 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     const heroMediaId = site.heroMediaId;
     for (const { field, value } of changes) setHomeField(site, field, value);
     if (site.heroMediaId !== heroMediaId) delete site.heroAlt;
-    return store.save('site', 'index', { data: site });
+    const saved = store.save('site', 'index', { data: site });
+    await preview.notifyContentChanged();
+    return saved;
   });
   app.delete<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key', async request => {
     const kind = z.enum(collections).parse(request.params.kind);
@@ -225,11 +228,15 @@ export async function createApp(options: { directory: string; clientDirectory?: 
       const { referencesRemovedOnline } = z.object({ referencesRemovedOnline: z.boolean().optional() }).parse(request.body ?? {});
       await library.remove(request.params.key, settings().r2, referencesRemovedOnline);
     } else store.remove(kind, request.params.key);
+    await preview.notifyContentChanged();
     return { removed: true };
   });
 
-  app.put<{ Params: { kind: string } }>('/api/order/:kind', request =>
-    store.reorder(z.enum(['games', 'gallery']).parse(request.params.kind), z.array(z.string()).min(2).parse(request.body)));
+  app.put<{ Params: { kind: string } }>('/api/order/:kind', async request => {
+    const result = store.reorder(z.enum(['games', 'gallery']).parse(request.params.kind), z.array(z.string()).min(2).parse(request.body));
+    await preview.notifyContentChanged();
+    return result;
+  });
 
   app.get<{ Params: { id: string }; Querystring: { poster?: string } }>('/api/media/:id/file', (request, reply) => {
     const entry = store.get('media', request.params.id) ?? store.list('media').find(entry => entry.data.id === request.params.id);
@@ -381,34 +388,44 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     const { obsidianDirectory } = z.object({ obsidianDirectory: z.string().trim().optional() }).parse(request.body);
     return saveSettings(store.root, { ...settings(), obsidianDirectory: obsidianDirectory || undefined }, { verifyObsidian: true });
   });
-  app.patch('/api/settings/site', request => {
+  app.patch('/api/settings/site', async request => {
     const patch = z.object({ name: z.unknown(), url: z.unknown(), bilingual: z.unknown(),
       showReadTime: z.unknown(), sections: z.unknown() }).partial().parse(request.body);
-    return store.save('site', 'index', { data: siteSchema.parse({ ...store.site(), ...patch }) });
+    const saved = store.save('site', 'index', { data: siteSchema.parse({ ...store.site(), ...patch }) });
+    await preview.notifyContentChanged();
+    return saved;
   });
-  app.patch('/api/settings/service', request => {
+  app.patch('/api/settings/service', async request => {
     const input = z.object({ site: z.partialRecord(z.enum(['umami', 'artalk']), z.unknown()), local: z.record(z.string(), z.unknown()) }).parse(request.body);
     const assign = (base: object, changes: Record<string, unknown>) => Object.fromEntries(Object.entries({ ...base, ...changes }).filter(([, value]) => value !== null));
     const before = settings();
     const local = settingsSchema.parse(assign(before, { ...input.local, ...(input.local.dashboards ? { dashboards: assign(before.dashboards ?? {}, z.record(z.string(), z.unknown()).parse(input.local.dashboards)) } : {}) }));
     const site = siteSchema.parse(assign(store.site(), input.site));
-    return { site: store.save('site', 'index', { data: site }), local: saveSettings(store.root, local) };
+    const result = { site: store.save('site', 'index', { data: site }), local: saveSettings(store.root, local) };
+    await preview.notifyContentChanged();
+    return result;
   });
-  app.put('/api/settings/all', request => {
+  app.put('/api/settings/all', async request => {
     const { site, local } = z.object({ site: saveSchema, local: settingsSchema }).parse(request.body);
     const path = store.path('site.json');
     const previous = existsSync(path) ? readFileSync(path) : undefined;
     const entry = store.save('site', 'index', site);
-    try { return { site: entry, local: saveSettings(store.root, local) }; }
+    try {
+      const result = { site: entry, local: saveSettings(store.root, local) };
+      await preview.notifyContentChanged();
+      return result;
+    }
     catch (error) {
       if (previous) writeFileSync(path, previous);
       else rmSync(path, { force: true });
       throw error;
     }
   });
-  app.post('/api/categories/reassign', request => {
+  app.post('/api/categories/reassign', async request => {
     const { site, moves, field } = z.object({ site: saveSchema, field: z.enum(['articleCategories', 'albumCategories']).optional(), moves: z.record(z.string(), z.record(z.string(), z.string())) }).parse(request.body);
-    return store.save('site', 'index', field ? { data: { ...store.site(), [field]: siteSchema.parse(site.data)[field] } } : site, moves);
+    const saved = store.save('site', 'index', field ? { data: { ...store.site(), [field]: siteSchema.parse(site.data)[field] } } : site, moves);
+    await preview.notifyContentChanged();
+    return saved;
   });
   app.post('/api/integrations/test', request => {
     const { service, config, umami } = z.object({ service: z.enum(integrations), config: settingsSchema,
@@ -422,10 +439,16 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     return result.data;
   }
   app.get('/api/appearance', () => ({ ...appearance(store), history: themeHistory(store) }));
-  app.put('/api/appearance', request => saveAppearance(store, z.object({ theme: themeSchema, css: z.string() }).parse(request.body)));
-  app.post('/api/appearance/restore', request => {
+  app.put('/api/appearance', async request => {
+    const saved = saveAppearance(store, z.object({ theme: themeSchema, css: z.string() }).parse(request.body));
+    await preview.notifyContentChanged();
+    return saved;
+  });
+  app.post('/api/appearance/restore', async request => {
     const { index, group } = z.object({ index: z.number().int().min(0).optional(), group: z.enum(['all', 'colors', 'typography', 'density', 'css']) }).parse(request.body);
-    return restoreAppearance(store, index, group);
+    const restored = restoreAppearance(store, index, group);
+    await preview.notifyContentChanged();
+    return restored;
   });
   app.post('/api/appearance/sample', async request => {
     const { mode } = z.object({ mode: z.enum(themeModes) }).parse(request.body);
