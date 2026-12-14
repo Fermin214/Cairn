@@ -408,7 +408,11 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
 
   const enqueue = useSaveQueue();
   const savedNowIds = useMemo(() => new Set((initialNow.data ?? []).map(item => item.id)), [initialNow]);
-  const site = useAutosave(initial, prepareHomeWithMeta, enqueue, saveHome, entry => invalidHomeWithMeta(entry).size > 0);
+  const site = useAutosave(initial, prepareHomeWithMeta, enqueue, saveHome, entry => invalidHomeWithMeta(entry).size > 0, ({ data }) => {
+    socialMeta.current = data.social.map(item => ({ id: newKey('soc'), saved: item }));
+    footerMeta.current = data.footer.map(item => ({ id: newKey('ftr'), saved: item }));
+    whisperMeta.current = data.whispers.map(item => ({ id: newKey('wsp'), saved: item }));
+  });
   const now = useAutosave(initialNow, prepareNow, enqueue, undefined, entry => entry.data.some(item => isNowRowIncomplete(item, savedNowIds)));
   useEffect(() => trackIncompleteDraft(overview!.contentDirectory, 'site', () => ({ data: site.entry.data }), site.reload), [overview?.contentDirectory, site.entry]);
   useEffect(() => trackIncompleteDraft(overview!.contentDirectory, 'now', () => ({ data: now.entry.data, base: now.lastSaved() }), now.reload), [overview?.contentDirectory, now.entry]);

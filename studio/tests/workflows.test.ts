@@ -603,6 +603,33 @@ it('导入图片先分离 URL 片段，指定附件目录可以解决同名歧�
   expect(states()).toMatchObject({ '重名.jpg': ['matched', 'attachments'], '附件/图.jpg': ['matched', 'batch'] });
 });
 
+it('CLI 在工作台开关两种情况下遵循同一套 Obsidian 默认选择', async () => {
+  const { runCli } = await import('../src/server/cli.ts');
+  initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://example.test' } });
+  const source = join(root, 'source');
+  const rootNote = '案头.md', nested = '文章/随记.md', diary = '日记/今天.md';
+  for (const path of [rootNote, nested, diary]) {
+    mkdirSync(dirname(join(source, path)), { recursive: true });
+    writeFileSync(join(source, path), path);
+  }
+  saveSettings(root, { obsidianDirectory: source });
+  const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const app = await createApp({ directory: root, localOwner: 'studio', ffmpeg: false });
+  const scan = async (...args: string[]) => {
+    await runCli(['import', '--dir', root, '--json', ...args]);
+    return (JSON.parse(output.mock.lastCall?.[0]).rows as { path: string }[]).map(row => row.path).sort();
+  };
+  try {
+    expect(await scan()).toEqual([rootNote]);
+    const local = await scan('--source', source);
+    expect(local).toEqual([rootNote, nested].sort());
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    expect(await scan()).toEqual([rootNote]);
+    expect(await scan('--source', source)).toEqual(local);
+    expect(await scan('--source', source, '--select', JSON.stringify([diary]))).toEqual([diary]);
+  } finally { await app.close(); output.mockRestore(); }
+});
+
 it('CLI 导入静默预填缺失日期并跳过日期字段冲突稿件', async () => {
   const { runCli } = await import('../src/server/cli.ts');
   const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://example.test' } }));

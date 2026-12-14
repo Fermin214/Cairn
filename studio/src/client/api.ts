@@ -50,7 +50,7 @@ export function bindWorkspace(id: string, switching = false) {
 }
 
 export class ApiError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
+  constructor(readonly status: number, message: string, readonly code?: string) { super(message); }
 }
 
 export async function api<T>(path: string, method = 'GET', body?: unknown, keepalive = false, requestWorkspaceId = workspaceId): Promise<T> {
@@ -61,7 +61,7 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, keepa
   const response = await fetch(`/api${path}`, { method, keepalive, headers,
     body: body === undefined ? undefined : multipart ? body : JSON.stringify(body) });
   const data = await response.json();
-  if (!response.ok) throw new ApiError(response.status, data.message ?? '操作失败');
+  if (!response.ok) throw new ApiError(response.status, data.message ?? '操作失败', data.code);
   return data as T;
 }
 

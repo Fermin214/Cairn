@@ -54,7 +54,7 @@ async function open(options: BrowserContextOptions) {
     const url = message.location().url;
     const expected = (text.includes('422') && url.endsWith('/api/media/import')) ||
       ((text.includes('503') && url.endsWith('/api/entities/about/index')) || (text.includes('409') && url.endsWith('/api/publish'))) ||
-      (text.includes('409') && (url.includes('/api/writing/') || url.includes('/api/entities/articles/'))) ||
+      (text.includes('409') && url.includes('/api/entities/articles/')) ||
       (text.includes('412') && url.includes('/api/')) || (text.includes('404') && url.endsWith('/api/entities/site/index'));
     if (message.type() === 'error' && !expected) errors.push(text);
   });
@@ -518,14 +518,13 @@ try {
   assert.match(await readFile(join(draftPath, 'en.md'), 'utf8'), /A separate English manuscript.[\s\S]*English comparison note./);
   assert.doesNotMatch(await readFile(join(draftPath, 'en.md'), 'utf8'), /中文/);
   await button(page, '中文').click();
-  await title.fill('刷新恢复的标题');
+  const autosavedTitle = put(page);
+  await title.fill('自动保存的标题');
   assert.equal(await page.locator('.save-state').innerText(), '保存中…');
+  await autosavedTitle;
+  assert.equal(JSON.parse(await readFile(join(directory, 'articles', draft, 'meta.json'), 'utf8')).title.zh, '自动保存的标题');
   await page.reload();
-  assert.equal(await title.inputValue(), '刷新恢复的标题');
-  const resumed = put(page);
-  await title.press('Control+s');
-  await resumed;
-  assert.equal(JSON.parse(await readFile(join(directory, 'articles', draft, 'meta.json'), 'utf8')).title.zh, '刷新恢复的标题');
+  assert.equal(await title.inputValue(), '自动保存的标题');
   const paper = (await page.locator('.writing-paper:not([hidden])').boundingBox())!;
   const screen = await page.screenshot({ clip: { x: paper.x + (paper.width - 600) / 2, y: paper.y + 12, width: 600, height: 420 } });
   await page.evaluate(async bytes => {
@@ -596,7 +595,7 @@ try {
   releasePaste();
   const { imported: [{ entry: { data: pasted } }] }: MediaImportResult = await (await pasteResponse).json();
   const { slug } = JSON.parse(await readFile(join(draftPath, 'meta.json'), 'utf8'));
-  await draftPreview.getByRole('heading', { name: '刷新恢复的标题', exact: true }).waitFor({ timeout: 40_000 });
+  await draftPreview.getByRole('heading', { name: '自动保存的标题', exact: true }).waitFor({ timeout: 40_000 });
   assert.equal(new URL(draftPreview.url()).pathname, `/writing/${slug}/`);
   await draftPreview.locator(`img[src*="${pasted.id}"]`).waitFor();
   const pastedMarkdown = await readFile(join(draftPath, 'zh.md'), 'utf8');
@@ -754,8 +753,7 @@ try {
   await mkdir(importDir, { recursive: true });
   await writeFile(join(temp, 'Obsidian', '散步.md'), `# 散步手记\n\n${table}\n\n![[Attachments/松枝.jpg]]\n\n![[缺失.png]]`);
   await writeFile(join(importDir, '松枝.jpg'), picture);
-  const overview = await (await page.request.get(`${address}/api/overview`)).json();
-  const imported = await page.request.put(`${address}/api/settings/obsidian`, { headers: { [workspaceHeader]: overview.workspaceId }, data: { obsidianDirectory: join(temp, 'Obsidian') } });
+  const imported = await page.request.put(`${address}/api/settings/obsidian`, { headers: sameOrigin, data: { obsidianDirectory: join(temp, 'Obsidian') } });
   assert(imported.ok(), await imported.text());
   await page.reload();
   image = await uploadEvent(page, picture, '松枝.jpg');
@@ -988,6 +986,21 @@ try {
   await homePanel(page, '联系与外链');
   await page.getByRole('heading', { name: '社交外链' }).scrollIntoViewIfNeeded();
   await capture(page, '1440-home-links');
+  const beforeExternalFooter = store.site();
+  const footer = field(page, '页脚链接').first();
+  const externallyEditedUrl = 'https://example.test/external-footer';
+  store.save('site', 'index', { data: { ...beforeExternalFooter, footer: [{ ...beforeExternalFooter.footer[0], url: externallyEditedUrl }] } });
+  await page.waitForFunction(url => document.querySelector<HTMLInputElement>('input[name="页脚链接"]')?.value === url, externallyEditedUrl);
+  const email = field(page, '联系邮箱');
+  const savedWhileIncomplete = saveHome(page);
+  await footer.fill('');
+  await email.fill('edited@example.test');
+  await savedWhileIncomplete;
+  assert.equal(store.site().footer[0].url, externallyEditedUrl);
+  const restoredLinks = saveHome(page);
+  await footer.fill(beforeExternalFooter.footer[0].url);
+  await email.fill(beforeExternalFooter.email ?? '');
+  await restoredLinks;
 
   await view(page, 'settings');
   const nav = page.getByRole('navigation', { name: '工作台导航' });
@@ -1434,19 +1447,22 @@ try {
   await view(closed, 'articles');
   await button(closed, '写新文章').click();
   await closed.route('**/api/entities/articles/article-*', route => route.request().method() === 'PUT' ? undefined : route.continue());
-  await field(closed, '文章标题').fill('关闭标签页前的草稿');
-  const recoveredKey = new URL(closed.url()).hash.split('/').at(-1)!;
-  assert(!(await folders()).includes(recoveredKey));
+  await field(closed, '文章标题').fill('关闭时尚未落盘的草稿');
+  const unsavedKey = new URL(closed.url()).hash.split('/').at(-1)!;
+  assert(!(await folders()).includes(unsavedKey));
   const context = closed.context();
-  await closed.close();
+  const closeWarning = closed.waitForEvent('dialog');
+  const closedPage = closed.waitForEvent('close');
+  await closed.close({ runBeforeUnload: true });
+  const warning = await closeWarning;
+  assert.equal(warning.type(), 'beforeunload');
+  await warning.accept();
+  await closedPage;
   const reopened = await context.newPage();
   await view(reopened, 'articles');
-  await reopened.locator('.content-row').filter({ hasText: '关闭标签页前的草稿' }).click();
-  assert.equal(await field(reopened, '文章标题').inputValue(), '关闭标签页前的草稿');
-  const recoveredWrite = put(reopened);
-  await field(reopened, '文章标题').press('Control+s');
-  await recoveredWrite;
-  assert((await folders()).includes(recoveredKey));
+  await button(reopened, '写新文章').waitFor();
+  assert.equal(await reopened.locator('.content-row').filter({ hasText: '关闭时尚未落盘的草稿' }).count(), 0);
+  assert(!(await folders()).includes(unsavedKey));
   await context.close();
 
   const finalSite = store.site();
@@ -1521,91 +1537,17 @@ try {
     }
   }
 
-  const sharedView = await open({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
-  const sharedPath = '案头.md';
-  const sharedFile = join(directory, 'writing', sharedPath);
-  await mkdir(join(directory, 'writing'), { recursive: true });
-  await writeFile(sharedFile, '---\nprivate: 仅留在原稿\n---\n\nObsidian 原稿。\n');
-  await view(sharedView, 'articles/quiet-web-reading');
-  const articleProperties = button(sharedView, '属性');
+  const summaryView = await open({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
+  await view(summaryView, 'articles/quiet-web-reading');
+  const articleProperties = button(summaryView, '属性');
   if (await articleProperties.getAttribute('aria-expanded') === 'false') await articleProperties.click();
-  const articleSummary = field(sharedView, '摘要');
+  const articleSummary = field(summaryView, '摘要');
+  const summarySaved = put(summaryView);
   await articleSummary.fill('第一行摘要\n第二行摘要\n第三行摘要');
   await articleSummary.scrollIntoViewIfNeeded();
-  await capture(sharedView, '1440-dark-article-autogrow');
-  await button(sharedView, 'Obsidian 接力与共享').click();
-  await field(sharedView, '相对 Markdown 路径').fill(sharedPath);
-  await button(sharedView, '选择共享稿').click();
-  await field(sharedView, '共享目录内的稿件').selectOption(sharedPath);
-  await button(sharedView, '对照原稿').click();
-  await button(sharedView, '关联所选原稿').waitFor();
-  await capture(sharedView, '1440-dark-shared-compare');
-  await button(sharedView, '关联所选原稿').click();
-  const sharedBody = field(sharedView, '共享稿正文');
-  await sharedBody.waitFor();
-  assert.match(await sharedBody.inputValue(), /Obsidian 原稿/);
-  await sharedBody.fill('Cairn 未保存正文。');
-  await writeFile(sharedFile, '---\nprivate: 仅留在原稿\n---\n\nObsidian 外部修改。\n');
-  await sharedView.getByText('共享稿在另一端修改', { exact: true }).waitFor();
-  await capture(sharedView, '1440-dark-shared-conflict');
-  const sharedSaved = sharedView.waitForResponse(response => new URL(response.url()).pathname.startsWith('/api/writing/') && response.request().method() !== 'GET' && response.ok());
-  await button(sharedView, '保留我的编辑并保存').click();
-  await sharedSaved;
-  await sharedView.getByText('共享稿在另一端修改', { exact: true }).waitFor({ state: 'hidden' });
-  assert.match(await readFile(sharedFile, 'utf8'), /Cairn 未保存正文/);
-  await sharedView.context().close();
-
-  const englishPath = 'Desk.md';
-  const englishFile = join(directory, 'writing', englishPath);
-  await writeFile(englishFile, '---\nprivateProperty: desk\n---\n\nSee [[A private note]].\n');
-  const translating = await open({ viewport: { width: 2560, height: 1440 }, colorScheme: 'light' });
-  const englishEndpoint = '/api/writing/quiet-web-reading/en';
-  const headers = { [workspaceHeader]: hash(directory) };
-  const comparison = await translating.request.post(address + englishEndpoint, { headers, data: { action: 'compare', path: englishPath } });
-  assert(comparison.ok(), await comparison.text());
-  const bound = await translating.request.post(address + englishEndpoint, { headers, data: { action: 'bind', path: englishPath, revision: (await comparison.json()).revision } });
-  assert(bound.ok(), await bound.text());
-  let releaseSource!: () => void;
-  const pendingSource = new Promise<void>(resolve => { releaseSource = resolve; });
-  await translating.route(`**${englishEndpoint}`, async route => { await pendingSource; await route.continue(); }, { times: 1 });
-  await view(translating, 'articles/quiet-web-reading');
-  await button(translating, 'EN').click();
-  await translating.locator('.writing-paper:visible').getByText('正在读取正文…', { exact: true }).waitFor();
-  assert.equal(await field(translating, 'English body').count(), 0);
-  await capture(translating, 'review-2560-light-shared-loading');
-  releaseSource();
-  await field(translating, 'Shared Markdown').waitFor();
-  await translating.getByText('第 5 行链接尚未关联的笔记「A private note」').waitFor();
-  await button(translating, 'AI 译自中文').hover();
-  await capture(translating, 'review-2560-light-shared-link-warning');
-  const englishSaved = translating.waitForResponse(response => response.url().endsWith(englishEndpoint) && response.request().method() === 'POST' && response.ok());
-  await button(translating, 'AI 译自中文').click();
-  const translated = await englishSaved;
-  assert((translated.request().postDataJSON().revision as string).length > 0);
-  assert.match(await readFile(englishFile, 'utf8'), /privateProperty: desk[\s\S]*English draft[\s\S]*Cairn 未保存正文/);
-  await translating.getByText('第 5 行链接尚未关联的笔记「A private note」').waitFor({ state: 'hidden' });
-  await capture(translating, 'review-2560-light-shared-translated');
-  await translating.context().close();
-
-  const previewStopped = await app.inject({ method: 'DELETE', url: '/api/preview', headers: sameOrigin });
-  assert.equal(previewStopped.statusCode, 200, previewStopped.body);
-  await rm(englishFile);
-  await writeFile(sharedFile, 'Obsidian 在预览关闭时保存。\n');
-  const overviewReview = await open({ viewport: { width: 390, height: 844 }, colorScheme: 'dark', hasTouch: true, isMobile: true });
-  await view(overviewReview, 'overview');
-  await button(overviewReview, '发布').click();
-  const plan = overviewReview.getByRole('dialog');
-  await button(plan, '查看清单').click();
-  const offline = plan.locator('li').filter({ hasText: 'Desk.md' });
-  const accessible = overviewReview.getByRole('checkbox', { name: /在安静的网页里慢慢阅读（中文）/ });
-  await offline.waitFor();
-  assert(await offline.getByRole('checkbox').isDisabled());
-  assert(await accessible.isChecked());
-  const updated = plan.locator('li').filter({ has: accessible });
-  await updated.getByText('查看差异').click();
-  await updated.locator('pre').filter({ hasText: 'Obsidian 在预览关闭时保存。' }).scrollIntoViewIfNeeded();
-  await capture(overviewReview, 'review-390-dark-shared-publication');
-  await overviewReview.context().close();
+  await summarySaved;
+  await capture(summaryView, '1440-dark-article-autogrow');
+  await summaryView.context().close();
 
   const stageEHeaders = { ...sameOrigin, 'Content-Type': 'application/json' };
   for (const [label, viewport, colorScheme] of [

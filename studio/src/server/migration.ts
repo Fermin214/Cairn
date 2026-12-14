@@ -59,7 +59,7 @@ export function vaultFiles(root: string) {
 }
 
 export const importNotePath = (path: string) => /\.md$/i.test(path) && !path.split('/').slice(0, -1).some(part => /^(附件|attachments?)$/i.test(part));
-const automaticSource = (path: string) => importNotePath(path) && !path.split('/').slice(0, -1).some(part => /^(日记|diary|journal)$/i.test(part));
+export const automaticSource = (path: string) => importNotePath(path) && !path.split('/').slice(0, -1).some(part => /^(日记|diary|journal)$/i.test(part));
 const pathKey = (path: string) => path.toLowerCase();
 
 function noteSource(original: string) {
@@ -143,7 +143,7 @@ export function replaceReference(body: string, ref: Reference, url?: string) {
   return body.slice(0, ref.start) + value + body.slice(ref.end);
 }
 
-type MigrationInput = { paths?: string[] } & ({ files: ImportFile[] } | { directory: string } | { files?: never; directory?: never });
+type MigrationInput = { paths?: string[] } & ({ files: ImportFile[]; directoryUpload?: boolean } | { directory: string } | { files?: never; directory?: never });
 type Match = { ref: Reference; asset?: Asset; url?: string; image?: ObsidianImageMatch };
 
 export class ObsidianMigration {
@@ -179,7 +179,7 @@ export class ObsidianMigration {
     this.vaultId = this.root === 'vault' ? vaultIdentity(this.vaultRoot!) : undefined;
     const root = directory ?? this.vaultRoot;
     const sources = files ? uploadedFiles(files) : vaultFiles(root!);
-    const prefix = files ? outerFolder([...sources.keys()]) : '';
+    const prefix = files && !('directoryUpload' in input && input.directoryUpload) ? outerFolder([...sources.keys()]) : '';
     this.sourceIndex = fileIndex(sources, root, prefix);
     const selected = input.paths ?? [...sources.keys()].filter(path => automaticSource(path.slice(prefix.length)));
     const scopedOrigins = known.flatMap(record => {

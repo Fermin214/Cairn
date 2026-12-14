@@ -16,7 +16,7 @@ import { CairnCore } from './core.ts';
 import { StudioError } from './fs-utils.ts';
 import { privateDirectory } from './local-settings.ts';
 import { hasFfmpeg } from './media.ts';
-import { importNotePath, vaultFiles } from './migration.ts';
+import { automaticSource, vaultFiles } from './migration.ts';
 import type { ContentStore } from './store.ts';
 import { validationMessage } from './validation.ts';
 import { initializeWorkspace, isExampleWorkspace, saveWorkspaceDirectory, switchInput } from './workspace.ts';
@@ -203,17 +203,20 @@ export async function runCli(args: string[]) {
         const typed = z.object({ paths: z.array(z.string()).optional(), rows: z.array(z.object({ path: z.string(), category: z.string().optional(), date: z.iso.date().optional(), slug: z.string().optional() })).optional(),
           redirects: z.boolean().optional(), acceptSuggestions: z.boolean().optional() }).parse(values.input ? input() : {});
         const source = values.source ? resolve(values.source) : undefined;
-        const paths = values.select ? z.array(z.string()).parse(parse(values.select, '--select')) : typed.paths ?? typed.rows?.map(row => row.path);
+        const explicit = values.select ? z.array(z.string()).parse(parse(values.select, '--select')) : typed.paths ?? typed.rows?.map(row => row.path);
         let scan;
         if (connection && source) {
+          const files = vaultFiles(source);
+          const paths = explicit ?? [...files.keys()].filter(automaticSource);
           const form = new FormData();
-          const selected = paths && new Set(paths);
-          for (const [name, file] of vaultFiles(source)) {
-            if (selected && importNotePath(name) && !selected.has(name)) continue;
-            form.append('files', await openAsBlob(file), encodeURIComponent(name));
-          }
+          form.set('source', 'directory');
+          for (const path of paths) form.append('path', path);
+          for (const [name, file] of files) form.append('files', await openAsBlob(file), encodeURIComponent(name));
           scan = await callApi(connection, 'POST', '/api/obsidian/scan', form) as ReturnType<CairnCore['scanNotes']>;
-        } else scan = await run('POST', '/obsidian/scan', () => core.scanNotes({ paths }, undefined, source), { paths });
+        } else {
+          const paths = explicit ?? (!source && command === 'import' ? core.notePaths().filter(path => !path.includes('/')) : undefined);
+          scan = await run('POST', '/obsidian/scan', () => core.scanNotes({ paths }, undefined, source), { paths });
+        }
         if (!values.apply && !typed.rows) { output(scan); break; }
         const rows = typed.rows ?? scan.rows.filter(row => row.state !== 'existing' && (!row.dateIssue || row.blocked)).map(row => ({ path: row.path, category: values.category }));
         const body = { id: scan.id, rows, redirects: values.redirects ?? typed.redirects, acceptSuggestions: typed.acceptSuggestions };

@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 export class StudioError extends Error {
   readonly statusCode: number;
-  constructor(statusCode: number, message: string) {
+  constructor(statusCode: number, message: string, readonly code?: string) {
     super(message);
     this.statusCode = statusCode;
   }
@@ -62,7 +62,7 @@ export function withEditLock<T>(root: string, write: () => T): T {
   let descriptor: number;
   try { descriptor = openSync(lock, 'wx'); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new StudioError(409, '此站点正在写入，请稍后继续');
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new StudioError(409, '此站点正在写入，请稍后继续', 'edit_locked');
     throw error;
   }
   const release = () => { closeSync(descriptor); rmSync(lock, { force: true }); };

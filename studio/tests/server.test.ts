@@ -13,7 +13,7 @@ import { createApp } from '../src/server/app.ts';
 import { streamDeploy } from '../src/server/candidate.ts';
 import { cfError } from '../src/server/cloudflare.ts';
 import { importMoerise, moeriseNotes, translate } from '../src/server/external.ts';
-import { assertInsideRoot, hash, writeJson } from '../src/server/fs-utils.ts';
+import { assertInsideRoot, hash, withEditLock, writeJson } from '../src/server/fs-utils.ts';
 import { readSettings, saveSettings } from '../src/server/local-settings.ts';
 import { callApi, connectionFor } from '../src/server/connection.ts';
 import { hasFfmpeg, MediaLibrary, mediaFile, runFile } from '../src/server/media.ts';
@@ -168,11 +168,35 @@ describe('本机 API 与内容文件', () => {
       store.save('site', 'index', { data: { ...store.site(), author: { zh: '磁盘署名' } } });
       const patch = (baseRevision?: string) => app.inject({ method: 'PATCH', url: '/api/home', headers: workspaceHeaders(),
         payload: { baseRevision, changes: [{ field: 'description.zh', value: '手动改简介' }] } });
-      expect((await patch(revision)).statusCode).toBe(409);
+      const stale = await patch(revision);
+      expect(stale.statusCode).toBe(409);
+      expect(stale.json().code).toBe('revision_conflict');
+      const concurrent = await withEditLock(directory, async () => patch());
+      expect(concurrent.statusCode).toBe(409);
+      expect(concurrent.json().code).toBe('edit_locked');
       const saved = await patch();
       expect(saved.statusCode).toBe(200);
       expect(saved.json().revision).toBe(store.get('site', 'index')!.revision);
       expect(store.site()).toMatchObject({ author: { zh: '磁盘署名' }, description: { zh: '手动改简介' } });
+    } finally { await app.close(); }
+  });
+
+  it('助手删除前检查文章链接与首页近况引用', async () => {
+    const target = draftArticle('linked-work', '作品正文');
+    const source = draftArticle('linking-work', '[引用作品](/en/writing/linked-work/)');
+    const previousNow = store.get('now', 'index')!.data;
+    store.save('now', 'index', { data: [...previousNow, { id: 'linked-now', text: { zh: '正在写' }, postId: target.key }] });
+    const app = await createApp({ directory, localOwner: 'studio', ffmpeg: false });
+    try {
+      await app.listen({ host: '127.0.0.1', port: 0 });
+      const connection = connectionFor(store)!;
+      const remove = () => callApi(connection, 'DELETE', `/api/entities/articles/${target.key}`);
+      await expect(remove()).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('首页近况 linked-now、articles/linking-work') });
+      expect(store.get('articles', target.key)).toBeDefined();
+      await callApi(connection, 'PUT', `/api/entities/articles/${source.key}`, { data: source.data, body: { zh: '已移除链接' } });
+      await callApi(connection, 'PUT', '/api/entities/now/index', { data: previousNow });
+      expect(await remove()).toEqual({ removed: true });
+      expect(store.get('articles', target.key)).toBeUndefined();
     } finally { await app.close(); }
   });
 

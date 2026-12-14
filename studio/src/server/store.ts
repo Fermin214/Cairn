@@ -177,7 +177,7 @@ export class ContentStore {
   checkRevision(kind: Kind, key: string, baseRevision?: string) {
     if (baseRevision === undefined) return;
     const disk = new ContentStore(this.root).get(kind, key);
-    if (disk?.revision !== baseRevision) throw new StudioError(409, '文件已在外部修改');
+    if (disk?.revision !== baseRevision) throw new StudioError(409, '文件已在外部修改', 'revision_conflict');
   }
 
   save<K extends Kind>(kind: K, key: string, input: z.infer<typeof saveSchema>, moves?: z.infer<typeof categoryMoves>) {

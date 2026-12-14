@@ -136,7 +136,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
     const message = validationMessage(error, core.store.root);
     if (message) return reply.code(400).send({ message });
     return reply.code((error as { statusCode?: number }).statusCode ?? 500)
-      .send({ message: error instanceof Error ? error.message : '操作失败' });
+      .send({ message: error instanceof Error ? error.message : '操作失败', code: error instanceof StudioError ? error.code : undefined });
   });
   await app.register(multipart, { limits: { fileSize: 256 * 1024 * 1024, files: 1000 } });
   const assistant = { config: { assistant: true } };
@@ -184,7 +184,19 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.post('/api/media/import', assistant, request => request.isMultipart() ? core.importMedia(mediaUploads(request)) : core.importMediaFile(request.body));
   app.post('/api/obsidian/import', assistant, async request => core.importObsidian(await uploaded(request)));
   app.get('/api/obsidian/paths', assistant, () => core.notePaths());
-  app.post('/api/obsidian/scan', assistant, async request => core.scanNotes(request.body, request.isMultipart() ? await uploaded(request) : undefined));
+  app.post('/api/obsidian/scan', assistant, async request => {
+    if (!request.isMultipart()) return core.scanNotes(request.body);
+    const files: ImportFile[] = [];
+    const paths: string[] = [];
+    let directoryUpload = false;
+    for await (const part of request.parts()) {
+      if (part.type === 'file') files.push({ name: uploadedName(part.filename), bytes: await part.toBuffer() });
+      else if (part.fieldname === 'path' && typeof part.value === 'string') paths.push(part.value);
+      else if (part.fieldname === 'source' && part.value === 'directory') directoryUpload = true;
+    }
+    if (!directoryUpload && !files.length) throw new StudioError(400, '请选择文件');
+    return core.scanNotes(directoryUpload ? { paths } : undefined, files);
+  });
   app.post('/api/obsidian/attachments', assistant, async request => core.noteAttachments(request.query, await uploaded(request)));
   app.post('/api/obsidian/apply', assistant, request => core.applyNotes(request.body));
   app.delete('/api/obsidian/scan', assistant, request => core.closeNotes(request.body));

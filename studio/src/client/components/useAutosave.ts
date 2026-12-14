@@ -8,7 +8,8 @@ export type SaveStatus = 'pending' | 'saved' | 'saving' | 'error';
 export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: Entry<K>, previous: Entry<K>) => Entry<K> | undefined = entry => entry,
   enqueue: (write: () => Promise<boolean>) => Promise<boolean> = write => write(),
   save?: (entry: Entry<K>, previous: Entry<K>, baseRevision?: string) => Promise<Entry<K>>,
-  incomplete?: (entry: Entry<K>) => boolean) {
+  incomplete?: (entry: Entry<K>) => boolean,
+  onReload?: (entry: Entry<K>) => void) {
   const { notify, refresh } = useStudio();
   const [entry, render] = useState(initial);
   const [status, setStatus] = useState<SaveStatus>('saved');
@@ -29,8 +30,12 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
     setConflict(false);
     setStatus('saved');
   }
+  function loadDisk(next: Entry<K>) {
+    onReload?.(next);
+    replace(next);
+  }
   async function reload() {
-    try { replace(await getEntry<K>(initial.kind as K, initial.key)); }
+    try { loadDisk(await getEntry<K>(initial.kind as K, initial.key)); }
     catch (error) { notify((error as Error).message, true); }
   }
   function markConflict() {
@@ -61,7 +66,7 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
           refresh();
           return true;
         } catch (error) {
-          if (error instanceof ApiError && error.status === 409) markConflict();
+          if (error instanceof ApiError && error.code === 'revision_conflict') markConflict();
           else { setStatus('error'); notify((error as Error).message, true); }
           return false;
         }
@@ -83,7 +88,7 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
       const disk = await getEntry<K>(initial.kind as K, initial.key).catch(() => undefined);
       if (!active || !disk || disk.revision === committed.current.revision) return;
       if (latest.current.dirty() || composing.current) markConflict();
-      else replace(disk);
+      else loadDisk(disk);
     });
     const beforeUnload = (event: BeforeUnloadEvent) => { if (latest.current.dirty()) event.preventDefault(); };
     addEventListener('beforeunload', beforeUnload);

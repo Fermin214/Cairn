@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
+import { visit } from 'unist-util-visit';
 import { z } from 'zod';
-import { artalkBaseUrl, homeCopyFields, operationId, sectionVisibility, sessionSchema, siteSchema, targetLabel, targetSchema, themeSchema, themeModes } from '@cairn/shared';
+import { artalkBaseUrl, homeCopyFields, operationId, parseMarkdown, sectionVisibility, sessionSchema, siteSchema, targetLabel, targetSchema, themeSchema, themeModes } from '@cairn/shared';
 import { collections } from '../contracts.ts';
 import type { Collection, Entry, MediaImportResult, Overview, PublishProgress, WorkspaceEvent } from '../contracts.ts';
 import { homeFieldNames, setHomeField } from '../home-fields.ts';
@@ -37,6 +38,37 @@ export function contentCounts(entries: Entry[]) {
     hasAbout: entries.some(entry => entry.kind === 'about' && Object.values(entry.body ?? {}).some(body => body.trim())),
     hasProjects: entries.some(entry => entry.kind === 'projects' && Object.values(entry.body ?? {}).some(body => body.trim())),
   };
+}
+
+function linkedWorks(store: ContentStore, entry: Entry) {
+  const uses: string[] = [];
+  if (entry.kind === 'games' || entry.kind === 'articles') {
+    for (const item of store.get('now', 'index')?.data ?? []) {
+      if ((entry.kind === 'games' ? item.gameId : item.postId) === entry.data.id) uses.push(`首页近况 ${item.id}`);
+    }
+    if (entry.kind === 'articles') {
+      for (const { key, data } of store.list('games')) if (data.postId === entry.data.id) uses.push(`游戏 ${key}`);
+    }
+  }
+  if (entry.kind === 'articles' || entry.kind === 'gallery') {
+    const site = store.site();
+    const base = new URL(site.url || 'http://cairn.local');
+    const route = `/${entry.kind === 'articles' ? 'writing' : 'gallery'}/${entry.data.slug}`;
+    const linksTo = (target: string) => {
+      const url = URL.parse(target, base);
+      return url?.origin === base.origin && url.pathname.replace(/^\/en\//, '/').replace(/\/$/, '') === route;
+    };
+    for (const link of [...site.social, ...site.footer]) if (linksTo(link.url)) uses.push('首页外链');
+    for (const item of [...store.list('articles'), ...store.list('gallery'), store.get('about', 'index'), store.get('projects', 'index')]) {
+      if (!item || (item.kind === entry.kind && item.key === entry.key)) continue;
+      if (Object.values(item.body ?? {}).some(body => {
+        let found = false;
+        visit(parseMarkdown(body), ['link', 'definition'], node => { if ((node.type === 'link' || node.type === 'definition') && linksTo(node.url)) found = true; });
+        return found;
+      })) uses.push(`${item.kind}/${item.key}`);
+    }
+  }
+  return uses;
 }
 
 function health(store: ContentStore) {
@@ -306,7 +338,13 @@ export class CairnCore {
     if (kind === 'media') {
       const { referencesRemovedOnline } = z.object({ referencesRemovedOnline: z.boolean().optional() }).parse(body ?? {});
       await library.remove(key, this.settings().r2, referencesRemovedOnline);
-    } else withEditLock(store.root, () => store.remove(kind, key));
+    } else withEditLock(store.root, () => {
+      const entry = store.get(kind, key);
+      if (!entry) throw new StudioError(404, '找不到内容');
+      const references = linkedWorks(store, entry);
+      if (references.length) throw new StudioError(409, `仍被这些位置引用，请先处理引用：${references.join('、')}`);
+      store.remove(kind, key);
+    });
     await this.notifyChange(kind, key);
     return { removed: true };
   }
@@ -408,9 +446,9 @@ export class CairnCore {
   }
 
   scanNotes(body: unknown, files?: ImportFile[], directory?: string) {
-    const paths = files ? files.map(file => file.name).filter(importNotePath) :
-      z.object({ paths: z.array(z.string()).min(1).optional() }).parse(body).paths;
-    const input = files ? { files, paths } : directory ? { directory, paths } : { paths };
+    const { paths } = z.object({ paths: z.array(z.string()).optional() }).parse(body ?? {});
+    const input = files ? { files, paths: paths ?? files.map(file => file.name).filter(importNotePath), directoryUpload: paths !== undefined } :
+      directory ? { directory, paths } : { paths };
     this.migration = new ObsidianMigration(this.library, this.settings(), input);
     return { id: this.migration.id, rows: this.migration.rows };
   }
