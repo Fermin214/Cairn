@@ -43,6 +43,7 @@ export function startCfLogin(mode: LoginMode, device: (info: DeviceCode) => void
   let output = '';
   const controller = new AbortController();
   const env: NodeJS.ProcessEnv = { ...process.env, NO_COLOR: '1' };
+  for (const key of ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_KEY', 'CLOUDFLARE_EMAIL', 'CF_API_TOKEN', 'CF_API_KEY', 'CF_EMAIL']) delete env[key];
   delete env.DEBUG;
   const done = new Promise<void>((resolve, reject) => {
     const child = execFile(process.execPath, [cfEntrypoint, ...cfLoginArgs(mode)], {

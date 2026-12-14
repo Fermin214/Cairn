@@ -365,10 +365,12 @@ export class CairnCore {
   }
 
   assetFile(file: string, poster: boolean) {
-    if (!mediaReferenceFile(`/assets/${encodeURIComponent(file)}`, '')) throw new StudioError(404, '媒体文件不存在');
-    const entry = this.store.list('media').find(entry => entry.data.file === file);
-    if (entry) return this.mediaFile(entry.key, poster);
-    const path = mediaFile(this.store, file);
+    const byFile = new Map(this.store.list('media').map(({ data }) => [data.file, data]));
+    const name = mediaReferenceFile(`/assets/${encodeURIComponent(file)}`, '', byFile);
+    if (!name) throw new StudioError(404, '媒体文件不存在');
+    const item = byFile.get(name);
+    if (item) return this.mediaFile(item.id, poster);
+    const path = mediaFile(this.store, name);
     if (!statSync(path, { throwIfNoEntry: false })?.isFile()) throw new StudioError(404, '媒体文件不存在');
     return { file: path };
   }

@@ -57,7 +57,7 @@ describe('public content', () => {
       { id: 'b', text: { zh: '读' } },
       { id: 'c', active: false, text: { zh: '新版《近况》' } },
     ]);
-    bundle('articles', 'example', { category: 'essay', date: '2026-12-10', title: { zh: '示例' }, description: { zh: '简介' } }, '正文');
+    bundle('articles', 'example', { category: 'essay', date: '2026-12-10', status: 'published', title: { zh: '示例' }, description: { zh: '简介' } }, '正文');
     const loaded = loadContent(directory);
     expect(loaded.site.bilingual).toBe(false);
     expect(loaded.site).not.toHaveProperty('signatureMediaId');
@@ -154,7 +154,7 @@ describe('public content', () => {
   it('preserves code indentation after stripping article frontmatter', () => {
     const directory = blankSite();
     const code = '    const value = 1;\n    console.log(value);\n';
-    bundle('articles', 'example', { category: 'essay', date: '2026-12-10', title: { zh: '示例' } }, code);
+    bundle('articles', 'example', { category: 'essay', date: '2026-12-10', status: 'published', title: { zh: '示例' } }, code);
     expect(loadContent(directory).articles[0].body.zh).toBe(code);
   });
 
@@ -166,8 +166,9 @@ describe('public content', () => {
     write(['media', 'clip.json'], {
       id: 'clip', file: 'clip.mp4', kind: 'video', width: 1920, height: 1080, url: 'https://media.example/clip.mp4', duration: 3, posterMediaId: 'public',
     });
-    bundle('gallery', 'essay', { category: 'photo', title: { zh: '影集' } }, '![石阶][stairs]\n\n---\n\n![小溪](../../assets/clip.mp4)\n\n[stairs]: ../../assets/public.jpg "午后"',
-      '![Steps](../../assets/public.jpg "Afternoon")\n\n![](../../assets/english.jpg)');
+    const data = { category: 'photo', status: 'published', title: { zh: '影集' } };
+    const english = '![Steps](../../assets/public.jpg "Afternoon")\n\n![](../../assets/english.jpg)';
+    bundle('gallery', 'essay', data, '![石阶][stairs]\n\n---\n\n![小溪](../../assets/clip.mp4)\n\n[stairs]: ../../assets/public.jpg "午后"', english);
     const { site, gallery: [album] } = loadContent(directory);
     expect(album.coverMediaId).toBe('public');
     expect(album.items.map(item => item.mediaId)).toEqual(['public', 'clip', 'english']);
@@ -175,6 +176,8 @@ describe('public content', () => {
     write(['site.json'], { ...site, bilingual: false, showReadTime: false });
     expect(loadContent(directory).gallery[0].items.map(item => item.mediaId)).toEqual(['public', 'clip']);
     expect(loadContent(directory).site.showReadTime).toBe(false);
+    bundle('gallery', 'essay', data, '\n  \n', english);
+    expect(loadContent(directory).gallery[0]).toMatchObject({ coverMediaId: 'public', items: [{ mediaId: 'public' }, { mediaId: 'english' }] });
   });
 
   it('publishes only actual references, including the video poster and an unregistered cover', () => {
@@ -186,7 +189,7 @@ describe('public content', () => {
       url: 'https://media.example/clip.mp4', duration: 3, posterMediaId: 'poster' });
     mkdirSync(join(directory, 'assets'));
     writeFileSync(join(directory, 'assets', '封面.jpg'), 'local image');
-    const data = { category: 'photo', title: { zh: '影集' }, cover: '../../assets/%E5%B0%81%E9%9D%A2.jpg', featured: true, order: 7 };
+    const data = { category: 'photo', status: 'published', title: { zh: '影集' }, cover: '../../assets/%E5%B0%81%E9%9D%A2.jpg', featured: true, order: 7 };
     bundle('gallery', 'essay', data, '![视频](../../assets/clip.mp4)');
     const { gallery: [album], media, assetPaths } = loadContent(directory);
     expect(album).toMatchObject({ coverMediaId: '封面.jpg', featured: true, order: 7 });
@@ -195,6 +198,26 @@ describe('public content', () => {
     expect([...assetPaths.keys()]).toEqual(['封面.jpg']);
     bundle('gallery', 'essay', data, '![缺图](../../assets/missing.jpg)');
     expect(() => loadContent(directory)).toThrow('assets/missing.jpg: 找不到媒体文件');
+  });
+
+  it('keeps bundles without a status private and preserves the game and note defaults', () => {
+    const directory = blankSite();
+    mkdirSync(join(directory, 'assets'));
+    writeFileSync(join(directory, 'assets', 'draft.jpg'), 'local image');
+    const body = '![草稿](../../assets/draft.jpg)';
+    bundle('articles', 'draft', { category: 'essay', date: '2026-12-10', title: { zh: '文章' } }, body);
+    bundle('gallery', 'draft', { category: 'photo', title: { zh: '影集' } }, body);
+    write(['games', 'game.json'], { id: 'game', title: { zh: '游戏' }, year: 2026, note: { zh: '短评' } });
+    write(['notes', 'note.json'], { id: 'note', date: '2026-12-10', text: { zh: '动态' } });
+    const published = loadContent(directory, { includeDrafts: false });
+    expect(published.articles).toEqual([]);
+    expect(published.gallery).toEqual([]);
+    expect(published.assetPaths.size).toBe(0);
+    expect(published.games[0].status).toBe('published');
+    expect(published.notes[0].status).toBe('published');
+    const preview = loadContent(directory, { includeDrafts: true });
+    expect(preview.articles[0].status).toBe('draft');
+    expect(preview.gallery[0].status).toBe('draft');
   });
 
   it('loads legacy site settings with default categories', () => {
@@ -218,8 +241,8 @@ describe('public content', () => {
         notes: { public: false }, projects: { public: false }, about: { public: false } },
     };
     write(['site.json'], site);
-    const article = { id: 'example', slug: 'example', date: '2026-12-10', title: { en: 'Title' }, description: { en: 'Text' } };
-    const album = { id: 'example', slug: 'example', title: { en: 'Album' } };
+    const article = { id: 'example', slug: 'example', date: '2026-12-10', status: 'published', title: { en: 'Title' }, description: { en: 'Text' } };
+    const album = { id: 'example', slug: 'example', status: 'published', title: { en: 'Album' } };
     bundle('articles', 'example', { ...article, category: 'essay' }, '', 'Example');
     expect(() => loadContent(directory)).toThrow('articles/example: unknown category "essay"');
     bundle('articles', 'example', { ...article, category: 'field-notes' }, '', 'Example');

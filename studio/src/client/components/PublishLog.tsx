@@ -1,6 +1,17 @@
 import { useState } from 'react';
-import type { PublishLogEntry } from '../../contracts.ts';
+import type { PublishLogEntry, PublishProgress } from '../../contracts.ts';
 import { useData } from '../context.ts';
+
+const progressPercent: Record<PublishProgress['stage'], number> = { uploading: 25, deploying: 55, verifying: 80, finalizing: 92, done: 100, failed: 100 };
+
+export function PublishProgressBar({ progress }: { progress?: PublishProgress }) {
+  return <div className="publish-progress" role="status">
+    <span>{progress?.message ?? '正在核对发布目标…'}</span>
+    <div className="publish-progress-bar">
+      <div className="publish-progress-fill" style={{ width: `${progress ? progressPercent[progress.stage] : 15}%` }} />
+    </div>
+  </div>;
+}
 
 const stageLabels: Record<PublishLogEntry['stage'], string> = {
   preparing: '检查发布内容', uploading: '上传媒体', deploying: '部署', verifying: '确认版本',

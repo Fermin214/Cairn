@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { CloudflareAccount, CloudflareLogin, PublicationPlan, PublishProgress, PublishTarget } from '../../contracts.ts';
 import { api, ApiError } from '../api.ts';
 import { useStudio } from '../context.ts';
-import { PublishFailureDetails } from './PublishLog.tsx';
+import { PublishFailureDetails, PublishProgressBar } from './PublishLog.tsx';
 import { Button, Check, Modal, Select, TextField } from './ui.tsx';
 
 const labels = { add: '新增', update: '更新', remove: '撤下' };
@@ -107,7 +107,7 @@ export function PublishDialog({ close }: { close(): void }) {
     close();
   }}>
     <div className="form-stack">
-      {publishing ? <p role="status">{progress?.message ?? '正在核对发布目标…'}</p> : editingTarget ? <>
+      {publishing ? <PublishProgressBar progress={progress} /> : editingTarget ? <>
         {accounts?.length ? <>
           <Select label="Cloudflare 账号" options={accounts.map(item => [item.id, item.name] as const)} value={accountId} onChange={setAccountId} />
           <TextField label="Worker 名称" value={worker} onChange={setWorker} />

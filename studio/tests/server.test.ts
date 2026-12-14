@@ -769,6 +769,24 @@ describe('本地媒体与 Obsidian', () => {
       expect(store.get('media', media.key)).toBeUndefined();
     } finally { send.mockRestore(); await app.close(); }
   });
+
+  it('清理 R2 只删除线上对象并保留本地文件和媒体记录', async () => {
+    const entry = await library.image(await png());
+    const objectKey = `media/${entry.data.file}`;
+    store.save('media', entry.key, { data: { ...entry.data, objectKey, url: `${r2.publicBaseUrl}/${objectKey}` } });
+    saveSettings(directory, { r2 });
+    const send = vi.spyOn(S3Client.prototype, 'send').mockResolvedValue(undefined);
+    const app = await createApp({ directory, ffmpeg: false });
+    const path = mediaFile(store, entry.data.file);
+    const original = readFileSync(path);
+    try {
+      const response = await app.inject({ method: 'DELETE', url: '/api/media/remote', headers: workspaceHeaders(), payload: { objectKey, confirmed: true } });
+      expect(response.statusCode).toBe(200);
+      expect(send).toHaveBeenCalledExactlyOnceWith(expect.any(DeleteObjectCommand));
+      expect(readFileSync(path)).toEqual(original);
+      expect(store.get('media', entry.key)?.data).toEqual(entry.data);
+    } finally { send.mockRestore(); await app.close(); }
+  });
 });
 
 describe('外部只读集成', () => {
@@ -833,6 +851,23 @@ describe('发布与内容仓边界', () => {
     expect(() => validate(store)).not.toThrow();
     store.save('articles', article.key, { data: { ...article.data, status: 'published' }, body: { zh: `${body}\n\n![错误](../../assets/pine_old.jpg)` } });
     expect(() => validate(store)).toThrow('assets/pine_old.jpg: 找不到媒体文件');
+  });
+
+  it('Windows 为大小写不同的媒体引用保留删除保护并使用登记文件名', async () => {
+    const entry = await library.image(await png());
+    const body = `![实图][photo]\n\n[photo]: ../../assets/${entry.data.file.toUpperCase()}`;
+    const article = draftArticle('mixed-case', body);
+    const platform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      expect(library.removeBatch([entry.key])).toEqual({ removed: [], kept: [{ id: entry.key, references: ['文章 · 《草稿文章》'] }] });
+      const url = `https://media.example/${entry.data.file}`;
+      store.save('media', entry.key, { data: { ...entry.data, url } });
+      store.save('articles', article.key, { data: { ...article.data, status: 'published' } });
+      const content = loadContent(directory, { includeDrafts: false });
+      expect(content.media.find(item => item.id === entry.key)).toMatchObject({ file: entry.data.file, url });
+      expect(content.assetPaths.has(entry.data.file.toUpperCase())).toBe(false);
+    } finally { Object.defineProperty(process, 'platform', { value: platform }); }
   });
 
   it('清空最后一种区块标题译文后清理空对象，且支持站名与项目/关于导航位置补丁', async () => {

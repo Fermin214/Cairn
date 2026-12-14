@@ -89,9 +89,9 @@ export function mediaAlt(value?: string | null) {
 
 export function albumFramesFromMarkdown(body: Partial<Record<Locale, string>>, bilingual: boolean, mediaByFile: ReadonlyMap<string, Media>): Frame[] {
   const frames = new Map<string, Frame>();
-  for (const locale of bilingual ? locales : body.zh ? ['zh'] as const : ['en'] as const) {
+  for (const locale of bilingual ? locales : body.zh?.trim() ? ['zh'] as const : ['en'] as const) {
     for (const { src, alt, caption } of markdownMedia(body[locale] ?? '')) {
-      const file = mediaReferenceFile(src, 'gallery/album');
+      const file = mediaReferenceFile(src, 'gallery/album', mediaByFile);
       if (!file) continue;
       const item = mediaByFile.get(file);
       const id = item?.id ?? file;
@@ -152,7 +152,7 @@ export function decodeImagePath(path: string) {
   catch { return path.replaceAll('%20', ' ').replaceAll('\\', '/'); }
 }
 
-export function mediaReferenceFile(src: string, docDir: string) {
+export function mediaReferenceFile(src: string, docDir: string, mediaByFile?: ReadonlyMap<string, Media>) {
   if (/^(?:[a-z][\w+.-]*:|\/\/|#)/i.test(src)) return;
   const input = decodeImagePath(src.split(/[?#]/, 1)[0]);
   const segments: string[] = input.startsWith('/') ? [] : docDir.split('/').filter(Boolean);
@@ -161,7 +161,12 @@ export function mediaReferenceFile(src: string, docDir: string) {
     else if (part && part !== '.') segments.push(part);
   }
   const [folder, file] = segments;
-  if (segments.length === 2 && folder === 'assets' && /^[^./\\:?#\0][^/\\:?#\0]*$/.test(file)) return file;
+  if (segments.length !== 2 || folder !== 'assets' || !/^[^./\\:?#\0][^/\\:?#\0]*$/.test(file)) return;
+  if (mediaByFile && !mediaByFile.has(file) && typeof process !== 'undefined' && process.platform === 'win32') {
+    const folded = file.toLowerCase();
+    for (const registered of mediaByFile.keys()) if (registered.toLowerCase() === folded) return registered;
+  }
+  return file;
 }
 
 export function bundleMediaPath(file: string) {
@@ -180,7 +185,7 @@ export function mediaReferences(data: unknown, documents: readonly string[], doc
     if (item.kind === 'video' && item.posterMediaId) addId(item.posterMediaId);
   };
   const addPath = (src: string) => {
-    const file = mediaReferenceFile(src, docDir);
+    const file = mediaReferenceFile(src, docDir, mediaByFile);
     if (!file) return;
     files.add(file);
     const item = mediaByFile.get(file);

@@ -5,7 +5,7 @@ import { api, mediaUrl } from '../api.ts';
 import { useStudio } from '../context.ts';
 import { Publication } from '../components/EntryControls.tsx';
 import { Button, Header } from '../components/ui.tsx';
-import { PublishFailureDetails } from '../components/PublishLog.tsx';
+import { PublishFailureDetails, PublishProgressBar } from '../components/PublishLog.tsx';
 import { PublishDialog } from '../components/PublishDialog.tsx';
 import { WorkspaceDialog } from '../components/WorkspaceDialog.tsx';
 
@@ -141,12 +141,7 @@ export function OverviewView() {
         <a className="button" href="#home?panel=card&focus=greeting">完善名片</a>
       </section>}
 
-      {publishRunning && livePublish && <section className="publish-progress" role="status">
-        <span>{livePublish.message}</span>
-        <div className="publish-progress-bar">
-          <div className="publish-progress-fill" style={{ width: `${({ uploading: 25, deploying: 55, verifying: 80, finalizing: 92, done: 100, failed: 100 })[livePublish.stage]}%` }} />
-        </div>
-      </section>}
+      {publishRunning && livePublish && <PublishProgressBar progress={livePublish} />}
       {livePublish?.stage === 'failed' && <PublishFailureDetails id={livePublish.id} />}
 
 

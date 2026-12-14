@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -9,7 +9,7 @@ import {
   repositoryRoot, resolveHomeConfig, siteAuthor, siteSchema, themeCss, validateTheme, writeBundleFile,
 } from '@cairn/shared';
 import { createApp } from '../src/server/app.ts';
-import { CloudflareClient } from '../src/server/cloudflare.ts';
+import { CloudflareClient, startCfLogin } from '../src/server/cloudflare.ts';
 import { hash, readJson, writeJson } from '../src/server/fs-utils.ts';
 import { readPreferences, savePreferences } from '../src/server/preferences.ts';
 import { ContentStore } from '../src/server/store.ts';
@@ -20,12 +20,32 @@ import { checkAssetSizes, executePublish, planPublish, publicationReceipts } fro
 import { initializeWorkspace } from '../src/server/workspace.ts';
 import { ObsidianMigration } from '../src/server/migration.ts';
 
+vi.mock('node:child_process', { spy: true });
+
 let root: string;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'cairn-workflows-')); });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const target = { accountId: 'a'.repeat(32), worker: 'cairn' };
 const version = '19cf36aa-4536-4afb-8947-84498b449a26';
+
+it('starts cairn OAuth without inheriting global API credentials', async () => {
+  vi.stubEnv('CLOUDFLARE_API_TOKEN', 'other-project');
+  vi.stubEnv('CF_API_KEY', 'other-project-key');
+  const child = vi.mocked(execFile).mockImplementationOnce((_file, _args, _options, callback) => {
+    callback?.(null, '', '');
+    return {} as ReturnType<typeof execFile>;
+  });
+  try {
+    await startCfLogin('browser', () => {}).done;
+    const [, args, options] = child.mock.lastCall!;
+    expect(args).toEqual(expect.arrayContaining(['auth', 'create', 'cairn']));
+    expect(options?.env).toBeDefined();
+    expect(options?.env).not.toHaveProperty('CLOUDFLARE_API_TOKEN');
+    expect(options?.env).not.toHaveProperty('CF_API_KEY');
+    expect(process.env.CLOUDFLARE_API_TOKEN).toBe('other-project');
+  } finally { vi.unstubAllEnvs(); }
+});
 
 it.each(['empty', 'single', 'batch'] as const)('uploads static assets with a %s session', async mode => {
   const uploads: string[] = [];

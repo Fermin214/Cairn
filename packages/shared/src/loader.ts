@@ -194,7 +194,7 @@ export function loadContent(directory = contentDirectory(), { includeDrafts = pr
   const publicMedia = media.filter(item => referencedIds.has(item.id) && (item.url || assetPaths.has(item.file)));
   const availableMedia = new Map(publicMedia.map(item => [item.id, item]));
   const coverId = (cover: string | undefined, folder: string) => {
-    const file = cover && mediaReferenceFile(cover, folder);
+    const file = cover && mediaReferenceFile(cover, folder, mediaByFile);
     if (!file) return undefined;
     const item = mediaByFile.get(file);
     return item ? resolveMedia(item.id, availableMedia)?.item.id : assetPaths.has(file) ? file : undefined;

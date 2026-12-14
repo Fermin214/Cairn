@@ -139,7 +139,11 @@ export class MediaLibrary {
     try { await client.send(new DeleteObjectCommand({ Bucket: r2.bucket, Key: objectKey })); }
     finally { client.destroy(); }
     const entry = this.store.list('media').find(({ data }) => data.objectKey === objectKey);
-    if (entry) this.removeLocal(entry.key, entry.data);
+    if (entry) {
+      if (existsSync(mediaFile(this.store, entry.data.file))) {
+        this.store.save('media', entry.key, { data: { ...entry.data, url: undefined, objectKey: undefined } });
+      } else this.store.remove('media', entry.key);
+    }
     rmSync(this.remotePath(objectKey), { force: true });
     return { removed: true };
   }

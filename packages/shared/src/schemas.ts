@@ -138,7 +138,7 @@ export const publishedArticleSchema = z.object({
   slug: id,
   category: categoryId,
   date,
-  status: z.literal('published').default('published'),
+  status: z.literal('published'),
   title: localized,
   description: translations.default({}),
   subtitle: localized.optional(),
@@ -147,7 +147,7 @@ export const publishedArticleSchema = z.object({
 
 export const articleSchema = z.union([
   publishedArticleSchema,
-  publishedArticleSchema.extend({ status: z.literal('draft'), title: translations }),
+  publishedArticleSchema.extend({ status: z.literal('draft').default('draft'), title: translations }),
 ]);
 
 const publishedGameSchema = z.object({
@@ -176,7 +176,7 @@ const frame = z.object({
 export const publishedAlbumSchema = z.object({
   id,
   slug: id.refine(value => value !== 'all', 'all is reserved for the photostream'),
-  status: z.literal('published').default('published'),
+  status: z.literal('published'),
   category: categoryId,
   title: localized,
   subtitle: localized.optional(),
@@ -189,7 +189,7 @@ export const publishedAlbumSchema = z.object({
 
 export const albumSchema = z.union([
   publishedAlbumSchema,
-  publishedAlbumSchema.extend({ status: z.literal('draft'), title: translations }),
+  publishedAlbumSchema.extend({ status: z.literal('draft').default('draft'), title: translations }),
 ]);
 
 const publishedNoteSchema = z.object({
