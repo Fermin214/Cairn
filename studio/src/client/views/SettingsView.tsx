@@ -12,6 +12,7 @@ import { Button, Check, Header, Language, Modal, optionalText, Select, TextField
 import { DirectoryField, directoryName } from '../components/DirectoryField.tsx';
 import { ServiceToggle } from '../components/ServiceToggle.tsx';
 import { WorkspaceDialog } from '../components/WorkspaceDialog.tsx';
+import { rebaseDraft } from '../components/useAutosave.ts';
 
 const umamiModes = [['cloud', 'Umami Cloud'], ['self-hosted', '自建 Umami']] as const;
 const sections = [
@@ -73,6 +74,23 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
   latest.current = data;
   const composing = useRef(false);
   const written = useRef(initial.data);
+  const incoming = useRef({ site: initial, local: initialLocal });
+  useEffect(() => {
+    const previous = incoming.current;
+    incoming.current = { site: initial, local: initialLocal };
+    if (previous.site !== initial) {
+      const [, draft] = rebaseDraft(base.site.data, initial.data, data);
+      written.current = initial.data;
+      setBase(current => ({ ...current, site: initial }));
+      setData(draft as Site);
+      setSavedBilingual(initial.data.bilingual);
+    }
+    if (previous.local !== initialLocal) {
+      const [, draft] = rebaseDraft(base.local, initialLocal, config);
+      setBase(current => ({ ...current, local: initialLocal }));
+      setConfig(draft as LocalSettings);
+    }
+  }, [initial, initialLocal]);
   const save = async () => {
     if (inFlight.current) await inFlight.current;
     if (composing.current) return false;

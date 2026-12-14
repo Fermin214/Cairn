@@ -21,10 +21,10 @@ export function recordPublish(store: ContentStore, entry: Omit<PublishLogEntry, 
 }
 
 export function publishError(error: unknown) {
-  const failure = error as { statusCode?: number; httpStatus?: number; code?: string; name?: string; cause?: { code?: string } };
+  const failure = error as { httpStatus?: number; code?: string; name?: string; cause?: { code?: string } };
   const code = failure.cause?.code ?? failure.code ?? failure.name;
   return {
-    status: failure.httpStatus ?? failure.statusCode,
+    status: failure.httpStatus,
     code: code && /^(?:E[A-Z_]+|UND_ERR_[A-Z_]+|TimeoutError|AbortError|fetch failed|CF_NETWORK)$/.test(code) ? code : undefined,
   };
 }

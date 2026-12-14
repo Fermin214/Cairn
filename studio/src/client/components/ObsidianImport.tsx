@@ -307,7 +307,12 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
   const selected = pending.filter(row => included.has(row.path));
   const selectedWorkCount = new Set(selected.map(row => row.id)).size;
   const options = categoryOptions(categories);
-  const category = (row: ObsidianScanRow) => mapping[row.path] || row.category || batch;
+  const matchedCategories = new Map<string, string>();
+  for (const row of scan.rows) {
+    if (!row.blocked && row.category && !matchedCategories.has(row.id)) matchedCategories.set(row.id, row.category);
+  }
+  const unmatched = selected.filter(row => !matchedCategories.has(row.id));
+  const category = (row: ObsidianScanRow) => mapping[row.id] || matchedCategories.get(row.id) || batch;
   const currentSlug = (row: ObsidianScanRow) => slugsById[row.id] ?? row.slug;
   const slugError = (row: ObsidianScanRow) => {
     const val = currentSlug(row).trim().toLowerCase();
@@ -317,7 +322,7 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
   };
   const candidate = (row: ObsidianScanRow): Item => ({
     path: row.path,
-    category: mapping[row.path] || (!row.category ? batch : '') || undefined,
+    category: category(row),
     date: dates[row.path] || undefined,
     slug: currentSlug(row).trim().toLowerCase(),
   });
@@ -373,7 +378,7 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
         {slugErr && <p className="field-error" role="alert" style={{ paddingInlineStart: 24 }}>{slugErr}</p>}
         {!!issues.length && <ul>{issues.map(issue => <li key={issue}>{issue}</li>)}</ul>}
         {editable && <div className="import-inline-fields">
-          <Select label="分类" options={options} value={category(item) ?? ''} onChange={value => setMapping(current => ({ ...current, [item.path]: value }))} />
+          <Select label="分类" options={options} value={category(item)} onChange={value => setMapping(current => ({ ...current, [item.id]: value }))} />
           <TextField label="发布日期" type="date" value={dates[item.path] ?? item.date} onChange={date => updateRowDate(item, date)} />
         </div>}
         {matchedImages.length > 0 && <div className="import-thumb-strip" role="list" aria-label="已匹配配图">
@@ -413,7 +418,7 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
           {!!loaded && <span>已写入 {loaded} 篇</span>}
           {pending.some(item => item.images?.some(image => image.state !== 'matched')) && <Button disabled={busy} onClick={() => attachmentDirectory.current?.click()}>选择附件目录</Button>}
         </div>
-        {selected.filter(item => !item.category).length >= 2 && <Select label="为未分类稿件指定分类" options={options} value={batch} onChange={setBatch} />}
+        {unmatched.length >= 2 && <Select label="为未分类稿件指定分类" options={options} value={batch} onChange={setBatch} />}
         {suggestions && <Check label="采用已绑定 Obsidian 库中的明确路径匹配" value={acceptSuggestions} onChange={setAcceptSuggestions} />}
         {scan.rows.some(item => item.previousPath) && <Check label="保留已知旧网址的重定向" value={redirects} onChange={setRedirects} />}
         <ul className="rows import-rows">{scan.rows.map(row)}</ul>

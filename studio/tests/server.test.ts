@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalSettings, MediaImportResult, Overview } from '../src/contracts.ts';
 import { workspaceHeader } from '../src/contracts.ts';
 import { createApp } from '../src/server/app.ts';
+import { streamDeploy } from '../src/server/candidate.ts';
+import { cfError } from '../src/server/cloudflare.ts';
 import { importMoerise, moeriseNotes, translate } from '../src/server/external.ts';
 import { assertInsideRoot, hash, writeJson } from '../src/server/fs-utils.ts';
 import { readSettings, saveSettings } from '../src/server/local-settings.ts';
@@ -21,6 +23,7 @@ import { overviewStats } from '../src/server/insights.ts';
 import { validate } from '../src/server/publish.ts';
 import { backupFiles, blocksBackup } from '../src/server/backup.ts';
 import { Preview } from '../src/server/preview.ts';
+import { publishError } from '../src/server/publish-log.ts';
 import { publicationStatus, selectionRevision } from '../src/server/publication-state.ts';
 import { ContentStore } from '../src/server/store.ts';
 import { editWritingSource, readWritingSource } from '../src/server/writing-sources.ts';
@@ -94,6 +97,36 @@ describe('本机 API 与内容文件', () => {
       });
       expect(await fetch(`${address}/api/overview`).then(response => response.json())).toMatchObject({ siteName: '外部编辑后的站名' });
     } finally { controller.abort(); await app.close(); }
+  });
+
+  it('后台看到新版本后仍等部署进程完成访问入口配置', async () => {
+    const marker = join(directory, 'version-visible');
+    const script = `const { existsSync } = require('node:fs');
+      const timer = setInterval(() => {
+        if (!existsSync(process.argv[1])) return;
+        clearInterval(timer);
+        console.log('workers.dev enabled');
+      }, 10);`;
+    const deployed = { versionId: '19cf36aa-4536-4afb-8947-84498b449a26', time: undefined, message: undefined };
+    const verify = vi.fn(async () => {
+      writeFileSync(marker, '');
+      return deployed;
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const result = streamDeploy(process.execPath, ['-e', script, marker], { cwd: directory, env: process.env }, verify);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await expect(result).resolves.toEqual({ stdout: 'workers.dev enabled\n', deployed });
+      expect(verify).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('发布日志只记录上游 HTTP 状态与脱敏网络错误码', () => {
+    const reset = cfError({ stderr: 'fetch failed: ECONNRESET https://example.test?token=private' });
+    expect(reset.statusCode).toBe(502);
+    expect(JSON.stringify(publishError(reset))).toBe('{"code":"ECONNRESET"}');
+    expect(publishError(cfError({ stderr: 'Status code: 503' })).status).toBe(503);
+    expect(publishError(cfError({ stderr: 'Forbidden\nStatus code: 403' })).status).toBe(403);
   });
 
   it('切站时撤销旧凭据，返回原站后也须使用新凭据', async () => {

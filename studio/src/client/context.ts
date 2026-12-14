@@ -35,9 +35,9 @@ type Resource = {
 };
 const resources = new Map<string, Map<string, Resource>>();
 
-function revalidate(resource: Resource, path: string, notify: StudioContext['notify']) {
+function revalidate(workspaceId: string, resource: Resource, path: string, notify: StudioContext['notify']) {
   if (resource.request) return;
-  const request = api(path).then(data => {
+  const request = api(path, 'GET', undefined, false, workspaceId).then(data => {
     if (resource.request !== request) return;
     resource.data = data;
     for (const listener of resource.listeners) listener();
@@ -56,7 +56,7 @@ export function invalidateData(workspaceId: string, kind: WorkspaceEvent['kind']
       kind === 'articles' && group === 'writing';
     if (!affected) continue;
     resource.request = undefined;
-    if (resource.listeners.size) revalidate(resource, path, notify);
+    if (resource.listeners.size) revalidate(workspaceId, resource, path, notify);
   }
 }
 
@@ -75,7 +75,7 @@ export function useDataState<T>(path: string) {
     return () => { resource.listeners.delete(listener); };
   }, [resource]);
   const data = useSyncExternalStore(subscribe, () => resource.data) as T | undefined;
-  useEffect(() => { revalidate(resource, path, notify); }, [resource, path]);
+  useEffect(() => { revalidate(workspaceId, resource, path, notify); }, [workspaceId, resource, path]);
   function setData(next: SetStateAction<T | undefined>) {
     resource.request = undefined;
     resource.data = typeof next === 'function' ? (next as (current?: T) => T | undefined)(resource.data as T | undefined) : next;

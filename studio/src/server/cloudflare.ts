@@ -26,16 +26,18 @@ export function cfEnvironment(accountId?: string, worker?: string) {
 export function cfError(error: unknown) {
   const failure = error as { stderr?: string; stdout?: string; message?: string };
   const text = [failure.stderr, failure.stdout, failure.message].filter(Boolean).join('\n');
-  if (/register.{0,70}(workers\.dev|subdomain)|workers\.dev.{0,60}subdomain is not/i.test(text)) return new StudioError(400, subdomainHelp);
-  if (/auth profile .+ not found|no authentication token found|not logged in|no credentials/i.test(text)) return new StudioError(401, '尚未连接 Cloudflare');
-  if (/consent denied|access.denied|user cancelled/i.test(text)) return new StudioError(403, 'Cloudflare 授权已取消或被拒绝。');
-  if (/re-authenticate|unauthorized|login was rejected/i.test(text)) return new StudioError(401, 'Cloudflare 登录已失效，请重新连接。');
-  if (/forbidden|insufficient|permission|10000|10001/i.test(text)) return new StudioError(403, 'Cloudflare 账号权限不足，请核对授权范围。');
-  if (/unknown argument|unknown command|invalid cf oauth scope|cannot find module/i.test(text)) return new StudioError(500, 'Cloudflare 工具版本不兼容，请重新运行 npm ci。');
   const httpStatus = text.match(/\b(?:HTTP|status(?: code)?)\s*[:=]?\s*([45]\d{2})\b/i)?.[1];
   const code = text.match(/\b(?:ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|UND_ERR_[A-Z_]+)\b/)?.[0]
     ?? (/fetch failed|network (?:error|request failed)/i.test(text) ? 'CF_NETWORK' : undefined);
-  return Object.assign(new StudioError(502, 'Cloudflare 操作失败，请检查网络后重试。'), { httpStatus: httpStatus && Number(httpStatus), code });
+  const mapped = (status: number, message: string) =>
+    Object.assign(new StudioError(status, message), { httpStatus: httpStatus ? Number(httpStatus) : undefined, code });
+  if (/register.{0,70}(workers\.dev|subdomain)|workers\.dev.{0,60}subdomain is not/i.test(text)) return mapped(400, subdomainHelp);
+  if (/auth profile .+ not found|no authentication token found|not logged in|no credentials/i.test(text)) return mapped(401, '尚未连接 Cloudflare');
+  if (/consent denied|access.denied|user cancelled/i.test(text)) return mapped(403, 'Cloudflare 授权已取消或被拒绝。');
+  if (/re-authenticate|unauthorized|login was rejected/i.test(text)) return mapped(401, 'Cloudflare 登录已失效，请重新连接。');
+  if (/forbidden|insufficient|permission|10000|10001/i.test(text)) return mapped(403, 'Cloudflare 账号权限不足，请核对授权范围。');
+  if (/unknown argument|unknown command|invalid cf oauth scope|cannot find module/i.test(text)) return mapped(500, 'Cloudflare 工具版本不兼容，请重新运行 npm ci。');
+  return mapped(502, 'Cloudflare 操作失败，请检查网络后重试。');
 }
 
 export async function cfAccounts(run: (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; timeout: number }) => Promise<{ stdout: string }> = runFile): Promise<CloudflareAccount[]> {

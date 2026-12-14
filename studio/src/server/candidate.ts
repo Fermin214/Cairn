@@ -522,6 +522,7 @@ export async function streamDeploy(file: string, args: string[], options: { cwd:
   let stdout = '', stderr = '';
   let finished = false, timedOut = false;
   let reported: Deployment | undefined;
+  let observed: Deployment | undefined;
   let confirmOutput!: (deployed: Deployment) => void;
   const confirmed = new Promise<Deployment>(resolve => { confirmOutput = resolve; });
   let exitCode: number | null = null;
@@ -553,30 +554,26 @@ export async function streamDeploy(file: string, args: string[], options: { cwd:
     wake?.();
   }, 180_000);
   try {
+    const timeout = () => new StudioError(504, 'Cloudflare 部署超时，已保留发布候选，请重试。');
     while (true) {
       if (failure) throw cfError(failure);
-      const last = finished || timedOut;
-      const interval = verify ? Math.max(lastOutput, lastCheck) + 15_000 - Date.now() : deadline - Date.now();
-      if (!last && !reported && interval > 0) {
+      if (reported) return { stdout, deployed: reported };
+      if (timedOut) throw timeout();
+      if (finished && exitCode !== 0) throw cfError({ stdout, stderr });
+      if (finished && !verify) return { stdout };
+      if (finished && observed) return { stdout, deployed: observed };
+      const interval = (verify && !observed ? Math.max(lastOutput, lastCheck) + 15_000 : deadline) - Date.now();
+      if (!finished && interval > 0) {
         await wait(interval);
         continue;
       }
-      const timeout = () => new StudioError(504, 'Cloudflare 部署超时，已保留发布候选，请重试。');
-      if (!verify) {
-        if (timedOut) throw timeout();
-        if (!finished) { await wait(1); continue; }
-        if (exitCode !== 0) throw cfError({ stdout, stderr });
-        return { stdout };
-      }
-      const deployed = reported ?? await Promise.race([confirmed, verify().catch(error => {
-        if (last && !timedOut) throw error;
+      if (!verify || observed) { await wait(1); continue; }
+      const last = finished;
+      observed = await Promise.race([confirmed, verify().catch(error => {
+        if (last) throw error;
+        return undefined;
       })]);
-      if (deployed) {
-        return { stdout, deployed };
-      }
-      if (timedOut) throw timeout();
-      if (last && exitCode !== 0) throw cfError({ stdout, stderr });
-      if (last) throw new StudioError(502, 'Cloudflare 尚未确认此版本上线，已保留发布候选，请核对后重试。');
+      if (last && !observed) throw new StudioError(502, 'Cloudflare 尚未确认此版本上线，已保留发布候选，请核对后重试。');
       lastCheck = Date.now();
     }
   } finally {

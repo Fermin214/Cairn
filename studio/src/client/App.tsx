@@ -134,12 +134,12 @@ export function App() {
   async function reloadWorkspace(id: string) {
     bindWorkspace(id, true);
     setSavedBilingual(undefined);
-    const next = await api<Overview>('/overview');
+    const next = await api<Overview>(`/overview?window=${encodeURIComponent(windowId)}`);
     history.replaceState(null, '', '#overview');
     setRoute('overview');
     setOverview(next);
     window.scrollTo(0, 0);
-    refresh();
+    invalidateData(id, 'workspace', notify);
   }
 
   useEffect(() => {

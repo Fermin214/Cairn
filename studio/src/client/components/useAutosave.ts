@@ -29,7 +29,7 @@ export function recoverNewEntries<K extends 'articles' | 'gallery'>(directory: s
 const same = (first: unknown, second: unknown) => canonicalJson(first) === canonicalJson(second);
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
-function rebaseDraft(base: unknown, disk: unknown, draft: unknown): [unknown, unknown] {
+export function rebaseDraft(base: unknown, disk: unknown, draft: unknown): [unknown, unknown] {
   if (same(base, draft)) return [disk, disk];
   if (object(disk) && object(draft) && (object(base) || base === undefined)) {
     const fields = [...new Set([...Object.keys(disk), ...Object.keys(draft), ...Object.keys(base ?? {})])];

@@ -53,10 +53,10 @@ export class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-export async function api<T>(path: string, method = 'GET', body?: unknown, keepalive = false): Promise<T> {
+export async function api<T>(path: string, method = 'GET', body?: unknown, keepalive = false, requestWorkspaceId = workspaceId): Promise<T> {
   const multipart = body instanceof FormData;
   const headers = new Headers();
-  if (workspaceId) headers.set(workspaceHeader, workspaceId);
+  if (requestWorkspaceId) headers.set(workspaceHeader, requestWorkspaceId);
   if (body !== undefined && !multipart) headers.set('Content-Type', 'application/json');
   const response = await fetch(`/api${path}`, { method, keepalive, headers,
     body: body === undefined ? undefined : multipart ? body : JSON.stringify(body) });
