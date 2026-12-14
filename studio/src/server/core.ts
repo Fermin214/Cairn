@@ -632,7 +632,7 @@ export class CairnCore {
   async publishPlan(body?: unknown) {
     if (body === undefined) return publishPlan(this.store);
     const workspace = this.library;
-    const { worker, accountId } = candidateInput.pick({ worker: true, accountId: true }).parse(body);
+    const { worker, accountId } = z.object({ worker: candidateInput.shape.worker, accountId: candidateInput.shape.accountId }).parse(body);
     const base = snapshot(workspace.store, accountId, worker);
     const online = accountId && !this.options.deploy ? await cloudVersion(accountId, worker) : base?.receipt.versionId;
     const matches = base && online === base.receipt.versionId;

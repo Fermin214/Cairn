@@ -4,8 +4,10 @@
 .workspace > .writing { max-width: none; }
 .writing { --top-offset: 0px; --writing-bar-height: 57px; --writing-pad: 24px; --paper-bg: color-mix(in srgb, white 28%, var(--bg)); }
 [data-theme="dark"] .writing { --paper-bg: var(--surface); }
-.writing-top { position: sticky; inset-block-start: var(--top-offset); z-index: 3; display: flex; justify-content: space-between; align-items: center;
-  min-block-size: var(--writing-bar-height); padding: 6px var(--writing-pad); gap: 12px; border-bottom: 1px solid var(--ink-ghost); background: var(--bg); }
+.writing-top { position: sticky; inset-block-start: var(--top-offset); z-index: 3; border-bottom: 1px solid var(--ink-ghost); background: var(--bg); }
+.writing-toolbar { display: flex; justify-content: space-between; align-items: center;
+  min-block-size: calc(var(--writing-bar-height) - 1px); padding: 6px var(--writing-pad); gap: 12px; }
+.writing-top .canvas-banner { inline-size: auto; margin: 0 var(--writing-pad) 6px; }
 .writing-left, .writing-right { display: flex; gap: 8px; align-items: center; }
 .writing-left { position: relative; min-width: 0; }
 .writing-left > .button { color: var(--ink); padding-inline: 8px; }
@@ -53,7 +55,7 @@
 }
 @media (max-width: 640px) {
   .writing { --writing-pad: 10px; }
-  .writing-top { gap: 4px; }
+  .writing-toolbar { gap: 4px; }
   .writing-top .save-state { inset-block-start: calc(100% + 12px); inset-inline-start: 0; padding: 2px 6px; background: var(--bg); border-radius: var(--radius-xs); }
   .writing-left > .button { padding-inline: 4px; }
   .writing-right { gap: 4px; }

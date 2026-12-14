@@ -93,19 +93,21 @@ export function WritingPaper({ label, back, save, promote, previewPath, reload, 
 
   return <section className="writing" onCompositionStart={composition.onCompositionStart} onCompositionEnd={composition.onCompositionEnd} data-properties={properties?.open || undefined}>
     <header className="writing-top">
-      <div className="writing-left">
-        {back ? <Button className="text-button" onClick={back}>{label}</Button> : <span className="writing-label">{label}</span>}
-        <SaveState status={uploads.busy ? 'saving' : status} retry={() => void save()} />
+      <div className="writing-toolbar">
+        <div className="writing-left">
+          {back ? <Button className="text-button" onClick={back}>{label}</Button> : <span className="writing-label">{label}</span>}
+          {!conflict && <SaveState status={uploads.busy ? 'saving' : status} retry={() => void save()} />}
+        </div>
+        <div className="writing-right">
+          <LanguageSwitch value={mode} split onChange={choose} />
+          {properties && <Button className={properties.open ? '' : 'text-button'} aria-expanded={properties.open} onClick={properties.toggle}>
+            <PanelRight size={17} aria-hidden="true" />属性</Button>}
+          <Button className="text-button" disabled={busy} onClick={() => void preview()}>预览</Button>
+          <Button primary disabled={busy} onClick={() => void publication.prepare()}>发布</Button>
+        </div>
       </div>
-      <div className="writing-right">
-        <LanguageSwitch value={mode} split onChange={choose} />
-        {properties && <Button className={properties.open ? '' : 'text-button'} aria-expanded={properties.open} onClick={properties.toggle}>
-          <PanelRight size={17} aria-hidden="true" />属性</Button>}
-        <Button className="text-button" disabled={busy} onClick={() => void preview()}>预览</Button>
-        <Button primary disabled={busy} onClick={() => void publication.prepare()}>发布</Button>
-      </div>
+      <SaveConflict conflict={conflict} reload={reload} overwrite={overwrite} />
     </header>
-    <SaveConflict conflict={conflict} reload={reload} overwrite={overwrite} />
     <div className="writing-layout" inert={busy}>
       <div className={`writing-desk ${mode === 'split' ? 'writing-compare' : ''}`}>
         <div className="writing-book">

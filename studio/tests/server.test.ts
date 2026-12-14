@@ -145,6 +145,22 @@ describe('本机 API 与内容文件', () => {
     } finally { await app.close(); }
   });
 
+  it('助手发布预检接受候选参数并返回变更清单', async () => {
+    const app = await createApp({ directory, localOwner: 'studio', ffmpeg: false });
+    try {
+      await app.listen({ host: '127.0.0.1', port: 0 });
+      const connection = connectionFor(store)!;
+      const target = { worker: 'test-site' };
+      const plan = await callApi(connection, 'POST', '/api/publish/plan', target);
+      expect(plan).toMatchObject({
+        changes: expect.any(Array), full: expect.any(Boolean), initial: expect.any(Array), articleVisibility: expect.any(Object),
+      });
+      expect(await callApi(connection, 'POST', '/api/publish/plan', {
+        ...target, url: 'https://example.test', full: false, select: [],
+      })).toEqual(plan);
+    } finally { await app.close(); }
+  });
+
   it('首页保存返回磁盘版本，过期版本冲突后可显式覆盖改动字段', async () => {
     const app = await createApp({ directory, ffmpeg: false });
     try {

@@ -195,6 +195,7 @@ try {
       return new Response(new Uint8Array(picture), { headers: { 'Content-Type': 'image/jpeg' } });
     } });
   address = await app.listen({ host: '127.0.0.1', port: 0 });
+  const sameOrigin = { host: new URL(address).host, origin: new URL(address).origin, [workspaceHeader]: hash(directory) };
   browser = await chromium.launch({ executablePath: executable });
 
   const beforeVisual = store.site();
@@ -260,7 +261,8 @@ try {
   await dependency.context().close();
   store.remove('articles', 'dependency-fixture');
   store.save('now', 'index', { data: originalNow });
-  await app.inject({ method: 'DELETE', url: '/api/preview', headers: { [workspaceHeader]: hash(directory) } });
+  const stopped = await app.inject({ method: 'DELETE', url: '/api/preview', headers: sameOrigin });
+  assert.equal(stopped.statusCode, 200, stopped.body);
 
   for (const colorScheme of ['light', 'dark'] as const) {
     const page = await open({ viewport: { width: 1920, height: 1080 }, colorScheme });
@@ -367,7 +369,10 @@ try {
   assert.equal(JSON.parse(await readFile(pendingNote, 'utf8')).status, 'draft');
   await capture(page, '1440-notes-ready');
   const previewTab = page.waitForEvent('popup');
+  const previewStarted = page.waitForResponse(response => response.url().endsWith('/api/preview') && response.request().method() === 'POST');
   await button(page, '本地预览').click();
+  const previewResponse = await previewStarted;
+  assert(previewResponse.ok(), await previewResponse.text());
   const preview = await previewTab;
   await preview.getByRole('heading', { name: /欢迎来到 Cairn/ }).waitFor({ timeout: 30_000 });
   await preview.locator('#langToggle').click();
@@ -674,18 +679,23 @@ try {
   assert((await readFile(article, 'utf8')).startsWith(frontmatter));
   assert((await readFile(article, 'utf8')).includes(table));
   await page.locator('.content-row').filter({ hasText: '在安静的网页里慢慢阅读' }).click();
-  await writeFile(article, `${frontmatter}外部修改`);
+  await page.route('**/api/entities/articles/quiet-web-reading', async route => {
+    if (route.request().method() === 'PUT') await writeFile(article, `${frontmatter}外部修改`);
+    await route.continue();
+  });
   await body.press('Control+End');
   await page.keyboard.insertText('工作台续写。');
   const conflictWrite = page.waitForResponse(response => response.request().method() === 'PUT' && response.status() === 409);
   await body.press('Control+s');
   await conflictWrite;
-  await page.locator('.toast').getByText(/已在别处修改/).waitFor();
+  await page.unroute('**/api/entities/articles/quiet-web-reading');
+  const conflict = page.getByRole('alert').filter({ hasText: '文件已在外部修改' });
+  await conflict.waitFor();
+  const banner = (await conflict.boundingBox())!;
+  assert(banner.y >= 0 && banner.y + banner.height <= page.viewportSize()!.height);
   assert.equal(await readFile(article, 'utf8'), `${frontmatter}外部修改`);
-  await page.evaluate(() => localStorage.clear());
-  page.once('dialog', dialog => dialog.accept());
-  await page.reload();
-  await body.waitFor();
+  await button(conflict, '重新载入').click();
+  await conflict.waitFor({ state: 'hidden' });
   assert.equal(await body.innerText(), '外部修改');
   await button(page, '发布').click();
   const publishUpdate = await publishDialog(page);
@@ -1577,7 +1587,8 @@ try {
   await capture(translating, 'review-2560-light-shared-translated');
   await translating.context().close();
 
-  await app.inject({ method: 'DELETE', url: '/api/preview', headers });
+  const previewStopped = await app.inject({ method: 'DELETE', url: '/api/preview', headers: sameOrigin });
+  assert.equal(previewStopped.statusCode, 200, previewStopped.body);
   await rm(englishFile);
   await writeFile(sharedFile, 'Obsidian 在预览关闭时保存。\n');
   const overviewReview = await open({ viewport: { width: 390, height: 844 }, colorScheme: 'dark', hasTouch: true, isMobile: true });
@@ -1596,7 +1607,7 @@ try {
   await capture(overviewReview, 'review-390-dark-shared-publication');
   await overviewReview.context().close();
 
-  const stageEHeaders = { 'Content-Type': 'application/json', host: new URL(address).host, origin: new URL(address).origin, [workspaceHeader]: hash(directory) };
+  const stageEHeaders = { ...sameOrigin, 'Content-Type': 'application/json' };
   for (const [label, viewport, colorScheme] of [
     ['1920-light', { width: 1920, height: 1080 }, 'light'],
     ['1440-dark', { width: 1440, height: 900 }, 'dark'],
