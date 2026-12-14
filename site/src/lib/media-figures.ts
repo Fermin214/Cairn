@@ -9,13 +9,13 @@ const element = (tagName: string, properties: Element['properties'], children: E
 
 const text = (value: string) => ({ type: 'text' as const, value });
 
-export function mediaFigures({ media, assetPaths, includeDrafts = false }: {
-  media: Media[]; assetPaths: ReadonlyMap<string, string>; includeDrafts?: boolean;
+export function mediaFigures({ media, assetPaths, allowMissing = false, mediaUrl = publicMediaUrl }: {
+  media: Media[]; assetPaths: ReadonlyMap<string, string>; allowMissing?: boolean;
+  mediaUrl?: (item: Pick<Media, 'file' | 'url'>) => string;
 }) {
   const items = new Map(media.map(item => [item.id, item]));
   const byFile = new Map(media.map(item => [item.file, item]));
   const localFile = (src: string) => mediaReferenceFile(src, 'pages/about', byFile);
-  const mediaUrl = (item: Media) => publicMediaUrl(item, includeDrafts && assetPaths.has(item.file));
   function visit(parent: Root | Element, inParagraph = false, linked = false) {
     for (let index = 0; index < parent.children.length; index++) {
       const node = parent.children[index];
@@ -38,7 +38,7 @@ export function mediaFigures({ media, assetPaths, includeDrafts = false }: {
       if (!file) continue;
       const registered = byFile.get(file);
       if (!registered && assetPaths.has(file)) {
-        img.properties.src = publicMediaUrl({ file });
+        img.properties.src = mediaUrl({ file });
         img.properties.loading = 'lazy';
         continue;
       }
@@ -46,7 +46,7 @@ export function mediaFigures({ media, assetPaths, includeDrafts = false }: {
       const alt = mediaAlt(String(img.properties.alt ?? ''));
       const caption = String(img.properties.title ?? '').trim() || alt;
       if (!media) {
-        if (!includeDrafts) throw new Error(`正文找不到媒体「${file}」`);
+        if (!allowMissing) throw new Error(`正文找不到媒体「${file}」`);
         parent.children[index] = element(node === img ? 'span' : 'p', { className: ['missing-media'] }, [
           element('span', { lang: 'zh' }, [text('媒体缺失')]),
           element('span', { lang: 'en' }, [text('Media unavailable')]),

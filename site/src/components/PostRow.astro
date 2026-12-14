@@ -1,10 +1,12 @@
 ---
 import { localize } from '@cairn/shared';
-import type { Locale } from '@cairn/shared';
-import { articleCategory, content, coverFor, includeDrafts, mediaUrl, readTime } from '../lib/content.ts';
+import type { Locale, SiteContent } from '@cairn/shared';
+import { articleCategory, coverFor, mediaUrl, readTime } from '../lib/content.ts';
 import { editable } from '../lib/editable.ts';
-import { href, translated } from '../lib/i18n.ts';
-interface Props { post: typeof content.articles[number]; locale: Locale; }
+import { href } from '../lib/i18n.ts';
+import { currentRequest } from '../lib/request.ts';
+const { content } = currentRequest();
+interface Props { post: SiteContent['articles'][number]; locale: Locale; }
 const { post, locale } = Astro.props;
 const category = articleCategory(post.category);
 const thumbnail = coverFor(post.coverMediaId);
@@ -15,7 +17,6 @@ const title = localize(post.title, locale);
   <div class="post-meta-col">
     <time class="post-date tabular" datetime={post.date}>{post.date.replaceAll('-', '.')}</time>
     <span class="post-tag">{localize(category.label, locale)}</span>
-    {includeDrafts && post.status === 'draft' && <span class="draft-mark">{translated(locale, '草稿', 'Draft')}</span>}
     {content.site.showReadTime && <span class="post-read-time">{readTime(post.body, locale)}</span>}
   </div>
   <div class="post-main">

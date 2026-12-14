@@ -1,6 +1,7 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import EmptyState from '../components/EmptyState.astro';
+Astro.response.status = 404;
 ---
 <BaseLayout locale="zh" route="" title="未找到页面" errorPage>
   <EmptyState message="这一页尚留白" />

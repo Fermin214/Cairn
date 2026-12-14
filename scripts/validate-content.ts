@@ -6,7 +6,7 @@ const envFile = join(repositoryRoot, '.env');
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 
 try {
-  const { articles, games, gallery, media } = loadContent(undefined, { includeDrafts: false });
+  const { articles, games, gallery, media } = loadContent();
   console.log(`Content valid: ${articles.length} articles, ${games.length} games, ${gallery.length} albums, ${media.length} media.`);
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);

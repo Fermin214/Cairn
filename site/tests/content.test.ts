@@ -1,8 +1,11 @@
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { articleSchema, contentDirectory, loadContent, nowSchema, resolveTranslation, signalParts, siteSchema, socialIcons, writeBundleFile } from '@cairn/shared';
+import { draftEntryFor, matchRoute, publicRoutes } from '../src/lib/routes.ts';
+import { renderMarkdown } from '../src/lib/markdown.ts';
+import { siteRequest } from '../src/lib/request.ts';
 
 const demo = contentDirectory(join('examples', 'content'));
 let fixture: string | undefined;
@@ -37,6 +40,16 @@ afterEach(() => {
 });
 
 describe('public content', () => {
+  it('renders Markdown headings, code and local images with the request content', async () => {
+    const content = loadContent(demo);
+    const result = await siteRequest.run({ content, siteUrl: content.site.url, previewMode: false, studioCanvas: false }, () =>
+      renderMarkdown('## 松间\n\n```js\nconst pine = true;\n```\n\n![石阶](../../assets/alley.jpg)', 'zh'));
+    expect(result.metadata.headings).toMatchObject([{ depth: 2, text: '松间' }]);
+    expect(result.code).toContain('expressive-code');
+    expect(result.code).toContain('copy');
+    expect(result.code).toContain('/assets/alley.jpg');
+  });
+
   it('loads the bilingual demo and rejects malformed article metadata', () => {
     const content = loadContent(demo);
     expect(content.sections).toEqual({ writing: true, games: true, gallery: true, notes: true, projects: true, about: true });
@@ -107,7 +120,7 @@ describe('public content', () => {
     expect(content.projects).toEqual({});
   });
 
-  it('loads all preview draft types and skips draft media whose local file is missing', () => {
+  it('allows one draft detail and its local assets while keeping lists and feeds public', () => {
     const directory = blankSite();
     const demoContent = loadContent(demo);
     const image = { kind: 'image', width: 32, height: 20, };
@@ -124,19 +137,25 @@ describe('public content', () => {
       id: 'draft', slug: 'draft', category: 'essay', date: '2026-12-11', status: 'draft', title: {},
     }, '这段正文也会作为摘要。');
 
-    vi.stubEnv('CAIRN_PREVIEW_DRAFTS', '1');
-    try {
-      const preview = loadContent(directory);
-      expect(preview.articles[0]).toMatchObject({ title: { zh: '未命名草稿', en: 'Untitled Draft' },
-        description: { zh: '这段正文也会作为摘要。' } });
-      expect(preview.now).toHaveLength(1);
-      expect(preview.games).toHaveLength(1);
-      expect(preview.notes).toHaveLength(1);
-      expect(preview.gallery[0].items.map(item => item.mediaId)).toEqual(['draft-photo']);
-      expect([...preview.assetPaths.keys()]).toEqual(['draft.webp']);
-      const production = loadContent(directory, { includeDrafts: false });
-      for (const kind of ['articles', 'now', 'games', 'notes', 'gallery', 'media'] as const) expect(production[kind]).toEqual([]);
-    } finally { vi.unstubAllEnvs(); }
+    const path = '/gallery/draft-gallery/';
+    const article = loadContent(directory, { draft: draftEntryFor('/writing/draft/') });
+    expect(article.draftArticle).toMatchObject({ title: { zh: '未命名草稿', en: 'Untitled Draft' },
+      description: { zh: '这段正文也会作为摘要。' } });
+    const preview = loadContent(directory, { draft: draftEntryFor(path) });
+    expect(preview.draftAlbum?.items.map(item => item.mediaId)).toEqual(['draft-photo']);
+    expect([...preview.draftAssetPaths.keys()]).toEqual(['draft.webp']);
+    for (const kind of ['articles', 'now', 'games', 'notes', 'gallery'] as const) expect(preview[kind]).toEqual([]);
+    expect(publicRoutes(preview).assets.size).toBe(0);
+    expect(publicRoutes(preview).pages.map(page => page.path)).not.toContain(path);
+    expect(matchRoute(path, preview, path)).toMatchObject({ kind: 'page', page: { view: 'album' } });
+    expect(matchRoute('/assets/draft.webp', preview, path)).toMatchObject({ kind: 'asset' });
+    for (const url of [path, '/assets/draft.webp', '/assets/missing.webp', '/no-such-path/']) {
+      expect(matchRoute(url, preview)).toEqual({ kind: 'missing' });
+    }
+    write(['site.json'], { ...preview.site, bilingual: false });
+    const monolingual = loadContent(directory);
+    expect(publicRoutes(monolingual).feeds.map(feed => feed.path)).toEqual(['/rss.xml']);
+    for (const url of ['/en/', '/en/rss.xml', '/zz/rss.xml']) expect(matchRoute(url, monolingual)).toEqual({ kind: 'missing' });
   });
 
   it('keeps the original Markdown when a translation is missing', () => {
@@ -209,15 +228,14 @@ describe('public content', () => {
     bundle('gallery', 'draft', { category: 'photo', title: { zh: '影集' } }, body);
     write(['games', 'game.json'], { id: 'game', title: { zh: '游戏' }, year: 2026, note: { zh: '短评' } });
     write(['notes', 'note.json'], { id: 'note', date: '2026-12-10', text: { zh: '动态' } });
-    const published = loadContent(directory, { includeDrafts: false });
+    const published = loadContent(directory);
     expect(published.articles).toEqual([]);
     expect(published.gallery).toEqual([]);
     expect(published.assetPaths.size).toBe(0);
     expect(published.games[0].status).toBe('published');
     expect(published.notes[0].status).toBe('published');
-    const preview = loadContent(directory, { includeDrafts: true });
-    expect(preview.articles[0].status).toBe('draft');
-    expect(preview.gallery[0].status).toBe('draft');
+    expect(loadContent(directory, { draft: { kind: 'articles', slug: 'draft' } }).draftArticle?.status).toBe('draft');
+    expect(loadContent(directory, { draft: { kind: 'gallery', slug: 'draft' } }).draftAlbum?.status).toBe('draft');
   });
 
   it('loads legacy site settings with default categories', () => {

@@ -8,7 +8,7 @@ import { Header } from '../components/ui.tsx';
 function PageEditor({ initial, label }: { initial: Entry<WritingPage>; label: string }) {
   const { entry, updateBody, uploads, save, status, reload, composition, conflict, overwrite } = useWritingEntry<WritingPage>(initial);
   return <WritingPaper composition={composition} label={label} uploads={uploads} body={entry.body ?? {}} save={save} reload={reload} conflict={conflict} overwrite={overwrite}
-    previewPath={() => `${entry.kind}/`}
+    previewPath={() => ({ path: `${entry.kind}/` })}
     updateBody={updateBody}
     status={status} />;
 }

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ensureSiteEngine, latestMtime } from '@cairn/site/engine';
 
 if (process.argv[2] && !process.argv[2].startsWith('--') || process.argv.includes('--help')) {
   const { runCli } = await import('./src/server/cli.ts');
@@ -10,18 +11,7 @@ if (process.argv[2] && !process.argv[2].startsWith('--') || process.argv.include
 } else await startStudio();
 
 async function startStudio() {
-  function latestMtime(target: string): number {
-    if (!existsSync(target)) return 0;
-    const stat = statSync(target);
-    if (!stat.isDirectory()) return stat.mtimeMs;
-    let max = stat.mtimeMs;
-    for (const entry of readdirSync(target, { withFileTypes: true })) {
-      const time = latestMtime(join(target, entry.name));
-      if (time > max) max = time;
-    }
-    return max;
-  }
-
+  await ensureSiteEngine();
   const repoRoot = fileURLToPath(new URL('..', import.meta.url));
   const entry = new URL('./dist/server/server/index.js', import.meta.url);
   const clientHtml = new URL('./dist/client/index.html', import.meta.url);

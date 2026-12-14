@@ -6,6 +6,7 @@
     "types": ["node"],
     "allowImportingTsExtensions": true,
     "strict": true,
+    "erasableSyntaxOnly": true,
     "noEmit": true,
     "skipLibCheck": true,
     "verbatimModuleSyntax": true

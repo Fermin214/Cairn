@@ -20,7 +20,7 @@ const LazyEditor = lazy(preloadMarkdownEditor);
 export type PaperHandle = { addMedia(): void; locateMedia(id: string, locale: Locale): void };
 
 export function WritingPaper({ label, back, save, visibility, previewPath, reload, status, body, updateBody, title, updateTitle, subtitle, updateSubtitle, meta, properties, onLanguage, initialLanguage = 'zh', uploads, composition, album = false, summary = false, conflict, overwrite, ref }: {
-  label: string; back?: () => void; save(): Promise<boolean>; visibility?: ReactNode; previewPath(): string | undefined;
+  label: string; back?: () => void; save(): Promise<boolean>; visibility?: ReactNode; previewPath(): { path: string; draft?: boolean } | undefined;
   reload(): Promise<void>; status: SaveStatus;
   uploads: ReturnType<typeof useWritingUploads>;
   body: Bilingual; updateBody(locale: Locale, text: string): void;
@@ -69,10 +69,11 @@ export function WritingPaper({ label, back, save, visibility, previewPath, reloa
     setPreviewing(true);
     try {
       if (!await save()) { tab.close(); return; }
-      const path = previewPath();
-      if (!path) throw new Error('先写一点内容再预览');
-      const { url } = await api<{ url: string }>('/preview', 'POST');
-      tab.location.href = new URL(`${chosen === 'en' ? 'en/' : ''}${path}`, url).href;
+      const target = previewPath();
+      if (!target) throw new Error('先写一点内容再预览');
+      const route = `/${chosen === 'en' ? 'en/' : ''}${target.path}`;
+      const { url } = await api<{ url: string }>('/preview', 'POST', { route, allowDraftRoute: target.draft ? route : undefined });
+      tab.location.href = url;
       refresh();
     } catch (error) { tab.close(); notify((error as Error).message, true); }
     finally { setPreviewing(false); }

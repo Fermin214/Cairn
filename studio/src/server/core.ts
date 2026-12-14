@@ -140,7 +140,7 @@ export class CairnCore {
   private async notifyChange(kind: WorkspaceEvent['kind'] = 'workspace', key?: string, revision?: string) {
     this.store.invalidateDerived();
     this.options.changed?.(this.store, { kind, key, revision, source: 'studio' });
-    if (kind !== 'preferences') await this.preview.notifyContentChanged();
+    if (kind !== 'preferences') this.preview.notifyContentChanged();
   }
 
   status() { return siteStatus(this.store); }
@@ -696,20 +696,22 @@ export class CairnCore {
 
   async openPreview(body?: unknown) {
     const input = z.strictObject({ session: sessionSchema.optional(), route: z.string().max(400).optional(), refresh: z.boolean().optional(),
+      allowDraftRoute: z.string().max(400).optional(),
       scrollY: z.number().optional(), entry: z.object({ kind: z.enum(['articles', 'gallery']), id: z.string() }).optional() }).parse(body ?? {});
     const base = await this.preview.start(this.store.root);
-    if (!input.session) return { url: base };
-    const { session } = input;
-    this.sessions.add(session);
     const url = new URL(input.route ? `./${input.route.replace(/^\/+/, '')}` : '', base);
     if (input.entry) {
       const entry = this.store.getValid(input.entry.kind, input.entry.id);
       if (entry) url.pathname = `${url.pathname.replace(/\/+$/, '')}/${encodeURIComponent(entry.data.slug)}/`;
     }
+    if (input.allowDraftRoute === url.pathname) url.searchParams.set('cairn-draft', url.pathname);
+    if (input.refresh) this.preview.notifyContentChanged();
+    if (!input.session) return { url: url.href };
+    const { session } = input;
+    this.sessions.add(session);
     const params = new URLSearchParams({ 'cairn-session': session });
     if (input.scrollY) params.set('cairn-scroll', String(Math.round(input.scrollY)));
     url.hash = params.toString();
-    if (input.refresh) await this.preview.notifyContentChanged();
     return { url: url.href, studioKey: studioKeyForRoute(this.store, url.pathname), siteId: this.workspaceId,
       session, viewState: this.preview.viewState(session) ?? null };
   }

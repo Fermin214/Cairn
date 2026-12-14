@@ -2,8 +2,10 @@
 import type { Locale } from '@cairn/shared';
 import GameCard from '../components/GameCard.astro';
 import EmptyState from '../components/EmptyState.astro';
-import { content, gamePageTitle } from '../lib/content.ts';
+import { gamePageTitle } from '../lib/content.ts';
 import { copy, translated } from '../lib/i18n.ts';
+import { currentRequest } from '../lib/request.ts';
+const { content } = currentRequest();
 const { locale } = Astro.props as { locale: Locale };
 const years = Map.groupBy(content.games, game => game.year);
 ---

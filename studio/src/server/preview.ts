@@ -1,13 +1,10 @@
-import { spawn } from 'node:child_process';
-import type { ChildProcess } from 'node:child_process';
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
-import { once } from 'node:events';
+import type { ServerResponse } from 'node:http';
+import { join } from 'node:path';
+import Fastify from 'fastify';
+import fastifyStatic from '@fastify/static';
 import { z } from 'zod';
-import { repositoryRoot, sessionSchema, targetSchema } from '@cairn/shared';
-
-const site = join(repositoryRoot, 'site');
-const require = createRequire(join(site, 'package.json'));
+import { loadContent, sessionSchema, targetSchema } from '@cairn/shared';
+import { draftEntryFor, engineClientDirectory, ensureSiteEngine } from '@cairn/site/engine';
 
 const clearedSelection = z.object({ session: sessionSchema, clear: z.literal(true) });
 const viewStateSchema = z.object({
@@ -27,13 +24,12 @@ type SelectionData = z.infer<typeof selectionSchema> & { shareId: number };
 type PendingSelection = { data: SelectionData; expires: number; claimedBy?: string; consumedBy?: string };
 
 export class Preview {
-  private child?: ChildProcess;
+  private server?: ReturnType<typeof Fastify>;
   private directory?: string;
   private selections = new Map<string, PendingSelection>();
   private shareId = 0;
   private viewStates = new Map<string, { route?: string; locale?: 'zh' | 'en'; scrollY?: number }>();
-  private invalidationSeq = 0;
-  private invalidationWaiters = new Map<number, () => void>();
+  private eventClients = new Set<ServerResponse>();
 
   private pending(session: string) {
     const selection = this.selections.get(session);
@@ -74,7 +70,7 @@ export class Preview {
   clearSelection(session: string, includeShared = false) {
     const owner = (includeShared ? this.selectionFor(session)?.data.session : undefined) ?? session;
     const existed = this.selections.delete(owner);
-    if (existed && this.child?.connected) this.child.send({ type: 'selection-cleared', session: owner });
+    if (existed) this.sendEvent('selection-cleared', { session: owner });
   }
 
   endSession(session: string) {
@@ -84,25 +80,11 @@ export class Preview {
     if (shared?.claimedBy === session) shared.claimedBy = undefined;
   }
 
-  notifyContentChanged(): Promise<void> {
-    const child = this.child;
-    if (!child?.connected) return Promise.resolve();
-    const seq = ++this.invalidationSeq;
-    return new Promise<void>(resolve => {
-      const done = () => {
-        clearTimeout(timer);
-        this.invalidationWaiters.delete(seq);
-        resolve();
-      };
-      const timer = setTimeout(done, 500);
-      this.invalidationWaiters.set(seq, done);
-      try {
-        child.send({ type: 'content-changed', seq });
-      } catch {
-        done();
-      }
-    });
+  private sendEvent(event: string, data = {}) {
+    for (const client of this.eventClients) client.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   }
+
+  notifyContentChanged() { this.sendEvent('content-changed'); }
   private changing: Promise<unknown> = Promise.resolve();
   url?: string;
 
@@ -115,33 +97,25 @@ export class Preview {
   private async open(contentDirectory: string) {
     if (this.url && this.directory === contentDirectory) return this.url;
     await this.close();
-    const astroPackage = require.resolve('astro/package.json');
-    const astro = join(dirname(astroPackage), require(astroPackage).bin.astro);
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      CAIRN_CONTENT_DIR: contentDirectory,
-      CAIRN_PREVIEW_DRAFTS: '1',
-      ASTRO_DEV_BACKGROUND: '0',
-      ASTRO_TELEMETRY_DISABLED: '1',
-      NO_COLOR: '1',
-    };
-    for (const key of Object.keys(env)) {
-      if (key === 'VITEST' || key.startsWith('VITEST_')) delete env[key];
-    }
-    const child = spawn(process.execPath, [astro, 'dev', '--host', '127.0.0.1', '--port', process.env.CAIRN_PREVIEW_PORT || '4323'], {
-      cwd: site, env,
-      stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true,
-    });
-    this.child = child;
+    const engine = await ensureSiteEngine();
+    const server = Fastify({ bodyLimit: 4096, logger: false });
+    this.server = server;
     this.directory = contentDirectory;
-    child.on('message', (message: { type?: string; data?: unknown; seq?: number }) => {
-      if (child !== this.child) return;
-      if (message?.type === 'content-invalidated' && typeof message.seq === 'number') {
-        this.invalidationWaiters.get(message.seq)?.();
-        return;
-      }
-      if (message?.type !== 'selection') return;
-      const view = viewStateSchema.safeParse(message.data);
+    server.addHook('onRequest', async (request, reply) => {
+      if (!/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(request.headers.host ?? '')) return reply.code(403).send();
+    });
+    server.addHook('preClose', async () => { for (const client of this.eventClients) client.end(); this.eventClients.clear(); });
+    server.get('/__cairn_events', (_request, reply) => {
+      reply.hijack();
+      reply.raw.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+      reply.raw.write(': cairn\n\n');
+      this.eventClients.add(reply.raw);
+      reply.raw.on('close', () => this.eventClients.delete(reply.raw));
+    });
+    server.get<{ Querystring: { session?: string } }>('/__cairn_selection', request => ({ active: !!this.pending(request.query.session ?? 'local') }));
+    server.post('/__cairn_selection', (request, reply) => {
+      if (request.headers.origin !== `http://${request.headers.host}` || request.headers['content-type'] !== 'application/json') return reply.code(403).send();
+      const view = viewStateSchema.safeParse(request.body);
       if (view.success && (view.data.route !== undefined || view.data.locale !== undefined || view.data.scrollY !== undefined)) {
         const previous = this.viewStates.get(view.data.session);
         this.viewStates.set(view.data.session, {
@@ -150,33 +124,32 @@ export class Preview {
           scrollY: view.data.scrollY ?? previous?.scrollY,
         });
       }
-      const cleared = clearedSelection.safeParse(message.data);
-      if (cleared.success) { this.clearSelection(cleared.data.session); return; }
-      const selection = selectionSchema.safeParse(message.data);
-      if (selection.success) this.shareSelection(selection.data);
+      const cleared = clearedSelection.safeParse(request.body);
+      if (cleared.success) this.clearSelection(cleared.data.session);
+      else {
+        const selection = selectionSchema.safeParse(request.body);
+        if (selection.success) this.shareSelection(selection.data);
+      }
+      return reply.code(204).send();
     });
-    child.once('close', () => { if (child === this.child) { this.child = undefined; this.url = undefined; } });
+    server.register(fastifyStatic, { root: join(engineClientDirectory, '_astro'), prefix: '/_astro/', decorateReply: false });
+    server.setNotFoundHandler(async (request, reply) => {
+      if (request.method !== 'GET' && request.method !== 'HEAD') return reply.code(404).send();
+      const url = new URL(request.url, `http://${request.headers.host}`);
+      const requestedDraft = url.searchParams.get('cairn-draft');
+      const path = url.pathname.endsWith('/') ? url.pathname : `${url.pathname}/`;
+      const draft = requestedDraft && (requestedDraft === path || path.startsWith('/assets/')) ? draftEntryFor(requestedDraft) : undefined;
+      const content = loadContent(contentDirectory, { draft });
+      const allowDraftRoute = draft && requestedDraft && (!requestedDraft.startsWith('/en/') || content.site.bilingual)
+        ? requestedDraft : undefined;
+      const studioCanvas = /^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/.test(url.searchParams.get('cairn-studio') ?? '');
+      const response = await engine.render(new Request(url), { content, siteUrl: content.site.url || url.origin,
+        previewMode: true, studioCanvas, allowDraftRoute });
+      return reply.send(response);
+    });
     try {
-      return await new Promise<string>((resolve, reject) => {
-        let output = '';
-        const timeout = setTimeout(() => reject(new Error('本地预览启动超时')), 30_000);
-        child.once('error', reject);
-        child.once('close', () => {
-          clearTimeout(timeout);
-          const message = output.trim();
-          const detail = message.startsWith('Another astro dev server is already running.')
-            ? message.split(/\r?\n\s*Location:/, 1)[0]
-            : message;
-          reject(new Error(detail || '本地预览已退出'));
-        });
-        child.stderr!.on('data', chunk => { output += chunk; });
-        child.stdout!.on('data', chunk => {
-          if (this.url) return;
-          output += chunk;
-          const url = output.match(/http:\/\/(?:127\.0\.0\.1|localhost):\d+\//)?.[0];
-          if (url) { clearTimeout(timeout); this.url = url.replace('localhost', '127.0.0.1'); resolve(this.url); }
-        });
-      });
+      this.url = `${await server.listen({ host: '127.0.0.1', port: Number(process.env.CAIRN_PREVIEW_PORT ?? 0) })}/`;
+      return this.url;
     } catch (error) { await this.close(); throw error; }
   }
 
@@ -187,11 +160,9 @@ export class Preview {
   private async close() {
     this.selections.clear();
     this.viewStates.clear();
-    for (const done of [...this.invalidationWaiters.values()]) done();
-    this.invalidationWaiters.clear();
-    const child = this.child;
-    if (!child) return;
-    child.kill();
-    await once(child, 'close');
+    const server = this.server;
+    this.server = undefined;
+    this.url = undefined;
+    await server?.close();
   }
 }

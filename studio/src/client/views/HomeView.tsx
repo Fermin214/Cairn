@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Eye, Monitor, PanelRightClose, PanelRightOpen, Smartphone, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Monitor, PanelRightClose, PanelRightOpen, Smartphone, Trash2, X } from 'lucide-react';
 import { homeContentBlocks, resolveHomeConfig, sectionVisibility, siteSchema } from '@cairn/shared/schemas';
 import type { HeroSize, HomeContentBlock, Locale, NowItem, Section, Site } from '@cairn/shared';
 import type { ColorMode } from '@cairn/shared/theme';
@@ -269,7 +269,6 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(boot.open);
   const [showEmptyCard, setShowEmptyCard] = useState<boolean>(boot.showEmpty);
   const [device, setDevice] = useState<DeviceMode>('desktop');
-  const [previewMode, setPreviewMode] = useState(false);
   const [locale, setLocale] = useState<Locale>(() => (initialHint?.selection?.locale === 'en' || initialHint?.locale === 'en') ? 'en' : 'zh');
   const [canvasTheme, setCanvasTheme] = useState<ColorMode>(() => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'));
   const initialRoute = useMemo(() => {
@@ -299,7 +298,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const pendingAnchor = useRef<string | undefined>(boot.anchor);
   const packet = useRef<(event: MessageEvent) => void>(() => {});
 
-  const buildIframeUrl = (base: string, routePath: string, lang: Locale, viewPreview: boolean, emptyFlag: boolean, scrollY?: number) => {
+  const buildIframeUrl = (base: string, routePath: string, lang: Locale, emptyFlag: boolean, scrollY?: number) => {
     const clean = routePath.replace(/^\/+/, '');
     const normalized = lang === 'en' && bilingual
       ? (clean.startsWith('en/') || clean === 'en' ? clean : `en/${clean}`)
@@ -307,7 +306,6 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     const target = new URL(normalized, base);
     target.searchParams.set('cairn-studio', location.origin);
     target.searchParams.set('cairn-theme', canvasTheme);
-    if (viewPreview) target.searchParams.set('cairn-view', 'preview');
     if (emptyFlag) target.searchParams.set('cairn-empty', '1');
     if (scrollY && scrollY > 0) target.hash = `cairn-scroll=${Math.round(scrollY)}`;
     return target.href;
@@ -334,7 +332,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     setPreviewError('');
     return api<{ url: string }>('/preview', 'POST').then(({ url }) => {
       setPreviewBase(url);
-      setPreviewSrc(buildIframeUrl(url, initialRoute, locale, previewMode, showEmptyCard, initialHint?.scrollY));
+      setPreviewSrc(buildIframeUrl(url, initialRoute, locale, showEmptyCard, initialHint?.scrollY));
       refresh();
     }, error => setPreviewError(error.message));
   }
@@ -378,12 +376,12 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
       setInspectorOpen(true);
       if (next.panel === 'card' || next.focus === 'greeting' || next.focus === 'description') {
         setShowEmptyCard(true);
-        postToCanvas({ type: 'cairn:mode', mode: 'edit', showEmpty: true });
+        postToCanvas({ type: 'cairn:show-empty', showEmpty: true });
       }
       if (next.focus === 'greeting' || next.focus === 'description') {
         if (!isHomePathname(canvasRoute) && previewBase) {
           pendingFocusField.current = next.focus;
-          setPreviewSrc(buildIframeUrl(previewBase, '', locale, false, true));
+          setPreviewSrc(buildIframeUrl(previewBase, '', locale, true));
         } else {
           postToCanvas({ type: 'cairn:focus-field', field: next.focus });
         }
@@ -402,8 +400,8 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   }, []);
 
   useEffect(() => {
-    postToCanvas({ type: 'cairn:mode', mode: previewMode ? 'preview' : 'edit', showEmpty: showEmptyCard });
-  }, [previewMode, showEmptyCard]);
+    postToCanvas({ type: 'cairn:show-empty', showEmpty: showEmptyCard });
+  }, [showEmptyCard]);
 
   const enqueue = useSaveQueue();
   const savedNowIds = useMemo(() => new Set((initialNow.data ?? []).map(item => item.id)), [initialNow]);
@@ -534,13 +532,12 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   }, [canvasRoute, articles, gallery]);
 
   const userChoosePanel = (nextPanel: DesignPanel) => {
-    setPreviewMode(false);
     setPanel(nextPanel);
     setInspectorOpen(true);
     if (nextPanel === 'card') {
       setShowEmptyCard(true);
       if (!isHomePage && previewBase) {
-        setPreviewSrc(buildIframeUrl(previewBase, '', locale, false, true));
+        setPreviewSrc(buildIframeUrl(previewBase, '', locale, true));
       }
     }
     if (!isNarrow) {
@@ -564,7 +561,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     if (nextLocale === locale) return;
     setLocale(nextLocale);
     if (previewBase) {
-      setPreviewSrc(buildIframeUrl(previewBase, canvasRoute, nextLocale, previewMode, showEmptyCard));
+      setPreviewSrc(buildIframeUrl(previewBase, canvasRoute, nextLocale, showEmptyCard));
     }
   };
 
@@ -608,7 +605,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
         try { sessionStorage.setItem(routeCacheKey(workspaceId), message.route); } catch {}
       }
       if (message.theme === 'light' || message.theme === 'dark') setCanvasTheme(message.theme);
-      postToCanvas({ type: 'cairn:mode', mode: previewMode ? 'preview' : 'edit', showEmpty: showEmptyCard });
+      postToCanvas({ type: 'cairn:show-empty', showEmpty: showEmptyCard });
       syncInlineCopyToCanvas(lang);
       if (pendingFocusField.current) {
         const field = pendingFocusField.current;
@@ -622,7 +619,6 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
       }
       return;
     }
-    if (previewMode) return;
     if (message.type === 'cairn:panel') {
       const mapped = mapLegacyPanel(message.panel);
       if (!mapped) return;
@@ -660,8 +656,8 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const overlayInspector = !isNarrow && device === 'desktop' && inspectorOpen && workbenchWidth < 1190;
 
   return <Language.Provider value={locale}>
-    <div className="design-shell" data-preview-mode={previewMode || undefined}>
-      {!previewMode && <header className="design-topbar">
+    <div className="design-shell">
+      <header className="design-topbar">
         <div className="design-topbar-left">
           <h1 className="design-title">网站设计</h1>
           <SaveState status={status} retry={() => void save(false)} />
@@ -691,14 +687,11 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
             aria-expanded={inspectorOpen} onClick={userToggleInspector}>
             {inspectorOpen ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
           </Button>
-          <Button primary onClick={() => setPreviewMode(true)}>
-            <Eye size={16} aria-hidden="true" /><span>预览</span>
-          </Button>
         </div>
-      </header>}
+      </header>
 
       <div ref={workbenchRef} className="home-workbench"
-        data-inspector={inspectorOpen && !previewMode ? 'open' : undefined}
+        data-inspector={inspectorOpen ? 'open' : undefined}
         data-overlay={overlayInspector || undefined}
         data-device={device}>
         <div className="home-canvas">
@@ -715,7 +708,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
           )}
         </div>
 
-        <aside ref={inspectorRef} className="home-inspector" aria-label="网站设计面板" hidden={!inspectorOpen || previewMode}>
+        <aside ref={inspectorRef} className="home-inspector" aria-label="网站设计面板" hidden={!inspectorOpen}>
           <div className="home-inspector-head">
             <strong>{panel === 'card' ? '个人名片' : panel === 'structure' ? '结构与导航' : '外观'}</strong>
             <Button className="icon-button" aria-label="收起编辑栏" onClick={userToggleInspector}><X size={18} /></Button>
@@ -1061,10 +1054,6 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
         </aside>
       </div>
 
-      {previewMode && <div className="preview-exit-bar" role="region" aria-label="预览控制">
-        <span className="meta">工作稿预览</span>
-        <Button primary onClick={() => setPreviewMode(false)}>返回编辑</Button>
-      </div>}
     </div>
   </Language.Provider>;
 }

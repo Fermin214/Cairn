@@ -1,13 +1,16 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const root = join(import.meta.dirname, '..');
 
 function files(dir: string, extensions: string[]): string[] {
-  return readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' })
-    .filter(file => extensions.some(ext => file.endsWith(ext)))
-    .map(file => join(dir, file).replaceAll('\\', '/'));
+  return readdirSync(join(root, dir), { withFileTypes: true }).flatMap(entry => {
+    const path = `${dir}/${entry.name}`;
+    if (entry.isDirectory()) return ['dist', 'dist-ssr', 'node_modules', '.astro'].includes(entry.name) ? [] : files(path, extensions);
+    return extensions.some(ext => entry.name.endsWith(ext)) ? [path] : [];
+  });
 }
 
 function matches(paths: string[], pattern: RegExp) {
@@ -21,7 +24,7 @@ function matches(paths: string[], pattern: RegExp) {
 
 const styles = [...files('site/src', ['.css', '.astro']), ...files('studio/src', ['.css', '.tsx'])];
 const ui = [...files('site/src', ['.astro', '.ts']), ...files('studio/src/client', ['.tsx', '.ts'])];
-const node = [...files('studio/src/server', ['.ts']), ...files('scripts', ['.ts']), ...files('site', ['.mjs'])].filter(
+const node = [...files('studio/src/server', ['.ts']), ...files('scripts', ['.ts']), 'site/astro.config.mjs', 'site/engine.ts', 'site/preview-static.ts'].filter(
   path => !path.endsWith('.test.ts'),
 );
 
@@ -57,8 +60,51 @@ describe('child processes', () => {
 });
 
 describe('Cairn editing', () => {
+  const source = [...ui, ...node, ...files('packages/shared/src', ['.ts']), ...files('packages/dsh-plugin/src', ['.ts', '.tsx'])];
+
   it('uses the shared API and writes directly to the workspace', () => {
-    const source = [...ui, ...node, ...files('packages/shared/src', ['.ts']), ...files('packages/dsh-plugin/src', ['.ts', '.tsx'])];
     expect(matches(source, /\/local\/cairn|\b(?:mergeFields|mergeEntry|mergeSave|rebaseDraft|syncWriting|recordArticleRefinementClues)\b|cairn-proposal|\.cairn\/(?:proposals\/|operations\/|theme-history\.json|preference-learning\.json)/)).toEqual([]);
+  });
+
+  it('keeps site source independent of Studio', () => {
+    expect(matches(files('site/src', ['.astro', '.ts', '.mjs']), /(?:\bfrom\s*|\bimport\s*\(?\s*)['"][^'"]*(?:[/\\]studio(?:[/\\]|['"])|@cairn\/studio\b)/)).toEqual([]);
+  });
+
+  it('keeps removed modules and media paths out of business code', () => {
+    const removed = ['site/src/content.config.ts', 'site/preview-vite.mjs', ...[
+      'local-commands', 'candidate', 'publication-state', 'publish-dependencies', 'shared-writing', 'writing-sources', 'backup', 'theme-history',
+    ].map(name => `studio/src/server/${name}.ts`)];
+    expect(removed.filter(path => existsSync(join(root, path)))).toEqual([]);
+    expect(matches(source, /@vite\/client|CAIRN_PREVIEW_DRAFTS|\.cairn[/\\]media-staging|['"`]media:/)).toEqual([]);
+  });
+
+  it('uses Cloudflare child processes solely for OAuth login', () => {
+    const server = files('studio/src/server', ['.ts']);
+    expect(matches(server, /\bwrangler\b/)).toEqual([]);
+    expect(matches(server, /\bCLOUDFLARE_API_TOKEN\b/).filter(line =>
+      !/^studio\/src\/server\/cloudflare\.ts: for \(const key of \[.*\]\) delete env\[key\];$/.test(line))).toEqual([]);
+    expect(matches(server, /['"]cf(?:\.cmd|\.exe)?['"]|\bcfEntrypoint\b/).filter(line =>
+      line !== "studio/src/server/cloudflare.ts: export const cfEntrypoint = join(cfRoot, 'bin', 'cf');" &&
+      line !== 'studio/src/server/cloudflare.ts: const child = execFile(process.execPath, [cfEntrypoint, ...cfLoginArgs(mode)], {')).toEqual([]);
+  });
+
+  it('denies settings and deployment to a valid assistant token', async () => {
+    const { createApp } = await import('../studio/src/server/app.ts');
+    const { connectionFor } = await import('../studio/src/server/connection.ts');
+    const { ContentStore } = await import('../studio/src/server/store.ts');
+    const { initializeWorkspace } = await import('../studio/src/server/workspace.ts');
+    const directory = mkdtempSync(join(tmpdir(), 'cairn-source-rules-'));
+    initializeWorkspace({ directory, site: { name: '松间', url: '', bilingual: false } });
+    const app = await createApp({ directory, localOwner: 'studio', ffmpeg: false, accounts: async () => [] });
+    try {
+      await app.listen({ host: '127.0.0.1', port: 0 });
+      const headers = { authorization: `Bearer ${connectionFor(new ContentStore(directory))!.token}` };
+      expect((await app.inject({ method: 'GET', url: '/api/connection', headers })).statusCode).toBe(200);
+      expect((await app.inject({ method: 'GET', url: '/api/settings', headers })).statusCode).toBe(403);
+      expect((await app.inject({ method: 'POST', url: '/api/publish', headers })).statusCode).toBe(403);
+    } finally {
+      await app.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });

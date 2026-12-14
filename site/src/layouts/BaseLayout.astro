@@ -8,13 +8,15 @@ import '@fontsource/jetbrains-mono/latin-400.css';
 import '../styles/site.css';
 import { localize, sectionVisibility } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
-import { content, imageFor, includeDrafts, mediaUrl, sectionLabel } from '../lib/content.ts';
+import { imageFor, mediaUrl, sectionLabel } from '../lib/content.ts';
 import { href, otherLocale, translated } from '../lib/i18n.ts';
 import Icon from '../components/Icon.astro';
 import StudioCanvas from '../components/StudioCanvas.astro';
 import EditSelection from '../components/EditSelection.astro';
 import { editable } from '../lib/editable.ts';
 import { siteAuthor } from '@cairn/shared';
+
+import { currentRequest } from '../lib/request.ts';
 
 interface Props {
   locale: Locale;
@@ -25,6 +27,7 @@ interface Props {
   errorPage?: boolean;
 }
 const { locale, route, title, description, fallback, errorPage } = Astro.props;
+const { content, siteUrl, previewMode, studioCanvas, page } = currentRequest();
 const { site, sections } = content;
 const lang = locale === 'zh' ? 'zh-CN' : 'en';
 const alternate = otherLocale(locale);
@@ -56,7 +59,9 @@ const copyrightStartYear = site.copyright?.startYear;
 const copyrightLabel = copyrightStartYear && copyrightStartYear < buildYear
   ? `${copyrightStartYear}–${buildYear}`
   : String(buildYear);
-const siteUrl = site.url || Astro.url.origin;
+const alternatePath = href(alternate, errorPage ? '' : route);
+const draftLink = page?.post?.status === 'draft' || page?.album?.status === 'draft'
+  ? `?${new URLSearchParams({ 'cairn-draft': alternatePath })}` : '';
 ---
 <!doctype html>
 <html lang={lang} data-theme="light">
@@ -81,7 +86,7 @@ const siteUrl = site.url || Astro.url.origin;
       {site.bilingual && <link rel="alternate" hreflang={alternate === 'zh' ? 'zh-CN' : 'en'} href={new URL(href(alternate, route), siteUrl)} />}
     </>}
     <link rel="alternate" type="application/rss+xml" title={site.name} href={feedPath} />
-    {!includeDrafts && analytics.mode !== 'disabled' && <script is:inline async
+    {!previewMode && analytics.mode !== 'disabled' && <script is:inline async
       src={analytics.mode === 'cloud' ? 'https://cloud.umami.is/script.js' : analytics.scriptUrl}
       data-website-id={analytics.websiteId}></script>}
   </head>
@@ -102,7 +107,7 @@ const siteUrl = site.url || Astro.url.origin;
           </nav>}
           <div class="nav-tools">
             {primaryNav.length > 0 && <span class="nav-divider" aria-hidden="true"></span>}
-            {site.bilingual && <a class="tool-btn" id="langToggle" href={href(alternate, errorPage ? '' : route)} hreflang={alternate}
+            {site.bilingual && <a class="tool-btn" id="langToggle" href={alternatePath + draftLink} hreflang={alternate}
               lang={alternate} aria-label={translated(locale, 'English', '中文')}>{translated(locale, 'EN', 'ZH')}</a>}
             <button type="button" class="tool-btn" id="themeToggle" aria-label={translated(locale, '切换明暗主题', 'Toggle color theme')}>
               <Icon name="sun" />
@@ -119,8 +124,8 @@ const siteUrl = site.url || Astro.url.origin;
     <footer class="site-footer">
       <div class="footer-row">
         <div class="footer-brand">
-          <span class="footer-brand-title" data-cairn-inline={includeDrafts ? 'author' : undefined} data-cairn-raw={includeDrafts ? (site.author[locale] ?? '') : undefined} {...editable(authorTarget, site.author[locale] ? locale : site.author.zh ? 'zh' : site.author.en ? 'en' : locale)}>{author}</span>
-          {(!copyrightHidden || includeDrafts) && (
+          <span class="footer-brand-title" data-cairn-inline={studioCanvas ? 'author' : undefined} data-cairn-raw={studioCanvas ? (site.author[locale] ?? '') : undefined} {...editable(authorTarget, site.author[locale] ? locale : site.author.zh ? 'zh' : site.author.en ? 'en' : locale)}>{author}</span>
+          {(!copyrightHidden || studioCanvas) && (
             <span class="footer-brand-year tabular" data-cairn-copyright="1" data-start-year={copyrightStartYear ?? ''} data-build-year={buildYear} hidden={copyrightHidden}>{copyrightLabel}</span>
           )}
         </div>
@@ -135,8 +140,8 @@ const siteUrl = site.url || Astro.url.origin;
         </div>
       </div>
     </footer>
-    {includeDrafts && <StudioCanvas />}
-    {includeDrafts && <EditSelection locale={locale} route={route} />}
+    {studioCanvas && <StudioCanvas />}
+    {previewMode && <EditSelection locale={locale} route={route} />}
   </body>
 </html>
 <script>

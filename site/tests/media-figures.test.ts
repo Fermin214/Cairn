@@ -83,7 +83,7 @@ it('rejects unresolved media in nested images', () => {
 
 it('shows a local preview placeholder for missing standalone and inline images', () => {
   const tree: Root = { type: 'root', children: [element('p', image('../../assets/missing.jpg')), element('li', image('../../assets/missing.jpg'))] };
-  mediaFigures({ assetPaths: new Map(), media: [], includeDrafts: true })(tree);
+  mediaFigures({ assetPaths: new Map(), media: [], allowMissing: true })(tree);
   expect(tree.children[0]).toMatchObject({ tagName: 'p', properties: { className: ['missing-media'] } });
   expect(tree.children[1]).toMatchObject({ children: [{ tagName: 'span', properties: { className: ['missing-media'] } }] });
 });

@@ -1,5 +1,6 @@
 ---
-import { getEntry, render } from 'astro:content';
+import { renderMarkdown } from '../lib/markdown.ts';
+import { currentRequest } from '../lib/request.ts';
 import { localize, resolveTranslation } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
 import AlbumCard from '../components/AlbumCard.astro';
@@ -7,20 +8,19 @@ import EmptyState from '../components/EmptyState.astro';
 import Filters from '../components/Filters.astro';
 import Lightbox from '../components/Lightbox.astro';
 import LightboxLink from '../components/LightboxLink.astro';
-import { albumFrames, content, includeDrafts, sectionLabel } from '../lib/content.ts';
+import { albumFrames, sectionLabel } from '../lib/content.ts';
 import type { PublicAlbum } from '../lib/content.ts';
 import { clipTime, copy, href, translated } from '../lib/i18n.ts';
 interface Props { locale: Locale; mode: 'index' | 'all' | 'album'; album?: PublicAlbum; }
 const { locale, mode, album } = Astro.props;
 const t = copy(locale);
-const { gallery, site } = content;
+const { content: { gallery, site } } = currentRequest();
 const categories = site.albumCategories;
 const frames = mode === 'album' ? [] : gallery.flatMap(item => albumFrames(item, locale));
 const defaultCategory = (categories.find(category => gallery.some(item => item.category === category.id)) ?? categories[0]).id;
 const subdivision = album?.subtitle && localize(album.subtitle, locale);
-const document = album && await getEntry('documents', `${locale}-album-${album.id}`);
-const Content = document && (await render(document)).Content;
-const bodyLocale = album && resolveTranslation(album.body, locale).locale;
+const translation = album && resolveTranslation(album.body, locale);
+const markup = translation && await renderMarkdown(translation.body, translation.locale);
 ---
 {mode === 'index' && <div class="gallery-col" data-filters>
   <div class="page-heading"><h1>{sectionLabel('gallery', locale)}</h1></div>
@@ -63,10 +63,10 @@ const bodyLocale = album && resolveTranslation(album.body, locale).locale;
 {mode === 'album' && album && <article class="photo-essay-col">
   <header>
     <a class="back-btn" href={href(locale, 'gallery')}>{t.backToGallery}</a>
-    <div class="page-heading"><h1>{localize(album.title, locale)}</h1>{includeDrafts && album.status === 'draft' && <span class="draft-mark">{translated(locale, '草稿', 'Draft')}</span>}</div>
+    <div class="page-heading"><h1>{localize(album.title, locale)}</h1>{album.status === 'draft' && <span class="draft-mark">{translated(locale, '草稿', 'Draft')}</span>}</div>
     {subdivision && <p class="section-meta tabular">{subdivision}</p>}
   </header>
-  {Content && <div class="prose photo-essay-prose" lang={bodyLocale} data-lightbox-group><Content /></div>}
+  {markup && <div class="prose photo-essay-prose" lang={translation?.locale} data-lightbox-group set:html={markup.code} />}
 </article>}
 {(mode === 'album' || frames.length > 0) && <Lightbox locale={locale} />}
 <script>

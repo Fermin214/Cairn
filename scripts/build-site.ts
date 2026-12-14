@@ -1,11 +1,11 @@
-import { spawnSync } from 'node:child_process';
-import { dirname, join } from 'node:path';
-import { createRequire } from 'node:module';
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { contentDirectory, repositoryRoot } from '@cairn/shared';
+import { ensureSiteEngine, exportSite } from '@cairn/site/engine';
 
-const require = createRequire(import.meta.url);
-const result = spawnSync(process.execPath, [join(dirname(require.resolve('astro/package.json')), 'bin/astro.mjs'), 'build', ...process.argv.slice(2)], {
-  cwd: new URL('../site/', import.meta.url), stdio: 'inherit',
-  env: { ...process.env, ASTRO_TELEMETRY_DISABLED: '1' },
-});
-if (result.error) throw result.error;
-process.exitCode = result.status ?? 1;
+const { values } = parseArgs({ options: { 'engine-only': { type: 'boolean' }, outDir: { type: 'string' } } });
+const envFile = join(repositoryRoot, '.env');
+if (existsSync(envFile)) process.loadEnvFile(envFile);
+if (values['engine-only']) await ensureSiteEngine();
+else await exportSite(contentDirectory(), resolve(repositoryRoot, 'site', values.outDir ?? 'dist'), process.env.CAIRN_SITE_URL);

@@ -77,6 +77,8 @@ export async function runCli(args: string[]) {
     const root = contentDirectory(values.dir);
     if (command === 'serve') {
       process.env.CAIRN_CONTENT_DIR = root;
+      const { ensureSiteEngine } = await import('@cairn/site/engine');
+      await ensureSiteEngine();
       await import('./index.ts');
       return;
     }

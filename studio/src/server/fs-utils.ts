@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { closeSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 
@@ -34,14 +34,6 @@ export function writeText(path: string, text: string) {
 
 export function writeJson(path: string, value: unknown) {
   writeText(path, `${JSON.stringify(value, null, 2)}\n`);
-}
-
-export function linkOrCopy(source: string, destination: string) {
-  try { linkSync(source, destination); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
-    copyFileSync(source, destination);
-  }
 }
 
 export function movePath(source: string, destination: string) {

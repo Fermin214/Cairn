@@ -1,9 +1,9 @@
 ---
 import { localize } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
-import { coverFor, includeDrafts, mediaUrl } from '../lib/content.ts';
+import { coverFor, mediaUrl } from '../lib/content.ts';
 import type { PublicAlbum } from '../lib/content.ts';
-import { href, translated } from '../lib/i18n.ts';
+import { href } from '../lib/i18n.ts';
 interface Props { album: PublicAlbum; locale: Locale; }
 const { album, locale } = Astro.props;
 const title = localize(album.title, locale);
@@ -13,7 +13,7 @@ const subtitle = album.subtitle && localize(album.subtitle, locale);
 <a class="album-cover-card" href={href(locale, `gallery/${album.slug}`)}>
   {cover && <img src={mediaUrl(cover)} alt="" loading="lazy" />}
   <div class="album-scrim">
-    <div class="album-card-title">{title}{includeDrafts && album.status === 'draft' && <span class="draft-mark album-draft-mark">{translated(locale, '草稿', 'Draft')}</span>}</div>
+    <div class="album-card-title">{title}</div>
     {subtitle && <div class="album-card-sub tabular">{subtitle}</div>}
   </div>
 </a>

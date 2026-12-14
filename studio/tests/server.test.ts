@@ -864,7 +864,7 @@ describe('发布与内容仓边界', () => {
       const url = `https://media.example/${entry.data.file}`;
       store.save('media', entry.key, { data: { ...entry.data, url } });
       store.save('articles', article.key, { data: { ...article.data, status: 'published' } });
-      const content = loadContent(directory, { includeDrafts: false });
+      const content = loadContent(directory);
       expect(content.media.find(item => item.id === entry.key)).toMatchObject({ file: entry.data.file, url });
       expect(content.assetPaths.has(entry.data.file.toUpperCase())).toBe(false);
     } finally { Object.defineProperty(process, 'platform', { value: platform }); }
@@ -917,19 +917,6 @@ describe('发布与内容仓边界', () => {
       const message = validationMessage(new ContentValidationError(join(directory, 'now.json'), nowResult.error), directory);
       expect(message).toContain('第 2 条近况');
     }
-  });
-
-  it('预览模块查找兼容 Windows 反斜杠和盘符大小写差异', async () => {
-    const previewVite = await import(new URL('../../site/preview-vite.mjs', import.meta.url).href) as {
-      findModulesByFile: (graph: unknown, targetPath: string) => Iterable<unknown>;
-    };
-    const fakeMod = { id: 'content' };
-    const graph = {
-      fileToModulesMap: new Map([['c:/Users/Fermin/Cairn/site/src/lib/content.ts', new Set([fakeMod])]]),
-      getModulesByFile(path: string) { return this.fileToModulesMap.get(path); },
-    };
-    const found = previewVite.findModulesByFile(graph, 'C:\\Users\\Fermin\\Cairn\\site\\src\\lib\\content.ts');
-    expect([...found]).toEqual([fakeMod]);
   });
 
   it('外观按组补丁保留已有 theme.css，首页补丁保留其他导航设置', async () => {

@@ -24,7 +24,8 @@
     "test:studio-e2e": "node studio/tests/studio-e2e.ts",
     "studio": "node studio/start.ts",
     "studio:dev": "npm run dev -w @cairn/studio",
-    "build:studio": "npm run build -w @cairn/studio"
+    "build:site-engine": "node scripts/build-site.ts --engine-only",
+    "build:studio": "npm run build:site-engine && npm run build -w @cairn/studio"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

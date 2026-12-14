@@ -3,13 +3,12 @@
   .cairn-canvas .cairn-selection { display: none; }
   html:not(.cairn-canvas) [data-cairn-inline="description"]:empty { display: none; }
   html.cairn-canvas:not(.cairn-show-empty) [data-cairn-inline="description"][data-cairn-empty="1"] { display: none; }
-  html.cairn-canvas-preview [data-cairn-inline="description"][data-cairn-empty="1"] { display: none; }
   .cairn-canvas-copy { display: block; field-sizing: content; inline-size: 100%; min-inline-size: 2ch; resize: none;
     padding: 0; border: 0; background: transparent; color: inherit; font: inherit; line-height: inherit; text-align: inherit; overflow: hidden; }
   .footer-brand-title .cairn-canvas-copy { inline-size: auto; max-inline-size: min(270px, 65vw); display: block; line-height: inherit; }
   .section-label-link .cairn-canvas-copy { inline-size: auto; max-inline-size: min(270px, 65vw); display: inline-block; }
   .cairn-canvas-copy::placeholder { color: var(--ink-faint); opacity: 1; }
-  html.cairn-show-empty:not(.cairn-canvas-preview) .cairn-canvas-copy:placeholder-shown:not(:focus) {
+  html.cairn-show-empty .cairn-canvas-copy:placeholder-shown:not(:focus) {
     border-bottom: 1px dashed color-mix(in srgb, var(--accent) 48%, transparent);
     padding-bottom: 4px;
   }
@@ -17,24 +16,18 @@
     max-inline-size: 100%;
     margin-inline: auto;
   }
-  html.cairn-canvas:not(.cairn-canvas-preview) .cairn-canvas-copy:is(:hover, :focus-visible),
-  html.cairn-canvas:not(.cairn-canvas-preview) .footer-brand-year[data-cairn-copyright]:is(:hover, :focus-visible) {
+  html.cairn-canvas .cairn-canvas-copy:is(:hover, :focus-visible),
+  html.cairn-canvas .footer-brand-year[data-cairn-copyright]:is(:hover, :focus-visible) {
     outline: 1px dashed var(--accent);
     outline-offset: 5px;
     border-radius: var(--radius-xs);
   }
-  html.cairn-canvas:not(.cairn-canvas-preview) .footer-brand-year[data-cairn-copyright] {
+  html.cairn-canvas .footer-brand-year[data-cairn-copyright] {
     cursor: pointer;
   }
-  html.cairn-canvas:not(.cairn-canvas-preview) .cairn-canvas-copy:focus {
+  html.cairn-canvas .cairn-canvas-copy:focus {
     outline-style: solid;
   }
-  html.cairn-canvas-preview .cairn-canvas-copy {
-    pointer-events: none;
-    outline: none;
-    border-bottom: 0;
-  }
-  html.cairn-canvas-preview .cairn-canvas-pencil { display: none !important; }
   [data-cairn-canvas-panel] { position: relative; }
   .cairn-canvas-pencil { position: absolute; z-index: 2; inset: 5px 5px auto auto; display: grid; place-items: center;
     inline-size: 30px; block-size: 30px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm);
@@ -51,7 +44,6 @@
   if (parent !== window && /^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/.test(origin ?? '')) {
     const root = document.documentElement;
     root.classList.add('cairn-canvas');
-    if (params.get('cairn-view') === 'preview') root.classList.add('cairn-canvas-preview');
     if (params.get('cairn-empty') === '1') root.classList.add('cairn-show-empty');
     const locale = root.lang === 'en' ? 'en' : 'zh';
     const send = (type, data = {}) => parent.postMessage({ type: `cairn:${type}`, locale, ...data }, origin);
@@ -79,8 +71,6 @@
       const url = new URL(link.href);
       if (url.origin === location.origin && !/\.[a-z0-9]+$/i.test(url.pathname)) {
         url.searchParams.set('cairn-studio', origin);
-        if (root.classList.contains('cairn-canvas-preview')) url.searchParams.set('cairn-view', 'preview');
-        else url.searchParams.delete('cairn-view');
         if (root.classList.contains('cairn-show-empty')) url.searchParams.set('cairn-empty', '1');
         else url.searchParams.delete('cairn-empty');
         link.href = url.href;
@@ -115,24 +105,6 @@
     let syncing = false;
     let navigating = false;
 
-    const applyPreviewLock = isPreview => {
-      for (const [key, input] of inputs.entries()) {
-        const entry = fieldState.get(key);
-        if (!entry) continue;
-        if (isPreview) {
-          input.disabled = true;
-          input.readOnly = true;
-          input.tabIndex = -1;
-          if (entry.isLink) entry.field.replaceChildren(document.createTextNode(input.value || entry.fallbackText));
-        } else {
-          input.disabled = false;
-          input.readOnly = false;
-          input.removeAttribute('tabindex');
-          if (entry.isLink && !entry.field.contains(input)) entry.field.replaceChildren(input);
-        }
-      }
-    };
-
     const setupInlineFields = () => {
       inputs.clear();
       fieldState.clear();
@@ -155,7 +127,6 @@
           else field.dataset.cairnEmpty = '1';
         };
         const edit = () => {
-          if (root.classList.contains('cairn-canvas-preview')) return;
           if (composing || previous === input.value) return;
           previous = input.value;
           changedAt = performance.now();
@@ -165,9 +136,7 @@
         };
         input.addEventListener('focus', () => {
           clearTimeout(timer);
-          if (!root.classList.contains('cairn-canvas-preview')) {
-            send('focus-panel', { panel: isSectionHeading ? 'structure' : 'card', anchor: isSectionHeading ? 'home' : key });
-          }
+          send('focus-panel', { panel: isSectionHeading ? 'structure' : 'card', anchor: isSectionHeading ? 'home' : key });
         });
         input.addEventListener('compositionstart', () => { composing = true; });
         input.addEventListener('compositionend', () => { composing = false; edit(); });
@@ -179,9 +148,6 @@
         field.replaceChildren(input);
         inputs.set(key, input);
         fieldState.set(key, {
-          field,
-          fallbackText,
-          isLink: field.tagName === 'A',
           setSynced: nextVal => {
             previous = nextVal;
             if (document.activeElement !== input) {
@@ -191,7 +157,6 @@
           },
         });
       }
-      applyPreviewLock(root.classList.contains('cairn-canvas-preview'));
     };
 
     const setupPencils = () => {
@@ -215,7 +180,6 @@
       if (portraitWrap && !portraitWrap.dataset.cairnHeroBound) {
         portraitWrap.dataset.cairnHeroBound = '1';
         portraitWrap.addEventListener('click', event => {
-          if (root.classList.contains('cairn-canvas-preview')) return;
           if (event.target.matches('img, .hero-portrait-hit')) {
             event.preventDefault();
             send('panel', { panel: 'card', anchor: 'hero' });
@@ -229,7 +193,6 @@
         yearEl.setAttribute('role', 'button');
         yearEl.setAttribute('aria-label', translate('编辑页脚年份', 'Edit footer year'));
         const openCopyright = () => {
-          if (root.classList.contains('cairn-canvas-preview')) return;
           send('panel', { panel: 'card', anchor: 'copyright' });
         };
         yearEl.addEventListener('click', openCopyright);
@@ -349,7 +312,7 @@
     document.addEventListener('click', event => {
       const link = event.target.closest?.('a[href]');
       if (!link) return;
-      if (!root.classList.contains('cairn-canvas-preview') && link.hasAttribute('data-cairn-inline')) {
+      if (link.hasAttribute('data-cairn-inline')) {
         event.preventDefault();
         return;
       }
@@ -371,18 +334,15 @@
       if (data.type === 'cairn:appearance' && typeof data.css === 'string') {
         inlineSyncAt = performance.now();
         appearance.textContent = data.css;
-      } else if (data.type === 'cairn:mode') {
-        const isPreview = data.mode === 'preview';
-        root.classList.toggle('cairn-canvas-preview', isPreview);
-        if (typeof data.showEmpty === 'boolean') root.classList.toggle('cairn-show-empty', data.showEmpty);
-        applyPreviewLock(isPreview);
+      } else if (data.type === 'cairn:show-empty') {
+        root.classList.toggle('cairn-show-empty', data.showEmpty);
         refreshLinks();
       } else if (data.type === 'cairn:set-theme' && (data.theme === 'light' || data.theme === 'dark')) {
         root.dataset.theme = data.theme;
         try { localStorage.setItem('cairn-theme', data.theme); } catch {}
       } else if (data.type === 'cairn:focus-field' && typeof data.field === 'string') {
         const target = inputs.get(data.field);
-        if (target && !root.classList.contains('cairn-canvas-preview')) {
+        if (target) {
           root.classList.add('cairn-show-empty');
           target.scrollIntoView({ behavior: 'smooth', block: 'center' });
           target.focus({ preventScroll: true });
@@ -452,12 +412,10 @@
         }
       }
     });
-    import('/@vite/client').then(({ createHotContext }) => {
-      createHotContext('/cairn-studio-canvas').on('cairn:canvas-changed', () => {
-        if (performance.now() - inlineSyncAt < 900) return;
-        stale = true;
-        align();
-      });
+    addEventListener('cairn:content-changed', () => {
+      if (performance.now() - inlineSyncAt < 900) return;
+      stale = true;
+      align();
     });
     send('ready', { route: location.pathname, theme: root.dataset.theme });
   }

@@ -12,7 +12,7 @@ description: 用户要用 Cairn 建个人网站、编辑站点内容与外观、
 - 需要 Node.js 24。在程序目录运行 `node studio/start.ts doctor --json`，处理视频时加 `--video`。完整命令与参数见 `node studio/start.ts --help`；需要 JSON 输出时都加 `--json`，经 npm 调用要写成 `npm run -s studio -- … --json`，保证 stdout 里只有 JSON。
 - 用户已有站点时，显式传 `--dir`，再用 `status` 核对站名；新站用 `init --name`。站点数据独立于程序目录。
 - 只使用用户提供的身份、原稿和联系方式。简介缺失时留空，不要替用户编写；可以先预览只有站名的名片。
-- 让作者打开 `preview` 返回的本机地址看实际效果。作者在预览里点选并分享的对象用 `selection` 读取。在 DeepSeek Harness 里，同样的能力通过 `cairn_site` 工具提供。
+- 让作者打开 `preview` 返回的本机地址查看公开站点。要检查单篇草稿的排版，在工作台的文章或影集编辑页点击「预览」。作者在预览里点选并分享的对象用 `selection` 读取，在 DeepSeek Harness 里通过 `cairn_site` 工具读取。
 
 ## 修改内容
 

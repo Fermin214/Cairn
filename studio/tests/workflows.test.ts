@@ -113,16 +113,16 @@ it('publishes a fixed public input, retains local R2 files, and confirms changes
   vi.spyOn(cloud, 'deployStaticAssets').mockResolvedValue(version.replaceAll('-', ''));
   const plan = () => planPublish(store, target);
   const receive = vi.fn();
-  const build: NonNullable<Parameters<typeof executePublish>[5]> = async (_file, args, options) => {
-    const source = new ContentStore(options.env.CAIRN_CONTENT_DIR!);
+  const build: NonNullable<Parameters<typeof executePublish>[5]> = async (directory, dist, url) => {
+    const source = new ContentStore(directory);
     expect(source.get('articles', 'pine')?.body?.zh).toContain('原正文');
     expect(source.get('articles', 'draft')).toBeUndefined();
     expect(source.list('media').map(item => item.key)).toEqual([kept.key]);
     expect(existsSync(source.path(`assets/${kept.data.file}`))).toBe(false);
-    expect(options.env.CAIRN_SITE_URL).toBe('https://cairn.fixture.workers.dev');
+    expect(url).toBe('https://cairn.fixture.workers.dev');
     store.save('articles', 'pine', { data, body: { zh: '发布中编辑。' } });
-    mkdirSync(args.at(-1)!);
-    writeFileSync(join(args.at(-1)!, 'index.html'), 'Cairn');
+    mkdirSync(dist);
+    writeFileSync(join(dist, 'index.html'), 'Cairn');
   };
   const run = (expectedDigest: string, confirmOverwrite = false) => executePublish(library, { ...target, expectedDigest, confirmOverwrite },
     cloud, receive, () => r2, build, async () => new Response());

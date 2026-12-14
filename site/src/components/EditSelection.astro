@@ -149,7 +149,10 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
   <p id="cairnSelectionStatus" role="status" class="cairn-selection-sr"></p>
 </div>
 <script is:inline type="module">
-  import { createHotContext } from '/@vite/client';
+  const events = new EventSource('/__cairn_events');
+  events.addEventListener('selection-cleared', event => {
+    window.dispatchEvent(new CustomEvent('cairn:selection-cleared', { detail: JSON.parse(event.data) }));
+  });
   const scrollKey = 'cairn-preview-scroll';
   const stored = sessionStorage.getItem(scrollKey);
   if (stored) {
@@ -167,7 +170,6 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
     requestAnimationFrame(() => scrollTo(0, scrollTarget));
   }
   if (!document.documentElement.classList.contains('cairn-canvas')) {
-    const hot = createHotContext('/cairn-editing-preview');
     let reloading = false;
     const reloadKeepingScroll = () => {
       if (reloading) return;
@@ -175,12 +177,8 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
       sessionStorage.setItem(scrollKey, JSON.stringify({ url: location.href, x: scrollX, y: scrollY }));
       location.reload();
     };
-    hot.on('cairn:content-changed', reloadKeepingScroll);
-    hot.on('cairn:author-changed', () => reloadKeepingScroll());
-    hot.on('cairn:selection-cleared', data => {
-      window.dispatchEvent(new CustomEvent('cairn:selection-cleared', { detail: data }));
-    });
-  }
+    events.addEventListener('content-changed', reloadKeepingScroll);
+  } else events.addEventListener('content-changed', () => window.dispatchEvent(new Event('cairn:content-changed')));
 </script>
 <script is:inline define:vars={{ pageMeta: { locale, route }, messages: {
   sep: locale === 'en' ? ': ' : '：',

@@ -1,0 +1,40 @@
+import { createHash } from 'node:crypto';
+import { createMarkdownProcessor } from '@astrojs/markdown-remark';
+import { mediaReferences } from '@cairn/shared/markdown';
+import type { Locale } from '@cairn/shared';
+import rehypeExpressiveCode from 'rehype-expressive-code';
+import { codeTheme } from './code-theme.ts';
+import { mediaUrl } from './content.ts';
+import { mediaFigures } from './media-figures.ts';
+import { currentRequest } from './request.ts';
+
+const renderer = createMarkdownProcessor({
+  syntaxHighlight: false, gfm: true, smartypants: true,
+  rehypePlugins: [[rehypeExpressiveCode, codeTheme], function figures() {
+    return tree => {
+      const { content, allowDraftRoute } = currentRequest();
+      mediaFigures({ media: content.media, assetPaths: new Map([...content.assetPaths, ...content.draftAssetPaths]),
+        allowMissing: !!allowDraftRoute, mediaUrl })(tree);
+    };
+  }],
+});
+
+type Rendered = Awaited<ReturnType<Awaited<typeof renderer>['render']>>;
+const rendered = new Map<string, Promise<Rendered>>();
+
+export function renderMarkdown(body: string, locale: Locale) {
+  const { content, previewMode, allowDraftRoute } = currentRequest();
+  const mediaById = new Map(content.media.map(item => [item.id, item]));
+  const mediaByFile = new Map(content.media.map(item => [item.file, item]));
+  const refs = mediaReferences(null, [body], 'pages/about', mediaById, mediaByFile);
+  const mediaSig = [allowDraftRoute, [...refs.ids].map(id => mediaById.get(id)), [...refs.files].map(file =>
+    [file, content.assetPaths.has(file), content.draftAssetPaths.has(file)])];
+  const key = createHash('sha256').update(JSON.stringify({ body, locale, mediaSig, previewMode })).digest('hex');
+  let markup = rendered.get(key);
+  if (!markup) {
+    markup = renderer.then(parser => parser.render(body));
+    rendered.set(key, markup);
+    void markup.catch(() => rendered.delete(key));
+  }
+  return markup;
+}

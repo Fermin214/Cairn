@@ -50,7 +50,9 @@ export function bindWorkspace(id: string, switching = false) {
 }
 
 export class ApiError extends Error {
-  constructor(readonly status: number, message: string, readonly code?: string) { super(message); }
+  readonly status: number;
+  readonly code?: string;
+  constructor(status: number, message: string, code?: string) { super(message); this.status = status; this.code = code; }
 }
 
 export async function api<T>(path: string, method = 'GET', body?: unknown, keepalive = false, requestWorkspaceId = workspaceId): Promise<T> {

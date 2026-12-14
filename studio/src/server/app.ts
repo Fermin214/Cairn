@@ -78,6 +78,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   function mountWorkspace() {
     const target = core.store;
     if (!existsSync(target.root)) return;
+    const preview = core.preview;
     target.cached = true;
     const changes = new Set<WorkspaceEvent['kind']>();
     let timer: ReturnType<typeof setTimeout>;
@@ -88,6 +89,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
       clearTimeout(timer);
       timer = setTimeout(() => {
         for (const kind of changes) broadcast({ kind, source: 'external' });
+        if ([...changes].some(kind => kind !== 'preferences')) preview.notifyContentChanged();
         changes.clear();
       }, 100);
     });

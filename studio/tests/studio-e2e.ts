@@ -193,11 +193,9 @@ try {
         : endpoint.endsWith('/assets-upload-session') ? { jwt: 'upload-token', buckets: [] } : { deployment_id: deployment };
       return Response.json({ success: true, result });
     }, async () => 'fixture-token'),
-    build: async (_command, args) => {
-      const output = args.at(-1)!;
+    build: async (_directory, output) => {
       await mkdir(output, { recursive: true });
       await writeFile(join(output, 'index.html'), '<h1>Cairn</h1>');
-      return { stdout: '', stderr: '' };
     },
     fetcher: async (input, init) => {
       const url = new URL(String(input));
@@ -365,6 +363,7 @@ try {
   assert(previewResponse.ok(), await previewResponse.text());
   const preview = await previewTab;
   await preview.getByRole('heading', { name: /欢迎来到 Cairn/ }).waitFor({ timeout: 30_000 });
+  assert.equal(await preview.locator('[data-cairn-inline], .cairn-canvas-pencil, .draft-mark').count(), 0);
   await preview.locator('#langToggle').click();
   await preview.getByRole('heading', { name: /welcome to Cairn/ }).waitFor();
   await preview.close();
@@ -586,18 +585,25 @@ try {
   await draftPreview.locator(`img[src*="${pasted.file}"]`).waitFor();
   const pastedMarkdown = await readFile(join(draftPath, 'index.md'), 'utf8');
   assert(pastedMarkdown.includes(`![](${bundleMediaPath(pasted.file)})`) && !pastedMarkdown.includes('data:image/'));
-  await draftPreview.waitForLoadState('networkidle');
+  await draftPreview.waitForLoadState('load');
   await capture(draftPreview, '1440-draft-preview');
   await draftPreview.locator(`img[src*="${pasted.file}"]`).scrollIntoViewIfNeeded();
   await capture(draftPreview, '1440-draft-preview-pasted-image');
   const previewBase = draftPreview.url();
-  await draftPreview.goto(new URL('/writing/preview-missing-image/', previewBase).href);
+  const missingPath = '/writing/preview-missing-image/';
+  const publicView = (path: string) => draftPreview.request.get(new URL(path, previewBase).href);
+  assert.equal((await publicView(missingPath)).status(), 404);
+  assert.equal((await publicView(`/assets/${encodeURIComponent(pasted.file)}`)).status(), 404);
+  assert.doesNotMatch(await (await publicView('/writing/')).text(), /松林小径|自动保存的标题/);
+  const missingPreview = new URL(missingPath, previewBase);
+  missingPreview.searchParams.set('cairn-draft', missingPath);
+  await draftPreview.goto(missingPreview.href);
   await draftPreview.getByText('媒体缺失', { exact: true }).waitFor();
   assert.equal(await draftPreview.locator('.artalk-section, [data-website-id]').count(), 0);
   await capture(draftPreview, '1440-review-missing-media');
   await draftPreview.setViewportSize({ width: 1920, height: 1080 });
   await draftPreview.locator('#themeToggle').click();
-  await draftPreview.goto(new URL('/en/writing/preview-missing-image/', previewBase).href);
+  await draftPreview.locator('#langToggle').click();
   await draftPreview.getByText('Media unavailable', { exact: true }).waitFor();
   await capture(draftPreview, '1920-dark-review-missing-media');
   assert.deepEqual(previewRequests, []);
@@ -625,7 +631,7 @@ try {
   await englishPreview.getByRole('heading', { name: 'A quiet draft', exact: true }).waitFor({ timeout: 40_000 });
   assert.equal(new URL(englishPreview.url()).pathname, `/en/writing/${englishSlug}/`);
   assert.equal(await englishPreview.locator('html').getAttribute('lang'), 'en');
-  await englishPreview.waitForLoadState('networkidle');
+  await englishPreview.waitForLoadState('load');
   await capture(englishPreview, '1440-english-draft-preview');
   await englishPreview.close();
   await button(page, '中文').click();
@@ -1571,9 +1577,14 @@ try {
   await switchCheck.getByRole('textbox', { name: 'Article title' }).waitFor({ timeout: 20_000 });
   await switchCheck.goto(`${address}/?siteRoute=&locale=zh`);
   await canvas(switchCheck).getByRole('textbox', { name: '首屏问候' }).waitFor({ timeout: 20_000 });
+  const canvasUrl = await switchCheck.locator('iframe[title="网站编辑预览"]').getAttribute('src');
+  const stream = await fetch(new URL('/__cairn_events', canvasUrl!), { signal: AbortSignal.timeout(5000) });
+  const events = stream.body!.getReader();
+  assert.match(new TextDecoder().decode((await events.read()).value), /: cairn/);
   await switchCheck.context().close();
 
   await app.close();
+  assert.equal((await events.read()).done, true);
   app = undefined;
 
   const envFile = join(temp, 'studio.env');

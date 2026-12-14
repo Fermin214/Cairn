@@ -3,8 +3,9 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
-import { loadContent, localize, repositoryRoot, resolveHomeConfig } from '@cairn/shared';
+import { loadContent, localize, resolveHomeConfig } from '@cairn/shared';
 import type { Media } from '@cairn/shared';
+import { exportSite } from '@cairn/site/engine';
 import { lookup } from 'mrmime';
 import { z } from 'zod';
 import { collections, writingPages } from '../contracts.ts';
@@ -13,7 +14,7 @@ import { canonicalJson } from '../home-fields.ts';
 import { accountIdSchema, type CloudflareClient, workerSchema } from './cloudflare.ts';
 import { hash, readText, StudioError, writeJson } from './fs-utils.ts';
 import { readSettings } from './local-settings.ts';
-import { mediaFile, mediaKey, r2Client, runFile, type MediaLibrary } from './media.ts';
+import { mediaFile, mediaKey, r2Client, type MediaLibrary } from './media.ts';
 import { publishError, recordPublish } from './publish-log.ts';
 import { ContentStore, revisionSchema } from './store.ts';
 import { validateThemeFile } from './theme-colors.ts';
@@ -44,7 +45,7 @@ export function describeChange(entry: Entry): PendingChange & { kind: Kind } {
 
 export function validate(store: ContentStore) {
   return store.remember('validate', () => {
-    const content = loadContent(store.root, { includeDrafts: false });
+    const content = loadContent(store.root);
     const entries = [store.get('site', 'index')!, store.get('now', 'index')!, ...writingPages.map(kind => store.get(kind, 'index')!),
       ...collections.flatMap(kind => store.list(kind))];
     const publicEntries = new Set(['site/index', ...(content.now.length ? ['now/index'] : []),
@@ -55,7 +56,7 @@ export function validate(store: ContentStore) {
 }
 
 function publicInput(store: ContentStore, freeze = false) {
-  const content = loadContent(store.root, { includeDrafts: false });
+  const content = loadContent(store.root);
   validateThemeFile(store.root);
   const items: Record<string, string> = {};
   const labels = new Map<string, string>();
@@ -153,8 +154,7 @@ export function checkAssetSizes(dist: string) {
 }
 
 export async function executePublish(library: MediaLibrary, input: z.infer<typeof publishInput>, cloud: CloudflareClient,
-  onProgress: (progress: PublishProgress) => void, makeR2 = r2Client,
-  build: (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => Promise<unknown> = runFile, fetcher = fetch) {
+  onProgress: (progress: PublishProgress) => void, makeR2 = r2Client, build = exportSite, fetcher = fetch) {
   const { store } = library;
   const { accountId, worker, expectedDigest, confirmOverwrite } = input;
   const key = targetKey(input);
@@ -204,9 +204,7 @@ export async function executePublish(library: MediaLibrary, input: z.infer<typeo
     }
     const dist = join(location, 'dist');
     progress('deploying', '正在构建公开站点');
-    await build(process.execPath, [join(repositoryRoot, 'scripts/build-site.ts'), '--outDir', dist], {
-      cwd: repositoryRoot, env: { ...process.env, CAIRN_CONTENT_DIR: source, CAIRN_SITE_URL: url, CAIRN_PREVIEW_DRAFTS: '0' },
-    });
+    await build(source, dist, url);
     const files = checkAssetSizes(dist);
     progress('deploying', '正在上传站点');
     const versionId = await cloud.deployStaticAssets(accountId, worker, files, !latest);

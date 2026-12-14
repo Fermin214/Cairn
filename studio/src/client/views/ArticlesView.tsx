@@ -76,7 +76,7 @@ function ArticleEditor({ initial, site, articles }: {
   return <>
     <WritingPaper composition={composition} label={label} back={back} uploads={uploads} save={save} reload={reload} conflict={conflict} overwrite={overwrite}
       visibility={<PublicationSwitch value={data.status} onChange={changePublication} />}
-      initialLanguage={initialLanguage} previewPath={() => { const saved = lastSaved(); return saved && `writing/${saved.data.slug}/`; }} title={data.title} subtitle={data.subtitle} body={entry.body ?? {}}
+      initialLanguage={initialLanguage} previewPath={() => { const saved = lastSaved(); return saved && { path: `writing/${saved.data.slug}/`, draft: saved.data.status === 'draft' }; }} title={data.title} subtitle={data.subtitle} body={entry.body ?? {}}
       updateTitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, title: { ...previous.data.title, [locale]: text } } }))}
       updateSubtitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, subtitle: { ...previous.data.subtitle, [locale]: text } } }))}
       updateBody={updateBody} status={status} onLanguage={setLocale}

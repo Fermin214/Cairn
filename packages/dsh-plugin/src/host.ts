@@ -37,7 +37,8 @@ export const Config = Schema.object({
 const sessionKey = (id: string) => createHash('sha256').update(id).digest('hex');
 
 class CairnError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
+  readonly status: number;
+  constructor(status: number, message: string) { super(message); this.status = status; }
 }
 
 const pluginPackageRoot = resolve(import.meta.dirname, '..');

@@ -1,7 +1,7 @@
 import { themeSchema, themeCss, safeThemeCss } from './theme.ts';
 import { sectionVisibility } from './schemas.ts';
 import type { Section } from './schemas.ts';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { copyFileSync, existsSync, linkSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -19,6 +19,14 @@ export function contentDirectory(value = process.env.CAIRN_CONTENT_DIR): string 
 }
 
 export const contentAssetPath = (directory: string, file: string) => join(directory, 'assets', file);
+export function linkOrCopy(source: string, destination: string) {
+  try { linkSync(source, destination); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+    copyFileSync(source, destination);
+  }
+}
+
 export const mediaCachePath = (directory: string, id: string, key: string) =>
   join(directory, '.cairn', 'media-cache', id, createHash('sha256').update(key).digest('hex'), key.split('/').at(-1)!);
 
@@ -136,9 +144,10 @@ export function loadAllContent(directory = contentDirectory()) {
   return { directory, site, now, articles, games, gallery, notes, projects, media, about, pages };
 }
 
-export function loadContent(directory = contentDirectory(), { includeDrafts = process.env.CAIRN_PREVIEW_DRAFTS === '1' } = {}) {
-  const { site: sourceSite, now, articles, games, gallery, notes, projects, media, about, pages } = loadAllContent(directory);
-  const site = process.env.CAIRN_SITE_URL ? { ...sourceSite, url: new URL(process.env.CAIRN_SITE_URL).origin } : sourceSite;
+export type DraftEntry = { kind: 'articles' | 'gallery'; slug: string };
+
+export function loadContent(directory = contentDirectory(), { draft }: { draft?: DraftEntry } = {}) {
+  const { site, now, articles, games, gallery, notes, projects, media, about } = loadAllContent(directory);
   const articleIds = unique(articles, entry => entry.id, 'articles');
   const gameIds = unique(games, entry => entry.id, 'games');
   unique(media, entry => entry.id, 'media');
@@ -149,7 +158,7 @@ export function loadContent(directory = contentDirectory(), { includeDrafts = pr
   }
 
   const visible = <T extends { status: string }>(entries: T[]) =>
-    entries.filter(entry => includeDrafts || entry.status === 'published');
+    entries.filter(entry => entry.status === 'published');
   const byDate = (a: { date: string }, b: { date: string }) => b.date.localeCompare(a.date);
   const visibleSection = (section: Section) => sectionVisibility(site, section).public;
   const visibleArticles = visibleSection('writing') ? visible(articles) : [];
@@ -157,6 +166,8 @@ export function loadContent(directory = contentDirectory(), { includeDrafts = pr
   const visibleGames = visibleSection('games') ? visible(games) : [];
   const visibleNow = visible(now);
   const publicNotes = visibleSection('notes') ? visible(notes).sort(byDate) : [];
+  const draftArticle = draft?.kind === 'articles' ? articles.find(entry => entry.slug === draft.slug && entry.status === 'draft') : undefined;
+  const draftAlbum = draft?.kind === 'gallery' ? gallery.find(entry => entry.slug === draft.slug && entry.status === 'draft') : undefined;
   for (const [kind, entries] of [['games', visibleGames], ['now', visibleNow]] as const) {
     for (const entry of entries) {
       if (entry.postId && !articleIds.has(entry.postId)) throw new Error(`${kind}/${entry.id}: postId "${entry.postId}" was not found in articles`);
@@ -177,59 +188,74 @@ export function loadContent(directory = contentDirectory(), { includeDrafts = pr
   for (const [folder, entries] of [['articles', visibleArticles], ['gallery', visibleAlbums]] as const) {
     for (const entry of entries) addReferences({ cover: entry.cover }, publicDocuments(entry.body), `${folder}/${entry.slug}`);
   }
-  for (const page of ['about', 'projects'] as const) if (includeDrafts || visibleSection(page)) {
+  for (const page of ['about', 'projects'] as const) if (visibleSection(page)) {
     addReferences(null, publicDocuments(page === 'about' ? about : projects), `pages/${page}`);
   }
   for (const id of referencedIds) {
-    if (!resolveMedia(id, mediaById) && !includeDrafts) throw new Error(`media/${id}: 找不到媒体或视频封面`);
+    if (!resolveMedia(id, mediaById)) throw new Error(`media/${id}: 找不到媒体或视频封面`);
   }
   const assetPaths = new Map<string, string>();
   for (const file of referencedFiles) {
     const item = mediaByFile.get(file);
-    if (item?.url && !includeDrafts) continue;
-    const path = item && includeDrafts ? localMediaPath(directory, item) : contentAssetPath(directory, file);
-    if (path && existsSync(path)) assetPaths.set(file, path);
-    else if (!includeDrafts) throw new Error(`assets/${file}: 找不到媒体文件`);
+    if (item?.url) continue;
+    const path = contentAssetPath(directory, file);
+    if (!existsSync(path)) throw new Error(`assets/${file}: 找不到媒体文件`);
+    assetPaths.set(file, path);
   }
-  const publicMedia = media.filter(item => referencedIds.has(item.id) && (item.url || assetPaths.has(item.file)));
+  const draftAssetPaths = new Map<string, string>();
+  const draftBundle = draftArticle ?? draftAlbum;
+  if (draft && draftBundle) {
+    const refs = mediaReferences({ cover: draftBundle.cover }, publicDocuments(draftBundle.body),
+      `${draft.kind}/${draft.slug}`, mediaById, mediaByFile);
+    for (const id of refs.ids) referencedIds.add(id);
+    for (const file of refs.files) {
+      const item = mediaByFile.get(file);
+      const path = item ? localMediaPath(directory, item) : contentAssetPath(directory, file);
+      if (path && !assetPaths.has(file) && existsSync(path)) draftAssetPaths.set(file, path);
+    }
+  }
+  const hasAsset = (file: string) => assetPaths.has(file) || draftAssetPaths.has(file);
+  const publicMedia = media.filter(item => referencedIds.has(item.id) && (item.url || hasAsset(item.file)));
   const availableMedia = new Map(publicMedia.map(item => [item.id, item]));
   const coverId = (cover: string | undefined, folder: string) => {
     const file = cover && mediaReferenceFile(cover, folder, mediaByFile);
     if (!file) return undefined;
     const item = mediaByFile.get(file);
-    return item ? resolveMedia(item.id, availableMedia)?.item.id : assetPaths.has(file) ? file : undefined;
+    return item ? resolveMedia(item.id, availableMedia)?.item.id : hasAsset(file) ? file : undefined;
   };
   const byOrder = (a: { order: number; id: string }, b: { order: number; id: string }) => a.order - b.order || a.id.localeCompare(b.id);
-  const publicGallery = visibleAlbums.map(({ files, ...album }) => {
+  const albumView = ({ files, ...album }: typeof gallery[number]) => {
     const items = albumFramesFromMarkdown(album.body, site.bilingual, mediaByFile)
-      .filter(({ mediaId }) => resolveMedia(mediaId, availableMedia) || assetPaths.has(mediaId));
+      .filter(({ mediaId }) => resolveMedia(mediaId, availableMedia) || hasAsset(mediaId));
     return { ...album, items, coverMediaId: coverId(album.cover, `gallery/${album.slug}`) ?? items[0]?.mediaId,
       title: album.title.zh || album.title.en ? album.title : { zh: '未命名影集', en: 'Untitled Album' } };
-  }).sort(byOrder);
+  };
   const themePath = join(directory, 'theme.json');
   const theme = existsSync(themePath) ? readJson(themeSchema, themePath) : { version: 1 as const };
   const cssPath = join(directory, 'theme.css');
   const appearance = themeCss(theme) + (theme.customCss !== false && existsSync(cssPath) ? safeThemeCss(readFileSync(cssPath, 'utf8')) : '');
-  return {
-    appearance, directory, site, about, now: visibleNow, articles: visibleArticles.sort(byDate).map(({ files, ...article }) => {
-      const body = { ...article.body };
-      for (const locale of site.bilingual ? locales : [resolveTranslation(body, 'zh').locale]) {
-        const text = body[locale];
-        if (!text) continue;
-        if (includeDrafts) {
-          body[locale] = missingMarkdownImages(text).reverse().reduce((result, { name, start, end }) =>
-            `${result.slice(0, start)}${locale === 'en' ? 'Missing image' : '缺少图片'} · ${name.replace(/[\\`*_[\]<>]/g, '\\$&')}${result.slice(end)}`, text);
-        } else {
-          const issue = articleImageIssue(text, locale);
-          if (issue) throw new Error(`articles/${article.id}/${bundleFiles[locale]}: ${issue}`);
-        }
+  const articleView = ({ files, ...article }: typeof articles[number]) => {
+    const body = { ...article.body };
+    for (const locale of site.bilingual ? locales : [resolveTranslation(body, 'zh').locale]) {
+      const text = body[locale];
+      if (!text) continue;
+      if (article.status === 'draft') {
+        body[locale] = missingMarkdownImages(text).reverse().reduce((result, { name, start, end }) =>
+          `${result.slice(0, start)}${locale === 'en' ? 'Missing image' : '缺少图片'} · ${name.replace(/[\\`*_[\]<>]/g, '\\$&')}${result.slice(end)}`, text);
+      } else {
+        const issue = articleImageIssue(text, locale);
+        if (issue) throw new Error(`articles/${article.id}/${bundleFiles[locale]}: ${issue}`);
       }
-      return { ...article, body, coverMediaId: coverId(article.cover, `articles/${article.slug}`), title: article.title.zh || article.title.en ? article.title : { zh: '未命名草稿', en: 'Untitled Draft' },
+    }
+    return { ...article, body, coverMediaId: coverId(article.cover, `articles/${article.slug}`), title: article.title.zh || article.title.en ? article.title : { zh: '未命名草稿', en: 'Untitled Draft' },
       description: articleDescriptions(article.description, body) };
-    }),
+  };
+  return {
+    appearance, directory, site, about, now: visibleNow, articles: visibleArticles.sort(byDate).map(articleView),
     games: visibleGames.sort((a, b) => b.year - a.year || byOrder(a, b)),
-    gallery: publicGallery,
-    notes: publicNotes, projects, media: publicMedia, assetPaths,
+    gallery: visibleAlbums.map(albumView).sort(byOrder),
+    draftArticle: draftArticle && articleView(draftArticle), draftAlbum: draftAlbum && albumView(draftAlbum),
+    notes: publicNotes, projects, media: publicMedia, assetPaths, draftAssetPaths,
     sections: {
       writing: visibleSection('writing'), games: visibleSection('games'), gallery: visibleSection('gallery'),
       notes: visibleSection('notes') && publicNotes.length > 0, projects: visibleSection('projects') && Object.keys(projects).length > 0,
