@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { articleSchema, contentDirectory, loadContent, nowSchema, resolveTranslation, signalParts, siteSchema, socialIcons, writeBundleFile } from '@cairn/shared';
 import { draftEntryFor, matchRoute, publicRedirects, publicRoutes } from '../src/lib/routes.ts';
+import { readTime } from '../src/lib/content.ts';
 import { renderMarkdown } from '../src/lib/markdown.ts';
 import { siteRequest } from '../src/lib/request.ts';
 
@@ -168,6 +169,14 @@ describe('public content', () => {
     expect(content.sections.about).toBe(true);
     expect(resolveTranslation(content.about, 'en')).toEqual({ body: '你好。', locale: 'zh', fallback: true });
     expect(resolveTranslation({ en: 'Hello.' }, 'zh')).toEqual({ body: 'Hello.', locale: 'en', fallback: true });
+  });
+
+  it('displays reading time using the available translation', () => {
+    const directory = blankSite();
+    bundle('articles', 'reading-time', { category: 'essay', date: '2026-12-10', status: 'published', title: { en: 'Reading' } }, '', 'Read '.repeat(221));
+    const content = loadContent(directory);
+    expect(readTime(content.articles[0], 'zh')).toBe('约 2 分钟');
+    expect(readTime(content.articles[0], 'en')).toBe('2 min read');
   });
 
   it('keeps redirects to live pages and drops conflicts, drafts and disabled English routes', () => {

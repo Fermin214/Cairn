@@ -3,7 +3,7 @@ import { join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import {
   aboutSchema, albumSchema, articleImageIssue, articleSchema, bundleFiles, ContentValidationError, gameSchema, locales, localize,
-  mediaReferences, mediaSchema, noteSchema, nowSchema, parseBundle, parseContent, siteSchema, splitMarkdown, writeBundleFile,
+  loadContent, mediaReferences, mediaSchema, noteSchema, nowSchema, parseBundle, parseContent, siteSchema, splitMarkdown, writeBundleFile,
 } from '@cairn/shared';
 import type { Site } from '@cairn/shared';
 import { collections, isWritingCollection, isWritingPage, writingPages } from '../contracts.ts';
@@ -44,6 +44,8 @@ export class ContentStore {
   constructor(root: string, cached = false) { this.root = root; this.cached = cached; }
 
   path(path: string) { return assertInsideRoot(this.root, path); }
+
+  publicContent() { return this.remember('public-content', () => loadContent(this.root)); }
 
   remember<T>(key: string, read: () => T): T {
     if (!this.cached) return read();

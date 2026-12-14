@@ -698,7 +698,8 @@ export class CairnCore {
     const input = z.strictObject({ session: sessionSchema.optional(), route: z.string().max(400).optional(), refresh: z.boolean().optional(),
       allowDraftRoute: z.string().max(400).optional(),
       scrollY: z.number().optional(), entry: z.object({ kind: z.enum(['articles', 'gallery']), id: z.string() }).optional() }).parse(body ?? {});
-    const base = await this.preview.start(this.store.root);
+    if (input.refresh) this.store.invalidateDerived();
+    const base = await this.preview.start(this.store);
     const url = new URL(input.route ? `./${input.route.replace(/^\/+/, '')}` : '', base);
     if (input.entry) {
       const entry = this.store.getValid(input.entry.kind, input.entry.id);

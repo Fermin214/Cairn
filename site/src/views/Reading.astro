@@ -2,7 +2,7 @@
 import { renderMarkdown } from '../lib/markdown.ts';
 import { currentRequest } from '../lib/request.ts';
 import { localize, resolveTranslation } from '@cairn/shared';
-import type { Article, Locale } from '@cairn/shared';
+import type { Locale, SiteContent } from '@cairn/shared';
 import ArtalkComments from '../components/ArtalkComments.astro';
 import Lightbox from '../components/Lightbox.astro';
 import SideToc from '../components/SideToc.astro';
@@ -10,7 +10,7 @@ import { articleCategory, readTime, sectionLabel } from '../lib/content.ts';
 import { editable } from '../lib/editable.ts';
 import { href, translated } from '../lib/i18n.ts';
 import BaseLayout from '../layouts/BaseLayout.astro';
-interface Props { post: Article & { body: Partial<Record<Locale, string>> }; locale: Locale; }
+interface Props { post: SiteContent['articles'][number]; locale: Locale; }
 const { post, locale } = Astro.props;
 const { content } = currentRequest();
 const { body, locale: bodyLocale, fallback } = resolveTranslation(post.body, locale);
@@ -32,7 +32,7 @@ const linkedGame = content.games.some(game => game.postId === post.id);
           <span class="post-tag">{localize(category.label, locale)}</span>
           {post.status === 'draft' && <span class="draft-mark">{translated(locale, '草稿', 'Draft')}</span>}
           <time class="tabular" datetime={post.date}>{post.date}</time>
-          {content.site.showReadTime && <span>{readTime(post.body, locale)}</span>}
+          {content.site.showReadTime && <span>{readTime(post, locale)}</span>}
         </div>
         <h1 class="article-title" {...editable(target, post.title[locale] ? locale : post.title.zh ? 'zh' : 'en')}>{title}</h1>
         {(post.subtitle || subtitle) && <p class="article-subtitle" {...editable(subtitleTarget, post.subtitle?.[locale] ? locale : post.subtitle?.zh ? 'zh' : 'en')}>{subtitle}</p>}

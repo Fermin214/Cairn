@@ -17,7 +17,7 @@ const title = localize(post.title, locale);
   <div class="post-meta-col">
     <time class="post-date tabular" datetime={post.date}>{post.date.replaceAll('-', '.')}</time>
     <span class="post-tag">{localize(category.label, locale)}</span>
-    {content.site.showReadTime && <span class="post-read-time">{readTime(post.body, locale)}</span>}
+    {content.site.showReadTime && <span class="post-read-time">{readTime(post, locale)}</span>}
   </div>
   <div class="post-main">
     <div class="post-title-line"><span class="post-title">{title}</span></div>

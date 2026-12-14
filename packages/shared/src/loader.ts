@@ -10,7 +10,7 @@ import {
   noteSchema, nowSchema, siteSchema,
 } from './schemas.ts';
 import type { Locale, Media } from './schemas.ts';
-import { albumFramesFromMarkdown, articleDescriptions, articleImageIssue, bundleFiles, mediaReferenceFile, mediaReferences, missingMarkdownImages, parseBundle, parseMarkdown, parseMarkdownFile } from './markdown.ts';
+import { albumFramesFromMarkdown, articleDescriptions, articleImageIssue, bundleFiles, mediaReferenceFile, mediaReferences, missingMarkdownImages, parseBundle, parseMarkdown, parseMarkdownFile, readingMinutes } from './markdown.ts';
 
 export const repositoryRoot = resolve(import.meta.dirname, '..', '..', '..');
 export const exampleContentDirectory = join(repositoryRoot, 'examples', 'content');
@@ -261,11 +261,16 @@ export function loadContent(directory = contentDirectory(), { draft }: { draft?:
         if (issue) throw new Error(`articles/${article.id}/${bundleFiles[locale]}: ${issue}`);
       }
     }
+    const documents = {
+      zh: body.zh === article.body.zh ? markdown.zh : parseMarkdown(body.zh),
+      en: body.en === article.body.en ? markdown.en : parseMarkdown(body.en),
+    };
+    const readMinutes: Partial<Record<Locale, number>> = {};
+    if (site.showReadTime) for (const locale of locales) {
+      if (documents[locale]) readMinutes[locale] = readingMinutes(documents[locale], locale);
+    }
     return { ...article, body, coverMediaId: coverId(article.cover, `articles/${article.slug}`), title: article.title.zh || article.title.en ? article.title : { zh: '未命名草稿', en: 'Untitled Draft' },
-      description: articleDescriptions(article.description, {
-        zh: body.zh === article.body.zh ? markdown.zh : body.zh,
-        en: body.en === article.body.en ? markdown.en : body.en,
-      }) };
+      description: articleDescriptions(article.description, documents), readMinutes };
   };
   return {
     appearance, directory, site, about, now: visibleNow, articles: articleDocuments.map(articleView).sort(byDate),

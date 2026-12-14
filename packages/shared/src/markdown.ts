@@ -144,7 +144,7 @@ export function articleDescriptions(description: Partial<Record<Locale, string>>
   return result;
 }
 
-export function readingMinutes(body: string, locale: Locale) {
+export function readingMinutes(body: Markdown, locale: Locale) {
   const words = (markdownPlainText(body).match(/\p{Script=Han}|[^\p{Script=Han}\s\p{P}\p{S}]+/gu) ?? []).length;
   return Math.max(1, Math.ceil(words / (locale === 'zh' ? 400 : 220)));
 }

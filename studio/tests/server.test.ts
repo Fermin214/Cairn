@@ -59,6 +59,17 @@ function draftArticle(id: string, body: string) {
 }
 
 describe('本机 API 与内容文件', () => {
+  it('公开内容随工作区失效刷新，撤回文章后取消放行其专用图片', () => {
+    store.cached = true;
+    store.writeText('assets/preview-only.jpg', 'image fixture');
+    const article = draftArticle('preview-article', '![照片](../../assets/preview-only.jpg)');
+    expect(store.publicContent().assetPaths.has('preview-only.jpg')).toBe(false);
+    store.save('articles', article.key, { ...article, data: { ...article.data, status: 'published' } });
+    expect(store.publicContent().assetPaths.has('preview-only.jpg')).toBe(true);
+    store.save('articles', article.key, article);
+    expect(store.publicContent().assetPaths.has('preview-only.jpg')).toBe(false);
+  });
+
   it('外部修改站点文件后刷新概览缓存并推送 SSE', async () => {
     const app = await createApp({ directory, ffmpeg: false });
     const controller = new AbortController();

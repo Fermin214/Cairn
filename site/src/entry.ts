@@ -5,15 +5,16 @@ import { feed } from './lib/feed.ts';
 import { siteRequest } from './lib/request.ts';
 import type { RenderOptions } from './lib/request.ts';
 import { matchRoute, publicRedirects } from './lib/routes.ts';
+import type { Page } from './lib/routes.ts';
 
 const app = createApp();
 
-export async function render(request: Request, options: RenderOptions): Promise<Response> {
+export async function render(request: Request, options: RenderOptions, page?: Page): Promise<Response> {
   const url = new URL(request.url);
   let path: string;
   try { path = decodeURIComponent(url.pathname); }
   catch { return new Response(null, { status: 404 }); }
-  const route = matchRoute(path, options.content, options.allowDraftRoute);
+  const route = page ? { kind: 'page' as const, page } : matchRoute(path, options.content, options.allowDraftRoute);
   if (route.kind === 'asset') {
     const bytes = await readFile(route.source);
     return new Response(new Uint8Array(bytes), { headers: { 'Content-Type': lookup(route.file) || 'application/octet-stream' } });

@@ -1,25 +1,29 @@
 import { createHash } from 'node:crypto';
-import { createMarkdownProcessor } from '@astrojs/markdown-remark';
 import { mediaReferences } from '@cairn/shared/markdown';
 import type { Locale } from '@cairn/shared';
-import rehypeExpressiveCode from 'rehype-expressive-code';
 import { codeTheme } from './code-theme.ts';
 import { mediaUrl } from './content.ts';
 import { mediaFigures } from './media-figures.ts';
 import { currentRequest } from './request.ts';
 
-const renderer = createMarkdownProcessor({
-  syntaxHighlight: false, gfm: true, smartypants: true,
-  rehypePlugins: [[rehypeExpressiveCode, codeTheme], function figures() {
-    return tree => {
-      const { content, allowDraftRoute } = currentRequest();
-      mediaFigures({ media: content.media, assetPaths: new Map([...content.assetPaths, ...content.draftAssetPaths]),
-        allowMissing: !!allowDraftRoute, mediaUrl })(tree);
-    };
-  }],
-});
+async function createRenderer() {
+  const [{ createMarkdownProcessor }, { default: rehypeExpressiveCode }] = await Promise.all([
+    import('@astrojs/markdown-remark'), import('rehype-expressive-code'),
+  ]);
+  return createMarkdownProcessor({
+    syntaxHighlight: false, gfm: true, smartypants: true,
+    rehypePlugins: [[rehypeExpressiveCode, codeTheme], function figures() {
+      return tree => {
+        const { content, allowDraftRoute } = currentRequest();
+        mediaFigures({ media: content.media, assetPaths: new Map([...content.assetPaths, ...content.draftAssetPaths]),
+          allowMissing: !!allowDraftRoute, mediaUrl })(tree);
+      };
+    }],
+  });
+}
 
-type Rendered = Awaited<ReturnType<Awaited<typeof renderer>['render']>>;
+let renderer: ReturnType<typeof createRenderer> | undefined;
+type Rendered = Awaited<ReturnType<Awaited<ReturnType<typeof createRenderer>>['render']>>;
 const rendered = new Map<string, Promise<Rendered>>();
 
 export function renderMarkdown(body: string, locale: Locale) {
@@ -32,7 +36,7 @@ export function renderMarkdown(body: string, locale: Locale) {
   const key = createHash('sha256').update(JSON.stringify({ body, locale, mediaSig, previewMode })).digest('hex');
   let markup = rendered.get(key);
   if (!markup) {
-    markup = renderer.then(parser => parser.render(body));
+    markup = (renderer ??= createRenderer()).then(parser => parser.render(body));
     rendered.set(key, markup);
     void markup.catch(() => rendered.delete(key));
   }

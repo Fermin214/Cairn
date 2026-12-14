@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { linkOrCopy, loadContent, repositoryRoot } from '@cairn/shared';
 import { href } from './src/lib/i18n.ts';
 import { publicRedirects, publicRoutes } from './src/lib/routes.ts';
+import type { Page } from './src/lib/routes.ts';
 export { draftEntryFor } from './src/lib/routes.ts';
 
 const site = import.meta.dirname;
@@ -55,9 +56,9 @@ export async function exportSite(directory: string, dist: string, url?: string) 
   const redirects = publicRedirects(content, pages).map(([from, to]) => `${from} ${to} 301`);
   await rm(dist, { recursive: true, force: true });
   await mkdir(dist, { recursive: true });
-  const render = async (path: string, name: string, status = 200) => {
-    const response = await engine.render(new Request(publicUrl(path)), { content, siteUrl, previewMode: false, studioCanvas: false });
-    if (response.status !== status) throw new Error(`渲染 ${path} 失败（HTTP ${response.status}）`);
+  const render = async (path: string, name: string, page?: Page) => {
+    const response = await engine.render(new Request(publicUrl(path)), { content, siteUrl, previewMode: false, studioCanvas: false }, page);
+    if (response.status !== (path === '/404' ? 404 : 200)) throw new Error(`渲染 ${path} 失败（HTTP ${response.status}）`);
     const output = join(dist, name);
     await mkdir(dirname(output), { recursive: true });
     await writeFile(output, await response.text());
@@ -66,9 +67,9 @@ export async function exportSite(directory: string, dist: string, url?: string) 
     ? `<xhtml:link rel="alternate" hreflang="zh-CN" href="${xml(publicUrl(href('zh', route)))}"/><xhtml:link rel="alternate" hreflang="en" href="${xml(publicUrl(href('en', route)))}"/>` : ''}</url>`);
   const sitemap = '<?xml version="1.0" encoding="UTF-8"?>';
   const results = await Promise.allSettled([
-    ...pages.map(({ path }) => render(path, join(path.slice(1), 'index.html'))),
+    ...pages.map(page => render(page.path, join(page.path.slice(1), 'index.html'), page)),
     ...feeds.map(({ path }) => render(path, path.slice(1))),
-    render('/404', '404.html', 404),
+    render('/404', '404.html'),
     writeFile(join(dist, '_redirects'), redirects.length ? `${redirects.join('\n')}\n` : ''),
     writeFile(join(dist, 'sitemap-index.xml'), `${sitemap}<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>${xml(publicUrl('/sitemap-0.xml'))}</loc></sitemap></sitemapindex>`),
     writeFile(join(dist, 'sitemap-0.xml'), `${sitemap}<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">${links.join('')}</urlset>`),

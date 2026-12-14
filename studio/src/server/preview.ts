@@ -5,6 +5,7 @@ import fastifyStatic from '@fastify/static';
 import { z } from 'zod';
 import { loadContent, sessionSchema, targetSchema } from '@cairn/shared';
 import { assertSiteEngineCurrent, draftEntryFor, engineClientDirectory, ensureSiteEngine } from '@cairn/site/engine';
+import type { ContentStore } from './store.ts';
 
 const clearedSelection = z.object({ session: sessionSchema, clear: z.literal(true) });
 const viewStateSchema = z.object({
@@ -25,7 +26,6 @@ type PendingSelection = { data: SelectionData; expires: number; claimedBy?: stri
 
 export class Preview {
   private server?: ReturnType<typeof Fastify>;
-  private directory?: string;
   private selections = new Map<string, PendingSelection>();
   private shareId = 0;
   private viewStates = new Map<string, { route?: string; locale?: 'zh' | 'en'; scrollY?: number }>();
@@ -88,19 +88,18 @@ export class Preview {
   private changing: Promise<unknown> = Promise.resolve();
   url?: string;
 
-  start(contentDirectory: string) {
-    const task = this.changing.catch(() => {}).then(() => this.open(contentDirectory));
+  start(store: ContentStore) {
+    const task = this.changing.catch(() => {}).then(() => this.open(store));
     this.changing = task;
     return task;
   }
 
-  private async open(contentDirectory: string) {
+  private async open(store: ContentStore) {
     const engine = await ensureSiteEngine();
-    if (this.url && this.directory === contentDirectory) return this.url;
+    if (this.url) return this.url;
     await this.close();
     const server = Fastify({ bodyLimit: 4096, logger: false });
     this.server = server;
-    this.directory = contentDirectory;
     server.addHook('onRequest', async (request, reply) => {
       if (!/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(request.headers.host ?? '')) return reply.code(403).send();
       assertSiteEngineCurrent();
@@ -140,7 +139,7 @@ export class Preview {
       const requestedDraft = url.searchParams.get('cairn-draft');
       const path = url.pathname.endsWith('/') ? url.pathname : `${url.pathname}/`;
       const draft = requestedDraft && (requestedDraft === path || path.startsWith('/assets/')) ? draftEntryFor(requestedDraft) : undefined;
-      const content = loadContent(contentDirectory, { draft });
+      const content = draft ? loadContent(store.root, { draft }) : store.publicContent();
       const allowDraftRoute = draft && requestedDraft && (!requestedDraft.startsWith('/en/') || content.site.bilingual)
         ? requestedDraft : undefined;
       const studioCanvas = /^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/.test(url.searchParams.get('cairn-studio') ?? '');

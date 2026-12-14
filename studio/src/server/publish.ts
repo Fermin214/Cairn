@@ -45,7 +45,7 @@ export function describeChange(entry: Entry): PendingChange & { kind: Kind } {
 
 export function validate(store: ContentStore) {
   return store.remember('validate', () => {
-    const content = loadContent(store.root);
+    const content = store.publicContent();
     const entries = [store.get('site', 'index')!, store.get('now', 'index')!, ...writingPages.map(kind => store.get(kind, 'index')!),
       ...collections.flatMap(kind => store.list(kind))];
     const publicEntries = new Set(['site/index', ...(content.now.length ? ['now/index'] : []),

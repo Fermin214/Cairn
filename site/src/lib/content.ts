@@ -1,4 +1,4 @@
-import { localize, publicMediaUrl, readingMinutes, resolveTranslation } from '@cairn/shared';
+import { localize, publicMediaUrl, resolveTranslation } from '@cairn/shared';
 import type { Frame, Locale, Media, Section, SiteContent } from '@cairn/shared';
 import { copy, translated } from './i18n.ts';
 import { currentRequest } from './request.ts';
@@ -6,9 +6,9 @@ import { currentRequest } from './request.ts';
 export type PublicAlbum = SiteContent['gallery'][number];
 export const articleCategory = (id: string) => currentRequest().content.site.articleCategories.find(category => category.id === id)!;
 
-export function readTime(translations: Partial<Record<Locale, string>>, locale: Locale) {
-  const { body, locale: actual } = resolveTranslation(translations, locale);
-  const minutes = readingMinutes(body, actual);
+export function readTime(post: SiteContent['articles'][number], locale: Locale) {
+  const { locale: actual } = resolveTranslation(post.body, locale);
+  const minutes = post.readMinutes[actual] ?? 1;
   return translated(locale, `约 ${minutes} 分钟`, `${minutes} min read`);
 }
 
