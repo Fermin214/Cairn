@@ -4,7 +4,7 @@ import { lookup } from 'mrmime';
 import { feed } from './lib/feed.ts';
 import { siteRequest } from './lib/request.ts';
 import type { RenderOptions } from './lib/request.ts';
-import { matchRoute } from './lib/routes.ts';
+import { matchRoute, publicRedirects } from './lib/routes.ts';
 
 const app = createApp();
 
@@ -17,6 +17,10 @@ export async function render(request: Request, options: RenderOptions): Promise<
   if (route.kind === 'asset') {
     const bytes = await readFile(route.source);
     return new Response(new Uint8Array(bytes), { headers: { 'Content-Type': lookup(route.file) || 'application/octet-stream' } });
+  }
+  if (route.kind === 'missing' && options.previewMode && !path.startsWith('/assets/')) {
+    const target = publicRedirects(options.content).find(([from]) => from === url.pathname)?.[1];
+    if (target) return new Response(null, { status: 301, headers: { Location: target } });
   }
   return siteRequest.run({ ...options, page: route.kind === 'page' ? route.page : undefined }, async () => {
     if (route.kind === 'feed') return feed(route.locale);

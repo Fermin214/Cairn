@@ -10,6 +10,8 @@ export function parseMarkdown(markdown: string) {
   return fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
 }
 
+type Markdown = string | ReturnType<typeof parseMarkdown>;
+
 export const bundleFiles = { zh: 'index.md', en: 'index.en.md' } as const;
 const translationFields = ['title', 'subtitle', 'description'] as const;
 
@@ -47,9 +49,9 @@ export function missingImageName(url: string) {
   catch { return url.slice(missingImagePrefix.length); }
 }
 
-export function missingMarkdownImages(body: string) {
-  if (!body.includes(missingImagePrefix)) return [];
-  const tree = parseMarkdown(splitMarkdown(body).markdownText);
+export function missingMarkdownImages(body: Markdown) {
+  if (typeof body === 'string' && !body.includes(missingImagePrefix)) return [];
+  const tree = typeof body === 'string' ? parseMarkdown(splitMarkdown(body).markdownText) : body;
   const definitions = new Map<string, string>();
   visit(tree, 'definition', node => { if (!definitions.has(node.identifier)) definitions.set(node.identifier, node.url); });
   const images: { name: string; start: number; end: number }[] = [];
@@ -63,13 +65,14 @@ export function missingMarkdownImages(body: string) {
   return images;
 }
 
-export function articleImageIssue(body: string, locale: Locale) {
+export function articleImageIssue(body: Markdown, locale: Locale) {
   const names = [...new Set(missingMarkdownImages(body).map(image => image.name))];
   if (names.length) return `${locale === 'zh' ? '中文' : '英文'}正文缺少图片：${names.join('、')}`;
 }
 
-export function markdownMedia(body: string) {
-  const tree = parseMarkdown(body);
+export function markdownMedia(body: Markdown) {
+  if (typeof body === 'string' && !body.includes('!')) return [];
+  const tree = typeof body === 'string' ? parseMarkdown(body) : body;
   const definitions = new Map<string, { url: string; title?: string | null }>();
   visit(tree, 'definition', node => {
     if (!definitions.has(node.identifier)) definitions.set(node.identifier, node);
@@ -87,9 +90,10 @@ export function mediaAlt(value?: string | null) {
   return (value ?? '').replace(/^\d+\.\d+$|\|\d+\.\d{2}$/, '').trim();
 }
 
-export function albumFramesFromMarkdown(body: Partial<Record<Locale, string>>, bilingual: boolean, mediaByFile: ReadonlyMap<string, Media>): Frame[] {
+export function albumFramesFromMarkdown(body: Partial<Record<Locale, Markdown>>, bilingual: boolean, mediaByFile: ReadonlyMap<string, Media>): Frame[] {
   const frames = new Map<string, Frame>();
-  for (const locale of bilingual ? locales : body.zh?.trim() ? ['zh'] as const : ['en'] as const) {
+  const hasChinese = typeof body.zh === 'string' ? body.zh.trim() : body.zh;
+  for (const locale of bilingual ? locales : hasChinese ? ['zh'] as const : ['en'] as const) {
     for (const { src, alt, caption } of markdownMedia(body[locale] ?? '')) {
       const file = mediaReferenceFile(src, 'gallery/album', mediaByFile);
       if (!file) continue;
@@ -115,9 +119,10 @@ export function markdownBodies(files: Partial<Record<Locale, string>> = {}) {
   return { zh: splitMarkdown(files.zh ?? '').markdownText, en: splitMarkdown(files.en ?? '').markdownText };
 }
 
-export function markdownPlainText(body: string) {
+export function markdownPlainText(body: Markdown) {
   const blocks: string[] = [];
-  for (const block of parseMarkdown(body).children) {
+  const tree = typeof body === 'string' ? parseMarkdown(body) : body;
+  for (const block of tree.children) {
     const parts: string[] = [];
     visit(block, node => {
       if (node.type === 'text' || node.type === 'inlineCode') parts.push(node.value);
@@ -129,7 +134,7 @@ export function markdownPlainText(body: string) {
   return blocks.join(' ').replace(/\s+/g, ' ').trim();
 }
 
-export function articleDescriptions(description: Partial<Record<Locale, string>>, body?: Partial<Record<Locale, string>>) {
+export function articleDescriptions(description: Partial<Record<Locale, string>>, body?: Partial<Record<Locale, Markdown>>) {
   const result = { ...description };
   for (const locale of locales) {
     if (result[locale]?.trim() || !body?.[locale]) continue;
@@ -173,7 +178,7 @@ export function bundleMediaPath(file: string) {
   return `../../assets/${encodeURIComponent(file).replaceAll('(', '%28').replaceAll(')', '%29')}`;
 }
 
-export function mediaReferences(data: unknown, documents: readonly string[], docDir: string, mediaById: ReadonlyMap<string, Media>, mediaByFile: ReadonlyMap<string, Media>) {
+export function mediaReferences(data: unknown, documents: readonly Markdown[], docDir: string, mediaById: ReadonlyMap<string, Media>, mediaByFile: ReadonlyMap<string, Media>) {
   const ids = new Set<string>();
   const files = new Set<string>();
   const addId = (id: string) => {
@@ -201,6 +206,10 @@ export function mediaReferences(data: unknown, documents: readonly string[], doc
   };
   scan(data);
   for (const document of documents) {
+    if (typeof document !== 'string') {
+      for (const { src } of markdownMedia(document)) addPath(src);
+      continue;
+    }
     const { fields, body } = parseMarkdownFile(document);
     if (typeof fields.cover === 'string') addPath(fields.cover);
     for (const { src } of markdownMedia(body)) addPath(src);

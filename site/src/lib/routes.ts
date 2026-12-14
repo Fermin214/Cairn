@@ -1,24 +1,48 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { DraftEntry, Locale, SiteContent } from '@cairn/shared';
 import { href } from './i18n.ts';
 
 export type Page = { route: string; view: string; locale: Locale; path: string;
   post?: SiteContent['articles'][number]; album?: SiteContent['gallery'][number] };
 
+function* pageRoutes(content: SiteContent): Generator<Omit<Page, 'locale' | 'path'>> {
+  yield { route: '', view: 'home' };
+  for (const id of ['writing', 'games', 'gallery', 'notes', 'projects', 'about'] as const) {
+    if (content.sections[id]) yield { route: id, view: id };
+  }
+  if (content.sections.gallery) yield { route: 'gallery/all', view: 'stream' };
+  for (const post of content.articles) yield { route: `writing/${post.slug}`, view: 'reading', post };
+  for (const album of content.gallery) yield { route: `gallery/${album.slug}`, view: 'album', album };
+}
+
+const languagesFor = (content: SiteContent): Locale[] => content.site.bilingual ? ['zh', 'en'] : ['zh'];
+const feedPath = (locale: Locale) => `${href(locale)}rss.xml`;
+
 export function publicRoutes(content: SiteContent) {
-  const pages: Omit<Page, 'locale' | 'path'>[] = [
-    { route: '', view: 'home' },
-    ...(['writing', 'games', 'gallery', 'notes', 'projects', 'about'] as const)
-      .filter(id => content.sections[id]).map(id => ({ route: id, view: id })),
-    ...(content.sections.gallery ? [{ route: 'gallery/all', view: 'stream' }] : []),
-    ...content.articles.map(post => ({ route: `writing/${post.slug}`, view: 'reading', post })),
-    ...content.gallery.map(album => ({ route: `gallery/${album.slug}`, view: 'album', album })),
-  ];
-  const languages: Locale[] = content.site.bilingual ? ['zh', 'en'] : ['zh'];
+  const pages = [...pageRoutes(content)];
+  const languages = languagesFor(content);
   return {
     pages: languages.flatMap(locale => pages.map(page => ({ ...page, locale, path: href(locale, page.route) }))),
-    feeds: languages.map(locale => ({ locale, path: `${href(locale)}rss.xml` })),
+    feeds: languages.map(locale => ({ locale, path: feedPath(locale) })),
     assets: content.assetPaths,
   };
+}
+
+export function publicRedirects(content: SiteContent, pages?: Page[]): [string, string][] {
+  const file = join(content.directory, 'redirects.json');
+  if (!existsSync(file)) return [];
+  const paths = new Set((pages ?? publicRoutes(content).pages).map(page => page.path));
+  const records = JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>;
+  return Object.entries(records).flatMap(([from, to]) => {
+    if (!/^\/(?:[\p{L}\p{N}_%.-]+\/)+$/u.test(from)) return [];
+    const encoded = encodeURI(from).replace(/%25(?=[0-9a-f]{2})/gi, '%');
+    let source: string;
+    try { source = decodeURI(encoded); } catch { return []; }
+    if (source.split('/').some(part => part === '.' || part === '..') || paths.has(source) || !paths.has(to)) return [];
+    if (source.startsWith('/assets/') || (!content.site.bilingual && source.startsWith('/en/'))) return [];
+    return [[encoded, to]];
+  });
 }
 
 export function draftEntryFor(path: string): DraftEntry | undefined {
@@ -27,20 +51,21 @@ export function draftEntryFor(path: string): DraftEntry | undefined {
 }
 
 export function matchRoute(path: string, content: SiteContent, allowDraftRoute?: string) {
-  const { pages, feeds, assets } = publicRoutes(content);
-  const feed = feeds.find(feed => feed.path === path);
-  if (feed) return { kind: 'feed', locale: feed.locale } as const;
+  const feedLocale = languagesFor(content).find(locale => feedPath(locale) === path);
+  if (feedLocale) return { kind: 'feed', locale: feedLocale } as const;
   const file = /^\/assets\/([^/]+)$/.exec(path)?.[1];
   if (file) {
-    const source = assets.get(file) ?? (allowDraftRoute ? content.draftAssetPaths.get(file) : undefined);
-    if (source) return { kind: 'asset', file, source } as const;
+    const source = content.assetPaths.get(file) ?? (allowDraftRoute ? content.draftAssetPaths.get(file) : undefined);
+    return source ? { kind: 'asset', file, source } as const : { kind: 'missing' } as const;
   }
   const normalized = path.endsWith('/') ? path : `${path}/`;
-  const page = pages.find(page => page.path === normalized);
-  if (page) return { kind: 'page', page } as const;
   const locale = normalized.startsWith('/en/') ? 'en' : 'zh';
-  if (normalized === allowDraftRoute && (locale === 'zh' || content.site.bilingual)) {
-    const route = normalized.slice(locale === 'en' ? 4 : 1, -1);
+  if (locale === 'en' && !content.site.bilingual) return { kind: 'missing' } as const;
+  const route = normalized.slice(locale === 'en' ? 4 : 1, -1);
+  for (const page of pageRoutes(content)) {
+    if (page.route === route) return { kind: 'page', page: { ...page, locale, path: normalized } } as const;
+  }
+  if (normalized === allowDraftRoute) {
     const post = content.draftArticle;
     const album = content.draftAlbum;
     if (post && route === `writing/${post.slug}`) return { kind: 'page', page: { route, view: 'reading', locale, path: normalized, post } } as const;

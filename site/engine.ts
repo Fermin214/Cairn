@@ -5,12 +5,19 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { linkOrCopy, loadContent, repositoryRoot } from '@cairn/shared';
 import { href } from './src/lib/i18n.ts';
-import { publicRoutes } from './src/lib/routes.ts';
+import { publicRedirects, publicRoutes } from './src/lib/routes.ts';
 export { draftEntryFor } from './src/lib/routes.ts';
 
 const site = import.meta.dirname;
 const entry = new URL('./dist-ssr/server/entry.mjs', import.meta.url);
 export const engineClientDirectory = join(site, 'dist-ssr', 'client');
+let loadedAt: number | undefined;
+const engineMtime = () => statSync(entry, { throwIfNoEntry: false })?.mtimeMs;
+const restartEngine = () => new Error('站点渲染引擎已更新，请重启工作台后再预览或发布。');
+
+export function assertSiteEngineCurrent() {
+  if (loadedAt !== undefined && engineMtime() !== loadedAt) throw restartEngine();
+}
 
 export function latestMtime(target: string): number {
   if (!existsSync(target)) return 0;
@@ -22,7 +29,9 @@ export function latestMtime(target: string): number {
 export async function ensureSiteEngine(): Promise<Pick<typeof import('./src/entry.ts'), 'render'>> {
   const sourceAt = Math.max(latestMtime(join(site, 'src')), latestMtime(join(site, 'astro.config.mjs')),
     latestMtime(join(repositoryRoot, 'packages', 'shared', 'src')));
-  if (!existsSync(entry) || sourceAt > statSync(entry).mtimeMs) {
+  const builtAt = engineMtime();
+  if (loadedAt !== undefined && (builtAt !== loadedAt || sourceAt > loadedAt)) throw restartEngine();
+  if (builtAt === undefined || sourceAt > builtAt) {
     const astro = fileURLToPath(new URL('./bin/astro.mjs', import.meta.resolve('astro/package.json')));
     const result = spawnSync(process.execPath, [astro, 'build'], {
       cwd: site, env: { ...process.env, ASTRO_TELEMETRY_DISABLED: '1' }, stdio: ['ignore', 2, 2],
@@ -30,6 +39,7 @@ export async function ensureSiteEngine(): Promise<Pick<typeof import('./src/entr
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error('站点渲染引擎编译失败');
   }
+  loadedAt = statSync(entry).mtimeMs;
   return import(entry.href);
 }
 
@@ -42,12 +52,7 @@ export async function exportSite(directory: string, dist: string, url?: string) 
   const engine = await ensureSiteEngine();
   const { pages, feeds, assets } = publicRoutes(content);
   const publicUrl = (path: string) => new URL(path, siteUrl).href;
-  const paths = new Set(pages.map(page => page.path));
-  const redirectsFile = join(directory, 'redirects.json');
-  const redirects = existsSync(redirectsFile) ? Object.entries(JSON.parse(await readFile(redirectsFile, 'utf8')) as Record<string, string>).flatMap(([from, to]) => {
-    if (!/^\/(?:[\p{L}\p{N}_%.-]+\/)+$/u.test(from) || from.split('/').some(part => part === '.' || part === '..') || paths.has(from) || !paths.has(to)) return [];
-    return [`${encodeURI(from).replace(/%25(?=[0-9a-f]{2})/gi, '%')} ${to} 301`];
-  }) : [];
+  const redirects = publicRedirects(content, pages).map(([from, to]) => `${from} ${to} 301`);
   await rm(dist, { recursive: true, force: true });
   await mkdir(dist, { recursive: true });
   const render = async (path: string, name: string, status = 200) => {

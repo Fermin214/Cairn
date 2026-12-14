@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { articleSchema, contentDirectory, loadContent, nowSchema, resolveTranslation, signalParts, siteSchema, socialIcons, writeBundleFile } from '@cairn/shared';
-import { draftEntryFor, matchRoute, publicRoutes } from '../src/lib/routes.ts';
+import { draftEntryFor, matchRoute, publicRedirects, publicRoutes } from '../src/lib/routes.ts';
 import { renderMarkdown } from '../src/lib/markdown.ts';
 import { siteRequest } from '../src/lib/request.ts';
 
@@ -168,6 +168,19 @@ describe('public content', () => {
     expect(content.sections.about).toBe(true);
     expect(resolveTranslation(content.about, 'en')).toEqual({ body: '你好。', locale: 'zh', fallback: true });
     expect(resolveTranslation({ en: 'Hello.' }, 'zh')).toEqual({ body: 'Hello.', locale: 'en', fallback: true });
+  });
+
+  it('keeps redirects to live pages and drops conflicts, drafts and disabled English routes', () => {
+    const directory = blankSite();
+    const site = loadContent(directory).site;
+    write(['site.json'], { ...site, bilingual: false });
+    bundle('articles', 'pine', { category: 'essay', date: '2026-12-11', status: 'published', title: { zh: '松' } }, '正文');
+    bundle('articles', 'draft', { category: 'essay', date: '2026-12-11', status: 'draft', title: { zh: '草稿' } }, '草稿');
+    write(['redirects.json'], {
+      '/旧文/': '/writing/pine/', '/100%/': '/writing/', '/q/': '/writing/draft/', '/writing/pine/': '/writing/',
+      '/en/old/': '/writing/pine/', '/old-en/': '/en/writing/pine/', '/archive/%2e%2e/': '/writing/',
+    });
+    expect(publicRedirects(loadContent(directory))).toEqual([[encodeURI('/旧文/'), '/writing/pine/'], ['/100%25/', '/writing/']]);
   });
 
   it('preserves code indentation after stripping article frontmatter', () => {

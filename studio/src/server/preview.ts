@@ -4,7 +4,7 @@ import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { z } from 'zod';
 import { loadContent, sessionSchema, targetSchema } from '@cairn/shared';
-import { draftEntryFor, engineClientDirectory, ensureSiteEngine } from '@cairn/site/engine';
+import { assertSiteEngineCurrent, draftEntryFor, engineClientDirectory, ensureSiteEngine } from '@cairn/site/engine';
 
 const clearedSelection = z.object({ session: sessionSchema, clear: z.literal(true) });
 const viewStateSchema = z.object({
@@ -95,14 +95,15 @@ export class Preview {
   }
 
   private async open(contentDirectory: string) {
+    const engine = await ensureSiteEngine();
     if (this.url && this.directory === contentDirectory) return this.url;
     await this.close();
-    const engine = await ensureSiteEngine();
     const server = Fastify({ bodyLimit: 4096, logger: false });
     this.server = server;
     this.directory = contentDirectory;
     server.addHook('onRequest', async (request, reply) => {
       if (!/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(request.headers.host ?? '')) return reply.code(403).send();
+      assertSiteEngineCurrent();
     });
     server.addHook('preClose', async () => { for (const client of this.eventClients) client.end(); this.eventClients.clear(); });
     server.get('/__cairn_events', (_request, reply) => {
