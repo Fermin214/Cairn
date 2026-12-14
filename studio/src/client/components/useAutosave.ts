@@ -19,10 +19,22 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const composing = useRef(false);
   const blocked = useRef(false);
-  const dirty = () => current.current !== written.current || !!incomplete?.(current.current);
+  const changed = () => {
+    const next = current.current, previous = written.current;
+    if (next === previous) return false;
+    const bodyChanged = (['zh', 'en'] as const).some(locale => {
+      const text = next.body?.[locale] ?? '', saved = previous.body?.[locale] ?? '';
+      return text !== saved && Boolean(text.trim() || saved.trim());
+    });
+    return bodyChanged || (next.data !== previous.data && JSON.stringify(next.data) !== JSON.stringify(previous.data));
+  };
+  const dirty = () => changed() || !!incomplete?.(current.current);
   function setEntry(update: (previous: Entry<K>) => Entry<K>) {
     render(current.current = update(current.current));
-    if (!blocked.current) setStatus('pending');
+    if (!blocked.current) {
+      if (changed()) setStatus('pending');
+      else if (!task.current) setStatus('saved');
+    }
   }
   function replace(next: Entry<K>) {
     render(current.current = written.current = committed.current = next);
@@ -48,7 +60,7 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
     if (task.current) await task.current;
     if (composing.current) return false;
     if (blocked.current && !overwrite) return leaving && window.confirm('有未保存的修改。放弃并离开？');
-    if (current.current !== written.current || overwrite) {
+    if (changed() || overwrite) {
       const snapshot = current.current, previous = committed.current;
       const input = prepare({ ...snapshot, saved: previous.saved }, previous);
       if (!input) return !leaving || window.confirm('有未填完的内容。放弃并离开？');
@@ -61,8 +73,9 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
           written.current = snapshot;
           blocked.current = false;
           setConflict(false);
-          if (current.current === snapshot && !incomplete?.(snapshot)) replace(stored);
-          else setStatus(current.current === snapshot ? 'saved' : 'pending');
+          const edited = changed();
+          if (!edited && !incomplete?.(current.current)) replace(stored);
+          else setStatus(edited ? 'pending' : 'saved');
           refresh();
           return true;
         } catch (error) {
@@ -72,7 +85,7 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
         }
       }).finally(() => { task.current = undefined; });
       if (!await task.current) return false;
-      if (current.current !== written.current) return flush(leaving);
+      if (changed()) return flush(leaving);
     }
     return !leaving || !incomplete?.(current.current) || window.confirm('有未填完的内容。放弃并离开？');
   }
@@ -99,7 +112,7 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
     timer.current = setTimeout(() => void latest.current.flush(), 600);
   }
   useEffect(() => {
-    if (entry !== written.current && !blocked.current) schedule();
+    if (changed() && !blocked.current) schedule();
     return () => clearTimeout(timer.current);
   }, [entry]);
   return { entry, setEntry, flush, reload, status, conflict, overwrite: () => flush(false, true),

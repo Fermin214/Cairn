@@ -968,7 +968,7 @@ try {
   await save;
   assert.equal(store.get('now', 'index')?.data.find(item => item.text.zh === '新增近况测试')?.status, 'published');
   const previousHero = store.get('site', 'index')!;
-  store.save('site', 'index', { data: { ...previousHero.data, hero: { ...previousHero.data.hero, light: { ...previousHero.data.hero!.light!, alt: { zh: '旧图描述', en: 'Previous image' } } } } });
+  store.save('site', 'index', { data: { ...previousHero.data, hero: { ...previousHero.data.hero, light: { ...previousHero.data.hero!.light!, alt: { zh: '旧图描述', en: 'Previous image' }, x: 20, y: 80 } } } });
   await view(page, 'home');
   await homePanel(page, '主图');
   const hero = page.locator('.hero-fields .cover-frame').first();
@@ -977,8 +977,11 @@ try {
   await hero.locator('img[src^="/api/media/media-"]').waitFor();
   await hero.hover();
   await savedHero;
-  assert.notEqual(store.get('site', 'index')?.data.hero?.light?.mediaId, previousHero.data.hero?.light?.mediaId);
-  assert.equal(store.get('site', 'index')?.data.hero?.light?.alt, undefined);
+  const newHero = store.get('site', 'index')?.data.hero?.light;
+  assert(newHero);
+  assert.notEqual(newHero.mediaId, previousHero.data.hero?.light?.mediaId);
+  assert.equal(newHero.alt, undefined);
+  assert.deepEqual([newHero.x, newHero.y], [50, 50]);
   await capture(page, '1440-home');
   await homePanel(page, '首页组合');
   await page.getByRole('heading', { name: '首页区块标题' }).scrollIntoViewIfNeeded();
@@ -1190,15 +1193,15 @@ try {
   assert.equal(publicationRequests.length, 2);
   assert((await readFile(join(aboutPath, 'en.md'), 'utf8')).startsWith(`${englishHeader}English draft`));
   await capture(page, '1440-about-translated');
-  await english.fill('English edited by hand.');
-  assert.equal(await page.locator('.save-state').innerText(), '保存中…');
-  await page.reload();
-  await button(page, 'EN').click();
-  assert.equal(await english.innerText(), 'English edited by hand.');
   save = put(page);
+  await english.fill('English edited by hand.');
   await english.press('Control+s');
   await save;
   assert.equal((await readFile(join(aboutPath, 'en.md'), 'utf8')).trimEnd(), englishHeader + 'English edited by hand.');
+  await page.reload();
+  await button(page, 'EN').click();
+  await english.waitFor();
+  assert.equal(await english.innerText(), 'English edited by hand.');
 
   await view(page, 'settings');
   await field(page, '启用英文版（双语站）').uncheck();

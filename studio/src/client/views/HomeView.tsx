@@ -811,7 +811,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
                           value={own?.mediaId}
                           fallback={!own?.mediaId ? other?.mediaId : undefined}
                           fallbackNote={mode === 'dark' ? '沿用浅色图' : '沿用深色图'}
-                          onChange={id => updateHeroSlot(mode, current => id ? { mediaId: id, alt: current?.alt, x: current?.x ?? 50, y: current?.y ?? 50 } : undefined)} />
+                          onChange={id => updateHeroSlot(mode, current => current?.mediaId === id ? current : id ? { mediaId: id, x: 50, y: 50 } : undefined)} />
                         {own && <>
                           <Localized label={`${label}替代文字`} value={own.alt}
                             onChange={alt => updateHeroSlot(mode, current => current ? { ...current, alt: optionalText(alt) } : current)} />
