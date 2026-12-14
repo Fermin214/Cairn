@@ -39,16 +39,6 @@ npm exec -- cf deploy ./site/dist --profile cairn --dry-run
 
 命令行选发使用 `publish prepare --worker my-cairn-site`。指定账号用 `--account` 加账号名称。演练可加 `--url https://example.test --dry-run` 以跳过登录。执行 `npm run studio -- publish apply 候选ID` 时，终端会列出范围并要求输入完整候选 ID，追加 `--dry-run` 只演练部署。
 
-### 按旧 Actions 部署记录接管
-
-打开最后一次成功部署的 Actions 记录，核对内容仓和 Cairn 程序实际 checkout 的两个完整提交 SHA，以及部署输出中的 Worker 版本 ID。两个提交须在本机可读。`--source` 指向内容仓的本地 Git 仓库，`--dir` 指向工作台使用的目录，可以是同一个目录。先连接 Cloudflare，再运行以下命令。
-
-```powershell
-npm run studio -- publish adopt --dir 站点目录 --source 内容仓目录 --worker Worker名称 --content-commit 内容提交SHA --program-commit 程序提交SHA --version Worker版本ID --run Actions运行链接
-```
-
-多账号时加 `--account` 指定账号名称。旧内容提交漏写公开网址时，可用 `--url` 补上该次部署的实际网址。Cairn 核对线上 Worker 版本，在临时目录按部署时的程序与内容提交安装依赖并构建，从产物恢复网址和媒体清单，再把 Actions 运行链接一同存档。接管完成后停用该 Worker 的旧部署工作流。
-
 ## 私有备份与换机恢复
 
 已有站点继续放在原目录。如果本机或站点暂不接入 GitHub，只保留内容文件夹本身的备份即可正常使用 Cairn 全部功能（`studio/` 与 `npm run build` 均不依赖 Git）。
@@ -62,7 +52,7 @@ npm run studio -- publish adopt --dir 站点目录 --source 内容仓目录 --wo
 
 ## 旧站升级与无 AI 运行
 
-- **旧站升级**：Cairn 程序代码与站点内容目录分离。升级到新版本 Cairn 时只需更新程序目录（重新 `npm ci && npm run build:studio`），再用工作台或 `--dir` 打开原有内容目录即可；旧站点首次接管线上 Cloudflare Worker 可按上文 `publish adopt` 补建基线。
+- **旧站升级**：Cairn 程序代码与站点内容目录分离。升级到新版本 Cairn 时只需更新程序目录（重新 `npm ci && npm run build:studio`），再用工作台或 `--dir` 打开原有内容目录即可。
 - **无 AI 运行**：不配置翻译密钥、不安装 DSH 插件、不调用 `skills/cairn/SKILL.md` 时，仍可在工作台直接完成写作、外观调试、个人偏好手写编辑与静默发布全流程。
 
 ## 使用 GitHub Actions 实际上线

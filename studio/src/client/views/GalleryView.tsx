@@ -3,13 +3,14 @@ import { ImagePlus, Star, Trash2 } from 'lucide-react';
 import type { Album, Locale } from '@cairn/shared';
 import { albumFramesFromMarkdown, extractMarkdownMediaIds, markdownBodies } from '@cairn/shared/markdown';
 import type { Entry, MediaListEntry, MediaReference, RemoteMedia } from '../../contracts.ts';
-import { api, getEntry, importSingleMedia, mediaUrl } from '../api.ts';
+import { entryPath, api, importSingleMedia, mediaUrl } from '../api.ts';
 import { useData, useEntries, useEntryOrder, useEntrySelection, useStudio } from '../context.ts';
 import { CategoryDialog, categoryOptions } from '../components/CategoryDialog.tsx';
 import { CoverFrame } from '../components/CoverFrame.tsx';
 import { DeleteButton, Publication } from '../components/EntryControls.tsx';
 import { mediaFiles, MediaMonthGrid, mediaType, MediaThumb, useMedia } from '../components/MediaPickerModal.tsx';
-import { Button, Check, Files, Header, Modal, newKey, optionalText, showText, SortableList, Tabs } from '../components/ui.tsx';
+import { Button, Check, Files, Header, Modal, newKey, optionalText, showText, Tabs } from '../components/ui.tsx';
+import { SortableList } from '../components/SortableList.tsx';
 import { recoverNewEntries } from '../components/useAutosave.ts';
 import { useEntryAction } from '../components/useEntryAction.ts';
 import { draftWritingFields, hasBody, savedSlug, SlugField, useWritingEntry, useWritingProperties, WritingCategories } from '../components/WritingControls.tsx';
@@ -95,7 +96,7 @@ function AlbumWriting({ initial, site, albums, media }: { initial: Entry<'galler
 
 function MediaDetails({ initial, close, remove }: { initial: Entry<'media'>; close(): void; remove(id: string): void }) {
   const { data } = initial;
-  const references = useData(() => api<MediaReference[]>(`/media/${encodeURIComponent(data.id)}/locations`));
+  const references = useData<MediaReference[]>(`/media/${encodeURIComponent(data.id)}/locations`);
   return <Modal title="媒体详情" close={close} wide>
     {data.kind === 'video' ? <video className="media-detail-image" src={mediaUrl(data.id)} poster={mediaUrl(data.posterMediaId)} controls preload="metadata" />
       : <img className="media-detail-image" src={mediaUrl(data.id)} alt="" />}
@@ -111,7 +112,7 @@ function MediaDetails({ initial, close, remove }: { initial: Entry<'media'>; clo
 
 function RemoteCleanup({ close }: { close(): void }) {
   const { notify, refresh } = useStudio();
-  const items = useData(() => api<RemoteMedia[]>('/media/remote'));
+  const items = useData<RemoteMedia[]>('/media/remote');
   const [target, setTarget] = useState<RemoteMedia>();
   const [busy, setBusy] = useState(false);
   return <Modal title="R2 线上媒体" close={close} closeDisabled={busy} wide>
@@ -134,7 +135,7 @@ function MediaView({ media }: { media?: MediaListEntry[] }) {
   const [selected, setSelected] = useEntrySelection(mediaTab ? media : undefined);
   const [progress, setProgress] = useState<string>();
   const [over, setOver] = useState(false);
-  const used = useData(() => api<string[]>('/media/referenced'));
+  const used = useData<string[]>('/media/referenced');
   const [unusedOnly, setUnusedOnly] = useState(false);
   const [selection, setSelection] = useState<string[]>([]);
   const [hidden, setHidden] = useState<string[]>([]);
@@ -218,7 +219,7 @@ export function GalleryView() {
   const [tab, setTab] = useState<'albums' | 'media'>(mediaTab ? 'media' : 'albums');
   const [filter, setFilter] = useState('all');
   const [manage, setManage] = useState(false);
-  const site = useData(() => getEntry('site'));
+  const site = useData<Entry<'site'>>(entryPath('site'));
   const albums = useEntries('gallery');
   const { ordered, reorder } = useEntryOrder('gallery', albums);
   const [draft, setDraft] = useState<Entry<'gallery'>>();

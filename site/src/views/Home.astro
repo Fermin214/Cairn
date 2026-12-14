@@ -11,14 +11,13 @@ import { copy, href, translated } from '../lib/i18n.ts';
 const { locale } = Astro.props as { locale: Locale };
 const { site, sections, now, articles, games, gallery } = content;
 const t = copy(locale);
-const legacy = site.heroMediaId ? { mediaId: site.heroMediaId, alt: site.heroAlt, x: 50, y: 50 } : undefined;
 const portrait = (value: NonNullable<Site['hero']>['light']) => {
   const image = imageFor(value?.mediaId);
   return value && image && { src: mediaUrl(image), alt: value.alt ? localize(value.alt, locale) : '',
     width: image.width, height: image.height, position: `${value.x}% ${value.y}%` };
 };
-const light = portrait(site.hero?.light ?? legacy ?? site.hero?.dark);
-const dark = portrait(site.hero?.dark ?? site.hero?.light ?? legacy);
+const light = portrait(site.hero?.light ?? site.hero?.dark);
+const dark = portrait(site.hero?.dark ?? site.hero?.light);
 const hero = light ?? dark;
 const heroSize = site.hero?.size ?? 'standard';
 const whispers = site.whispers.map(value => localize(value, locale));

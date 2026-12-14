@@ -7,7 +7,7 @@ const fieldNames: Record<string, string> = {
   author: '作者署名', greeting: '首屏问候', description: '简介',
   copy: '页面文案', homeRecentWriting: '最近文章标题', homeRecentGames: '近期游戏标题',
   homeFeaturedAlbums: '精选影集标题', gamesTitle: '游戏页标题',
-  hero: '昼夜主图', heroAlt: '主图替代文字', alt: '替代文字', size: '主图尺寸',
+  hero: '昼夜主图', alt: '替代文字', size: '主图尺寸',
   copyright: '页脚年份', startYear: '起始年份',
   home: '首页组合', blocks: '首页区块', limit: '展示数量',
   sections: '栏目设置', navPosition: '导航位置',
@@ -18,7 +18,7 @@ const fieldNames: Record<string, string> = {
   server: 'Artalk 服务地址', site: '站点标识', worker: '站点标识', baseUrl: '服务地址', token: '访问令牌', tag: '导入标签',
   publicBaseUrl: '公开媒体域名', accountId: '账户标识', bucket: '存储桶', accessKeyId: '访问密钥标识', secretAccessKey: '访问密钥',
   apiKey: '翻译密钥', model: '模型名称', directory: '数据目录', obsidianDirectory: 'Obsidian 仓库目录',
-  mediaId: '媒体', coverMediaId: '封面', avatarMediaId: '头像', heroMediaId: '主视觉', posterMediaId: '视频封面',
+  mediaId: '媒体', coverMediaId: '封面', avatarMediaId: '头像', posterMediaId: '视频封面',
   featured: '首页精选', status: '发布状态', order: '排序', file: '媒体文件', width: '宽度', height: '高度', duration: '时长',
 };
 

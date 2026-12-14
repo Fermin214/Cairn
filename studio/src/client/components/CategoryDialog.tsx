@@ -4,7 +4,8 @@ import type { AlbumCategory, Site } from '@cairn/shared';
 import type { Entry } from '../../contracts.ts';
 import { api } from '../api.ts';
 import { useStudio } from '../context.ts';
-import { Button, Language, Localized, Modal, newKey, optionalText, SaveState, Select, SortableList, useLanguageChoice } from './ui.tsx';
+import { Button, Language, Localized, Modal, newKey, optionalText, SaveState, Select, useLanguageChoice } from './ui.tsx';
+import { SortableList } from './SortableList.tsx';
 
 import { useLeavePrompt } from './useLeavePrompt.tsx';
 

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { copyFileSync, cpSync, createReadStream, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
@@ -17,11 +17,12 @@ import { visit } from 'unist-util-visit';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { isExampleWorkspace } from './workspace.ts';
 import { accountIdSchema, cfEntrypoint, cfEnvironment, cfError, cfProfile, cloudDeployment, cloudVersion, workersAddress } from './cloudflare.ts';
-import { commitIdSchema, firstPublicationSelection, freezeContent, publicationChanges, publicationSelection, publicationStatus, selectionRevision, snapshot, snapshotPath } from './publication-state.ts';
+import { firstPublicationSelection, freezeContent, publicationChanges, publicationSelection, publicationStatus, selectionRevision, snapshot, snapshotPath } from './publication-state.ts';
 import type { Receipt, Selection } from './publication-state.ts';
 import { assertInsideRoot, hash, identifier, readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
 import { privateDirectory, readSettings } from './local-settings.ts';
 import { cachedMediaPath, MediaLibrary, r2Client, runFile } from './media.ts';
+import { publishError, recordPublish } from './publish-log.ts';
 import { ContentStore } from './store.ts';
 import { validate } from './publish.ts';
 import { validationMessage } from './validation.ts';
@@ -45,10 +46,6 @@ export class UnresolvedPublishDependencies extends StudioError {
     this.dependencies = dependencies;
   }
 }
-export const adoptionInput = candidateInput.pick({ worker: true, url: true }).extend({
-  accountId: accountIdSchema, directory: z.string().min(1), contentCommit: commitIdSchema, programCommit: commitIdSchema,
-  versionId: operationId, run: z.url().refine(url => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+(?:\/attempts\/\d+)?\/?$/.test(url)),
-});
 const manifestSchema = z.object({ id: operationId, siteId: z.string(), worker: identifier, accountId: accountIdSchema.optional(),
   revision: z.string(), url: z.string(), dependencies: z.array(z.string()), select: z.array(publicationSelection),
   baseline: z.string().optional(), onlineVersion: z.string().optional(), routes: z.array(z.string()), media: z.array(z.string()), blobs: z.array(z.string()),
@@ -493,10 +490,9 @@ function replaceFile(path: string, text: string) {
 
 function saveSnapshot(store: ContentStore, frozen: ContentStore, receipt: Receipt, saved = false) {
   const path = store.path(snapshotPath(receipt.accountId, receipt.worker));
-  const snapshotDir = saved ? receipt.snapshotDir : `snapshots/${receipt.id}/input`;
-  const input = join(path, snapshotDir ?? 'input');
+  const input = join(path, `snapshots/${receipt.id}/input`);
   const receiptFile = join(path, 'receipt.json');
-  const text = `${JSON.stringify({ ...receipt, snapshotDir }, null, 2)}\n`;
+  const text = `${JSON.stringify(receipt, null, 2)}\n`;
   const active = store.path('.cairn/public/active.json');
   if (!saved) {
     rmSync(dirname(input), { recursive: true, force: true });
@@ -510,63 +506,7 @@ function saveSnapshot(store: ContentStore, frozen: ContentStore, receipt: Receip
     if (name === receipt.id || !operationId.safeParse(name).success) continue;
     try { rmSync(join(snapshots, name), { recursive: true, force: true }); } catch {}
   }
-  if (snapshotDir?.startsWith('snapshots/')) {
-    try { rmSync(join(path, 'input'), { recursive: true, force: true }); } catch {}
-  }
   return new ContentStore(input);
-}
-
-export async function adoptDeployment(store: ContentStore, input: z.infer<typeof adoptionInput>, deployment = cloudDeployment,
-  runNpm: (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => Promise<unknown> = runFile) {
-  if (isExampleWorkspace(store.root)) throw new StudioError(403, '请先打开自己的站点');
-  store.site();
-  const directory = privateDirectory(store.root);
-  return withCandidateOperation(store, async () => {
-    const { worker, accountId, contentCommit, programCommit, versionId, run } = input;
-    const online = await deployment(accountId, worker);
-    if (online?.versionId !== versionId) throw new StudioError(409, '这个 Worker 正在提供的版本和部署记录不同，请核对后重试');
-    const npm = process.env.npm_execpath;
-    if (!npm) throw new StudioError(400, '请通过 npm run studio -- publish adopt 运行接管');
-    const temp = mkdtempSync(join(directory, 'adopt-'));
-    const checkout = join(temp, 'content');
-    const program = join(temp, 'program');
-    try {
-      try {
-        await runFile('git', ['clone', '--shared', '--no-checkout', '--', resolve(input.directory), checkout]);
-        await runFile('git', ['checkout', '--detach', contentCommit], { cwd: checkout });
-        await runFile('git', ['clone', '--shared', '--no-checkout', '--', repositoryRoot, program]);
-        await runFile('git', ['checkout', '--detach', programCommit], { cwd: program });
-      } catch { throw new StudioError(400, '找不到内容或 Cairn 程序的部署提交，请核对 Actions 记录并在本机取回对应提交'); }
-      const history = new ContentStore(checkout);
-      const url = input.url ?? history.site().url;
-      if (!url) throw new StudioError(400, '历史内容未填写公开网址，请加 --url 指定该次部署的实际网址');
-      if (input.url) writeJson(history.path('site.json'), { ...(readJson(history.path('site.json')) as object), url });
-      const env = { ...process.env, CAIRN_CONTENT_DIR: checkout, CAIRN_PREVIEW_DRAFTS: '0', ASTRO_TELEMETRY_DISABLED: '1' };
-      try {
-        await runNpm(process.execPath, [npm, 'ci', '--no-audit', '--no-fund'], { cwd: program, env });
-        await runNpm(process.execPath, [npm, 'run', 'build'], { cwd: program, env });
-      } catch { throw new StudioError(400, '历史版本构建失败，请核对部署记录中的 Node 版本、依赖和内容提交'); }
-      const dist = join(program, 'site', 'dist');
-      const routes = publicRoutesIn(dist);
-      const urls = renderedMedia(dist);
-      const frozen = new ContentStore(join(temp, 'input'));
-      freezeContent(history, frozen, undefined, [], true, url);
-      const media: string[] = [];
-      for (const { data: item } of history.list('media')) {
-        if (item.status === 'draft') continue;
-        writeJson(frozen.path(`media/${item.id}.json`), item);
-        if ('file' in item) {
-          mkdirSync(frozen.path('assets'), { recursive: true });
-          copyFileSync(history.path(`assets/${item.file}`), frozen.path(`assets/${item.file}`));
-          if (existsSync(join(dist, 'assets', item.file))) media.push(item.id);
-        } else if (urls.has(item.url)) media.push(item.id);
-      }
-      const receipt: Receipt = { id: randomUUID(), accountId, worker, url, versionId, program: programCommit,
-        time: online.time ?? new Date().toISOString(), routes, media, actions: { contentCommit, run } };
-      saveSnapshot(store, frozen, receipt);
-      return receipt;
-    } finally { rmSync(temp, { recursive: true, force: true }); }
-  });
 }
 
 type Deployment = NonNullable<Awaited<ReturnType<typeof cloudDeployment>>>;
@@ -632,7 +572,6 @@ export async function streamDeploy(file: string, args: string[], options: { cwd:
         if (last && !timedOut) throw error;
       })]);
       if (deployed) {
-        if (!finished && !timedOut) await wait(3000);
         return { stdout, deployed };
       }
       if (timedOut) throw timeout();
@@ -656,6 +595,15 @@ export async function applyCandidate(store: ContentStore, id: string, dryRun: bo
   const manifest = candidateFor(store, id);
   if (!dryRun && !manifest.accountId) throw new StudioError(400, '请先连接 Cloudflare，再准备访客版');
   if (!await confirm(candidateSummary(manifest))) throw new StudioError(403, '需要作者输入这次候选的完整 ID');
+  const started = Date.now();
+  let stage: PublishStage | 'preparing' = 'preparing';
+  let stageStarted = started;
+  function progress(next: PublishStage, message: string) {
+    if (!dryRun) recordPublish(store, { id, stage, elapsedMs: Date.now() - stageStarted });
+    stage = next;
+    stageStarted = Date.now();
+    onProgress?.(next, message);
+  }
   return withCandidateOperation(store, async () => {
     const location = store.path(`${candidateDir}/${id}`);
     const dist = join(location, 'dist');
@@ -690,7 +638,7 @@ export async function applyCandidate(store: ContentStore, id: string, dryRun: bo
     let deployed = recovered;
     if (!recovered) {
       if (!dryRun && manifest.r2) {
-        onProgress?.('uploading', '正在上传本次发布的媒体');
+        progress('uploading', '正在上传本次发布的媒体');
         const r2 = readSettings(store.root).r2;
         if (!r2 || r2.accountId !== manifest.r2.accountId || r2.bucket !== manifest.r2.bucket || r2.publicBaseUrl !== manifest.r2.publicBaseUrl) {
           throw new StudioError(409, '候选的 R2 目标需要重新确认，请重新准备');
@@ -706,17 +654,20 @@ export async function applyCandidate(store: ContentStore, id: string, dryRun: bo
             uploaded.add(objectKey);
             writeJson(uploadedPath, [...uploaded]);
           }
-        } catch { throw new StudioError(502, 'R2 媒体上传失败，请检查存储设置后重试'); }
+        } catch (error) {
+          const failure = error as { $metadata?: { httpStatusCode?: number }; cause?: { code?: string } };
+          throw Object.assign(new StudioError(502, 'R2 媒体上传失败，请检查存储设置后重试'), { httpStatus: failure.$metadata?.httpStatusCode, cause: failure.cause });
+        }
         finally { client.destroy(); }
       }
       for (const config of ['cloudflare.config.ts', 'wrangler.config.ts']) {
         writeText(join(location, config), `export { default } from ${JSON.stringify(pathToFileURL(join(repositoryRoot, config)).href)};\n`);
       }
-      onProgress?.('deploying', '正在部署到 Cloudflare');
+      progress('deploying', '正在部署到 Cloudflare');
       const args = [cfEntrypoint, 'deploy', dist, '--profile', cfProfile, '--message', `Cairn ${id}`, ...(dryRun ? ['--dry-run'] : [])];
       const options = { cwd: location, env: cfEnvironment(manifest.accountId, manifest.worker) };
       const verify = async () => {
-        onProgress?.('verifying', '正在确认线上版本');
+        if (stage !== 'verifying') progress('verifying', '正在确认线上版本');
         const current = await readDeployment();
         return matches(current) ? current : undefined;
       };
@@ -731,7 +682,7 @@ export async function applyCandidate(store: ContentStore, id: string, dryRun: bo
       if (dryRun) return { ...result, summary: stdout.trim() };
       if (!deployed) throw new StudioError(502, 'Cloudflare 未返回成功部署回执，请先到控制台核对这个站点的部署记录。');
     }
-    onProgress?.('finalizing', '正在保存快照并同步本地稿件');
+    progress('finalizing', '正在保存快照并同步本地稿件');
     const receipt: Receipt = saved?.receipt ?? { id, worker: manifest.worker, accountId: manifest.accountId!, url: manifest.url, versionId: deployed!.versionId,
       program: manifest.program, time: deployed!.time ?? new Date().toISOString(), routes: manifest.routes, media: manifest.media };
     const published = saveSnapshot(store, frozen, receipt, !!saved);
@@ -763,7 +714,7 @@ export async function applyCandidate(store: ContentStore, id: string, dryRun: bo
       const online = published.get(item.kind, item.id);
       if (current?.data.status === 'draft' && online && JSON.stringify({ ...current.data, status: 'published' }) === JSON.stringify(online.data) &&
           (['zh', 'en'] as const).every(locale => splitMarkdown(current.body?.[locale] ?? '').markdownText.trimEnd() === (online.body?.[locale] ?? '').trimEnd())) {
-        writeJson(store.path(store.files(item.kind, item.id)[0]), online.data);
+        store.writeJson(store.files(item.kind, item.id)[0], online.data);
       }
     }
     const files = new Set(store.list('media').flatMap(({ data }) => 'file' in data ? [data.file] : []));
@@ -773,20 +724,23 @@ export async function applyCandidate(store: ContentStore, id: string, dryRun: bo
     }
     rmSync(location, { recursive: true, force: true });
     sweepBlobs(store);
-    const probeRoute = async (route: string) => {
-      const delays = [0, 1000, 2000];
-      for (const delay of delays) {
-        if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
-        try {
-          if ((await fetch(new URL(route, receipt.url), { method: 'HEAD', signal: AbortSignal.timeout(5000) })).ok) {
-            return { route, ok: true };
-          }
-        } catch {}
+    recordPublish(store, { id, stage, elapsedMs: Date.now() - stageStarted });
+    recordPublish(store, { id, stage: 'done', elapsedMs: Date.now() - started });
+    if (run === runFile) {
+      const added = manifest.addedRoutes.find(route => /\/(writing|gallery)\/.+\/$/.test(route));
+      for (const route of added ? ['/', added] : ['/']) {
+        const at = Date.now();
+        void fetch(new URL(route, receipt.url), { method: 'HEAD', signal: AbortSignal.timeout(5000) })
+          .then(response => recordPublish(store, { id, stage: 'probe', route, elapsedMs: Date.now() - at, status: response.status }))
+          .catch(error => recordPublish(store, { id, stage: 'probe', route, elapsedMs: Date.now() - at, ...publishError(error), error: '公网访问探测未完成' }));
       }
-      return { route, ok: false };
-    };
-    const access = run === runFile ? await Promise.all([...new Set(['/', manifest.addedRoutes.find(route => /\/(writing|gallery)\/.+\/$/.test(route))])]
-      .filter((route): route is string => !!route).map(probeRoute)) : undefined;
-    return { ...result, ...receipt, access };
+    }
+    return { ...result, ...receipt };
+  }).catch(error => {
+    if (!dryRun) {
+      recordPublish(store, { id, stage, elapsedMs: Date.now() - stageStarted, ...publishError(error), error: '此阶段失败' });
+      recordPublish(store, { id, stage: 'failed', elapsedMs: Date.now() - started });
+    }
+    throw error;
   });
 }

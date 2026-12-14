@@ -47,6 +47,7 @@ export interface WorkspaceEvent {
   kind: Kind | 'theme' | 'preferences' | 'workspace';
   key?: string;
   revision?: string;
+  version: number;
   source?: 'studio' | 'local' | 'external';
   at: number;
 }
@@ -82,6 +83,7 @@ export interface Overview {
   usingExampleContent: boolean;
   siteMissing?: boolean;
   siteName?: string;
+  siteUrl?: string;
   avatarMediaId?: string;
   profileReady?: boolean;
   hasContent?: boolean;
@@ -159,8 +161,18 @@ export interface PublishProgress {
   startedAt: number;
   updatedAt: number;
   url?: string;
-  accessOk?: boolean;
   error?: string;
+}
+
+export interface PublishLogEntry {
+  id: string;
+  stage: PublishProgress['stage'] | 'preparing' | 'probe';
+  at: string;
+  elapsedMs: number;
+  status?: number;
+  route?: string;
+  error?: string;
+  code?: string;
 }
 
 export type CloudflareAccount = { id: string; name: string };

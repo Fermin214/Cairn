@@ -9,7 +9,7 @@ import { z } from 'zod';
 import type { Locale } from '@cairn/shared';
 import { contentDirectory, operationId, repositoryRoot, sessionSchema } from '@cairn/shared';
 import { targetLabel } from '@cairn/shared';
-import { adoptDeployment, adoptionInput, applyCandidate, candidateInput } from './candidate.ts';
+import { applyCandidate, candidateInput } from './candidate.ts';
 import { StudioError } from './fs-utils.ts';
 import { connectionFile, connectionFor, parseLocalCommand, selectionHelp, sendLocal, siteStatus, WorkbenchCommands } from './local-commands.ts';
 import type { Connection } from './local-commands.ts';
@@ -56,7 +56,6 @@ const help = `Cairn Studio
   publish prepare --worker 名称 [--url 网址] [--account 名称] [--select JSON] [--resolutions JSON] [--full]
   publish prepare --worker 名称 --url 网址 --dry-run
   publish apply 候选ID [--dry-run]
-  publish adopt --worker 名称 --source 内容仓目录 --content-commit SHA --program-commit SHA --version Worker版本 --run Actions链接 [--account 名称] [--url 网址]
   backup save --remote 仓库网址 | backup restore --source 备份目录 --dir 新目录
   通用参数 --dir 目录、--json，编辑会话可加 --session ID`;
 
@@ -193,7 +192,6 @@ export async function runCli(args: string[]) {
       apply: { type: 'boolean' }, category: { type: 'string' }, redirects: { type: 'boolean' },
       remote: { type: 'string' }, source: { type: 'string' }, worker: { type: 'string' }, account: { type: 'string' }, full: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, select: { type: 'string' },
       resolutions: { type: 'string' },
-      'content-commit': { type: 'string' }, 'program-commit': { type: 'string' }, version: { type: 'string' }, run: { type: 'string' },
     } });
     const [command, operand, id, ...extras] = positionals;
     if (values.help) { show(help, !!values.json); return; }
@@ -302,12 +300,6 @@ export async function runCli(args: string[]) {
       }));
       return;
     }
-    if (command === 'publish' && operand === 'adopt') {
-      const account = await publishingAccount(values.account);
-      output(await adoptDeployment(store, adoptionInput.parse({ accountId: account.id, worker: values.worker, url: values.url,
-        directory: values.source, contentCommit: values['content-commit'], programCommit: values['program-commit'], versionId: values.version, run: values.run })));
-      return;
-    }
     const input = () => z.looseObject({}).parse(parse(values.input, '--input'));
     let request: unknown;
     switch (command) {
@@ -346,7 +338,7 @@ export async function runCli(args: string[]) {
         break;
       }
       case 'publish': {
-        if (operand !== 'prepare') throw new StudioError(400, '请选择 publish prepare、publish apply 或 publish adopt');
+        if (operand !== 'prepare') throw new StudioError(400, '请选择 publish prepare 或 publish apply');
         const account = values['dry-run'] ? undefined : await publishingAccount(values.account);
         const selected = values.select ? parse(values.select, '--select') : [];
         if (values.select && Array.isArray(selected) && !selected.length && !values.full) throw new StudioError(400, '请至少选择一项发布内容');

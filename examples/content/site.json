@@ -11,7 +11,7 @@
   },
   "email": "hello@cairn.example",
   "avatarMediaId": "pine",
-  "heroMediaId": "pine",
+  "hero": { "light": { "mediaId": "pine" } },
   "whispers": [
     {
       "zh": "今天也要记得存档。",

@@ -126,9 +126,8 @@ export function restoreBackup(store: ContentStore, directory: string) {
   const baseline = new ContentStore(source.path('public-baseline'));
   if (receipt) {
     baseline.site();
-    copyPaths(baseline, new ContentStore(store.path(`${snapshotPath(receipt.accountId, receipt.worker)}/input`)));
-    const { snapshotDir: _snapshotDir, ...restoredReceipt } = receipt;
-    recordReceipt(store, restoredReceipt, true);
+    copyPaths(baseline, new ContentStore(store.path(`${snapshotPath(receipt.accountId, receipt.worker)}/snapshots/${receipt.id}/input`)));
+    recordReceipt(store, receipt, true);
   }
   const media = [...externalMedia(source), ...(receipt ? externalMedia(baseline) : [])];
   const objectKeys = [...metadata.objectKeys ?? [], ...media.flatMap(item => item.objectKey ? [item.objectKey] : [])];

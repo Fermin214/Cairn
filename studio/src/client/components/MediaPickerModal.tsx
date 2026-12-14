@@ -19,7 +19,7 @@ export function MediaThumb({ media, alt = '' }: { media?: Media; alt?: string })
   </span>;
 }
 
-export const useMedia = () => useData(() => api<MediaListEntry[]>('/entities/media'));
+export const useMedia = () => useData<MediaListEntry[]>('/entities/media');
 
 export function MediaMonthGrid({ entries, render, picker }: {
   entries: MediaListEntry[]; render(entry: MediaListEntry): ReactNode; picker?: boolean;

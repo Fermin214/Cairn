@@ -1,4 +1,4 @@
-import { useImperativeHandle, useRef, useState } from 'react';
+import { lazy, Suspense, useImperativeHandle, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
 import { PanelRight } from 'lucide-react';
 import type { Locale } from '@cairn/shared';
@@ -9,10 +9,14 @@ import type { useWritingUploads } from './useWritingUploads.ts';
 import { api } from '../api.ts';
 import { useStudio } from '../context.ts';
 import { MediaPickerModal } from './MediaPickerModal.tsx';
-import { MarkdownEditor } from './MarkdownEditor.tsx';
 import type { EditorHandle, MediaInsert } from './MarkdownEditor.tsx';
-import { usePublication } from './PublishDialog.tsx';
+import { usePublication } from './usePublication.tsx';
 import { AutoTextarea, Button, LanguageSwitch, SaveState, TranslateButton } from './ui.tsx';
+import '../styles/writing.css';
+
+import { editor, preloadMarkdownEditor } from './editor-loader.ts';
+
+const LazyEditor = lazy(preloadMarkdownEditor);
 
 export type PaperHandle = { addMedia(): void; locateMedia(id: string, locale: Locale): void };
 
@@ -34,6 +38,7 @@ export function WritingPaper({ label, back, save, promote, previewPath, reload, 
   ref?: Ref<PaperHandle>;
 }) {
   const { bilingual, notify, refresh } = useStudio();
+  const [MarkdownEditor] = useState(() => editor?.MarkdownEditor ?? LazyEditor);
   const [language, setLanguage] = useState<Locale | 'split'>(bilingual ? initialLanguage : 'zh');
   const [active, setActive] = useState<Locale>(bilingual ? initialLanguage : 'zh');
   const [picker, setPicker] = useState<MediaInsert>();
@@ -117,9 +122,9 @@ export function WritingPaper({ label, back, save, promote, previewPath, reload, 
             track={task => { translation.current = task; }}
             onResult={text => translationSource?.save ? translationSource.save(text) : updateBody('en', (english.frontmatter || chinese.frontmatter) + text)} />}
           </div>
-          {source?.(locale) ?? <MarkdownEditor ref={editor => { if (editor) editors.current[locale] = editor; }} value={body[locale] ?? ''} english={locale === 'en'} video={album}
+          {source?.(locale) ?? <Suspense fallback={<div className="markdown-paper" />}><MarkdownEditor ref={editor => { if (editor) editors.current[locale] = editor; }} value={body[locale] ?? ''} english={locale === 'en'} video={album}
             pickMedia={insert => setPicker(() => insert)}
-            onChange={text => updateBody(locale, text)} trackUpload={uploads.track} />}
+            onChange={text => updateBody(locale, text)} trackUpload={uploads.track} /></Suspense>}
         </div>)}
         </div>
       </div>

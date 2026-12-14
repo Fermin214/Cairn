@@ -18,7 +18,7 @@ function blankSite() {
   cpSync(join(demo, 'site.json'), join(fixture, 'site.json'));
   const site = JSON.parse(readFileSync(join(fixture, 'site.json'), 'utf8'));
   delete site.avatarMediaId;
-  delete site.heroMediaId;
+  delete site.hero;
   write(['site.json'], site);
   return fixture;
 }
@@ -45,9 +45,9 @@ describe('public content', () => {
       'game-a': { tier: 'playing' }, 'game-b': { tier: 'fond' }, 'game-c': { tier: 'playing', playing: false },
     })) write(['games', `${id}.json`], { id, ...game, ...state });
     write(['now.json'], [
-      { id: 'a', kind: 'game', prefix: { zh: '最近玩', en: 'Lately playing' }, title: { zh: '《游戏》', en: 'Game' }, suffix: { zh: '的续作', en: 'again' } },
-      { id: 'b', kind: 'book', title: { zh: '读' } },
-      { id: 'c', kind: 'game', active: false, text: { zh: '新版《近况》' } },
+      { id: 'a', active: true, text: { zh: '最近玩《游戏》的续作', en: 'Lately playing **Game** again' } },
+      { id: 'b', text: { zh: '读' } },
+      { id: 'c', active: false, text: { zh: '新版《近况》' } },
     ]);
     write(['articles', 'example', 'meta.json'], {
       id: 'example', slug: 'example', category: 'essay', date: '2026-12-10', title: { zh: '示例' },
@@ -76,8 +76,8 @@ describe('public content', () => {
   });
 
   it.each([
-    ['postId', { id: 'game', kind: 'game', title: { en: 'Game' }, postId: 'missing' }],
-    ['gameId', { id: 'game', kind: 'game', title: { en: 'Game' }, gameId: 'missing' }],
+    ['postId', { id: 'game', text: { en: 'Game' }, postId: 'missing' }],
+    ['gameId', { id: 'game', text: { en: 'Game' }, gameId: 'missing' }],
   ])('reports a missing %s', (key, item) => {
     const directory = blankSite();
     write(['now.json'], [item]);
@@ -220,8 +220,8 @@ describe('public content', () => {
     const original = loadContent(directory).site;
     const site = { ...original, articleCategories: [{ id: 'field-notes', label: { en: 'Field Notes' } }],
       albumCategories: [{ id: 'night', label: { en: 'Night' } }],
-      sections: { writing: { enabled: false }, games: { enabled: false }, gallery: { enabled: false },
-        notes: { enabled: false }, projects: { enabled: false }, about: { enabled: false } },
+      sections: { writing: { nav: false }, games: { nav: false }, gallery: { nav: false },
+        notes: { public: false }, projects: { public: false }, about: { public: false } },
     };
     write(['site.json'], site);
     const article = { id: 'example', slug: 'example', date: '2026-12-10', title: { en: 'Title' }, description: { en: 'Text' } };

@@ -235,7 +235,7 @@ export class ObsidianMigration {
       const sourceCategory = text(metadata.category);
       const categoryMatches = categories.filter(item => [item.id, item.label.zh, item.label.en].some(value => value?.trim().toLowerCase() === sourceCategory.toLowerCase()));
       const category = existing?.data.category ?? (categoryMatches.length === 1 ? categoryMatches[0].id : undefined);
-      if (!category) issues.push(sourceCategory ? `分类待映射：${sourceCategory}` : '请选择迁入分类');
+      if (!category && sourceCategory) issues.push(`原分类：${sourceCategory}`);
       if (this.rows.some(row => row.id === id && row.locale === locale) || existing?.body?.[locale] && !previous) issues.push('来源 ID 与同语言稿件重复');
       if (previous && previous.original !== original && (existing?.body?.[locale] ?? '') !== previous.cairn) issues.push('两边都改过，请从文章属性查看并接力');
       const state = previous?.original === original ? 'existing' : issues.length ? 'review' : 'ready';
@@ -453,6 +453,7 @@ export class ObsidianMigration {
               mkdirSync(store.path('articles'), { recursive: true });
               if (store.list('articles').some(existingItem => existingItem.data.slug === resolvedSlug)) throw new StudioError(409, '网址已被使用，请更换别名');
               renameSync(temporary.path(`articles/${row.id}`), store.path(`articles/${row.id}`));
+              store.invalidate(`articles/${row.id}`);
             } finally { rmSync(staging, { recursive: true, force: true }); }
           }
           saveOrigin(store, record, assets);

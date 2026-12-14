@@ -1,5 +1,5 @@
 import type { Entry, WritingPage } from '../../contracts.ts';
-import { getEntry } from '../api.ts';
+import { entryPath } from '../api.ts';
 import { useData, useStudio } from '../context.ts';
 import { WritingPaper } from '../components/WritingPaper.tsx';
 import { useWritingEntry } from '../components/WritingControls.tsx';
@@ -15,7 +15,7 @@ function PageEditor({ initial, label }: { initial: Entry<WritingPage>; label: st
 
 export function WritingPageView({ kind, title }: { kind: WritingPage; title: string }) {
   const { overview } = useStudio();
-  const entry = useData(() => getEntry(kind));
+  const entry = useData<Entry<typeof kind>>(entryPath(kind));
   const label = overview?.sections?.[kind]?.label?.zh ?? title;
   return overview && entry ? <PageEditor initial={entry} label={label} /> : <Header title={label} />;
 }

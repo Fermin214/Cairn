@@ -32,7 +32,10 @@ export function cfError(error: unknown) {
   if (/re-authenticate|unauthorized|login was rejected/i.test(text)) return new StudioError(401, 'Cloudflare 登录已失效，请重新连接。');
   if (/forbidden|insufficient|permission|10000|10001/i.test(text)) return new StudioError(403, 'Cloudflare 账号权限不足，请核对授权范围。');
   if (/unknown argument|unknown command|invalid cf oauth scope|cannot find module/i.test(text)) return new StudioError(500, 'Cloudflare 工具版本不兼容，请重新运行 npm ci。');
-  return new StudioError(502, 'Cloudflare 操作失败，请检查网络后重试。');
+  const httpStatus = text.match(/\b(?:HTTP|status(?: code)?)\s*[:=]?\s*([45]\d{2})\b/i)?.[1];
+  const code = text.match(/\b(?:ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|UND_ERR_[A-Z_]+)\b/)?.[0]
+    ?? (/fetch failed|network (?:error|request failed)/i.test(text) ? 'CF_NETWORK' : undefined);
+  return Object.assign(new StudioError(502, 'Cloudflare 操作失败，请检查网络后重试。'), { httpStatus: httpStatus && Number(httpStatus), code });
 }
 
 export async function cfAccounts(run: (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; timeout: number }) => Promise<{ stdout: string }> = runFile): Promise<CloudflareAccount[]> {

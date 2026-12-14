@@ -761,7 +761,7 @@ try {
   const importing = page.getByRole('dialog', { name: '导入清单' });
   await importing.getByText(/缺失.png · 缺少图片/).waitFor();
   assert.equal(await field(importing, '为未分类稿件指定分类').count(), 0);
-  await field(importing, '分类').selectOption({ index: 1 });
+  assert.equal(await field(importing, '分类').inputValue(), store.site().articleCategories[0].id);
   await capture(page, '1440-import-dialog');
   await importing.getByRole('checkbox', { name: '散步手记', exact: true }).check();
   await button(importing, '导入 1 篇').click();
@@ -965,7 +965,7 @@ try {
   await save;
   assert.equal(store.get('now', 'index')?.data.find(item => item.text.zh === '新增近况测试')?.status, 'published');
   const previousHero = store.get('site', 'index')!;
-  store.save('site', 'index', { data: { ...previousHero.data, heroAlt: { zh: '旧图描述', en: 'Previous image' } } });
+  store.save('site', 'index', { data: { ...previousHero.data, hero: { ...previousHero.data.hero, light: { ...previousHero.data.hero!.light!, alt: { zh: '旧图描述', en: 'Previous image' } } } } });
   await view(page, 'home');
   await homePanel(page, '主图');
   const hero = page.locator('.hero-fields .cover-frame').first();
@@ -974,8 +974,8 @@ try {
   await hero.locator('img[src^="/api/media/media-"]').waitFor();
   await hero.hover();
   await savedHero;
-  assert.notEqual(store.get('site', 'index')?.data.hero?.light?.mediaId, previousHero.data.heroMediaId);
-  assert.equal(store.get('site', 'index')?.data.heroAlt, undefined);
+  assert.notEqual(store.get('site', 'index')?.data.hero?.light?.mediaId, previousHero.data.hero?.light?.mediaId);
+  assert.equal(store.get('site', 'index')?.data.hero?.light?.alt, undefined);
   await capture(page, '1440-home');
   await homePanel(page, '首页组合');
   await page.getByRole('heading', { name: '首页区块标题' }).scrollIntoViewIfNeeded();
@@ -996,15 +996,15 @@ try {
   await field(page, '文章显示名').fill('Field Journal');
   await field(page, '显示动态').uncheck();
   await capture(page, '1440-settings');
-  await field(page, '启用 Artalk').check();
+  await field(page, 'Artalk 评论').check();
   await field(page, 'Artalk 服务地址').fill('https://artalk.test');
-  await field(page, '启用 Umami').check();
+  await field(page, 'Umami 访问统计').check();
   await field(page, '统计模式').selectOption('cloud');
   await field(page, '网站标识').fill('d84237be-37cb-4095-a4bc-fdde3350193f');
-  await field(page, '启用 Moerise 导入').check();
+  await field(page, 'Moerise 导入').check();
   await field(page, 'Moerise 服务地址').fill('https://moerise.test');
   await field(page, '只读令牌').fill('fixture-token');
-  await field(page, '启用英文翻译').check();
+  await field(page, '英文翻译服务').check();
   await field(page, '翻译接口地址').fill('http://127.0.0.1:3000/v1');
   await field(page, '模型名称').fill('fixture-model');
   await field(page, 'Umami 访问令牌').fill('fixture-umami');

@@ -125,7 +125,7 @@ function writeFields(store: ContentStore, changes: z.infer<typeof changeSchema>[
     }
   }
   if (changedSite) store.save('site', 'index', site);
-  for (const entry of articles.values()) writeJson(store.path(store.files('articles', entry.key)[0]), entry.data);
+  for (const entry of articles.values()) store.writeJson(store.files('articles', entry.key)[0], entry.data);
 }
 
 const proposals = '.cairn/proposals';

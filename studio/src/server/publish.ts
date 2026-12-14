@@ -18,6 +18,10 @@ export function describeChange(entry: Entry): PendingChange & { kind: Kind } {
 }
 
 export function validate(store: ContentStore, onlyPublic = false) {
+  return store.remember(`validate:${onlyPublic}`, () => validateContent(store, onlyPublic));
+}
+
+function validateContent(store: ContentStore, onlyPublic: boolean) {
   try { loadContent(store.root, { includeDrafts: false }); }
   catch (error) {
     if (error instanceof Error && error.cause) throw error;

@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import type { Article, Locale } from '@cairn/shared';
 import { readingMinutes, splitMarkdown } from '@cairn/shared/markdown';
 import type { Entry } from '../../contracts.ts';
-import { api, getEntry } from '../api.ts';
+import { entryPath, api } from '../api.ts';
 import { useData, useEntries, useStudio } from '../context.ts';
 import { CategoryDialog, categoryOptions } from '../components/CategoryDialog.tsx';
 import { DateField } from '../components/DateField.tsx';
@@ -13,7 +13,7 @@ import { recoverNewEntries } from '../components/useAutosave.ts';
 import { draftWritingFields, hasBody, savedSlug, SlugField, useWritingEntry, useWritingProperties, WritingCategories } from '../components/WritingControls.tsx';
 import { droppedNotes, useObsidianImport } from '../components/ObsidianImport.tsx';
 import { SharedBody, useWritingSources, WritingSourceControls } from '../components/WritingSource.tsx';
-import { usePublication } from '../components/PublishDialog.tsx';
+import { usePublication } from '../components/usePublication.tsx';
 import { CoverFrame } from '../components/CoverFrame.tsx';
 import { Button, Check, Header, Language, Localized, newKey, optionalText, Select, showText, Tabs, today } from '../components/ui.tsx';
 import { useEntryAction } from '../components/useEntryAction.ts';
@@ -119,7 +119,7 @@ function ArticleEditor({ initial, site, articles }: {
 
 export function ArticlesView() {
   const articles = useEntries('articles');
-  const site = useData(() => getEntry('site'));
+  const site = useData<Entry<'site'>>(entryPath('site'));
   const { bilingual, refresh, notify, entryKey, overview, navigate } = useStudio();
   const [filter, setFilter] = useState(entryKey === ':missing' ? ':missing' : 'all');
   const [query, setQuery] = useState('');

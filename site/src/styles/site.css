@@ -674,7 +674,7 @@ a.signal-highlight:hover {
 }
 
 .home-game-cover .game-cover-typo {
-  font-size: 38px;
+  font-size: 2.62rem;
 }
 
 .home-game-title {
@@ -1040,7 +1040,7 @@ a.signal-highlight:hover {
   align-items: center;
   justify-content: center;
   font-family: var(--font-serif);
-  font-size: 42px;
+  font-size: 2.9rem;
   color: var(--accent);
   background: linear-gradient(160deg, var(--surface) 0%, var(--bg) 100%);
 }
@@ -1785,15 +1785,13 @@ p.missing-media { padding: 12px; text-align: center; }
 
 .footer-brand {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
   line-height: 1.5;
 }
 
 .footer-brand-title {
-  display: inline-flex;
-  align-items: center;
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: var(--text-ui);
   font-weight: 400;
   line-height: 1.5;
@@ -1801,8 +1799,7 @@ p.missing-media { padding: 12px; text-align: center; }
 }
 
 .footer-brand-year {
-  display: inline-flex;
-  align-items: center;
+  font-family: var(--font-sans);
   font-size: var(--text-ui);
   line-height: 1.5;
   color: var(--ink-faint);

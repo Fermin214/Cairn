@@ -21,7 +21,7 @@ export const navPositions = ['header', 'footer'] as const;
 export type NavPosition = typeof navPositions[number];
 export const movableNavSections = ['projects', 'about'] as const;
 export type MovableNavSection = typeof movableNavSections[number];
-const sectionOptions = z.object({ enabled: z.boolean().optional(), public: z.boolean().optional(), nav: z.boolean().optional(), label: localized.optional() });
+const sectionOptions = z.object({ public: z.boolean().optional(), nav: z.boolean().optional(), label: localized.optional() });
 const movableSectionOptions = sectionOptions.extend({ navPosition: z.enum(navPositions).optional() });
 export const homeBlocks = ['intro', 'now', 'writing', 'gallery', 'games'] as const;
 export const homeContentBlocks = ['writing', 'games', 'gallery'] as const;
@@ -45,21 +45,19 @@ export function resolveHomeConfig(site: Pick<Site, 'home' | 'sections'>) {
       .filter((block): block is { key: HomeContentBlock; limit?: number } =>
         block.key === 'writing' || block.key === 'games' || block.key === 'gallery')
       .map(block => ({ key: block.key, limit: block.limit ?? defaults.find(item => item.key === block.key)!.limit }))
-    : defaults.filter(block => sectionVisibility(site, block.key).home);
+    : defaults.filter(block => sectionVisibility(site, block.key).public);
   return { cardOnly, showNow, blocks };
 }
 
 export function sectionVisibility(site: Pick<Site, 'sections'>, key: Section) {
   const section = site.sections?.[key];
-  const legacyHidden = section?.enabled === false;
   const movable = key === 'projects' || key === 'about';
   const navPosition: NavPosition = movable
     ? ((section && 'navPosition' in section && section.navPosition) || 'footer')
     : 'header';
   return {
-    public: section?.public ?? (!legacyHidden || ['writing', 'games', 'gallery'].includes(key)),
-    nav: section?.nav ?? !legacyHidden,
-    home: !legacyHidden,
+    public: section?.public ?? true,
+    nav: section?.nav ?? true,
     navPosition,
   };
 }
@@ -78,8 +76,6 @@ export const siteSchema = z.object({
   description: translations.default({}),
   email: z.email().optional(),
   avatarMediaId: id.optional(),
-  heroMediaId: id.optional(),
-  heroAlt: localized.optional(),
   hero: z.object({ light: heroImage.optional(), dark: heroImage.optional(), size: z.enum(heroSizes).optional() }).optional(),
   copyright: z.object({ hidden: z.boolean().optional(), startYear: z.number().int().min(1970).max(9999).optional() }).optional(),
   home: z.object({
@@ -133,23 +129,7 @@ const nowItem = z.object({
   status: publication,
 });
 
-export const nowSchema = z.array(z.preprocess(value => {
-  if (!value || typeof value !== 'object') return value;
-  const legacy = value as { active?: boolean; kind?: string; text?: unknown; prefix?: unknown; title?: unknown; suffix?: unknown };
-  const active = legacy.active ?? (legacy.kind === 'game');
-  if (legacy.text !== undefined) return { ...value, active };
-  const parts = [legacy.prefix, legacy.title, legacy.suffix].map(part => localized.optional().safeParse(part));
-  if (!parts[1].success || !parts[1].data || parts.some(part => !part.success)) return value;
-  const [prefix, title, suffix] = parts.map(part => part.data);
-  return { ...value, active, text: Object.fromEntries(locales.filter(locale => title?.[locale] || prefix?.[locale] || suffix?.[locale]).map(locale => {
-    const name = localize(title!, locale);
-    const emphasis = /^《.+》$|^\*\*.+\*\*$/.test(name) ? name : `**${name}**`;
-    const ending = suffix ? localize(suffix, locale) : '';
-    const gap = locale === 'en' ? ' ' : '';
-    return [locale, [prefix && localize(prefix, locale), emphasis, ending && (locale === 'zh' && ending.startsWith('·') ? ` ${ending}` : ending)]
-      .filter(Boolean).join(gap)];
-  })) };
-}, nowItem));
+export const nowSchema = z.array(nowItem);
 
 export const publishedArticleSchema = z.object({
   id,

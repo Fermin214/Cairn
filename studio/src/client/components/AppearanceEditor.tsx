@@ -441,7 +441,7 @@ export function AppearanceEditor({
   onPreview?(css: string): void;
   onStatusChange?(status: SaveStatus): void;
 }) {
-  const value = useData(() => api<Appearance & { history: History[] }>('/appearance'));
+  const value = useData<Appearance & { history: History[] }>('/appearance');
   return value ? (
     <Editor
       initial={value}

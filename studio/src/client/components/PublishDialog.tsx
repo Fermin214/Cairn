@@ -4,6 +4,7 @@ import { api, ApiError } from '../api.ts';
 import { useStudio } from '../context.ts';
 import { discardIncompleteDrafts, findIncompleteDraftsForPublish } from './incompleteDrafts.ts';
 import type { IncompletePublishItem } from './incompleteDrafts.ts';
+import { PublishFailureDetails } from './PublishLog.tsx';
 import { Button, Modal, Select, TextField } from './ui.tsx';
 
 type ArticleVisibility = { bilingual: boolean; writing: boolean };
@@ -27,7 +28,7 @@ const progressPercent: Record<PublishProgress['stage'], number> = {
   failed: 100,
 };
 
-function PublishDialog({ promote, articles, close, finish, beforePublish }: { promote: PublishOptions['promote']; articles?: string[]; close(): void; finish(accessible?: boolean): Promise<void>; beforePublish?(): Promise<boolean> }) {
+export function PublishDialog({ promote, articles, close, finish, beforePublish }: { promote: PublishOptions['promote']; articles?: string[]; close(): void; finish(): Promise<void>; beforePublish?(): Promise<boolean> }) {
   const { overview, flushEdits, navigate } = useStudio();
   const [incompleteItems, setIncompleteItems] = useState<IncompletePublishItem[]>([]);
   const last = overview?.publication?.last;
@@ -52,6 +53,7 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
   const [resumedPublish, setResumedPublish] = useState(activeRunning);
   const [progress, setProgress] = useState<PublishProgress | undefined>(activeRunning ? overview?.activePublish : undefined);
   const [error, setError] = useState('');
+  const [failedPublish, setFailedPublish] = useState<string>();
   useEffect(() => {
     if (!publishing) return;
     let active = true;
@@ -62,11 +64,12 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
         if (resumedPublish && state.stage === 'done') {
           setPublishing(false);
           setResumedPublish(false);
-          void finishRef.current(state.accessOk);
+          void finishRef.current();
         } else if (resumedPublish && state.stage === 'failed') {
           setPublishing(false);
           setResumedPublish(false);
           setError(state.error || '发布失败');
+          setFailedPublish(state.id);
         }
       }).catch(() => {});
     };
@@ -75,7 +78,7 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
     return () => { active = false; clearInterval(timer); };
   }, [publishing, resumedPublish]);
   async function task(work: () => Promise<void>) {
-    setBusy(true); setError('');
+    setBusy(true); setError(''); setFailedPublish(undefined);
     try { await work(); }
     catch (error) { setError((error as Error).message); }
     finally { setBusy(false); }
@@ -259,32 +262,18 @@ function PublishDialog({ promote, articles, close, finish, beforePublish }: { pr
             setPublishing(true);
             setProgress({ id: candidate.id, worker: cleanWorker, stage: 'deploying', message: '正在发布到 Cloudflare…', startedAt: Date.now(), updatedAt: Date.now() });
             try {
-              const result = await api<{ access?: { ok: boolean }[] }>('/publish', 'POST', { id: candidate.id });
-              await finish(result.access?.every(check => check.ok));
+              await api('/publish', 'POST', { id: candidate.id });
+              await finish();
+            } catch (error) {
+              setFailedPublish(candidate.id);
+              throw error;
             } finally {
               setPublishing(false);
             }
           })}>{busy ? '正在发布…' : '确认发布'}</Button></div>
       </>}
       {error && <p role="alert" className="field-error">{error}{error.includes('开通 workers.dev') && <> <a href="https://dash.cloudflare.com/" target="_blank" rel="noreferrer">打开 Cloudflare 控制台</a></>}</p>}
+      {failedPublish && <PublishFailureDetails id={failedPublish} />}
     </div>
   </Modal>;
-}
-
-export function usePublication(options: PublishOptions = {}, { beforePrepare, beforePublish, reload }: {
-  beforePrepare?(): Promise<boolean>; beforePublish?(): Promise<boolean>; reload?(): Promise<void>;
-} = {}) {
-  const { notify, refresh } = useStudio();
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  return { busy, prepare: async () => {
-    setBusy(true);
-    try { if (!beforePrepare || await beforePrepare()) setOpen(true); }
-    catch (error) { notify((error as Error).message, true); }
-    finally { setBusy(false); }
-  }, dialog: open && <PublishDialog promote={options.promote} articles={options.articles} beforePublish={beforePublish} close={() => setOpen(false)} finish={async accessible => {
-    setOpen(false);
-    if (reload) await reload();
-    refresh(); notify(accessible === false ? '已成功部署上线，边缘域名正在生效，可稍后从概览点击「访问线上站」打开。' : '已发布');
-  }} /> };
 }

@@ -31,21 +31,11 @@ describe('design system', () => {
   });
 
   it('uses type-scale tokens instead of pixel font sizes', () => {
-    expect(matches(styles, /font-size:\s*[\d.]+px/)).toEqual([
-      'site/src/components/EditSelection.astro: font-size: 13.5px;',
-      'site/src/styles/darkroom.css: .lightbox-note { color: rgba(231, 228, 220, 0.52); font-size: 12.5px; }',
-      'site/src/styles/site.css: font-size: 38px;',
-      'site/src/styles/site.css: font-size: 42px;',
-      'studio/src/client/styles/studio.css: .import-slug-input { display: inline-flex; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 2px; font-family: var(--font-mono); font-size: 13px; }',
-      'studio/src/client/styles/studio.css: .publish-url-preview { font-family: var(--font-mono); font-size: 13px; color: var(--ink-muted); overflow-wrap: anywhere; }',
-    ]);
+    expect(matches(styles, /font-size:\s*[\d.]+px/)).toEqual([]);
   });
 
   it('does not use text arrows in interface copy', () => {
-    expect(matches(ui, /[←→↑↗]/)).toEqual([
-      'studio/src/client/components/ObsidianImport.tsx: {item.previousPath && <span className="meta">{item.previousPath} →</span>}',
-      "studio/src/client/views/SettingsView.tsx: <p key={idx} className=\"meta\">[{item.partition}] 合并：{item.before.join(' + ')} → {item.after}</p>",
-    ]);
+    expect(matches(ui, /[←→↑↗]/)).toEqual([]);
   });
 
   it('shares color tokens between the site and the studio', () => {

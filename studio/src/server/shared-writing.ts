@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import { parseMarkdown, splitMarkdown } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
 import { visit } from 'unist-util-visit';
-import { assertInsideRoot, hash, StudioError, writeJson, writeText } from './fs-utils.ts';
+import { assertInsideRoot, hash, StudioError } from './fs-utils.ts';
 import { decodeImagePath, obsidianEmbed, obsidianImage } from './obsidian.ts';
 import type { ContentStore } from './store.ts';
 
@@ -109,10 +109,10 @@ export function sharedWriting(root: WritingRoot) {
         const path = destination.path(`assets/${file}`);
         mkdirSync(dirname(path), { recursive: true });
         writeFileSync(path, bytes);
-        writeJson(destination.path(`media/${id}.json`), { ...metadata, id, file, status: 'published', hash: hash(bytes) });
+        destination.writeJson(`media/${id}.json`, { ...metadata, id, file, status: 'published', hash: hash(bytes) });
       }
       const path = destination.files('articles', link.articleId)[link.locale === 'zh' ? 1 : 2];
-      writeText(destination.path(path), projected);
+      destination.writeText(path, projected);
       return { body: projected, media: [...files.keys()] };
     },
   };

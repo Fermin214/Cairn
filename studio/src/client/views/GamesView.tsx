@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import type { Game } from '@cairn/shared';
 import type { Entry } from '../../contracts.ts';
-import { getEntry } from '../api.ts';
+import { entryPath } from '../api.ts';
 import { useData, useEntries, useEntryOrder, useEntrySelection, useStudio } from '../context.ts';
 import { DeleteButton, Publication, RowDelete } from '../components/EntryControls.tsx';
 import { InlineCopy } from '../components/InlineCopy.tsx';
 import { MediaThumb } from '../components/MediaPickerModal.tsx';
 import { CoverFrame } from '../components/CoverFrame.tsx';
 import { useLeavePrompt } from '../components/useLeavePrompt.tsx';
-import { Button, Check, Header, Language, Localized, Modal, newKey, optionalText, SaveState, Select, showText, SortableList, TextField, useLanguageChoice } from '../components/ui.tsx';
+import { Button, Check, Header, Language, Localized, Modal, newKey, optionalText, SaveState, Select, showText, TextField, useLanguageChoice } from '../components/ui.tsx';
+import { SortableList } from '../components/SortableList.tsx';
 import { useEntryAction } from '../components/useEntryAction.ts';
 import { useAutosave } from '../components/useAutosave.ts';
 import { useWritingUploads } from '../components/useWritingUploads.ts';
@@ -67,7 +68,7 @@ export function GamesView() {
   const media = useEntries('media');
   const [year, setYear] = useState('all');
   const [edit, setEdit] = useEntrySelection(entries);
-  const site = useData(() => getEntry('site'));
+  const site = useData<Entry<'site'>>(entryPath('site'));
   const years = [...new Set(entries?.map(({ data }) => data.year) ?? [])].sort((a, b) => b - a);
   const games = (ordered ?? []).filter(({ data }) => year === 'all' || String(data.year) === year)
     .sort((a, b) => b.data.year - a.data.year || a.data.order - b.data.order || a.key.localeCompare(b.key));

@@ -24,7 +24,7 @@ export function contentAssetPath(directory: string, file: string, staged = false
 
 type Translations = Partial<Record<Locale, string>>;
 const referenceKeys = {
-  mediaId: 'media', coverMediaId: 'media', avatarMediaId: 'media', heroMediaId: 'media',
+  mediaId: 'media', coverMediaId: 'media', avatarMediaId: 'media',
   posterMediaId: 'media', gameId: 'games', postId: 'articles',
 } as const;
 

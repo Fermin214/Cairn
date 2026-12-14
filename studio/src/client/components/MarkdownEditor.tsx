@@ -16,7 +16,6 @@ import type { MediaImportResult } from '../../contracts.ts';
 import { importMedia, importSingleMedia, mediaImportMessage, mediaUrl } from '../api.ts';
 import { useStudio } from '../context.ts';
 import { EditorToolbar, slashMenu } from './EditorFormat.tsx';
-import '../styles/writing.css';
 
 export type MediaInsert = (items: Media[]) => void;
 export type EditorHandle = { pick(): void; locate(id: string): void };
@@ -70,6 +69,7 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
   useLayoutEffect(() => { latest.current = { onChange, notify, refresh, frontmatter, pickMedia, trackUpload }; });
   useLayoutEffect(() => {
     let mounted = true;
+    let pendingPreviews: File[] = [];
     const crepe = new Crepe({
       root: host.current, defaultValue: source.current, preserveSource: true,
       features: { [feature.Latex]: false, [feature.BlockEdit]: false },
@@ -103,6 +103,13 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
         id, 'aria-label': english ? 'English body' : '正文', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'false',
       } }));
       ctx.update(uploadConfig.key, previous => ({ ...previous, enableHtmlFileUploader: true,
+        getInsertPos(event, ctx, pos) {
+          pendingPreviews = event instanceof DragEvent
+            ? [...event.dataTransfer?.files ?? []].filter(file => file.type.startsWith('image/')) : [];
+          if (!pendingPreviews.length) return pos;
+          const drop = ctx.get(editorViewCtx).state.doc.resolve(pos);
+          return drop.depth === 1 && drop.parent.isTextblock && !drop.parent.content.size ? drop.after(1) : pos;
+        },
         uploader(files) {
           const accepted: File[] = [];
           const unsupported: MediaImportResult['failed'] = [];
@@ -123,10 +130,22 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
           return task;
         },
         uploadWidgetFactory(pos, spec) {
-          const text = document.createElement('span');
-          text.className = 'meta';
-          text.textContent = '正在上传…';
-          return Decoration.widget(pos, text, spec);
+          const preview = document.createElement('span');
+          const urls = pendingPreviews.map(file => URL.createObjectURL(file));
+          pendingPreviews = [];
+          if (urls.length) {
+            preview.className = 'upload-preview';
+            for (const url of urls) {
+              const image = document.createElement('img');
+              image.alt = '';
+              image.src = url;
+              preview.append(image);
+            }
+          } else {
+            preview.className = 'meta';
+            preview.textContent = '正在上传…';
+          }
+          return Decoration.widget(pos, preview, { ...spec, destroy: () => urls.forEach(url => URL.revokeObjectURL(url)) });
         },
       }));
     });

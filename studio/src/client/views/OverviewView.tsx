@@ -5,7 +5,8 @@ import { api, mediaUrl } from '../api.ts';
 import { useStudio } from '../context.ts';
 import { Publication } from '../components/EntryControls.tsx';
 import { Button, Header } from '../components/ui.tsx';
-import { usePublication } from '../components/PublishDialog.tsx';
+import { PublishFailureDetails } from '../components/PublishLog.tsx';
+import { usePublication } from '../components/usePublication.tsx';
 import { WorkspaceDialog } from '../components/WorkspaceDialog.tsx';
 
 const kinds: Record<PendingChange['kind'], string> = {
@@ -38,7 +39,7 @@ export function OverviewView() {
         setLivePublish(state ?? undefined);
         if (!state || state.stage === 'done' || state.stage === 'failed') {
           refresh();
-          if (state?.stage === 'done') notify(state.accessOk === false ? '已成功部署上线，边缘域名正在生效，可稍后点击「访问线上站」打开。' : '已发布');
+          if (state?.stage === 'done') notify('已发布');
           else if (state?.stage === 'failed') notify(state.error || '发布失败', true);
         }
       }).catch(() => {});
@@ -113,6 +114,7 @@ export function OverviewView() {
         onClick={() => void publication.prepare()}>{state === 'new' ? '准备首发' : '发布'}</Button>}
     </>} />
     <div className="overview">
+      {live?.url && !overview?.siteUrl && <p className="meta">默认地址 {live.url}</p>}
       {overview?.usingExampleContent && showSetup && <section className="workspace-intro split">
         <h2>开始建你的个人站</h2>
         <div className="actions"><Button primary onClick={() => setSetup(true)}>选择内容文件夹</Button>
@@ -149,6 +151,7 @@ export function OverviewView() {
           <div className="publish-progress-fill" style={{ width: `${({ uploading: 25, deploying: 55, verifying: 80, finalizing: 92, done: 100, failed: 100 })[livePublish.stage]}%` }} />
         </div>
       </section>}
+      {livePublish?.stage === 'failed' && <PublishFailureDetails id={livePublish.id} />}
 
       {!overview?.usingExampleContent && state === 'unverified' && !publishRunning && <p className="meta">待核对线上版本</p>}
 

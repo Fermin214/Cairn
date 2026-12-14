@@ -7,7 +7,7 @@ import {
 } from '@cairn/shared';
 import type { Site } from '@cairn/shared';
 import { collections, isWritingCollection, isWritingPage, writingPages } from '../contracts.ts';
-import type { Bilingual, Collection, Entry, Kind, MediaReference } from '../contracts.ts';
+import type { Bilingual, Collection, Entry, Kind, MediaReference, WorkspaceEvent } from '../contracts.ts';
 import { canonicalJson } from '../home-fields.ts';
 import { assertInsideRoot, hash, identifier, readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
 
@@ -36,9 +36,84 @@ export function contentPath(kind: Kind, key: string) {
 
 export class ContentStore {
   readonly root: string;
-  constructor(root: string) { this.root = root; }
+  cached: boolean;
+  version = 0;
+  private entries = new Map<string, Entry | undefined>();
+  private keys = new Map<Collection, string[]>();
+  private derived = new Map<string, { value: unknown } | { error: unknown }>();
+  private snapshots = new Map<string, ContentStore>();
+
+  constructor(root: string, cached = false) { this.root = root; this.cached = cached; }
 
   path(path: string) { return assertInsideRoot(this.root, path); }
+
+  remember<T>(key: string, read: () => T): T {
+    if (!this.cached) return read();
+    let result = this.derived.get(key);
+    if (!result) {
+      try { result = { value: read() }; }
+      catch (error) { result = { error }; }
+      this.derived.set(key, result);
+    }
+    if ('error' in result) throw result.error;
+    return structuredClone(result.value) as T;
+  }
+
+  publishedSnapshot(target: string, input: string) {
+    if (!this.cached) return new ContentStore(input);
+    const previous = this.snapshots.get(target);
+    if (previous?.root === input) return previous;
+    const snapshot = new ContentStore(input, true);
+    this.snapshots.set(target, snapshot);
+    return snapshot;
+  }
+
+  invalidateDerived() {
+    this.derived.clear();
+    this.version++;
+  }
+
+  invalidate(file?: string): WorkspaceEvent['kind'] | undefined {
+    if (!this.cached) return;
+    const [top, name] = file?.split('/') ?? [];
+    if (top?.startsWith('.') || top === 'writing' || top === 'node_modules') return;
+    let kind: WorkspaceEvent['kind'] = 'workspace';
+    if (!top) {
+      this.entries.clear();
+      this.keys.clear();
+    } else if (collections.some(collection => collection === top)) {
+      const collection = top as Collection;
+      if (name) this.entries.delete(`${collection}/${isWritingCollection(collection) ? name : name.replace(/\.json$/, '')}`);
+      else for (const key of this.entries.keys()) if (key.startsWith(`${collection}/`)) this.entries.delete(key);
+      this.keys.delete(collection);
+      kind = collection;
+    } else if (top === 'site.json' || top === 'now.json') {
+      kind = top === 'site.json' ? 'site' : 'now';
+      this.entries.delete(`${kind}/index`);
+    } else if (top === 'pages') {
+      if (name !== 'projects') this.entries.delete('about/index');
+      if (name !== 'about') this.entries.delete('projects/index');
+      if (name === 'about' || name === 'projects') kind = name;
+    } else if (top === 'theme.json' || top === 'theme.css') kind = 'theme';
+    else if (top === 'assets') kind = 'media';
+    this.invalidateDerived();
+    return kind;
+  }
+
+  writeJson(file: string, value: unknown) {
+    this.invalidate(file);
+    writeJson(this.path(file), value);
+  }
+
+  writeText(file: string, value: string) {
+    this.invalidate(file);
+    writeText(this.path(file), value);
+  }
+
+  removeFile(file: string) {
+    this.invalidate(file);
+    rmSync(this.path(file), { force: true });
+  }
 
   files(kind: Kind, key: string) {
     const path = contentPath(kind, key);
@@ -48,6 +123,13 @@ export class ContentStore {
   }
 
   get<K extends Kind>(kind: K, key: string): Entry<K> | undefined {
+    const id = `${kind}/${kind === 'site' || kind === 'now' ? 'index' : key}`;
+    if (!this.cached) return this.read(kind, key);
+    if (!this.entries.has(id)) this.entries.set(id, this.read(kind, key));
+    return structuredClone(this.entries.get(id)) as Entry<K> | undefined;
+  }
+
+  private read<K extends Kind>(kind: K, key: string): Entry<K> | undefined {
     const [first] = this.files(kind, key);
     const hasData = !isWritingPage(kind) && existsSync(this.path(first));
     if (!hasData && kind !== 'now' && !isWritingPage(kind)) return;
@@ -72,11 +154,18 @@ export class ContentStore {
     }
   }
 
-  list<K extends Collection>(kind: K, validOnly = false): Entry<K>[] {
+  listKeys(kind: Collection) {
+    const cached = this.keys.get(kind);
+    if (cached) return [...cached];
     const entries = list(this.path(kind));
     const keys = isWritingCollection(kind) ? entries.filter(entry => entry.isDirectory()).map(entry => entry.name)
       : entries.filter(entry => entry.isFile() && entry.name.endsWith('.json')).map(entry => entry.name.slice(0, -5));
-    return keys.map(key => validOnly ? this.getValid(kind, key) : this.get(kind, key)).filter((entry): entry is Entry<K> => !!entry);
+    if (this.cached) this.keys.set(kind, keys);
+    return [...keys];
+  }
+
+  list<K extends Collection>(kind: K, validOnly = false): Entry<K>[] {
+    return this.listKeys(kind).map(key => validOnly ? this.getValid(kind, key) : this.get(kind, key)).filter((entry): entry is Entry<K> => !!entry);
   }
 
   site() {
@@ -103,17 +192,17 @@ export class ContentStore {
           if (ids.has(category)) continue;
           const target = migration?.[field]?.[category];
           if (!target || !ids.has(target)) throw new StudioError(400, '这个分类仍有内容，请选择迁入分类');
-          const path = this.path(this.files(collection, entry.key)[0]);
-          changes.push({ path, before: readText(path)!, after: { ...entry.data, category: target } });
+          const path = this.files(collection, entry.key)[0];
+          changes.push({ path, before: readText(this.path(path))!, after: { ...entry.data, category: target } });
         }
       }
       const sitePath = this.path('site.json');
       const before = readText(sitePath);
       try {
-        for (const change of changes) writeJson(change.path, change.after);
-        writeJson(sitePath, site);
+        for (const change of changes) this.writeJson(change.path, change.after);
+        this.writeJson('site.json', site);
       } catch (error) {
-        for (const { path, before } of changes) writeText(path, before);
+        for (const { path, before } of changes) writeText(this.path(path), before);
         if (before !== undefined) writeText(sitePath, before);
         throw error;
       }
@@ -135,22 +224,22 @@ export class ContentStore {
         if (issue) throw new StudioError(400, `${key}：${issue}`);
       }
     }
-    if (!isWritingPage(kind)) writeJson(this.path(file), data);
+    if (!isWritingPage(kind)) this.writeJson(file, data);
     if (input.body && (isWritingCollection(kind) || isWritingPage(kind))) {
       const folder = contentPath(kind, key);
       for (const locale of locales) {
         const text = input.body[locale];
         if (text === undefined) continue;
-        const path = this.path(`${folder}/${locale}.md`);
-        if (text) writeText(path, text);
-        else rmSync(path, { force: true });
+        const path = `${folder}/${locale}.md`;
+        if (text) this.writeText(path, text);
+        else this.removeFile(path);
       }
     }
     return this.get(kind, key)!;
   }
 
   remove(kind: Collection, key: string) {
-    for (const path of this.files(kind, key)) rmSync(this.path(path), { force: true });
+    for (const path of this.files(kind, key)) this.removeFile(path);
     if (isWritingCollection(kind)) {
       const folder = this.path(contentPath(kind, key));
       if (existsSync(folder) && !readdirSync(folder).length) rmSync(folder, { recursive: true });
@@ -211,7 +300,11 @@ export class ContentStore {
     return items;
   }
 
-  references() {
+  references(): Map<string, Set<string>> {
+    return this.remember('references', () => this.scanReferences());
+  }
+
+  private scanReferences() {
     const sources = new Map<string, Set<string>>();
     const scan = (value: unknown, ids: Set<string>) => {
       if (Array.isArray(value)) value.forEach(item => scan(item, ids));

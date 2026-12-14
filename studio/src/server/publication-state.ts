@@ -11,7 +11,7 @@ import { validateThemeFile } from './theme-colors.ts';
 
 const siteGroups = {
   identity: ['name', 'greeting', 'description', 'email', 'avatarMediaId', 'social', 'footer', 'copyright'],
-  address: ['url'], author: ['author'], home: ['hero', 'heroMediaId', 'heroAlt', 'home', 'whispers'], navigation: [], visibility: [],
+  address: ['url'], author: ['author'], home: ['hero', 'home', 'whispers'], navigation: [], visibility: [],
   categories: ['articleCategories', 'albumCategories'], services: ['artalk', 'umami'], display: ['bilingual', 'showReadTime', 'copy'],
 } as const satisfies Record<string, readonly (keyof Site)[]>;
 const groupLabels = { identity: '站点名片（含邮箱、社交及页脚链接）', address: '公开网址', author: '作者署名', home: '首页组合和主图', navigation: '导航入口', visibility: '栏目公开范围',
@@ -20,11 +20,8 @@ const kinds = ['articles', 'gallery', 'games', 'notes', 'now', 'now-order', 'abo
 export const publicationSelection = z.object({ kind: z.enum(kinds), id: identifier, part: z.enum(['zh', 'en', 'shared']).optional() });
 export type Selection = z.infer<typeof publicationSelection>;
 export type Change = PublishChange;
-export const commitIdSchema = z.string().regex(/^[a-f0-9]{40}$/i);
 export const receiptSchema = z.object({ id: z.uuid(), accountId: z.string(), worker: identifier, url: z.url(), versionId: z.string().min(1),
-  program: z.string(), time: z.string(), routes: z.array(z.string()), media: z.array(z.string()),
-  snapshotDir: z.string().regex(/^(?:input|snapshots\/[a-z0-9-]+\/input)$/i).optional(),
-  actions: z.object({ contentCommit: commitIdSchema, run: z.url() }).optional() });
+  program: z.string(), time: z.string(), routes: z.array(z.string()), media: z.array(z.string()) });
 export type Receipt = z.infer<typeof receiptSchema>;
 const targetKey = (accountId: string | undefined, worker: string) => `${accountId ?? 'local'}-${worker}`;
 export const snapshotPath = (accountId: string | undefined, worker: string) => `.cairn/public/${targetKey(accountId, worker)}`;
@@ -37,18 +34,15 @@ function snapshotReceipt(store: ContentStore, root: string) {
   return active && snapshotPath(active.accountId, active.worker) === root ? active : readReceipt(store, `${root}/receipt.json`);
 }
 export function snapshotInputPath(store: ContentStore, root: string, manifest: string) {
-  if (manifest === 'receipt.json') {
-    try {
-      const receipt = snapshotReceipt(store, root);
-      return `${root}/${receipt?.snapshotDir ?? 'input'}`;
-    } catch { return `${root}/input`; }
-  }
-  return `${root}/input`;
+  if (manifest !== 'receipt.json') return `${root}/input`;
+  const receipt = snapshotReceipt(store, root);
+  return receipt && `${root}/snapshots/${receipt.id}/input`;
 }
 function snapshotFromReceipt(store: ContentStore, receipt: Receipt) {
-  const inputDir = store.path(`${snapshotPath(receipt.accountId, receipt.worker)}/${receipt.snapshotDir ?? 'input'}`);
+  const target = snapshotPath(receipt.accountId, receipt.worker);
+  const inputDir = store.path(`${target}/snapshots/${receipt.id}/input`);
   if (!existsSync(`${inputDir}/site.json`)) return undefined;
-  return { receipt, store: new ContentStore(inputDir) };
+  return { receipt, store: store.publishedSnapshot(target, inputDir) };
 }
 export function snapshot(store: ContentStore, accountId: string | undefined, worker: string, pendingId?: string) {
   const path = snapshotPath(accountId, worker);
@@ -83,7 +77,7 @@ export function publishedMediaUsage(store: ContentStore, objectKey: string) {
       const root = `${directory}/${entry.name}`;
       if (!existsSync(store.path(`${root}/${manifest}`))) continue;
       const inputPath = snapshotInputPath(store, root, manifest);
-      if (!existsSync(store.path(inputPath))) continue;
+      if (!inputPath || !existsSync(store.path(inputPath))) continue;
       const input = new ContentStore(store.path(inputPath));
       if (input.list('media').some(({ data }) => data.objectKey === objectKey)) return usage;
     }
@@ -92,8 +86,8 @@ export function publishedMediaUsage(store: ContentStore, objectKey: string) {
 }
 
 type Work = { meta?: Record<string, unknown>; zh?: string; en?: string };
-const writing = (kind: Selection['kind']) => ['articles', 'gallery', 'about', 'projects'].includes(kind);
 const pages = (kind: Selection['kind']) => kind === 'about' || kind === 'projects';
+const writing = (kind: Selection['kind']) => kind === 'articles' || kind === 'gallery' || pages(kind);
 const json = (store: ContentStore, file: string) => existsSync(store.path(file)) ? readJson(store.path(file)) : undefined;
 const plain = (body?: string) => body && splitMarkdown(body).markdownText.trimEnd() || undefined;
 const now = (store: ContentStore) => store.get('now', 'index')!.data;
@@ -101,18 +95,18 @@ function work(store: ContentStore, kind: Selection['kind'], id: string): Work {
   if (kind === 'now') return { meta: now(store).find(item => item.id === id) };
   if (kind === 'games' || kind === 'notes') return { meta: store.get(kind, id)?.data };
   if (!writing(kind)) return {};
+  const entry = store.get(kind, id);
   const folder = pages(kind) ? `pages/${kind}` : `${kind}/${id}`;
-  const meta = kind === 'articles' || kind === 'gallery' ? store.get(kind, id)?.data : undefined;
-  const value = { meta, zh: plain(readText(store.path(`${folder}/zh.md`))), en: plain(readText(store.path(`${folder}/en.md`))) };
+  const meta = entry?.data ?? undefined;
+  const value = { meta, zh: plain(entry ? entry.body?.zh : readText(store.path(`${folder}/zh.md`))),
+    en: plain(entry ? entry.body?.en : readText(store.path(`${folder}/en.md`))) };
   if (meta?.status === 'published' && !value.zh && !value.en) throw new StudioError(400, '至少填写一种语言的正文');
   return value;
 }
 function workKeys(store: ContentStore, kind: Selection['kind']) {
   if (pages(kind)) return ['index'];
   if (kind === 'now') return now(store).map(item => item.id);
-  if (!existsSync(store.path(kind))) return [];
-  return readdirSync(store.path(kind), { withFileTypes: true }).flatMap(entry =>
-    entry.isDirectory() && writing(kind) ? [entry.name] : entry.isFile() && !writing(kind) && entry.name.endsWith('.json') ? [entry.name.slice(0, -5)] : []);
+  return store.listKeys(kind as 'articles' | 'gallery' | 'games' | 'notes');
 }
 const languageFields = ['title', 'description', 'subtitle'];
 function localizedMeta(meta: Work['meta'], field: string, locale: 'zh' | 'en') {

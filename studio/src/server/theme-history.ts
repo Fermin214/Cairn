@@ -1,8 +1,8 @@
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { safeThemeCss, themeCss, themeSchema } from '@cairn/shared';
 import type { Theme } from '@cairn/shared';
 import { privateDirectory } from './local-settings.ts';
-import { readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
+import { readJson, readText, StudioError, writeJson } from './fs-utils.ts';
 import type { ContentStore } from './store.ts';
 
 const file = '.cairn/theme-history.json';
@@ -22,9 +22,9 @@ export function saveAppearance(store: ContentStore, next: Appearance, before = a
   if (JSON.stringify(before) === JSON.stringify({ theme, css: next.css })) return { theme, css: next.css };
   privateDirectory(store.root);
   writeJson(store.path(file), [{ ...before, at: new Date().toISOString() }, ...themeHistory(store)].slice(0, 10));
-  writeJson(store.path('theme.json'), theme);
-  if (next.css.trim()) writeText(store.path('theme.css'), next.css);
-  else rmSync(store.path('theme.css'), { force: true });
+  store.writeJson('theme.json', theme);
+  if (next.css.trim()) store.writeText('theme.css', next.css);
+  else store.removeFile('theme.css');
   return { theme, css: next.css };
 }
 export function restoreAppearance(store: ContentStore, index: number | undefined, group: 'all' | 'colors' | 'typography' | 'density' | 'css') {

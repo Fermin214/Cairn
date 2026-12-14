@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { SetStateAction } from 'react';
 import type { Locale } from '@cairn/shared';
-import type { Collection, Entry, Overview } from '../contracts.ts';
+import type { Collection, Entry, Overview, WorkspaceEvent } from '../contracts.ts';
 import { api } from './api.ts';
 
 export type SwitchHint = { locale?: Locale; route?: string; scrollY?: number; selection?: Record<string, unknown> };
@@ -27,45 +28,68 @@ export interface StudioContext {
 export const Studio = createContext<StudioContext | null>(null);
 export const useStudio = () => useContext(Studio)!;
 
-export function useDataState<T>(load: () => Promise<T>) {
-  const { revision, notify } = useStudio();
-  const [data, setData] = useState<T>();
-  useEffect(() => {
-    let active = true;
-    load().then(result => { if (active) setData(result); }).catch(error => { if (active) notify(error.message, true); });
-    return () => { active = false; };
-  }, [revision]);
+type Resource = {
+  data?: unknown;
+  request?: Promise<void>;
+  listeners: Set<() => void>;
+};
+const resources = new Map<string, Map<string, Resource>>();
+
+function revalidate(resource: Resource, path: string, notify: StudioContext['notify']) {
+  if (resource.request) return;
+  const request = api(path).then(data => {
+    if (resource.request !== request) return;
+    resource.data = data;
+    for (const listener of resource.listeners) listener();
+  }).catch(error => {
+    if (resource.request === request && resource.listeners.size) notify(error.message, true);
+  }).finally(() => { if (resource.request === request) resource.request = undefined; });
+  resource.request = request;
+}
+
+export function invalidateData(workspaceId: string, kind: WorkspaceEvent['kind'], notify: StudioContext['notify']) {
+  for (const [path, resource] of resources.get(workspaceId) ?? []) {
+    const [, group, entity] = path.split('/');
+    const affected = kind === 'workspace' || group === 'entities' && (entity === kind || kind === 'site' && (entity === 'articles' || entity === 'gallery')) ||
+      group === 'media' && kind !== 'theme' && kind !== 'preferences' ||
+      kind === 'preferences' && group === 'preferences' || kind === 'theme' && group === 'appearance' ||
+      kind === 'articles' && group === 'writing';
+    if (!affected) continue;
+    resource.request = undefined;
+    if (resource.listeners.size) revalidate(resource, path, notify);
+  }
+}
+
+export function useDataState<T>(path: string) {
+  const { overview, notify } = useStudio();
+  const workspaceId = overview!.workspaceId;
+  const resource = useMemo(() => {
+    let cache = resources.get(workspaceId);
+    if (!cache) resources.set(workspaceId, cache = new Map());
+    let resource = cache.get(path);
+    if (!resource) cache.set(path, resource = { listeners: new Set() });
+    return resource;
+  }, [workspaceId, path]);
+  const subscribe = useCallback((listener: () => void) => {
+    resource.listeners.add(listener);
+    return () => { resource.listeners.delete(listener); };
+  }, [resource]);
+  const data = useSyncExternalStore(subscribe, () => resource.data) as T | undefined;
+  useEffect(() => { revalidate(resource, path, notify); }, [resource, path]);
+  function setData(next: SetStateAction<T | undefined>) {
+    resource.request = undefined;
+    resource.data = typeof next === 'function' ? (next as (current?: T) => T | undefined)(resource.data as T | undefined) : next;
+    for (const listener of resource.listeners) listener();
+  }
   return [data, setData] as const;
 }
 
-export function useData<T>(load: () => Promise<T>) {
-  return useDataState(load)[0];
+export function useData<T>(path: string) {
+  return useDataState<T>(path)[0];
 }
 
-const entriesCache = new Map<string, { revision: number; items: Entry<Collection>[] }>();
-
-export function useEntries<K extends Collection>(kind: K): Entry<K>[] | undefined {
-  const { overview, revision, entryKey, notify } = useStudio();
-  const cacheKey = overview?.workspaceId ? `${overview.workspaceId}:${kind}` : undefined;
-  const [data, setData] = useState<Entry<K>[] | undefined>(() => {
-    const cached = cacheKey ? entriesCache.get(cacheKey) : undefined;
-    if (!cached) return undefined;
-    if (entryKey && cached.revision !== revision) return undefined;
-    return cached.items as Entry<K>[];
-  });
-  useEffect(() => {
-    let active = true;
-    const cached = cacheKey ? entriesCache.get(cacheKey) : undefined;
-    if (cached && (!entryKey || cached.revision === revision)) {
-      setData(cached.items as Entry<K>[]);
-    }
-    api<Entry<K>[]>(`/entities/${kind}`).then(result => {
-      if (cacheKey) entriesCache.set(cacheKey, { revision, items: result });
-      if (active) setData(result);
-    }).catch(error => { if (active) notify(error.message, true); });
-    return () => { active = false; };
-  }, [cacheKey, kind, revision]);
-  return data;
+export function useEntries<K extends Collection>(kind: K) {
+  return useData<Entry<K>[]>(`/entities/${kind}`);
 }
 
 export function useEntrySelection<K extends Collection>(entries?: Entry<K>[]) {

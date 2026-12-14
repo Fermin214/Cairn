@@ -1,20 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { BookOpen, Camera, FileText, Folder, Gamepad2, House, LayoutDashboard, Menu, MessageSquare, Moon, Settings2, Square, Sun, Sprout, X } from 'lucide-react';
 import type { Locale } from '@cairn/shared';
 import type { Overview } from '../contracts.ts';
 import { api, bindWorkspace, mediaUrl, subscribeWorkspace } from './api.ts';
-import { Studio } from './context.ts';
+import { invalidateData, Studio } from './context.ts';
 import type { SwitchHint } from './context.ts';
 import { Button, Modal } from './components/ui.tsx';
+import { preloadMarkdownEditor } from './components/editor-loader.ts';
 import { OverviewView } from './views/OverviewView.tsx';
-import { GamesView } from './views/GamesView.tsx';
-import { NotesView } from './views/NotesView.tsx';
-import { HomeView } from './views/HomeView.tsx';
-import { SettingsView } from './views/SettingsView.tsx';
-import { ArticlesView } from './views/ArticlesView.tsx';
-import { GalleryView } from './views/GalleryView.tsx';
-import { ProjectsView } from './views/ProjectsView.tsx';
-import { AboutView } from './views/AboutView.tsx';
+const GamesView = lazy(() => import('./views/GamesView.tsx').then(module => ({ default: module.GamesView })));
+const NotesView = lazy(() => import('./views/NotesView.tsx').then(module => ({ default: module.NotesView })));
+const HomeView = lazy(() => import('./views/HomeView.tsx').then(module => ({ default: module.HomeView })));
+const SettingsView = lazy(() => import('./views/SettingsView.tsx').then(module => ({ default: module.SettingsView })));
+const ArticlesView = lazy(() => import('./views/ArticlesView.tsx').then(module => ({ default: module.ArticlesView })));
+const GalleryView = lazy(() => import('./views/GalleryView.tsx').then(module => ({ default: module.GalleryView })));
+const ProjectsView = lazy(() => import('./views/ProjectsView.tsx').then(module => ({ default: module.ProjectsView })));
+const AboutView = lazy(() => import('./views/AboutView.tsx').then(module => ({ default: module.AboutView })));
 
 const groups = [
   [{ id: 'overview', name: '概览', icon: LayoutDashboard, component: OverviewView }],
@@ -85,6 +86,7 @@ export function App() {
   const initialSwitch = useMemo(() => parseInitialSwitch(), []);
   const windowId = useMemo(() => Math.random().toString(36).slice(2) + Date.now().toString(36), []);
   const [route, setRoute] = useState(initialSwitch.route);
+  const [, startTransition] = useTransition();
   const [switchHint, setSwitchHint] = useState<SwitchHint | undefined>(initialSwitch.hint);
   const clearSwitchHint = useCallback(() => setSwitchHint(undefined), []);
   const [routePath] = route.split('?');
@@ -124,7 +126,10 @@ export function App() {
     pendingUndo.current = next;
     setUndoNotice(next);
   }
-  const refresh = () => setRevision(value => value + 1);
+  const refresh = useCallback(() => {
+    if (overview?.workspaceId) invalidateData(overview.workspaceId, 'workspace', notify);
+    setRevision(value => value + 1);
+  }, [overview?.workspaceId]);
 
   async function reloadWorkspace(id: string) {
     bindWorkspace(id, true);
@@ -140,9 +145,22 @@ export function App() {
   useEffect(() => {
     if (!overview?.workspaceId) return;
     return subscribeWorkspace(event => {
-      if (event.source !== 'studio') setRevision(value => value + 1);
+      if (event.source !== 'studio') {
+        invalidateData(event.workspaceId, event.kind, notify);
+        setRevision(value => value + 1);
+      }
     });
   }, [overview?.workspaceId]);
+
+  useEffect(() => {
+    const load = () => { void preloadMarkdownEditor().catch(() => {}); };
+    if ('requestIdleCallback' in globalThis) {
+      const id = requestIdleCallback(load);
+      return () => cancelIdleCallback(id);
+    }
+    const timer = setTimeout(load, 150);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -166,12 +184,15 @@ export function App() {
       setNotice(undefined);
       const next = location.hash.slice(1);
       moving = false;
-      setRoute(next); window.scrollTo(0, 0);
-      if (!next || next === 'overview') refresh();
+      startTransition(() => {
+        setRoute(next);
+        if (!next || next === 'overview') setRevision(value => value + 1);
+      });
     };
     addEventListener('hashchange', update);
     return () => removeEventListener('hashchange', update);
   }, [route]);
+  useEffect(() => { window.scrollTo(0, 0); }, [route]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem('cairn-studio-theme', theme);
@@ -237,7 +258,7 @@ export function App() {
           const { id, name, icon: Icon } = item;
           const options = 'section' in item ? (view === 'settings' ? sectionDraft ?? overview?.sections : overview?.sections)?.[item.section] : undefined;
           return <li key={id}><a href={`#${id}`} className="nav-item" aria-current={view === id ? 'page' : undefined}
-            data-disabled={(options?.nav ?? options?.enabled) === false || undefined} onClick={() => navigate(id)}><Icon size={18} aria-hidden="true" />{options?.label?.zh?.trim() || name}</a></li>; })}</ul>)}
+            data-disabled={options?.nav === false || undefined} onClick={() => navigate(id)}><Icon size={18} aria-hidden="true" />{options?.label?.zh?.trim() || name}</a></li>; })}</ul>)}
       </nav>
       <div className="sidebar-footer">
         <div className="sidebar-controls">
@@ -258,7 +279,7 @@ export function App() {
       <strong>{overview?.siteName ?? 'Cairn'}</strong></header>
     {drawer && <Modal title="工作台导航" className="drawer" close={() => setDrawer(false)}>{navigation()}</Modal>}
     <main className="workspace" id="workspace">
-      {overview ? <ActiveView key={`${overview.workspaceId}:${section === 'articles' || section === 'gallery' || section === 'home' ? section : routePath}`} /> : <p className="meta">正在读取</p>}
+      <Suspense fallback={<p className="meta">正在读取</p>}>{overview ? <ActiveView key={`${overview.workspaceId}:${section === 'articles' || section === 'gallery' || section === 'home' ? section : routePath}`} /> : <p className="meta">正在读取</p>}</Suspense>
     </main>
     {(undoNotice || toast) && <div className="toast-stack" role="region" aria-label="提示">
       {toast}

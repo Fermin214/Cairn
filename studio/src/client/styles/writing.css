@@ -118,6 +118,9 @@
 .markdown-paper .ProseMirror { padding: 0 0 56px; min-block-size: 180px; min-inline-size: 0; overflow-wrap: anywhere; caret-color: var(--accent); font-size: var(--text-body); line-height: 1.88;
   text-autospace: ideograph-alpha ideograph-numeric; text-spacing-trim: auto; hanging-punctuation: first force-end; }
 .markdown-paper .ProseMirror p { line-height: inherit; padding-block: 3px; }
+.markdown-paper .upload-preview { display: block; margin-block: 4px; }
+.markdown-paper .upload-preview img { display: block; max-inline-size: 100%; height: auto; margin-inline: auto; }
+.markdown-paper .ProseMirror:has(.upload-preview) .crepe-placeholder::before { content: none; }
 .markdown-paper .ProseMirror :is(h1, h2, h3, h4, h5, h6) { font-weight: 500; line-height: 1.42; color: var(--ink); }
 .markdown-paper .ProseMirror h1 { font-size: var(--text-page); }
 .markdown-paper .ProseMirror h2 { font-size: var(--text-section); }

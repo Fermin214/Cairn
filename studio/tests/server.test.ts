@@ -76,6 +76,26 @@ function draftArticle(id: string, body: string) {
 }
 
 describe('本机 API 与内容文件', () => {
+  it('外部修改站点文件后刷新概览缓存并推送 SSE', async () => {
+    const app = await createApp({ directory, ffmpeg: false });
+    const controller = new AbortController();
+    try {
+      const address = await app.listen({ host: '127.0.0.1', port: 0 });
+      const before: Overview = await fetch(`${address}/api/overview`).then(response => response.json());
+      const events = await fetch(`${address}/api/events?workspace=${before.workspaceId}`, {
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(3000)]),
+      });
+      const reader = events.body!.pipeThrough(new TextDecoderStream()).getReader();
+      await reader.read();
+      writeJson(store.path('site.json'), { ...store.site(), name: '外部编辑后的站名' });
+      const event = (await reader.read()).value!;
+      expect(JSON.parse(event.trim().slice('data: '.length))).toMatchObject({
+        kind: 'site', source: 'external', version: expect.any(Number),
+      });
+      expect(await fetch(`${address}/api/overview`).then(response => response.json())).toMatchObject({ siteName: '外部编辑后的站名' });
+    } finally { controller.abort(); await app.close(); }
+  });
+
   it('切站时撤销旧凭据，返回原站后也须使用新凭据', async () => {
     const app = await createApp({ directory, localOwner: 'studio', ffmpeg: false });
     const other = join(directory, '另一站');
@@ -701,7 +721,7 @@ describe('本地媒体与 Obsidian', () => {
         const path = store.path(`.cairn/${slot}`);
         const snapshotDir = record === 'receipt.json' ? 'snapshots/f4607eb3-77e1-441b-b466-34f549ef7c28/input' : undefined;
         writeJson(join(path, record), { media: ['older-id'], ...(snapshotDir && {
-          snapshotDir, id: 'f4607eb3-77e1-441b-b466-34f549ef7c28', accountId: 'other-account', worker: 'other-worker',
+          id: 'f4607eb3-77e1-441b-b466-34f549ef7c28', accountId: 'other-account', worker: 'other-worker',
           url: 'https://test.example', versionId: 'fixture', time: '2026-12-13', program: 'fixture', routes: ['/'],
         }) });
         writeJson(join(path, snapshotDir ?? 'input', 'media/older-id.json'), { ...media.data, id: 'older-id' });
@@ -811,6 +831,13 @@ describe('发布与内容仓边界', () => {
       const duplicate = await second;
       expect(original.statusCode).toBe(200);
       expect(duplicate.json()).toEqual(original.json());
+      expect(original.json()).not.toHaveProperty('accessOk');
+      expect(publicationStatus(store).last?.receipt).toMatchObject({ id, versionId });
+      const log = (await app.inject(`/api/publish/log/${id}`)).json();
+      expect(log).toEqual(expect.arrayContaining([
+        expect.objectContaining({ stage: 'deploying', elapsedMs: expect.any(Number) }),
+        expect.objectContaining({ stage: 'done', at: expect.any(String) }),
+      ]));
       expect(deploy).toHaveBeenCalledOnce();
       expect((await app.inject('/api/publish/status')).json()).toMatchObject({ id, stage: 'done', url: 'https://test.example' });
       const other = join(directory, '另一站');

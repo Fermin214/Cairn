@@ -6,7 +6,7 @@ import type { PreferencePartition } from '@cairn/shared/preferences';
 import { sectionVisibility } from '@cairn/shared/schemas';
 import type { Section, Site } from '@cairn/shared';
 import type { Entry, LocalSettings, PreferencesOverview } from '../../contracts.ts';
-import { api, getEntry } from '../api.ts';
+import { entryPath, api } from '../api.ts';
 import { useData, useNavigationGuard, useStudio } from '../context.ts';
 import { Button, Check, Header, Language, Modal, optionalText, Select, TextField, useLanguageChoice } from '../components/ui.tsx';
 import { DirectoryField, directoryName } from '../components/DirectoryField.tsx';
@@ -43,6 +43,7 @@ function WorkspacePaths({ open, obsidian, onObsidian }: { open(): void; obsidian
 }
 
 function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Entry<'site'>; initialLocal: LocalSettings; openWorkspace(): void }) {
+  const defaultUrl = useStudio().overview?.publication?.last?.url;
   const [base, setBase] = useState({ site: initial, local: initialLocal });
   const [data, setData] = useState(initial.data);
   const [config, setConfig] = useState(initialLocal);
@@ -190,6 +191,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
         <div className="columns"><div><TextField label="站点名称" value={data.name} onChange={name => update({ name })} required aria-invalid={!!errors.name} />
           {errors.name && <p role="alert" className="field-error">{errors.name}</p>}</div>
           <div><TextField label="公开主站域名" type="url" value={data.url} onChange={url => update({ url })} aria-invalid={!!errors.url} />
+          {!data.url && defaultUrl && <p className="meta">默认地址 {defaultUrl}</p>}
           {errors.url && <p role="alert" className="field-error">{errors.url}</p>}</div></div>
         <div className="actions setting-checks"><Check label="启用英文版（双语站）" value={data.bilingual} onChange={bilingual => update({ bilingual })} />
           <Check label="文章显示预计阅读时间" value={data.showReadTime} onChange={showReadTime => update({ showReadTime })} /></div>
@@ -226,7 +228,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
           </div>;
         })}</div>
       </section>
-      <ServiceToggle title="Artalk 评论" label="启用 Artalk" enabled={!!data.artalk} showActions={!!data.artalk || serviceDirty('artalk') || !!applied.artalk} onChange={enabled => update({ artalk: enabled ? {} : undefined })} actions={applyButton('artalk')}>
+      <ServiceToggle title="Artalk 评论" enabled={!!data.artalk} showActions={!!data.artalk || serviceDirty('artalk') || !!applied.artalk} onChange={enabled => update({ artalk: enabled ? {} : undefined })} actions={applyButton('artalk')}>
         {data.artalk && <>
           <div className="columns"><TextField label="Artalk 服务地址" type="url" value={data.artalk.server}
             onChange={server => update({ artalk: { ...data.artalk, server: server || undefined } })} />
@@ -234,7 +236,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
           <TextField label="Artalk 后台地址" type="url" placeholder="选填" value={dashboards?.artalk} onChange={url => setDashboard('artalk', url)} />
         </>}
       </ServiceToggle>
-      <ServiceToggle title="Umami 访问统计" label="启用 Umami" enabled={umami.mode !== 'disabled'} showActions={umami.mode !== 'disabled' || serviceDirty('umami') || !!applied.umami} onChange={enabled => update({ umami: enabled ? { mode: 'cloud', websiteId: '' } : { mode: 'disabled' } })} actions={applyButton('umami')}>
+      <ServiceToggle title="Umami 访问统计" enabled={umami.mode !== 'disabled'} showActions={umami.mode !== 'disabled' || serviceDirty('umami') || !!applied.umami} onChange={enabled => update({ umami: enabled ? { mode: 'cloud', websiteId: '' } : { mode: 'disabled' } })} actions={applyButton('umami')}>
         {umami.mode !== 'disabled' && <>
           <Select label="统计模式" options={umamiModes} value={umami.mode} onChange={mode => update({ umami: mode === 'cloud' ? { mode, websiteId: umami.websiteId }
             : { mode, websiteId: umami.websiteId, scriptUrl: '' } })} />
@@ -246,7 +248,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
           {connection('umami')}
         </>}
       </ServiceToggle>
-      <ServiceToggle title="Cloudflare R2 媒体存储" label="启用 R2" enabled={!!r2} showActions={!!r2 || serviceDirty('r2') || !!applied.r2} onChange={enabled => setConfig({ ...config, r2: enabled ? emptyR2 : undefined })} actions={applyButton('r2')}>
+      <ServiceToggle title="Cloudflare R2 媒体存储" enabled={!!r2} showActions={!!r2 || serviceDirty('r2') || !!applied.r2} onChange={enabled => setConfig({ ...config, r2: enabled ? emptyR2 : undefined })} actions={applyButton('r2')}>
         {r2 && <>
           <div className="columns"><TextField label="账户标识" value={r2.accountId} onChange={accountId => setConfig({ ...config, r2: { ...r2, accountId } })} />
             <TextField label="存储桶" value={r2.bucket} onChange={bucket => setConfig({ ...config, r2: { ...r2, bucket } })} /></div>
@@ -257,13 +259,13 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
           {connection('r2')}
         </>}
       </ServiceToggle>
-      <ServiceToggle title="Moerise 导入" label="启用 Moerise 导入" enabled={!!moerise?.enabled} showActions={!!moerise?.enabled || serviceDirty('moerise') || !!applied.moerise} onChange={enabled => setConfig({ ...config, moerise: { ...(moerise ?? emptyMoerise), enabled } })} actions={applyButton('moerise')}>
+      <ServiceToggle title="Moerise 导入" enabled={!!moerise?.enabled} showActions={!!moerise?.enabled || serviceDirty('moerise') || !!applied.moerise} onChange={enabled => setConfig({ ...config, moerise: { ...(moerise ?? emptyMoerise), enabled } })} actions={applyButton('moerise')}>
         {moerise?.enabled && <><div className="columns"><TextField label="Moerise 服务地址" type="url" value={moerise.baseUrl} onChange={baseUrl => setConfig({ ...config, moerise: { ...moerise, baseUrl } })} />
           <TextField label="只读令牌" type="password" autoComplete="off" value={moerise.token} onChange={token => setConfig({ ...config, moerise: { ...moerise, token } })} />
           <TextField label="导入标签" value={moerise.tag} onChange={tag => setConfig({ ...config, moerise: { ...moerise, tag } })} />
         </div>{connection('moerise')}</>}
       </ServiceToggle>
-      {data.bilingual && <ServiceToggle title="英文翻译服务" label="启用英文翻译" enabled={!!translation} showActions={!!translation || serviceDirty('translation') || !!applied.translation} onChange={enabled => setConfig({ ...config, translation: enabled ? emptyTranslation : undefined })} actions={applyButton('translation')}>
+      {data.bilingual && <ServiceToggle title="英文翻译服务" enabled={!!translation} showActions={!!translation || serviceDirty('translation') || !!applied.translation} onChange={enabled => setConfig({ ...config, translation: enabled ? emptyTranslation : undefined })} actions={applyButton('translation')}>
         {translation && <><div className="columns"><TextField label="翻译接口地址" type="url" value={translation.baseUrl} onChange={baseUrl => setConfig({ ...config, translation: { ...translation, baseUrl } })} />
           <TextField label="翻译密钥" type="password" autoComplete="off" value={translation.apiKey} onChange={apiKey => setConfig({ ...config, translation: { ...translation, apiKey } })} />
           <TextField label="模型名称" value={translation.model} onChange={model => setConfig({ ...config, translation: { ...translation, model } })} />
@@ -308,7 +310,7 @@ type PreferencePlanReply = {
 
 function PreferencesSettings() {
   const { overview, refresh, notify } = useStudio();
-  const state = useData(() => api<PreferencesOverview>('/preferences'));
+  const state = useData<PreferencesOverview>('/preferences');
   const [expanded, setExpanded] = useState(false);
   const [partition, setPartition] = useState<PreferencePartition>('视觉审美');
   const [ruleText, setRuleText] = useState('');
@@ -555,7 +557,7 @@ function PreferencesSettings() {
         {pendingConflict.before && <p className="meta">现有规则：{pendingConflict.before}</p>}
         {pendingConflict.after && <p><strong>{pendingConflict.action === 'replace' ? '改为：' : '写入后：'}</strong>{pendingConflict.after}</p>}
         {pendingConflict.compressed?.map((item, idx) => (
-          <p key={idx} className="meta">[{item.partition}] 合并：{item.before.join(' + ')} → {item.after}</p>
+          <p key={idx} className="meta">[{item.partition}] 合并：{item.before.join(' + ')}，合为 {item.after}</p>
         ))}
       </div>
       <div className="actions modal-actions">
@@ -579,7 +581,7 @@ function PreferencesSettings() {
 }
 
 function BackupSettings() {
-  const saved = useData(() => api<{ remote: string; at?: string; error?: string } | null>('/backup'));
+  const saved = useData<{ remote: string; at?: string; error?: string } | null>('/backup');
   const [remote, setRemote] = useState<string>();
   const [busy, setBusy] = useState(false);
   const { refresh } = useStudio();
@@ -600,8 +602,8 @@ function BackupSettings() {
 }
 
 export function SettingsView() {
-  const site = useData(() => getEntry('site'));
-  const settings = useData(() => api<LocalSettings>('/settings'));
+  const site = useData<Entry<'site'>>(entryPath('site'));
+  const settings = useData<LocalSettings>('/settings');
   const [workspace, setWorkspace] = useState(false);
   const open = () => setWorkspace(true);
   return <>

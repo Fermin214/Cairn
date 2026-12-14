@@ -6,12 +6,13 @@ import type { ColorMode } from '@cairn/shared/theme';
 import { socialIcons, socialIconPaths } from '@cairn/shared/icons';
 import type { Entry } from '../../contracts.ts';
 import { canonicalJson, homeFieldNames, homeFieldValue, setHomeField } from '../../home-fields.ts';
-import { api, getEntry } from '../api.ts';
+import { entryPath, api } from '../api.ts';
 import { useData, useEntries, useNavigationGuard, useStudio } from '../context.ts';
 import { AppearanceEditor } from '../components/AppearanceEditor.tsx';
 import { CoverFrame } from '../components/CoverFrame.tsx';
 import { useWritingUploads } from '../components/useWritingUploads.ts';
-import { Button, Check, Header, Language, Localized, newKey, optionalText, SaveState, Select, showText, SortableList, TextField } from '../components/ui.tsx';
+import { Button, Check, Header, Language, Localized, newKey, optionalText, SaveState, Select, showText, TextField } from '../components/ui.tsx';
+import { SortableList } from '../components/SortableList.tsx';
 import { useAutosave, useSaveQueue, useSaveShortcut } from '../components/useAutosave.ts';
 import type { SaveStatus } from '../components/useAutosave.ts';
 
@@ -212,7 +213,6 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
         name,
         copy,
         sections,
-        heroAlt: optionalText(data.heroAlt),
         author: optionalText(data.author) ?? {},
         greeting: optionalText(data.greeting) ?? {},
         description: optionalText(data.description) ?? {},
@@ -440,10 +440,9 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
       return { ...previous, data: nextSite };
     });
 
-  const legacyHero = data.heroMediaId ? { mediaId: data.heroMediaId, alt: data.heroAlt, x: 50, y: 50 } : undefined;
-  const hero = data.hero ?? (legacyHero ? { light: legacyHero } : {});
+  const hero = data.hero ?? {};
   const heroSize: HeroSize = hero.size ?? 'standard';
-  const hasAnyHero = !!(hero.light?.mediaId || hero.dark?.mediaId || data.heroMediaId);
+  const hasAnyHero = !!(hero.light?.mediaId || hero.dark?.mediaId);
 
   const updateHeroSlot = (
     mode: 'light' | 'dark',
@@ -451,10 +450,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     extra?: Partial<Site>,
   ) => {
     site.setEntry(previous => {
-      const prevLegacy = previous.data.heroMediaId
-        ? { mediaId: previous.data.heroMediaId, alt: previous.data.heroAlt, x: 50, y: 50 }
-        : undefined;
-      const prevHero = previous.data.hero ?? (prevLegacy ? { light: prevLegacy } : {});
+      const prevHero = previous.data.hero ?? {};
       const nextSlot = updater(prevHero[mode]);
       const nextHero = { ...prevHero, [mode]: nextSlot };
       return {
@@ -463,8 +459,6 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
           ...previous.data,
           ...extra,
           hero: nextHero.light || nextHero.dark || nextHero.size ? nextHero : undefined,
-          heroMediaId: undefined,
-          heroAlt: undefined,
         },
       };
     });
@@ -473,18 +467,13 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const updateHeroSize = (size: HeroSize) => {
     postToCanvas({ type: 'cairn:hero-size', size });
     site.setEntry(previous => {
-      const prevLegacy = previous.data.heroMediaId
-        ? { mediaId: previous.data.heroMediaId, alt: previous.data.heroAlt, x: 50, y: 50 }
-        : undefined;
-      const prevHero = previous.data.hero ?? (prevLegacy ? { light: prevLegacy } : {});
+      const prevHero = previous.data.hero ?? {};
       const nextHero = { ...prevHero, size: size === 'standard' ? undefined : size };
       return {
         ...previous,
         data: {
           ...previous.data,
           hero: nextHero.light || nextHero.dark || nextHero.size ? nextHero : undefined,
-          heroMediaId: undefined,
-          heroAlt: undefined,
         },
       };
     });
@@ -1089,7 +1078,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
 
 export function HomeView() {
   const { overview } = useStudio();
-  const site = useData(() => getEntry('site'));
-  const now = useData(() => getEntry('now'));
+  const site = useData<Entry<'site'>>(entryPath('site'));
+  const now = useData<Entry<'now'>>(entryPath('now'));
   return overview && site && now ? <HomeEditor initial={site} initialNow={now} /> : <Header title="网站设计" />;
 }

@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, rmSync, statSync, watch, writeFileSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import Fastify from 'fastify';
@@ -36,6 +36,7 @@ import { colorsFromHero } from './theme-colors.ts';
 import { validationMessage } from './validation.ts';
 import { Preview } from './preview.ts';
 import { describeChange, validate } from './publish.ts';
+import { publishLog } from './publish-log.ts';
 import { ContentStore, kinds, saveSchema } from './store.ts';
 import { initializeWorkspace, inspectWorkspace, isExampleWorkspace, pickDirectory, saveWorkspaceDirectory, switchInput, workspaceInput } from './workspace.ts';
 
@@ -73,11 +74,31 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   let usingExampleContent = !options.configuredDirectory && isExampleWorkspace(store.root);
   let migration: ObsidianMigration | undefined;
   const eventClients = new Map<ServerResponse, string>();
-  function broadcast(target: ContentStore, change: Omit<WorkspaceEvent, 'workspaceId' | 'at'>) {
+  function broadcast(target: ContentStore, change: Omit<WorkspaceEvent, 'workspaceId' | 'at' | 'version'>) {
     const id = hash(target.root);
-    const event: WorkspaceEvent = { ...change, workspaceId: id, at: Date.now() };
+    target.invalidateDerived();
+    const event: WorkspaceEvent = { ...change, workspaceId: id, at: Date.now(), version: target.version };
     for (const [client, workspace] of eventClients) if (workspace === id) client.write(`data: ${JSON.stringify(event)}\n\n`);
   }
+  function watchWorkspace(target: ContentStore) {
+    if (!existsSync(target.root)) return;
+    const changes = new Set<WorkspaceEvent['kind']>();
+    let timer: ReturnType<typeof setTimeout>;
+    const watcher = watch(target.root, { recursive: true }, (_event, filename) => {
+      const kind = target.invalidate(filename?.replaceAll('\\', '/'));
+      if (!kind) return;
+      changes.add(kind);
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        for (const kind of changes) broadcast(target, { kind, source: 'external' });
+        changes.clear();
+      }, 100);
+    });
+    target.cached = true;
+    watcher.on('error', error => { target.invalidate(); app.log.error(error); });
+    return () => { clearTimeout(timer); watcher.close(); };
+  }
+  let stopWatching: (() => void) | undefined;
   const preview = new Preview(() => {
     const target = library;
     void syncWriting(target).then(changed => {
@@ -113,8 +134,8 @@ export async function createApp(options: { directory: string; clientDirectory?: 
       done(new StudioError(412, '内容目录已切换，请刷新工作台。'));
     } else done();
   });
-  app.addHook('onListen', async () => bindLocal());
-  app.addHook('preClose', async () => { for (const client of eventClients.keys()) client.end(); });
+  app.addHook('onListen', async () => { stopWatching = watchWorkspace(store); bindLocal(); });
+  app.addHook('preClose', async () => { stopWatching?.(); for (const client of eventClients.keys()) client.end(); });
   app.addHook('onClose', async () => { await authorization.stop(); await preview.stop(); await visitor.stop(); if (local) local.unbind(); });
   if (local) app.post('/local/cairn', async (request, reply) => {
     const result = await local.dispatch(store, preview, request.headers.authorization, request.body);
@@ -156,94 +177,97 @@ export async function createApp(options: { directory: string; clientDirectory?: 
       };
     }
     const publicationState = publicationStatus(store);
-    const issues: string[] = [];
-    let publication: ReturnType<typeof validate> | undefined;
-    try { publication = validate(store); } catch (error) { issues.push(...(validationMessage(error, store.root) ?? (error as Error).message).split('\n').filter(Boolean)); }
-    const read = <T>(load: () => T, fallback: T) => { try { return load(); } catch (error) { if (!issues.length) throw error; return fallback; } };
-    const entries = publication?.entries.filter((entry): entry is Entry<Collection> => collections.some(kind => kind === entry.kind))
-      ?? collections.flatMap(kind => read(() => store.list(kind), []));
-    const changes = read(() => publicationChanges(store, publicationState.last?.store), []);
-    const pending = publicationState.state === 'live' ? changes.map(change => ({ kind: change.kind === 'theme' ? 'site' as const : change.kind === 'now-order' ? 'now' as const : change.kind,
-      key: `${change.id}${change.part ? `/${change.part}` : ''}`, label: change.label, draft: !!change.draft, deleted: change.action === 'remove' })) : [];
-    let config: ReturnType<typeof readSettings> = {};
-    try { config = readSettings(store.root); } catch (error) { issues.push(validationMessage(error, store.root) ?? (error as Error).message); }
-    const siteEntry = read(() => store.get('site', 'index'), undefined);
-    const site = siteEntry?.data;
-    const aboutEntry = read(() => store.get('about', 'index'), undefined);
-    const projectsEntry = read(() => store.get('projects', 'index'), undefined);
-    const nowEntry = read(() => store.get('now', 'index'), undefined);
-    const counts = contentCounts([...entries, ...[aboutEntry, projectsEntry, nowEntry].filter(entry => entry !== undefined)]);
-    const mediaSummary = { total: 0, r2Published: 0, r2Pending: 0, local: 0 };
-    for (const { kind, data } of entries) {
-      if (kind !== 'media') continue;
-      mediaSummary.total++;
-      if (data.objectKey && data.status === 'published') mediaSummary.r2Published++;
-      else if (config.r2 && 'file' in data && publication?.draftMedia.has(data.id)) mediaSummary.r2Pending++;
-      else mediaSummary.local++;
-    }
-    const albumDates = new Map<string, string>();
-    const recent: Overview['recent'] = [];
-    for (const entry of [...entries, aboutEntry, projectsEntry, nowEntry]) {
-      if (!entry || entry.kind === 'media' || (!entry.saved || (entry.kind === 'now' && !entry.data.length) || ((entry.kind === 'about' || entry.kind === 'projects') && !Object.values(entry.body ?? {}).some(body => body.trim())))) continue;
-      const { kind, key, label, draft } = describeChange(entry);
-      const files = store.files(kind, key);
-      if (kind === 'now') files.push('site.json');
-      const updatedAt = Math.max(...files.map(file => statSync(store.path(file), { throwIfNoEntry: false })?.mtimeMs ?? 0));
-      if (kind === 'gallery') albumDates.set(key, new Date(updatedAt).toISOString());
-      const onlineStore = publicationState.state === 'live' ? publicationState.last?.store : undefined;
-      const isOnline = !!onlineStore && (
-        kind === 'now' ? (onlineStore.get('now', 'index')?.data.length ?? 0) > 0
-          : (kind === 'about' || kind === 'projects') ? Object.values(onlineStore.get(kind, 'index')?.body ?? {}).some(b => b.trim().length > 0)
-            : !!onlineStore.get(kind, key)
+    const content = store.remember(`overview:${publicationState.state}:${publicationState.last?.receipt.id ?? ''}`, () => overviewContent());
+    return { ...content, previewUrl: preview.url, activePublish: publications.get(id)?.progress };
+
+    function overviewContent() {
+      const issues: string[] = [];
+      let publication: ReturnType<typeof validate> | undefined;
+      try { publication = validate(store); } catch (error) { issues.push(...(validationMessage(error, store.root) ?? (error as Error).message).split('\n').filter(Boolean)); }
+      const read = <T>(load: () => T, fallback: T) => { try { return load(); } catch (error) { if (!issues.length) throw error; return fallback; } };
+      const entries = publication?.entries.filter((entry): entry is Entry<Collection> => collections.some(kind => kind === entry.kind))
+        ?? collections.flatMap(kind => read(() => store.list(kind), []));
+      const changes = read(() => publicationChanges(store, publicationState.last?.store), []);
+      const pending = publicationState.state === 'live' ? changes.map(change => ({ kind: change.kind === 'theme' ? 'site' as const : change.kind === 'now-order' ? 'now' as const : change.kind,
+        key: `${change.id}${change.part ? `/${change.part}` : ''}`, label: change.label, draft: !!change.draft, deleted: change.action === 'remove' })) : [];
+      let config: ReturnType<typeof readSettings> = {};
+      try { config = readSettings(store.root); } catch (error) { issues.push(validationMessage(error, store.root) ?? (error as Error).message); }
+      const siteEntry = read(() => store.get('site', 'index'), undefined);
+      const site = siteEntry?.data;
+      const aboutEntry = read(() => store.get('about', 'index'), undefined);
+      const projectsEntry = read(() => store.get('projects', 'index'), undefined);
+      const nowEntry = read(() => store.get('now', 'index'), undefined);
+      const counts = contentCounts([...entries, ...[aboutEntry, projectsEntry, nowEntry].filter(entry => entry !== undefined)]);
+      const mediaSummary = { total: 0, r2Published: 0, r2Pending: 0, local: 0 };
+      for (const { kind, data } of entries) {
+        if (kind !== 'media') continue;
+        mediaSummary.total++;
+        if (data.objectKey && data.status === 'published') mediaSummary.r2Published++;
+        else if (config.r2 && 'file' in data && publication?.draftMedia.has(data.id)) mediaSummary.r2Pending++;
+        else mediaSummary.local++;
+      }
+      const albumDates = new Map<string, string>();
+      const recent: Overview['recent'] = [];
+      for (const entry of [...entries, aboutEntry, projectsEntry, nowEntry]) {
+        if (!entry || entry.kind === 'media' || (!entry.saved || (entry.kind === 'now' && !entry.data.length) || ((entry.kind === 'about' || entry.kind === 'projects') && !Object.values(entry.body ?? {}).some(body => body.trim())))) continue;
+        const { kind, key, label, draft } = describeChange(entry);
+        const files = store.files(kind, key);
+        if (kind === 'now') files.push('site.json');
+        const updatedAt = Math.max(...files.map(file => statSync(store.path(file), { throwIfNoEntry: false })?.mtimeMs ?? 0));
+        if (kind === 'gallery') albumDates.set(key, new Date(updatedAt).toISOString());
+        const onlineStore = publicationState.state === 'live' ? publicationState.last?.store : undefined;
+        const isOnline = !!onlineStore && (
+          kind === 'now' ? (onlineStore.get('now', 'index')?.data.length ?? 0) > 0
+            : (kind === 'about' || kind === 'projects') ? Object.values(onlineStore.get(kind, 'index')?.body ?? {}).some(b => b.trim().length > 0)
+              : !!onlineStore.get(kind, key)
+        );
+        const status: 'draft' | 'local' | 'published' = draft ? 'draft' : isOnline ? 'published' : 'local';
+        recent.push({ kind, key, label: kind === 'now' ? '首页近况' : label, status, updatedAt });
+      }
+      recent.sort((a, b) => b.updatedAt - a.updatedAt);
+
+      const hasLocalizedText = (value?: Partial<Record<'zh' | 'en', string>>) =>
+        !!(value?.zh?.trim() || value?.en?.trim());
+      const profileReady = !!(
+        site && (
+          hasLocalizedText(site.greeting)
+          || hasLocalizedText(site.description)
+          || hasLocalizedText(site.author)
+          || !!site.email?.trim()
+          || site.social.length > 0
+          || !!site.avatarMediaId
+          || !!site.hero?.light?.mediaId
+          || !!site.hero?.dark?.mediaId
+        )
       );
-      const status: 'draft' | 'local' | 'published' = draft ? 'draft' : isOnline ? 'published' : 'local';
-      recent.push({ kind, key, label: kind === 'now' ? '首页近况' : label, status, updatedAt });
+      const hasContent = (
+        counts.articles > 0
+        || counts.games > 0
+        || counts.gallery > 0
+        || counts.notes > 0
+        || (nowEntry?.data.some(item => hasLocalizedText(item.text)) ?? false)
+        || (aboutEntry ? Object.values(aboutEntry.body ?? {}).some(body => body.trim().length > 0) : false)
+        || (projectsEntry ? Object.values(projectsEntry.body ?? {}).some(body => body.trim().length > 0) : false)
+      );
+
+      const umami = site?.umami;
+      const artalk = site?.artalk?.server && artalkBaseUrl(site.artalk.server);
+      const services = {
+        artalkUrl: artalk ? config.dashboards?.artalk ?? artalk : undefined,
+        artalkSite: artalk ? site.artalk?.site ?? site.name : undefined,
+        umamiMode: umami?.mode ?? 'disabled',
+        umamiUrl: umami && umami.mode !== 'disabled' ? config.dashboards?.umami ??
+          (umami.mode === 'cloud' ? 'https://cloud.umami.is/' : new URL(umami.scriptUrl).origin) : undefined,
+        r2Bucket: config.r2?.bucket,
+        r2DashboardUrl: config.r2 ? config.dashboards?.r2 ?? 'https://dash.cloudflare.com/' : undefined,
+      };
+      return { contentDirectory: store.root, workspaceId: id, usingExampleContent: example, siteName: site?.name, siteUrl: site?.url, avatarMediaId: site?.avatarMediaId,
+        profileReady, hasContent,
+        bilingual: site?.bilingual ?? true, mediaSummary, recent: recent.slice(0, 5), services,
+        counts, ...overviewStats(entries, albumDates), issues, sections: site?.sections, pending, git: { enabled: false },
+        publication: { state: publicationState.state, last: publicationState.last?.receipt, changes: changes.map(({ before, after, ...change }) => change) },
+        ffmpeg, r2: !!config.r2, moerise: moeriseConfigured(config.moerise), translation: !!config.translation };
     }
-    recent.sort((a, b) => b.updatedAt - a.updatedAt);
-
-    const hasLocalizedText = (value?: Partial<Record<'zh' | 'en', string>>) =>
-      !!(value?.zh?.trim() || value?.en?.trim());
-    const profileReady = !!(
-      site && (
-        hasLocalizedText(site.greeting)
-        || hasLocalizedText(site.description)
-        || hasLocalizedText(site.author)
-        || !!site.email?.trim()
-        || site.social.length > 0
-        || !!site.avatarMediaId
-        || !!site.heroMediaId
-        || !!site.hero?.light?.mediaId
-        || !!site.hero?.dark?.mediaId
-      )
-    );
-    const hasContent = (
-      counts.articles > 0
-      || counts.games > 0
-      || counts.gallery > 0
-      || counts.notes > 0
-      || (nowEntry?.data.some(item => hasLocalizedText(item.text)) ?? false)
-      || (aboutEntry ? Object.values(aboutEntry.body ?? {}).some(body => body.trim().length > 0) : false)
-      || (projectsEntry ? Object.values(projectsEntry.body ?? {}).some(body => body.trim().length > 0) : false)
-    );
-
-    const umami = site?.umami;
-    const artalk = site?.artalk?.server && artalkBaseUrl(site.artalk.server);
-    const services = {
-      artalkUrl: artalk ? config.dashboards?.artalk ?? artalk : undefined,
-      artalkSite: artalk ? site.artalk?.site ?? site.name : undefined,
-      umamiMode: umami?.mode ?? 'disabled',
-      umamiUrl: umami && umami.mode !== 'disabled' ? config.dashboards?.umami ??
-        (umami.mode === 'cloud' ? 'https://cloud.umami.is/' : new URL(umami.scriptUrl).origin) : undefined,
-      r2Bucket: config.r2?.bucket,
-      r2DashboardUrl: config.r2 ? config.dashboards?.r2 ?? 'https://dash.cloudflare.com/' : undefined,
-    };
-    return { contentDirectory: store.root, workspaceId: id, usingExampleContent: example, siteName: site?.name, avatarMediaId: site?.avatarMediaId,
-      profileReady, hasContent,
-      bilingual: site?.bilingual ?? true, mediaSummary, recent: recent.slice(0, 5), services,
-      counts, ...overviewStats(entries, albumDates), issues, sections: site?.sections, pending, git: { enabled: false },
-      publication: { state: publicationState.state, last: publicationState.last?.receipt, changes: changes.map(({ before, after, ...change }) => change) },
-      previewUrl: preview.url, ffmpeg, r2: !!config.r2, moerise: moeriseConfigured(config.moerise), translation: !!config.translation,
-      activePublish: publications.get(id)?.progress };
   });
   app.delete('/api/studio/window', request => {
     const windowId = typeof (request.query as { id?: unknown })?.id === 'string' ? (request.query as { id: string }).id : undefined;
@@ -288,9 +312,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
           throw new StudioError(409, `「${homeFieldLabel(field)}」已在别处修改。你的输入已保留。`);
         }
       }
-      const heroMediaId = site.heroMediaId;
       for (const { field, value } of changes) setHomeField(site, field, value);
-      if (site.heroMediaId !== heroMediaId) delete site.heroAlt;
       return store.save('site', 'index', { data: site });
     });
     await notifyChange('site', 'index', saved.revision);
@@ -629,7 +651,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   app.post('/api/appearance/sample', async request => {
     const { mode } = z.object({ mode: z.enum(themeModes) }).parse(request.body);
     const site = store.site();
-    const id = (site.hero?.[mode] ?? site.hero?.[mode === 'light' ? 'dark' : 'light'])?.mediaId ?? site.heroMediaId;
+    const id = (site.hero?.[mode] ?? site.hero?.[mode === 'light' ? 'dark' : 'light'])?.mediaId;
     const media = id && store.get('media', id)?.data;
     const file = media && ('file' in media ? mediaFile(store, media.file) : media.objectKey && cachedMediaPath(store, media.id, media.objectKey));
     if (!file || !existsSync(file)) throw new StudioError(400, '请先选择一张本地主图');
@@ -677,6 +699,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   });
   app.delete<{ Params: { id: string } }>('/api/publish/candidate/:id', request => discardCandidate(store, visitor, request.params.id));
   app.get('/api/publish/status', () => publications.get(workspaceId)?.progress ?? null);
+  app.get('/api/publish/log/:id', request => publishLog(store, z.object({ id: operationId }).parse(request.params).id));
   app.post('/api/publish', request => {
     if (request.headers.origin !== `http://${request.headers.host}`) throw new StudioError(403, '请在工作台确认这次发布');
     const { id } = z.strictObject({ id: operationId }).parse(request.body);
@@ -696,11 +719,10 @@ export async function createApp(options: { directory: string; clientDirectory?: 
       job.progress = { ...job.progress, ...details, stage, message, updatedAt: Date.now() };
     }
     job.result = applyCandidate(target, id, false, async summary => summary.id === id, options.deploy, options.makeR2, undefined, update)
-      .then(async result => {
-        await visitor.stop();
-        const access = 'access' in result ? result.access : undefined;
-        update('done', '发布完成', { url: result.url, accessOk: access?.every(route => route.ok) });
-        await notifyChange('workspace', undefined, undefined, target);
+      .then(result => {
+        update('done', '发布完成', { url: result.url });
+        void visitor.stop().catch(error => app.log.error(error));
+        void notifyChange('workspace', undefined, undefined, target).catch(error => app.log.error(error));
         return result;
       })
       .catch(error => {
@@ -731,7 +753,9 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     if (options.envFile) saveWorkspaceDirectory(options.envFile, directory);
     local?.unbind();
     for (const client of eventClients.keys()) client.end();
+    stopWatching?.();
     store = new ContentStore(directory);
+    stopWatching = app.server.listening ? watchWorkspace(store) : undefined;
     cleanupStaleProposals(store);
     const id = workspaceId = hash(directory);
     library = mediaLibrary(store);

@@ -80,7 +80,7 @@ function NoteEditor({ initial, close, quick = false }: { initial: Entry<'notes'>
 
 function MoeriseImport({ back }: { back(): void }) {
   const { notify, refresh } = useStudio();
-  const list = useData(() => api<MoeriseNote[]>('/moerise'));
+  const list = useData<MoeriseNote[]>('/moerise');
   const [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
 
@@ -105,7 +105,7 @@ function MoeriseImport({ back }: { back(): void }) {
 }
 
 export function NotesView() {
-  const [notes, setNotes] = useDataState(() => api<Entry<'notes'>[]>('/entities/notes'));
+  const [notes, setNotes] = useDataState<Entry<'notes'>[]>('/entities/notes');
   const media = useEntries('media');
   const { overview, notify, notifyUndo, refresh } = useStudio();
   const [entry, setEntry] = useEntrySelection(notes);

@@ -239,7 +239,7 @@ function getContent(store: ContentStore, { kind, id = 'index', group, field }: O
   let value: unknown = (values as Record<string, unknown>)[top];
   for (const part of path) {
     if (value && typeof value === 'object' && Object.hasOwn(value, part)) value = (value as Record<string, unknown>)[part];
-    else if ((part === 'zh' || part === 'en') && path.length === 1 && ['title', 'subtitle', 'greeting', 'description', 'body', 'label', 'text', 'highlight', 'heroAlt', 'note'].includes(top)) value = undefined;
+    else if ((part === 'zh' || part === 'en') && path.length === 1 && ['title', 'subtitle', 'greeting', 'description', 'body', 'label', 'text', 'highlight', 'note'].includes(top)) value = undefined;
     else throw invalid();
   }
   return { kind, id, field, value: value ?? null, revision: revisionOf(value), baseRevision: entry.revision, fields };
@@ -395,7 +395,7 @@ function publishedSnapshots(store: ContentStore) {
     const root = `.cairn/public/${item.name}`;
     if (!item.isDirectory() || !existsSync(store.path(`${root}/receipt.json`))) return [];
     const input = snapshotInputPath(store, root, 'receipt.json');
-    return existsSync(store.path(`${input}/site.json`)) ? [new ContentStore(store.path(input))] : [];
+    return input && existsSync(store.path(`${input}/site.json`)) ? [new ContentStore(store.path(input))] : [];
   }) : [];
 }
 
@@ -613,7 +613,7 @@ async function undoContent(store: ContentStore, id: string) {
           if (!store.list('media').some(item => item.key !== key && 'file' in item.data && item.data.file === file)) rmSync(mediaFile(store, file), { force: true });
         }
         if (kind === 'about' || kind === 'projects' || kind === 'now' || kind === 'site') {
-          for (const file of store.files(kind, key)) rmSync(store.path(file), { force: true });
+          for (const file of store.files(kind, key)) store.removeFile(file);
         } else store.remove(kind, key);
         restored.add(label);
         reverted.push(label);
@@ -727,7 +727,7 @@ export class LocalCommands extends WorkbenchCommands {
   private sessions = new Set<string>();
   private studioWindows = new Set<string>();
 
-  private readonly changed?: (store: ContentStore, change: Omit<WorkspaceEvent, 'workspaceId' | 'at'>) => void;
+  private readonly changed?: (store: ContentStore, change: Omit<WorkspaceEvent, 'workspaceId' | 'at' | 'version'>) => void;
 
   constructor(visitor?: TrackedCandidatePreview, changed?: LocalCommands['changed']) {
     super(visitor);

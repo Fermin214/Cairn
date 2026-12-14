@@ -123,7 +123,7 @@ export function useObsidianImport(categories: AlbumCategory[], imported: (ids: s
   const { refresh, bilingual, notify } = useStudio();
   const input = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
-  const settings = useData(() => api<LocalSettings>('/settings'));
+  const settings = useData<LocalSettings>('/settings');
   const [choosing, setChoosing] = useState(false);
   const [files, setFiles] = useState<LocalFile[]>();
   const [paths, setPaths] = useState<string[]>();
@@ -179,17 +179,15 @@ export function useObsidianImport(categories: AlbumCategory[], imported: (ids: s
       const incoming = localFiles(event.currentTarget.files); event.currentTarget.value = ''; if (incoming.length) void start(incoming);
     }} />
       <Button disabled={busy} onClick={() => { setChoosing(true); if (settings?.obsidianDirectory) void vault(); }}>导入</Button></>,
-    dialogs: <>{choosing && <Modal title="导入文章" wide close={() => close()} closeDisabled={busy} className="obsidian-dialog">
-      <div className="form-stack">
+    dialogs: (choosing || scan) && <Modal title={scan ? "导入清单" : "导入文章"} wide close={() => close()} closeDisabled={busy} className="obsidian-dialog">
+      {!scan ? <div className="form-stack">
         {sources}
         {busy && <p role="status" className="meta">正在读取稿件…</p>}
         {error && <p role="alert" className="field-error">{error}</p>}
         {files ? <NoteChoice key="folder" paths={files.map(item => item.path).filter(notePath)} busy={busy} submit={selected => {
           void scanFiles(selectedFiles(files, selected).then(upload));
         }} /> : paths && <NoteChoice key="vault" paths={paths} busy={busy} submit={selected => void scanFiles({ paths: selected })} />}
-      </div>
-    </Modal>}
-    {scan && <ScanDialog scan={scan} categories={categories} bilingual={bilingual} results={results} busy={busy} error={error} close={close}
+      </div> : <ScanDialog scan={scan} categories={categories} bilingual={bilingual} results={results} busy={busy} error={error} close={close}
       attach={(attachFiles, choice) => void task(async () => {
         const query = new URLSearchParams({ id: scan.id, ...(choice ? { path: choice.path, reference: String(choice.reference) } : {}) });
         setScan(await api<ObsidianScan>(`/obsidian/attachments?${query}`, 'POST', upload(attachFiles)));
@@ -206,7 +204,8 @@ export function useObsidianImport(categories: AlbumCategory[], imported: (ids: s
           return;
         }
         setResults(merged);
-      })} />}</>,
+      })} />}
+    </Modal>,
   };
 }
 
@@ -290,7 +289,7 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
 }) {
   const [included, setIncluded] = useState(() => new Set(scan.rows.filter(row => !row.blocked && row.state !== 'existing').map(row => row.path)));
   const [mapping, setMapping] = useState<Record<string, string>>({});
-  const [batch, setBatch] = useState('');
+  const [batch, setBatch] = useState(categories[0]?.id ?? '');
   const [dates, setDates] = useState<Record<string, string>>({});
   const [slugsById, setSlugsById] = useState<Record<string, string>>(() =>
     Object.fromEntries(scan.rows.map(row => [row.id, row.slug])));
@@ -307,9 +306,8 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
   const pending = scan.rows.filter(row => !row.blocked && row.state !== 'existing' && (!previous.has(row.path) || previous.get(row.path)?.error));
   const selected = pending.filter(row => included.has(row.path));
   const selectedWorkCount = new Set(selected.map(row => row.id)).size;
-  const unclassified = selected.filter(row => !row.category && !mapping[row.path] && !batch);
-  const options = [['', '选择分类'], ...categoryOptions(categories)] as const;
-  const category = (row: ObsidianScanRow) => mapping[row.path] || row.category || (included.has(row.path) ? batch : '') || undefined;
+  const options = categoryOptions(categories);
+  const category = (row: ObsidianScanRow) => mapping[row.path] || row.category || batch;
   const currentSlug = (row: ObsidianScanRow) => slugsById[row.id] ?? row.slug;
   const slugError = (row: ObsidianScanRow) => {
     const val = currentSlug(row).trim().toLowerCase();
@@ -350,6 +348,7 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
     const slugErr = editable && included.has(item.path) ? slugError(item) : '';
     const prefix = `${bilingual && item.locale === 'en' ? '/en' : ''}/writing/`;
     const matchedImages = (item.images ?? []).filter(image => image.preview && (image.state === 'matched' || image.state === 'suggested'));
+    const issues = item.issues;
     const issueImages = (item.images ?? []).filter(image => image.state !== 'matched' && !(image.state === 'suggested' && image.preview));
 
     return <li key={item.path} className="import-row">
@@ -360,7 +359,7 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
       {saved && <Button className="text-button" onClick={() => close(result.id)}>打开文章</Button>}
       {!saved && <>
         <div className="import-slug-row">
-          {item.previousPath && <span className="meta">{item.previousPath} →</span>}
+          {item.previousPath && <span className="meta">原网址 {item.previousPath}</span>}
           {editable ? <label className="import-slug-input" aria-label={`「${item.title}」的网址别名`}>
             <span>{prefix}</span>
             <input value={slugVal} onChange={event => {
@@ -372,7 +371,7 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
           </label> : <span className="meta">{prefix}{slugVal}/</span>}
         </div>
         {slugErr && <p className="field-error" role="alert" style={{ paddingInlineStart: 24 }}>{slugErr}</p>}
-        {!!item.issues.length && <ul>{item.issues.filter(issue => issue !== '请选择迁入分类' || !category(item)).map(issue => <li key={issue}>{issue}</li>)}</ul>}
+        {!!issues.length && <ul>{issues.map(issue => <li key={issue}>{issue}</li>)}</ul>}
         {editable && <div className="import-inline-fields">
           <Select label="分类" options={options} value={category(item) ?? ''} onChange={value => setMapping(current => ({ ...current, [item.path]: value }))} />
           <TextField label="发布日期" type="date" value={dates[item.path] ?? item.date} onChange={date => updateRowDate(item, date)} />
@@ -406,17 +405,15 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
   }
 
   return <>
-    <Modal title="导入清单" wide close={() => close()} closeDisabled={busy} className="obsidian-dialog">
       <div className="form-stack">
         <input ref={attachmentDirectory} type="file" webkitdirectory="" multiple aria-label="附件目录" hidden onChange={event => onAttachment(event)} />
         <input ref={attachmentFile} type="file" accept="image/*" aria-label="匹配图片文件" hidden onChange={event => onAttachment(event, true)} />
         <div className="actions import-counts">
           <span>已选 {selected.length} 个文件{selectedWorkCount !== selected.length ? `（合并为 ${selectedWorkCount} 篇作品）` : ''}</span>
-          {!!unclassified.length && <span>{unclassified.length} 篇待分类</span>}
           {!!loaded && <span>已写入 {loaded} 篇</span>}
           {pending.some(item => item.images?.some(image => image.state !== 'matched')) && <Button disabled={busy} onClick={() => attachmentDirectory.current?.click()}>选择附件目录</Button>}
         </div>
-        {selected.filter(item => !item.category && !mapping[item.path]).length >= 2 && <Select label="为未分类稿件指定分类" options={options} value={batch} onChange={setBatch} />}
+        {selected.filter(item => !item.category).length >= 2 && <Select label="为未分类稿件指定分类" options={options} value={batch} onChange={setBatch} />}
         {suggestions && <Check label="采用已绑定 Obsidian 库中的明确路径匹配" value={acceptSuggestions} onChange={setAcceptSuggestions} />}
         {scan.rows.some(item => item.previousPath) && <Check label="保留已知旧网址的重定向" value={redirects} onChange={setRedirects} />}
         <ul className="rows import-rows">{scan.rows.map(row)}</ul>
@@ -428,7 +425,6 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
           </Button>
         </div>
       </div>
-    </Modal>
     {previewThumb && <Modal title={previewThumb.name} close={() => setPreviewThumb(undefined)} className="import-thumb-preview">
       <div className="form-stack">
         <img src={previewThumb.src} alt={previewThumb.name} />

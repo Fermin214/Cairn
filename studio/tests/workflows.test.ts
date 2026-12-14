@@ -7,7 +7,7 @@ import {
   contrast, exampleContentDirectory, formatPreferences, loadContent, missingImageUrl, parsePreferences,
   PREFERENCE_HARD_LINES, planPreferenceChange, repositoryRoot, resolveHomeConfig, siteAuthor, siteSchema, themeCss, unicodeLength, validateTheme,
 } from '@cairn/shared';
-import { adoptDeployment, applyCandidate, CandidatePreview, checkAssetSizes, prepareCandidate, reviewCandidateDependencies, streamDeploy } from '../src/server/candidate.ts';
+import { applyCandidate, CandidatePreview, checkAssetSizes, prepareCandidate, reviewCandidateDependencies, streamDeploy } from '../src/server/candidate.ts';
 import { backupFiles, restoreBackup } from '../src/server/backup.ts';
 import { createApp } from '../src/server/app.ts';
 import { workspaceHeader } from '../src/contracts.ts';
@@ -195,7 +195,7 @@ it('isolates invalid work and counts only media that visitors can use, including
   const english = 'Original translation\n\n![](media:english-local) ![](media:english-r2)';
   edit('post-a', '旧版甲');
   edit('post-b', `乙的旧版\n\n![](media:${remote.key})`, english);
-  const base = new ContentStore(store.path(`${snapshotPath(accountId, worker)}/input`));
+  const base = new ContentStore(store.path(`${snapshotPath(accountId, worker)}/snapshots/${versionId}/input`));
   for (const path of ['articles', 'media', 'assets', 'site.json']) cpSync(store.path(path), base.path(path), { recursive: true });
   recordReceipt(store, { id: versionId, versionId, accountId, worker, url: store.site().url, program: 'fixture',
     time: '2026-12-12T00:00:00Z', routes: [], media: [remote.key] });
@@ -269,7 +269,7 @@ it('recovers the original candidate by its deployed message even after the worki
     const snapshotDir = `snapshots/${candidate.id}/input`;
     cpSync(store.path(`.cairn/candidates/${candidate.id}/input`), store.path(`${snapshotPath(accountId, worker)}/${snapshotDir}`), { recursive: true });
     recordReceipt(store, { id: candidate.id, versionId, accountId, worker, url: candidate.url, program: candidate.program,
-      routes: candidate.routes, media: candidate.media, time: '2026-12-12T00:01:00Z', snapshotDir });
+      routes: candidate.routes, media: candidate.media, time: '2026-12-12T00:01:00Z' });
     deployed.mockResolvedValueOnce({ versionId, message: undefined, time: undefined });
     const receipt = await applyCandidate(store, candidate.id, false, async () => true, run, r2, deployed);
     expect(receipt).toMatchObject({ id: candidate.id, versionId, time: '2026-12-12T00:01:00Z' });
@@ -318,39 +318,6 @@ it('selects near-term order independently of edited, added and deleted entries',
   freezeContent(store, frozen, base, [order!], false, store.site().url);
   expect(frozen.get('now', 'index')?.data.map(item => [item.id, item.text.zh])).toEqual([['three', 'three'], ['two', 'two'], ['one', 'one']]);
 });
-
-it('adopts a matching Actions deployment from the exact content commit and leaves the working copy alone', async () => {
-  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://test.example' } }));
-  const git = (args: string[], cwd = root) => runFile('git', args, { cwd });
-  await git(['init']);
-  const post = store.save('articles', 'old', { data: { id: 'old', slug: 'old', status: 'published',
-    category: 'essay', title: { zh: '线上稿' }, date: '2026-12-12' }, body: { zh: '在线正文' } });
-  await git(['add', '.']);
-  await git(['-c', 'user.name=Cairn', '-c', 'user.email=cairn@example.test', 'commit', '-m', 'Deployed content']);
-  const contentCommit = (await git(['rev-parse', 'HEAD'])).stdout.trim();
-  const programCommit = (await git(['rev-parse', 'HEAD'], repositoryRoot)).stdout.trim();
-  store.save('articles', post.key, { data: post.data, body: { zh: '晚些上线' } });
-  const input = { directory: root, worker: 'test-site', accountId: '0123456789abcdef'.repeat(2), versionId: '19cf36aa-4536-4afb-8947-84498b449a26',
-    contentCommit, programCommit, run: 'https://github.com/example/site/actions/runs/1234' };
-  await expect(adoptDeployment(store, input, async () => ({ versionId: 'different' }))).rejects.toThrow(/版本和部署记录不同/);
-  expect(publicationStatus(store).last).toBeUndefined();
-  const build = vi.fn<NonNullable<Parameters<typeof adoptDeployment>[3]>>().mockImplementation(async (_file, [_npm, command], { cwd, env }) => {
-    expect((await git(['rev-parse', 'HEAD'], cwd)).stdout.trim()).toBe(programCommit);
-    const historical = new ContentStore(env.CAIRN_CONTENT_DIR!);
-    expect(historical.get('articles', 'old')?.body?.zh).toBe('在线正文');
-    if (command === 'run') {
-      const page = join(cwd, 'site', 'dist', 'writing', 'old', 'index.html');
-      mkdirSync(join(page, '..'), { recursive: true });
-      writeFileSync(page, '<h1>线上稿</h1>');
-    }
-  });
-  const receipt = await adoptDeployment(store, input, async () => ({ versionId: input.versionId, time: '2026-12-12T00:01:00Z', message: undefined }), build);
-  expect(build.mock.calls.map(([, args]) => args.slice(1))).toEqual([['ci', '--no-audit', '--no-fund'], ['run', 'build']]);
-  expect(receipt).toMatchObject({ actions: { contentCommit, run: input.run }, program: programCommit, routes: ['/writing/old/'] });
-  expect(publicationStatus(store).state).toBe('live');
-  expect(snapshot(store, input.accountId, input.worker)?.store.get('articles', 'old')?.body?.zh).toBe('在线正文');
-  expect(store.get('articles', 'old')?.body?.zh).toBe('晚些上线');
-}, 60_000);
 
 it('requires the CLI to resolve a link to an unselected draft and keeps the working copy', async () => {
   const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://test.example' } }));
@@ -649,7 +616,7 @@ it('lists external shared edits without a preview and refreshes links when their
   await bind('shared-a', '甲.md', '---\nprivateProperty: yes\n---\n\n见 [[乙]]。\n');
   await bind('shared-c', '丙.md', '第三篇。');
   expect(readWritingSource(store, 'shared-a', 'zh')?.issues).toEqual(['第 5 行链接尚未关联的笔记「乙」']);
-  const base = new ContentStore(store.path(`${snapshotPath(accountId, worker)}/input`));
+  const base = new ContentStore(store.path(`${snapshotPath(accountId, worker)}/snapshots/${versionId}/input`));
   for (const path of ['articles', 'site.json']) cpSync(store.path(path), base.path(path), { recursive: true });
   recordReceipt(store, { id: versionId, versionId, accountId, worker, url: store.site().url, program: 'fixture', time: '2026-12-12', routes: [], media: [] });
   writeFileSync(store.path('writing/甲.md'), 'Obsidian 改过。见 [[乙]]。\n');
@@ -999,7 +966,7 @@ it('只根据访客版实际公开的语言阻止缺图稿发布', async () => {
   const accountId = 'a'.repeat(32);
   const versionId = '00000000-0000-4000-8000-000000000001';
   const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://example.test' } }));
-  const base = new ContentStore(store.path(`${snapshotPath(accountId, worker)}/input`));
+  const base = new ContentStore(store.path(`${snapshotPath(accountId, worker)}/snapshots/${versionId}/input`));
   writeJson(base.path('site.json'), store.site());
   recordReceipt(store, { id: versionId, versionId, accountId, worker, url: store.site().url, program: 'fixture', time: '2026-12-12', routes: [], media: [] });
   store.save('site', 'index', { data: { ...store.site(), bilingual: true } });
