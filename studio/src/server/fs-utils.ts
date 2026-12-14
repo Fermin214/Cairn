@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 
 export class StudioError extends Error {
@@ -32,4 +32,26 @@ export function writeText(path: string, text: string) {
 
 export function writeJson(path: string, value: unknown) {
   writeText(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+export function linkOrCopy(source: string, destination: string) {
+  try { linkSync(source, destination); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+    copyFileSync(source, destination);
+  }
+}
+
+export function movePath(source: string, destination: string) {
+  try { renameSync(source, destination); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+    const staging = mkdtempSync(join(dirname(destination), '.cairn-move-'));
+    const copy = join(staging, 'content');
+    try {
+      cpSync(source, copy, { recursive: true });
+      renameSync(copy, destination);
+    } finally { rmSync(staging, { recursive: true, force: true }); }
+    rmSync(source, { recursive: true });
+  }
 }

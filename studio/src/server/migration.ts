@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, posix, relative, resolve, sep } from 'node:path';
 import { parseDocument } from 'yaml';
 import { articleImageIssue, articleSchema, decodeImagePath, imageFilePath, imageReferencePath, localImageReferencePath, markdownReferences, missingImageName, missingImageUrl, missingMarkdownImages, markdownPlainText, parseMarkdown, splitMarkdown } from '@cairn/shared';
 import type { Locale, Reference } from '@cairn/shared';
 import type { LocalSettings, ObsidianImageMatch, ObsidianScanRow } from '../contracts.ts';
-import { assertInsideRoot, hash, identifier, lf, readJson, readText, StudioError, writeJson } from './fs-utils.ts';
+import { assertInsideRoot, hash, identifier, lf, movePath, readJson, readText, StudioError, writeJson } from './fs-utils.ts';
 import { obsidianVaultRoot, privateDirectory } from './local-settings.ts';
 import type { ImportFile } from './obsidian.ts';
 import type { MediaLibrary } from './media.ts';
@@ -452,7 +452,7 @@ export class ObsidianMigration {
               temporary.save('articles', row.id, { data, body: { [row.locale]: body } });
               mkdirSync(store.path('articles'), { recursive: true });
               if (store.list('articles').some(existingItem => existingItem.data.slug === resolvedSlug)) throw new StudioError(409, '网址已被使用，请更换别名');
-              renameSync(temporary.path(`articles/${row.id}`), store.path(`articles/${row.id}`));
+              movePath(temporary.path(`articles/${row.id}`), store.path(`articles/${row.id}`));
               store.invalidate(`articles/${row.id}`);
             } finally { rmSync(staging, { recursive: true, force: true }); }
           }

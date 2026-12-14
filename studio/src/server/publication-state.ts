@@ -26,8 +26,10 @@ export type Receipt = z.infer<typeof receiptSchema>;
 const targetKey = (accountId: string | undefined, worker: string) => `${accountId ?? 'local'}-${worker}`;
 export const snapshotPath = (accountId: string | undefined, worker: string) => `.cairn/public/${targetKey(accountId, worker)}`;
 function readReceipt(store: ContentStore, path: string) {
-  const file = store.path(path);
-  return existsSync(file) ? receiptSchema.parse(readJson(file)) : undefined;
+  try { return receiptSchema.parse(readJson(store.path(path))); }
+  catch (error) {
+    if (!(error instanceof SyntaxError || error instanceof z.ZodError || (error as NodeJS.ErrnoException).code === 'ENOENT')) throw error;
+  }
 }
 function snapshotReceipt(store: ContentStore, root: string) {
   const active = readReceipt(store, '.cairn/public/active.json');

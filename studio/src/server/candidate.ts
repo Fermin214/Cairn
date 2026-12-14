@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, cpSync, createReadStream, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 import { basename, dirname, join, relative, sep } from 'node:path';
@@ -19,7 +19,7 @@ import { isExampleWorkspace } from './workspace.ts';
 import { accountIdSchema, cfEntrypoint, cfEnvironment, cfError, cfProfile, cloudDeployment, cloudVersion, workersAddress } from './cloudflare.ts';
 import { firstPublicationSelection, freezeContent, publicationChanges, publicationSelection, publicationStatus, selectionRevision, snapshot, snapshotPath } from './publication-state.ts';
 import type { Receipt, Selection } from './publication-state.ts';
-import { assertInsideRoot, hash, identifier, readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
+import { assertInsideRoot, hash, identifier, linkOrCopy, movePath, readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
 import { privateDirectory, readSettings } from './local-settings.ts';
 import { cachedMediaPath, MediaLibrary, r2Client, runFile } from './media.ts';
 import { publishError, recordPublish } from './publish-log.ts';
@@ -89,7 +89,7 @@ function placeBlob(store: ContentStore, source: string, destination: string) {
   mkdirSync(dirname(blob), { recursive: true });
   if (!existsSync(blob)) copyFileSync(source, blob);
   mkdirSync(dirname(destination), { recursive: true });
-  if (!existsSync(destination)) linkSync(blob, destination);
+  if (!existsSync(destination)) linkOrCopy(blob, destination);
   return fingerprint;
 }
 
@@ -389,9 +389,15 @@ async function buildCandidate(store: ContentStore, preview: CandidatePreview, in
     const astroPackage = require.resolve('astro/package.json');
     const program = `Astro ${require(astroPackage).version}`;
     const dist = join(location, 'dist');
-    await runFile(process.execPath, [join(repositoryRoot, 'scripts/build-site.ts'), '--outDir', dist], {
-      cwd: root, env: { ...process.env, CAIRN_CONTENT_DIR: frozen.root, CAIRN_PREVIEW_DRAFTS: '0' },
-    });
+    const buildRoot = join(root, '.astro');
+    mkdirSync(buildRoot, { recursive: true });
+    const output = mkdtempSync(join(buildRoot, 'cairn-'));
+    try {
+      await runFile(process.execPath, [join(repositoryRoot, 'scripts/build-site.ts'), '--outDir', output], {
+        cwd: root, env: { ...process.env, CAIRN_CONTENT_DIR: frozen.root, CAIRN_PREVIEW_DRAFTS: '0' },
+      });
+      movePath(output, dist);
+    } finally { rmSync(output, { recursive: true, force: true }); }
     const urls = renderedMedia(dist);
     const publicMedia = new Set<string>();
     const visibleFiles = new Set<string>();
@@ -686,7 +692,7 @@ export async function applyCandidate(store: ContentStore, id: string, dryRun: bo
     for (const { file, objectKey, id } of manifest.r2?.uploads ?? []) {
       const cache = cachedMediaPath(store, id, objectKey);
       mkdirSync(dirname(cache), { recursive: true });
-      if (!existsSync(cache)) linkSync(join(location, 'r2', file), cache);
+      if (!existsSync(cache)) linkOrCopy(join(location, 'r2', file), cache);
     }
     for (const id of manifest.media) {
       const dependency = manifest.mediaDependencies[id];

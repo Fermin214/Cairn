@@ -655,12 +655,24 @@ it('separates local media removal from R2 and preserves snapshot and candidate o
   const asset = { id: 'test-pine', url: 'https://assets.example.test/media/pine.webp', objectKey: 'media/pine.webp', kind: 'image', status: 'published', width: 100, height: 100 } as const;
   const r2 = { accountId: 'a'.repeat(32), accessKeyId: 'test', secretAccessKey: 'test', bucket: 'test', publicBaseUrl: 'https://assets.example.test' };
   store.save('media', asset.id, { data: asset });
-  for (const [location, manifest, label] of [
-    ['.cairn/public/target', 'receipt.json', '已上线版本'],
-    ['.cairn/candidates/fixture', 'candidate.json', '待发布的访客版'],
-  ]) {
-    writeJson(store.path(`${location}/${manifest}`), {});
-    writeJson(store.path(`${location}/input/media/${asset.id}.json`), asset);
+  const id = '19cf36aa-4536-4afb-8947-84498b449a26';
+  const worker = 'test-site';
+  const target = snapshotPath(r2.accountId, worker);
+  const snapshotInput = `${target}/snapshots/${id}/input`;
+  writeJson(store.path(`${snapshotInput}/site.json`), store.site());
+  writeJson(store.path(`${snapshotInput}/media/${asset.id}.json`), asset);
+  for (const invalid of ['{}', '']) {
+    writeFileSync(store.path(`${target}/receipt.json`), invalid);
+    expect(library.remoteItems()[0].protectedBy).toBeUndefined();
+  }
+  recordReceipt(store, { id, accountId: r2.accountId, worker, url: store.site().url, versionId: id,
+    time: '2026-12-12', program: 'fixture', routes: ['/'], media: [asset.id] });
+  const candidate = '.cairn/candidates/fixture';
+  for (const [location, label] of [[target, '已上线版本'], [candidate, '待发布的访客版']]) {
+    if (location === candidate) {
+      writeJson(store.path(`${candidate}/candidate.json`), {});
+      writeJson(store.path(`${candidate}/input/media/${asset.id}.json`), asset);
+    }
     expect(library.remoteItems()[0].protectedBy).toBe(label);
     await expect(library.removeRemote(asset.objectKey, r2)).rejects.toThrow(label);
     rmSync(store.path(location), { recursive: true });

@@ -26,7 +26,7 @@ let app: Awaited<ReturnType<typeof createApp>> | undefined;
 let exampleApp: Awaited<ReturnType<typeof createApp>> | undefined;
 let address: string;
 let captureCount = 0;
-const accountId = '0123456789abcdef'.repeat(2);
+const account = { id: '0123456789abcdef'.repeat(2), name: '测试账号' };
 const worker = 'fixture-site';
 const deployment = '19cf36aa-4536-4afb-8947-84498b449a26';
 async function publishDialog(page: Page) {
@@ -164,8 +164,8 @@ try {
     await utimes(metadata, time, time);
     await utimes(join(directory, 'assets', file), time, time);
   }
-  await cp(examples, store.path(`${snapshotPath(accountId, worker)}/input`), { recursive: true });
-  recordReceipt(store, { id: deployment, accountId, worker, versionId: deployment, url: store.site().url, time: '2026-12-12T00:00:00Z', program: 'fixture', routes: [], media: [] });
+  await cp(examples, store.path(`${snapshotPath(account.id, worker)}/snapshots/${deployment}/input`), { recursive: true });
+  recordReceipt(store, { id: deployment, accountId: account.id, worker, versionId: deployment, url: store.site().url, time: '2026-12-12T00:00:00Z', program: 'fixture', routes: [], media: [] });
   const picture = await readFile(join(examples, 'assets', 'pine.jpg'));
   const article = join(directory, 'articles/quiet-web-reading/zh.md');
   const frontmatter = '---\ntags: [观测]\n---\n';
@@ -188,7 +188,7 @@ try {
     await writeFile(join(directory, 'media', `${id}.json`), JSON.stringify({ id, file: 'pine.jpg', kind: 'image', width: 1200, height: 1200, status: 'draft' }));
   }
   app = await createApp({ directory, clientDirectory: join(repositoryRoot, 'studio/dist/client'), ffmpeg: false,
-    accounts: async () => [{ id: accountId, name: '测试账号' }], deploy: async () => ({ stdout: `Current Version ID: ${deployment}\nDeploy complete` }),
+    accounts: async () => [account], deploy: async () => ({ stdout: `Current Version ID: ${deployment}\nDeploy complete` }),
     fetcher: async (input, init) => {
       const url = new URL(String(input));
       if (url.pathname.endsWith('chat/completions')) {
@@ -249,18 +249,20 @@ try {
   const dependency = await open({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
   await view(dependency, 'overview');
   await button(dependency, '发布').click();
-  await button(dependency, '查看清单').click();
-  await button(dependency, '生成预览').click();
-  const decision = dependency.getByLabel(/下一篇手记 引用/);
+  const dependencyDialog = dependency.getByRole('dialog');
+  await button(dependencyDialog, '查看清单').click();
+  await dependencyDialog.getByRole('checkbox', { name: /下一篇手记/ }).check();
+  await button(dependencyDialog, '生成预览').click();
+  const decision = dependencyDialog.getByLabel(/下一篇手记 引用/);
   await decision.waitFor();
   await decision.selectOption('remove');
   await capture(dependency, '1440-dark-dependency-choice');
-  await button(dependency, '生成预览').click();
-  await button(dependency, '确认发布').waitFor({ timeout: 45_000 });
-  await dependency.getByText(/下一篇手记.*解除引用/).waitFor();
+  await button(dependencyDialog, '生成预览').click();
+  await button(dependencyDialog, '确认发布').waitFor({ timeout: 45_000 });
+  await dependencyDialog.getByText(/下一篇手记.*解除引用/).waitFor();
   await capture(dependency, '1440-dark-dependency-candidate');
   const discarded = dependency.waitForResponse(response => response.request().method() === 'DELETE' && response.url().includes('/publish/candidate/'));
-  await button(dependency, '关闭').click();
+  await button(dependencyDialog, '关闭').click();
   await discarded;
   await dependency.context().close();
   store.remove('articles', 'dependency-fixture');

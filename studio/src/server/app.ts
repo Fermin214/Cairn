@@ -74,14 +74,16 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   let usingExampleContent = !options.configuredDirectory && isExampleWorkspace(store.root);
   let migration: ObsidianMigration | undefined;
   const eventClients = new Map<ServerResponse, string>();
-  function broadcast(target: ContentStore, change: Omit<WorkspaceEvent, 'workspaceId' | 'at' | 'version'>) {
+  function broadcast(target: ContentStore, change: Omit<WorkspaceEvent, 'workspaceId' | 'at' | 'version'>, invalidate = true) {
     const id = hash(target.root);
-    target.invalidateDerived();
+    if (invalidate) target.invalidateDerived();
     const event: WorkspaceEvent = { ...change, workspaceId: id, at: Date.now(), version: target.version };
     for (const [client, workspace] of eventClients) if (workspace === id) client.write(`data: ${JSON.stringify(event)}\n\n`);
   }
-  function watchWorkspace(target: ContentStore) {
+  function mountWorkspace() {
+    const target = store;
     if (!existsSync(target.root)) return;
+    target.cached = true;
     const changes = new Set<WorkspaceEvent['kind']>();
     let timer: ReturnType<typeof setTimeout>;
     const watcher = watch(target.root, { recursive: true }, (_event, filename) => {
@@ -90,12 +92,12 @@ export async function createApp(options: { directory: string; clientDirectory?: 
       changes.add(kind);
       clearTimeout(timer);
       timer = setTimeout(() => {
-        for (const kind of changes) broadcast(target, { kind, source: 'external' });
+        for (const kind of changes) broadcast(target, { kind, source: 'external' }, false);
         changes.clear();
       }, 100);
     });
-    target.cached = true;
     watcher.on('error', error => { target.invalidate(); app.log.error(error); });
+    try { getOverview(); } catch (error) { app.log.error(error); }
     return () => { clearTimeout(timer); watcher.close(); };
   }
   let stopWatching: (() => void) | undefined;
@@ -134,7 +136,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
       done(new StudioError(412, '内容目录已切换，请刷新工作台。'));
     } else done();
   });
-  app.addHook('onListen', async () => { stopWatching = watchWorkspace(store); bindLocal(); });
+  app.addHook('onListen', async () => { stopWatching = mountWorkspace(); bindLocal(); });
   app.addHook('preClose', async () => { stopWatching?.(); for (const client of eventClients.keys()) client.end(); });
   app.addHook('onClose', async () => { await authorization.stop(); await preview.stop(); await visitor.stop(); if (local) local.unbind(); });
   if (local) app.post('/local/cairn', async (request, reply) => {
@@ -163,7 +165,9 @@ export async function createApp(options: { directory: string; clientDirectory?: 
   app.get('/api/overview', async (request): Promise<Overview> => {
     const windowId = typeof (request.query as { window?: unknown })?.window === 'string' ? (request.query as { window: string }).window : undefined;
     if (local && windowId) local.openedStudio(windowId);
-    const store = library.store;
+    return { ...getOverview(), previewUrl: preview.url, activePublish: publications.get(workspaceId)?.progress };
+  });
+  function getOverview(): Overview {
     const id = workspaceId;
     const example = usingExampleContent;
     if (!existsSync(store.path('site.json'))) {
@@ -173,12 +177,11 @@ export async function createApp(options: { directory: string; clientDirectory?: 
         words: 0, missingEnglish: 0, months: [], issues: [], pending: [], recent: [],
         mediaSummary: { total: 0, r2Published: 0, r2Pending: 0, local: 0 },
         services: { umamiMode: 'disabled' }, git: { enabled: false },
-        previewUrl: preview.url, ffmpeg, r2: false, moerise: false, translation: false, activePublish: publications.get(id)?.progress,
+        ffmpeg, r2: false, moerise: false, translation: false,
       };
     }
     const publicationState = publicationStatus(store);
-    const content = store.remember(`overview:${publicationState.state}:${publicationState.last?.receipt.id ?? ''}`, () => overviewContent());
-    return { ...content, previewUrl: preview.url, activePublish: publications.get(id)?.progress };
+    return store.remember(`overview:${publicationState.state}:${publicationState.last?.receipt.id ?? ''}`, overviewContent);
 
     function overviewContent() {
       const issues: string[] = [];
@@ -268,7 +271,7 @@ export async function createApp(options: { directory: string; clientDirectory?: 
         publication: { state: publicationState.state, last: publicationState.last?.receipt, changes: changes.map(({ before, after, ...change }) => change) },
         ffmpeg, r2: !!config.r2, moerise: moeriseConfigured(config.moerise), translation: !!config.translation };
     }
-  });
+  }
   app.delete('/api/studio/window', request => {
     const windowId = typeof (request.query as { id?: unknown })?.id === 'string' ? (request.query as { id: string }).id : undefined;
     if (local && windowId) local.closedStudio(windowId);
@@ -755,12 +758,12 @@ export async function createApp(options: { directory: string; clientDirectory?: 
     for (const client of eventClients.keys()) client.end();
     stopWatching?.();
     store = new ContentStore(directory);
-    stopWatching = app.server.listening ? watchWorkspace(store) : undefined;
     cleanupStaleProposals(store);
     const id = workspaceId = hash(directory);
     library = mediaLibrary(store);
     migration = undefined;
     usingExampleContent = false;
+    stopWatching = app.server.listening ? mountWorkspace() : undefined;
     await preview.stop();
     if (local) bindLocal();
     return { directory, workspaceId: id };

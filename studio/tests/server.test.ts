@@ -82,9 +82,13 @@ describe('本机 API 与内容文件', () => {
   it('外部修改站点文件后刷新概览缓存并推送 SSE', async () => {
     const app = await createApp({ directory, ffmpeg: false });
     const controller = new AbortController();
+    const list = vi.spyOn(ContentStore.prototype, 'list');
     try {
       const address = await app.listen({ host: '127.0.0.1', port: 0 });
+      expect(list).toHaveBeenCalled();
+      list.mockClear();
       const before: Overview = await fetch(`${address}/api/overview`).then(response => response.json());
+      expect(list).not.toHaveBeenCalled();
       const events = await fetch(`${address}/api/events?workspace=${before.workspaceId}`, {
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(3000)]),
       });
@@ -96,7 +100,7 @@ describe('本机 API 与内容文件', () => {
         kind: 'site', source: 'external', version: expect.any(Number),
       });
       expect(await fetch(`${address}/api/overview`).then(response => response.json())).toMatchObject({ siteName: '外部编辑后的站名' });
-    } finally { controller.abort(); await app.close(); }
+    } finally { list.mockRestore(); controller.abort(); await app.close(); }
   });
 
   it('后台看到新版本后仍等部署进程完成访问入口配置', async () => {
