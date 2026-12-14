@@ -53,8 +53,7 @@ export function useWritingEntry<K extends 'articles' | 'gallery' | 'projects' | 
     const previous = state.lastSaved();
     if (!previous) return;
     try {
-      const entry = await api<Entry<K>>(`${entryPath(previous.kind, previous.key)}/rename`, 'POST', { slug, baseRevision: previous.revision });
-      state.replace(entry);
+      const entry = await state.replaceAfter(api<Entry<K>>(`${entryPath(previous.kind, previous.key)}/rename`, 'POST', { slug, baseRevision: previous.revision }));
       refresh();
       navigate(`${entry.kind}/${encodeURIComponent(entry.key)}`);
     } catch (error) { notify((error as Error).message, true); }

@@ -53,7 +53,7 @@ async function open(options: BrowserContextOptions) {
       ((text.includes('503') && url.endsWith('/api/entities/about/index')) || (text.includes('409') && url.endsWith('/api/publish'))) ||
       (text.includes('409') && url.includes('/api/entities/articles/')) ||
       (text.includes('412') && url.includes('/api/')) || (text.includes('404') && url.endsWith('/api/entities/site/index'));
-    if (message.type() === 'error' && !expected) errors.push(text);
+    if (message.type() === 'error' && !expected) errors.push(url ? `${text} (${url})` : text);
   });
   page.setDefaultTimeout(8000);
   return page;
@@ -851,22 +851,30 @@ try {
   await button(page, '新增影集').waitFor();
   assert.deepEqual(await readdir(albumDirectory), beforeAlbums);
   await button(page, '新增影集').click();
-  await albumTitle.fill('松间旅途');
   await field(page, '自定义链接').fill('Pine Road');
+  await albumTitle.fill('松间旅途');
   const albumBody = field(page, '正文');
+  const draftEditor = await albumBody.getAttribute('id');
+  await albumTitle.press('Control+s');
+  await page.waitForURL('**/#gallery/pine-road');
+  await page.locator(`[id="${draftEditor}"]`).waitFor({ state: 'detached' });
   await albumBody.fill('沿溪边走到松林。');
   await albumBody.press('Enter');
-  const tenPhotos = await page.evaluateHandle(bytes => {
+  const photos = await page.evaluateHandle(bytes => {
     const data = new DataTransfer();
     const photo = new Uint8Array(bytes);
     for (let index = 1; index <= 11; index++) data.items.add(new File([photo], `松林 ${index}.jpg`, { type: 'image/jpeg' }));
     return data;
   }, [...picture]);
-  const photoPosition = (await albumBody.locator('p').last().boundingBox())!;
-  await albumBody.dispatchEvent('drop', { dataTransfer: tenPhotos, clientX: photoPosition.x + 8, clientY: photoPosition.y + 8 });
-  await albumBody.locator('img[alt=""]').nth(10).waitFor();
-  assert.equal(await albumBody.locator('img').count(), 11);
+  const dropParagraph = albumBody.locator('p').last();
+  await dropParagraph.scrollIntoViewIfNeeded();
+  const photoPosition = await dropParagraph.boundingBox();
+  assert(photoPosition, '影集正文的落点段落应可见');
+  await dropParagraph.dispatchEvent('drop', { dataTransfer: photos, clientX: photoPosition.x + 8, clientY: photoPosition.y + 8 });
+  await albumBody.locator('img[src^="/api/assets/"][alt=""]').nth(10).waitFor();
+  assert.equal(await albumBody.locator('img[src^="/api/assets/"]').count(), 11);
   await page.locator('.paper-media-link').getByText('照片 1', { exact: true }).waitFor();
+  await albumBody.press('Control+End');
   await button(page, '批量添加照片').click();
   await button(picker, '视频').click();
   await button(picker, '图片').first().click();
@@ -896,7 +904,7 @@ try {
   assert.equal(await firstPhoto.locator('figcaption').count(), 0);
   await firstPhoto.getByRole('link', { name: '查看照片' }).waitFor();
   await capture(albumPreview, '1440-photo-essay-uncaptioned');
-  await albumPreview.locator('.photo-essay-prose [data-lightbox]').first().click();
+  await firstPhoto.locator('[data-lightbox]').click();
   await albumPreview.locator('.darkroom:not([aria-busy])').waitFor();
   assert.equal(await albumPreview.locator('.lightbox-colophon-left').isVisible(), false);
   assert.equal(await albumPreview.locator('.pswp__button--arrow--prev').isVisible(), false);
@@ -905,13 +913,12 @@ try {
   const publishedAlbum = put(page);
   await button(page, '公开').click();
   await publishedAlbum;
-  const albumKey = (await readdir(albumDirectory)).find(id => !beforeAlbums.includes(id))!;
-  const albumMeta = parseMarkdownFile(await readFile(join(albumDirectory, albumKey, 'index.md'), 'utf8')).fields;
-  assert.equal(albumMeta.status, 'published');
-  assert.equal(albumMeta.cover, '../../assets/campfire.jpg');
-  assert(!Object.hasOwn(albumMeta, 'items'));
-  assert.match(await readFile(join(albumDirectory, albumKey, 'index.md'), 'utf8'), /campfire\.jpg/);
-  assert.match(await readFile(join(albumDirectory, albumKey, 'index.en.md'), 'utf8'), /walk through the pines/);
+  const album = parseMarkdownFile(await readFile(join(albumDirectory, 'pine-road', 'index.md'), 'utf8'));
+  assert.equal(album.fields.status, 'published');
+  assert.equal(album.fields.cover, '../../assets/campfire.mp4');
+  assert(!Object.hasOwn(album.fields, 'items'));
+  assert.match(album.body, /campfire\.mp4/);
+  assert.match(await readFile(join(albumDirectory, 'pine-road', 'index.en.md'), 'utf8'), /walk through the pines/);
   await button(page, '停止预览').click();
 
   await view(page, 'home');
@@ -1156,9 +1163,11 @@ try {
   }, { times: 1 });
   await button(page, 'AI 译自中文').click();
   assert.equal((await translate).postDataJSON(), aboutChinese);
+  save = put(page);
   renderTranslation();
   await english.getByText(/English draft/).waitFor();
   await english.press('Control+s');
+  await save;
   await capture(page, '1440-about-translated');
   save = put(page);
   await english.fill('English edited by hand.');
@@ -1181,16 +1190,18 @@ try {
   await field(page, '正文').waitFor();
   assert.equal(await page.getByRole('group', { name: '编辑语言' }).count(), 0);
   await view(page, 'settings');
+  const readingTimeSaved = page.waitForResponse(response => response.url().endsWith('/api/settings/site') &&
+    response.request().method() === 'PATCH' && response.ok() && response.request().postDataJSON().showReadTime === true);
   await field(page, '启用英文版（双语站）').check();
   await field(page, '文章显示预计阅读时间').check();
-  await page.waitForResponse(response => response.url().endsWith('/api/settings/site') && response.ok());
+  await readingTimeSaved;
 
   for (const [kind, key, title, category] of [['articles', 'article-draft', '未完成的文章', 'game'],
     ['gallery', 'album-draft', '未完成的影集', 'photo']] as const) {
     const media = `${key}-image`;
     const file = `${media}.jpg`;
     await writeFile(join(directory, 'assets', file), picture);
-    store.save('media', media, { data: { id: media, kind: 'image', file, width: 1200, height: 1200, status: 'draft' } });
+    store.save('media', media, { data: { id: media, kind: 'image', file, width: 1200, height: 1200 } });
     store.save(kind, key, { data: { id: key, slug: key, title: { zh: title }, category, date: '2026-12-11', status: 'draft' },
       body: { zh: `![照片](${bundleMediaPath(file)})` } });
   }
@@ -1305,8 +1316,8 @@ try {
   const mobileBody = field(mobile, '正文');
   await mobileBody.focus();
   await capture(mobile, '390-article-blank');
-  await button(mobile, '发布').click();
-  await mobile.getByRole('alert').getByText('请填写标题和正文').waitFor();
+  await button(mobile, '公开').click();
+  await mobile.getByRole('alert').getByText('请先填写标题和正文').waitFor();
   await button(mobile, '关闭提示').click();
   await mobileBody.focus();
   await mobile.keyboard.type('/');
@@ -1373,12 +1384,16 @@ try {
   await field(mobile, '正文').getByRole('heading', { name: 'Cairn' }).waitFor();
   await capture(mobile, '390-projects');
   await field(mobile, '正文').press('Control+End');
+  const savedProject = put(mobile);
   await field(mobile, '正文').press('Enter');
   await mobile.keyboard.insertText('项目记录。');
-  await button(mobile, '发布').click();
-  await mobile.getByRole('dialog', { name: '发布到 Cloudflare', exact: true }).waitFor();
-  await capture(mobile, '390-single-publish');
-  await button(mobile.getByRole('dialog'), '关闭').click();
+  await field(mobile, '正文').press('Control+s');
+  await savedProject;
+  await view(mobile, 'overview');
+  const projectPublication = await publishDialog(mobile);
+  await projectPublication.getByText('项目页', { exact: true }).waitFor();
+  await capture(mobile, '390-project-publish');
+  await button(projectPublication, '关闭').click();
   await view(mobile, 'home');
   const greeting = canvas(mobile).getByRole('textbox', { name: '首屏问候' });
   await greeting.waitFor({ timeout: 30_000 });

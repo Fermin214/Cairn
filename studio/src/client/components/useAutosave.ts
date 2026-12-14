@@ -42,6 +42,11 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
     setConflict(false);
     setStatus('saved');
   }
+  function replaceAfter(request: Promise<Entry<K>>) {
+    const result = request.then(next => { replace(next); return next; });
+    task.current = result.then(() => true, () => false).finally(() => { task.current = undefined; });
+    return result;
+  }
   function loadDisk(next: Entry<K>) {
     onReload?.(next);
     replace(next);
@@ -115,7 +120,7 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
     if (changed() && !blocked.current) schedule();
     return () => clearTimeout(timer.current);
   }, [entry]);
-  return { entry, setEntry, replace, flush, reload, status, conflict, overwrite: () => flush(false, true),
+  return { entry, setEntry, replaceAfter, flush, reload, status, conflict, overwrite: () => flush(false, true),
     saved: committed.current.saved, lastSaved: () => committed.current.saved ? committed.current : undefined,
     composition: {
       onCompositionStart: () => { composing.current = true; },
