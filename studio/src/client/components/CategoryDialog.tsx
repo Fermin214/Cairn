@@ -70,7 +70,6 @@ export function CategoryDialog({ initial, field, entries, close, onSaved }: {
         site: {
           data: { ...commit.current.data, [field]: categories },
           baseRevision: commit.current.revision,
-          before: { data: commit.current.data },
         },
         field,
         moves: { [field]: migrations },

@@ -8,7 +8,6 @@ import { Button, Check, SaveState, TextField } from './ui.tsx';
 import type { SaveStatus } from './useAutosave.ts';
 
 type Appearance = { theme: Theme; css: string };
-type History = Appearance & { at: string };
 
 const colorLabels: Record<ColorKey, string> = {
   bg: '背景',
@@ -65,7 +64,7 @@ function Editor({
   onPreview,
   onStatusChange,
 }: {
-  initial: Appearance & { history: History[] };
+  initial: Appearance;
   mode: ColorMode;
   onModeChange(mode: ColorMode): void;
   hasHero: boolean;
@@ -119,7 +118,7 @@ function Editor({
       return true;
     }
     setStatus('saving');
-    pending.current = api<Appearance>('/appearance', 'PATCH', { ...patch, before: saved.current }).then(serverSaved => {
+    pending.current = api<Appearance>('/appearance', 'PATCH', patch).then(serverSaved => {
       saved.current = serverSaved;
       if (isSameAppearance(latest.current, snapshot)) {
         setValue(serverSaved);
@@ -142,7 +141,7 @@ function Editor({
   useEffect(() => subscribeWorkspace(event => {
     if (event.kind !== 'theme' || event.source === 'studio') return;
     if (pending.current || composing.current || !isSameAppearance(latest.current, saved.current)) return;
-    void api<Appearance & { history: History[] }>('/appearance').then(next => {
+    void api<Appearance>('/appearance').then(next => {
       if (!isSameAppearance(latest.current, saved.current)) return;
       const fresh = { theme: next.theme, css: next.css };
       saved.current = fresh;
@@ -441,7 +440,7 @@ export function AppearanceEditor({
   onPreview?(css: string): void;
   onStatusChange?(status: SaveStatus): void;
 }) {
-  const value = useData<Appearance & { history: History[] }>('/appearance');
+  const value = useData<Appearance>('/appearance');
   return value ? (
     <Editor
       initial={value}

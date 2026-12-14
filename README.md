@@ -72,7 +72,7 @@ cairn
 
 ```text
 packages/shared/      共享数据结构、Markdown 解析、偏好与校验规则
-packages/dsh-plugin/  DeepSeek Harness 正式插件（侧栏预览、提案对照、选区分享）
+packages/dsh-plugin/  DeepSeek Harness 插件（侧栏预览、工作台、选区分享）
 site/                 Astro 7 静态公开站
 studio/               本地写作工作台（React + Vite + Fastify）与统一 CLI
 examples/content/     内置中英双语示例内容（零私人数据）

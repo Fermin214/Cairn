@@ -15,28 +15,23 @@ const viewStateSchema = z.object({
   route: z.string().max(400).optional(),
   locale: z.enum(['zh', 'en']).optional(),
   scrollY: z.number().min(0).optional(),
-  proposal: z.string().optional(),
 });
 const selectionSchema = z.object({
   session: sessionSchema,
   target: targetSchema,
-  baseRevision: z.string(),
-  displayedLocale: z.enum(['zh', 'en']),
-  label: z.string().max(120).optional(),
+  route: z.string().max(400),
+  excerpt: z.string().max(300),
 });
 
-type SelectionData = z.infer<typeof selectionSchema> & { sharedAt: number };
+type SelectionData = z.infer<typeof selectionSchema> & { shareId: number };
 type PendingSelection = { data: SelectionData; expires: number; claimedBy?: string; consumedBy?: string };
 
 export class Preview {
-  private readonly writingChanged?: () => void;
-  constructor(writingChanged?: () => void) { this.writingChanged = writingChanged; }
   private child?: ChildProcess;
   private directory?: string;
-  private writingPaths: string[] = [];
   private selections = new Map<string, PendingSelection>();
-  private sharedAt = 0;
-  private viewStates = new Map<string, { route?: string; locale?: 'zh' | 'en'; scrollY?: number; proposal?: string }>();
+  private shareId = 0;
+  private viewStates = new Map<string, { route?: string; locale?: 'zh' | 'en'; scrollY?: number }>();
   private invalidationSeq = 0;
   private invalidationWaiters = new Map<number, () => void>();
 
@@ -52,17 +47,17 @@ export class Preview {
 
   selection(session: string) {
     const selection = this.selectionFor(session);
-    if (selection) return { ...selection.data, consumed: Boolean(selection.consumedBy) };
+    return { selection: selection?.data ?? null, consumed: !!selection?.consumedBy };
   }
 
   shareSelection(data: z.infer<typeof selectionSchema>) {
-    this.sharedAt = Math.max(Date.now(), this.sharedAt + 1);
-    this.selections.set(data.session, { data: { ...data, sharedAt: this.sharedAt }, expires: Date.now() + 30 * 60_000 });
+    this.shareId++;
+    this.selections.set(data.session, { data: { ...data, shareId: this.shareId }, expires: Date.now() + 30 * 60_000 });
   }
 
-  quoteSelection(session: string, { sharedAt, baseRevision, result }: { sharedAt: number; baseRevision: string; result: 'claim' | 'consumed' | 'retry' }) {
+  quoteSelection(session: string, shareId: number, result: 'claim' | 'consumed' | 'retry') {
     const selection = this.selectionFor(session);
-    if (!selection || selection.consumedBy || selection.data.sharedAt !== sharedAt || selection.data.baseRevision !== baseRevision) return false;
+    if (!selection || selection.consumedBy || selection.data.shareId !== shareId) return false;
     if (result === 'claim') {
       if (selection.claimedBy) return false;
       selection.claimedBy = session;
@@ -89,7 +84,7 @@ export class Preview {
     if (shared?.claimedBy === session) shared.claimedBy = undefined;
   }
 
-  notifyContentChanged(options?: { clearedProposal?: string }): Promise<void> {
+  notifyContentChanged(): Promise<void> {
     const child = this.child;
     if (!child?.connected) return Promise.resolve();
     const seq = ++this.invalidationSeq;
@@ -102,7 +97,7 @@ export class Preview {
       const timer = setTimeout(done, 500);
       this.invalidationWaiters.set(seq, done);
       try {
-        child.send({ type: 'content-changed', seq, clearedProposal: options?.clearedProposal });
+        child.send({ type: 'content-changed', seq });
       } catch {
         done();
       }
@@ -111,14 +106,14 @@ export class Preview {
   private changing: Promise<unknown> = Promise.resolve();
   url?: string;
 
-  start(contentDirectory: string, writingPaths: string[] = []) {
-    const task = this.changing.catch(() => {}).then(() => this.open(contentDirectory, writingPaths));
+  start(contentDirectory: string) {
+    const task = this.changing.catch(() => {}).then(() => this.open(contentDirectory));
     this.changing = task;
     return task;
   }
 
-  private async open(contentDirectory: string, writingPaths: string[]) {
-    if (this.url && this.directory === contentDirectory && JSON.stringify(this.writingPaths) === JSON.stringify(writingPaths)) return this.url;
+  private async open(contentDirectory: string) {
+    if (this.url && this.directory === contentDirectory) return this.url;
     await this.close();
     const astroPackage = require.resolve('astro/package.json');
     const astro = join(dirname(astroPackage), require(astroPackage).bin.astro);
@@ -126,7 +121,6 @@ export class Preview {
       ...process.env,
       CAIRN_CONTENT_DIR: contentDirectory,
       CAIRN_PREVIEW_DRAFTS: '1',
-      CAIRN_PREVIEW_WRITING: JSON.stringify(writingPaths),
       ASTRO_DEV_BACKGROUND: '0',
       ASTRO_TELEMETRY_DISABLED: '1',
       NO_COLOR: '1',
@@ -140,23 +134,20 @@ export class Preview {
     });
     this.child = child;
     this.directory = contentDirectory;
-    this.writingPaths = writingPaths;
     child.on('message', (message: { type?: string; data?: unknown; seq?: number }) => {
       if (child !== this.child) return;
       if (message?.type === 'content-invalidated' && typeof message.seq === 'number') {
         this.invalidationWaiters.get(message.seq)?.();
         return;
       }
-      if (message?.type === 'writing-change') { this.writingChanged?.(); return; }
       if (message?.type !== 'selection') return;
       const view = viewStateSchema.safeParse(message.data);
-      if (view.success && (view.data.route !== undefined || view.data.locale !== undefined || view.data.scrollY !== undefined || view.data.proposal !== undefined)) {
+      if (view.success && (view.data.route !== undefined || view.data.locale !== undefined || view.data.scrollY !== undefined)) {
         const previous = this.viewStates.get(view.data.session);
         this.viewStates.set(view.data.session, {
           route: view.data.route ?? previous?.route,
           locale: view.data.locale ?? previous?.locale,
           scrollY: view.data.scrollY ?? previous?.scrollY,
-          proposal: view.data.proposal,
         });
       }
       const cleared = clearedSelection.safeParse(message.data);

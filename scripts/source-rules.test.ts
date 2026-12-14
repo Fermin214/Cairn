@@ -55,3 +55,10 @@ describe('child processes', () => {
     expect(matches(node, /shell:\s*true|(?<![.\w])exec(Sync)?\s*\(/)).toEqual([]);
   });
 });
+
+describe('Cairn editing', () => {
+  it('uses the shared API and writes directly to the workspace', () => {
+    const source = [...ui, ...node, ...files('packages/shared/src', ['.ts']), ...files('packages/dsh-plugin/src', ['.ts', '.tsx'])];
+    expect(matches(source, /\/local\/cairn|\b(?:mergeFields|mergeEntry|mergeSave|rebaseDraft|syncWriting|recordArticleRefinementClues)\b|cairn-proposal|\.cairn\/(?:proposals\/|operations\/|theme-history\.json|preference-learning\.json)/)).toEqual([]);
+  });
+});

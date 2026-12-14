@@ -7,16 +7,17 @@ import vm from 'node:vm';
 import { buildStudioSwitchUrl, mapPreviewToStudioHash, mapStudioHashToPreviewRoute, openCairn } from '../src/client-helpers.ts';
 import { discoverCairnSetup, readPluginOverride, siteIdOf, writePluginOverride } from '../src/discover.ts';
 import { ConnectionRejected, LocalStudio } from '../src/lifecycle.ts';
+import type { Connection } from '../src/lifecycle.ts';
 
-const connection = { pid: 123, port: 4322, token: 'local', owner: 'studio' };
+const connection: Connection = { pid: 123, port: 4322, token: 'local', owner: 'studio' };
 
 test('reuses Studio and releases only the plugin sessions', async () => {
   const requests: unknown[] = [];
   const studio = new LocalStudio({ find: async () => connection, start: async () => assert.fail('already running'),
     call: async (_, request) => { requests.push(request); } });
-  await studio.call('session-a', { action: 'selection', session: 'another-session' });
+  await studio.call('session-a', { method: 'GET', path: '/selection?session=session-a' });
   await studio.dispose();
-  assert.deepEqual(requests, [{ action: 'selection', session: 'session-a' }, { action: 'end-session', session: 'session-a' }]);
+  assert.deepEqual(requests, [{ method: 'GET', path: '/selection?session=session-a' }, { method: 'POST', path: '/end-session', body: { session: 'session-a' } }]);
 });
 
 test('concurrent callers share one startup and close their own process on disposal', async () => {
@@ -24,11 +25,11 @@ test('concurrent callers share one startup and close their own process on dispos
   const requests: unknown[] = [];
   const studio = new LocalStudio({ find: async () => undefined, start: async () => { starts++; return connection; },
     call: async (_, request) => { requests.push(request); } });
-  await Promise.all([studio.call('a', { action: 'preview', session: 'a' }), studio.call('b', { action: 'status' })]);
+  await Promise.all([studio.call('a', { method: 'POST', path: '/preview', body: { session: 'a' } }), studio.call('b', { method: 'GET', path: '/status' })]);
   await studio.end('a');
   assert.equal(starts, 1);
   await studio.dispose();
-  assert.deepEqual(requests.slice(2), [{ action: 'end-session', session: 'a' }, { action: 'end-session', session: 'b' }, { action: 'shutdown' }]);
+  assert.deepEqual(requests.slice(2), [{ method: 'POST', path: '/end-session', body: { session: 'a' } }, { method: 'POST', path: '/end-session', body: { session: 'b' } }, { method: 'POST', path: '/shutdown' }]);
 });
 
 test('ending a session during its first preview waits for the call and shuts down the unused Studio', async () => {
@@ -38,9 +39,9 @@ test('ending a session during its first preview waits for the call and shuts dow
   const studio = new LocalStudio({
     find: async () => undefined,
     start: () => { opening.resolve(); return start.promise; },
-    call: async (_, request) => { requests.push(String(request.action)); },
+    call: async (_, request) => { requests.push(String(request.path.slice(1))); },
   });
-  const preview = studio.call('a', { action: 'preview', session: 'a' });
+  const preview = studio.call('a', { method: 'POST', path: '/preview', body: { session: 'a' } });
   await opening.promise;
   const end = studio.end('a');
   start.resolve(connection);
@@ -62,14 +63,14 @@ test('a rejected binding is rechecked against the configured site during the fir
     find: async () => configured, start: async () => assert.fail('already running'),
     call: async (active, request) => {
       if (active !== configured) throw new ConnectionRejected('site switched');
-      requests.push(`${active.token}:${request.action}`);
+      requests.push(`${active.token}:${request.path.slice(1)}`);
     },
   });
-  await studio.call('a', { action: 'status' });
+  await studio.call('a', { method: 'GET', path: '/status' });
   configured = next;
-  await studio.call('a', { action: 'read' });
+  await studio.call('a', { method: 'GET', path: '/target' });
   await studio.dispose();
-  assert.deepEqual(requests, ['local:status', 'rotated:read', 'rotated:end-session']);
+  assert.deepEqual(requests, ['local:status', 'rotated:target', 'rotated:end-session']);
 });
 
 test('supports DSH 0.3.0-rc.1 compatibility, site discovery, switch URL mapping, and idle plugin shutdown', async () => {
@@ -127,9 +128,9 @@ test('supports DSH 0.3.0-rc.1 compatibility, site discovery, switch URL mapping,
     const pluginStudio = new LocalStudio({
       find: async () => undefined,
       start: async () => owned,
-      call: async (_conn, req) => { calls.push(String(req.action)); return { shutdown: true }; },
+      call: async (_conn, req) => { calls.push(String(req.path.slice(1))); return { shutdown: true }; },
     });
-    await pluginStudio.call('sess-1', { action: 'status' });
+    await pluginStudio.call('sess-1', { method: 'GET', path: '/status' });
     await pluginStudio.end('sess-1');
     assert.deepEqual(calls, ['status', 'end-session', 'shutdown']);
 
@@ -137,9 +138,9 @@ test('supports DSH 0.3.0-rc.1 compatibility, site discovery, switch URL mapping,
     const switchStudio = new LocalStudio({
       find: async () => undefined,
       start: async () => owned,
-      call: async (_conn, req) => { switchCalls.push(String(req.action)); return { shutdown: true }; },
+      call: async (_conn, req) => { switchCalls.push(String(req.path.slice(1))); return { shutdown: true }; },
     });
-    await switchStudio.call('sess-old', { action: 'preview', session: 'sess-old' });
+    await switchStudio.call('sess-old', { method: 'POST', path: '/preview', body: { session: 'sess-old' } });
     await switchStudio.reset();
     assert.deepEqual(switchCalls, ['preview', 'end-session', 'shutdown']);
   } finally {
@@ -232,15 +233,12 @@ test('an invalid settings save preserves the current connection and pauses write
     writePluginOverride({ contentDirectory: site }, home);
     let endpoint!: { fetch(request: Request): Promise<Response> };
     let tool!: { execute(args: unknown, ctx: unknown): Promise<unknown> };
-    let allowPreference = false;
-    const preferenceActors: string[] = [];
     const calls: string[] = [];
-    globalThis.fetch = async (_url, init) => {
-      const { action, input } = JSON.parse(String(init?.body));
-      calls.push(action);
-      if (action === 'preferences') preferenceActors.push(input.actor);
-      return Response.json(action === 'connection' ? { id: siteIdOf(site), name: '站点' }
-        : action === 'proposals' ? [{ id: 'saved-proposal' }] : {});
+    globalThis.fetch = async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      assert.equal(new Headers(init?.headers).get('authorization'), `Bearer ${'0'.repeat(64)}`);
+      calls.push(`${init?.method} ${path}`);
+      return Response.json(path === '/api/connection' ? { id: siteIdOf(site), name: '站点' } : {});
     };
     apply({
       tools: { register: (value: typeof tool) => { tool = value; return () => {}; } },
@@ -248,7 +246,6 @@ test('an invalid settings save preserves the current connection and pauses write
       inject: (_deps: string[], register: (scope: object) => void) => register({
         effect: (setup: () => void) => setup(),
         connection: { fetch: { register: (value: typeof endpoint) => { endpoint = value; } } },
-        approval: { request: async () => allowPreference ? 'allowed-once' : 'rejected' },
       }),
     }, { programDirectory: program });
     const request = (action: string, data = {}) => endpoint.fetch(new Request('http://127.0.0.1/api/cairn', {
@@ -257,19 +254,13 @@ test('an invalid settings save preserves the current connection and pauses write
     assert.equal((await request('preview')).status, 200);
     assert.equal((await request('save-setup', { contentDirectory: join(home, 'typo') })).status, 400);
     assert.deepEqual(readPluginOverride(home), { contentDirectory: site });
-    assert.equal((await request('apply', { id: 'saved-proposal' })).status, 400);
-    assert.deepEqual(await (await request('proposals')).json(), [{ id: 'saved-proposal' }]);
+    const exec = { agent: { session: { id: 'chat-session' } } };
+    const rule = { subaction: 'save', raw: '## 翻译\n- 保留小标题\n' };
+    await assert.rejects(tool.execute({ action: 'preferences', args: rule }, exec), /修正并保存/);
+    await tool.execute({ action: 'preferences' }, exec);
     assert.equal((await request('save-setup', { contentDirectory: site })).status, 200);
-    assert.equal((await request('apply', { id: 'saved-proposal' })).status, 200);
-    assert.deepEqual(calls, ['connection', 'preview', 'proposals', 'apply']);
-    const exec = { agent: { session: { id: 'chat-session' } }, callId: 'fixture', signal: new AbortController().signal };
-    const rule = { subaction: 'delete', partition: '翻译', text: '保留小标题' };
-    await assert.rejects(tool.execute({ action: 'preferences', args: { ...rule, actor: 'author', authorRequest: true } }, exec), /对话中确认/);
-    assert.deepEqual(preferenceActors, []);
-    await tool.execute({ action: 'preferences', args: { ...rule, subaction: 'propose', actor: 'author' } }, exec);
-    allowPreference = true;
     await tool.execute({ action: 'preferences', args: rule }, exec);
-    assert.deepEqual(preferenceActors, ['tool', 'author']);
+    assert.deepEqual(calls, ['GET /api/connection', 'POST /api/preview', 'GET /api/preferences', 'PUT /api/preferences']);
   } finally {
     if (previousHome === undefined) delete process.env[homeVar];
     else process.env[homeVar] = previousHome;
@@ -288,12 +279,12 @@ test('built host registers the workbench actions with examples and required argu
     on() {}, inject() {}, effect() {},
   });
   assert(tool);
-  const actions = ['status', 'list', 'get', 'read', 'save', 'delete', 'reorder', 'import-media', 'import-notes', 'publish-check', 'preview', 'selection', 'propose', 'proposals', 'discard', 'apply', 'undo', 'preferences'];
+  const actions = ['status', 'list', 'get', 'read', 'save', 'delete', 'reorder', 'import-media', 'import-notes', 'publish-check', 'preview', 'selection', 'preferences'];
   assert.deepEqual(tool.parameters.properties.action.enum, actions);
   for (const action of actions) assert(tool.description.includes(`"action":"${action}","args":`));
-  await assert.rejects(tool.execute({ action: 'preferences' }, { agent: { session: { id: 'fixture' } } }), /args\.subaction/);
-  await assert.rejects(tool.execute({ action: 'preferences', args: { subaction: 'apply', partition: '错误分区', text: '规则' } },
-    { agent: { session: { id: 'fixture' } } }), /视觉审美、写作口吻、翻译、禁忌/);
+  await assert.rejects(tool.execute({ action: 'preferences', args: { subaction: 'save' } }, { agent: { session: { id: 'fixture' } } }), /args\.raw/);
+  await assert.rejects(tool.execute({ action: 'preferences', args: { subaction: 'unknown' } },
+    { agent: { session: { id: 'fixture' } } }), /args\.subaction/);
 });
 
 test('an interrupted write is not replayed and a response from the old configuration is discarded', async () => {
@@ -306,19 +297,19 @@ test('an interrupted write is not replayed and a response from the old configura
     find: async () => current,
     start: async () => assert.fail('reuse the running fixture'),
     call: async (active, request) => {
-      if (request.action === 'apply') { writes++; throw new ConnectionRejected('lost'); }
-      if (request.action === 'read' && active === connection) return new Promise(resolve => { finish = resolve; signalRead(); });
+      if (request.method === 'PUT') { writes++; throw new ConnectionRejected('lost'); }
+      if (request.path === '/target' && active === connection) return new Promise(resolve => { finish = resolve; signalRead(); });
       return active.port;
     },
   });
-  await assert.rejects(studio.call('a', { action: 'apply' }), /结果未知/);
+  await assert.rejects(studio.call('a', { method: 'PUT', path: '/preferences' }), /结果未知/);
   assert.equal(writes, 1);
-  const read = studio.call('a', { action: 'read' });
+  const read = studio.call('a', { method: 'GET', path: '/target' });
   await started;
   current = { ...connection, port: 6543 };
   await studio.reset();
   finish('old content');
   await assert.rejects(read, /配置已改变/);
-  assert.equal(await studio.call('a', { action: 'read' }), 6543);
+  assert.equal(await studio.call('a', { method: 'GET', path: '/target' }), 6543);
   await studio.dispose();
 });

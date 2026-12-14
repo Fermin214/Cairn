@@ -1,18 +1,14 @@
-import { SharedWritingSettings } from '../components/WritingSource.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Camera, FileText, Folder, Gamepad2, MessageSquare, Trash2 } from 'lucide-react';
-import { PREFERENCE_HARD_CHARS, PREFERENCE_HARD_LINES, preferencePartitions } from '@cairn/shared/preferences';
-import type { PreferencePartition } from '@cairn/shared/preferences';
 import { sectionVisibility } from '@cairn/shared/schemas';
 import type { Section, Site } from '@cairn/shared';
-import type { Entry, LocalSettings, PreferencesOverview } from '../../contracts.ts';
+import type { Entry, LocalSettings } from '../../contracts.ts';
 import { entryPath, api } from '../api.ts';
 import { useData, useNavigationGuard, useStudio } from '../context.ts';
 import { Button, Check, Header, Language, Modal, optionalText, Select, TextField, useLanguageChoice } from '../components/ui.tsx';
 import { DirectoryField, directoryName } from '../components/DirectoryField.tsx';
 import { ServiceToggle } from '../components/ServiceToggle.tsx';
 import { WorkspaceDialog } from '../components/WorkspaceDialog.tsx';
-import { rebaseDraft } from '../components/useAutosave.ts';
 
 const umamiModes = [['cloud', 'Umami Cloud'], ['self-hosted', '自建 Umami']] as const;
 const sections = [
@@ -79,16 +75,13 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
     const previous = incoming.current;
     incoming.current = { site: initial, local: initialLocal };
     if (previous.site !== initial) {
-      const [, draft] = rebaseDraft(base.site.data, initial.data, data);
-      written.current = initial.data;
+      if (!dirty) { written.current = initial.data; setData(initial.data); }
       setBase(current => ({ ...current, site: initial }));
-      setData(draft as Site);
       setSavedBilingual(initial.data.bilingual);
     }
     if (previous.local !== initialLocal) {
-      const [, draft] = rebaseDraft(base.local, initialLocal, config);
+      if (!unapplied) setConfig(initialLocal);
       setBase(current => ({ ...current, local: initialLocal }));
-      setConfig(draft as LocalSettings);
     }
   }, [initial, initialLocal]);
   const save = async () => {
@@ -289,13 +282,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
           <TextField label="模型名称" value={translation.model} onChange={model => setConfig({ ...config, translation: { ...translation, model } })} />
         </div>{connection('translation')}</>}
       </ServiceToggle>}
-      <SharedWritingSettings settings={config} onSaved={local => {
-        setConfig(previous => ({ ...previous, sharedWriting: local.sharedWriting }));
-        setBase(previous => ({ ...previous, local: { ...previous.local, sharedWriting: local.sharedWriting } }));
-        notify('已应用写作目录');
-      }} />
       <PreferencesSettings />
-      <BackupSettings />
       <WorkspacePaths open={async () => { if (await canLeave(true)) openWorkspace(); }} obsidian={config.obsidianDirectory}
         onObsidian={obsidianDirectory => { void api<LocalSettings>('/settings/obsidian', 'PUT', { obsidianDirectory: obsidianDirectory ?? '' }).then(local => {
           setConfig(previous => ({ ...previous, obsidianDirectory: local.obsidianDirectory }));
@@ -315,307 +302,22 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
   </Language.Provider>;
 }
 
-type PreferencePlanReply = {
-  applied?: boolean;
-  needsConfirmation?: boolean;
-  action?: string;
-  before?: string;
-  after?: string;
-  compressed?: Array<{ partition: PreferencePartition; before: [string, string]; after: string }>;
-  reason?: string;
-  revision?: string;
-};
-
 function PreferencesSettings() {
-  const { overview, refresh, notify } = useStudio();
-  const state = useData<PreferencesOverview>('/preferences');
-  const [expanded, setExpanded] = useState(false);
-  const [partition, setPartition] = useState<PreferencePartition>('视觉审美');
-  const [ruleText, setRuleText] = useState('');
-  const [editingRaw, setEditingRaw] = useState(false);
-  const [rawDraft, setRawDraft] = useState('');
-  const [rewriting, setRewriting] = useState<{ signature: string; partition: PreferencePartition; text: string }>();
-  const [pendingConflict, setPendingConflict] = useState<{
-    mode: 'add' | 'adopt' | 'rewrite';
-    action?: string;
-    signature?: string;
-    partition: PreferencePartition;
-    text: string;
-    scope?: string;
-    before?: string;
-    after?: string;
-    compressed?: Array<{ partition: PreferencePartition; before: [string, string]; after: string }>;
-    revision?: string;
-  }>();
+  const { overview, notify, refresh } = useStudio();
+  const state = useData<{ raw: string }>('/preferences');
+  const [draft, setDraft] = useState<string>();
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (state) setRawDraft(state.raw);
-  }, [state?.raw]);
-
+  useNavigationGuard(async leaving => draft === undefined || leaving && window.confirm('偏好尚未保存。放弃并离开？'));
   if (!state) return null;
-  const readonly = !!overview?.usingExampleContent;
-  const unconfirmedSet = new Set(state.unconfirmed ?? []);
-
-  async function addRule(confirmed = false, expectedRevision?: string) {
-    if (!ruleText.trim()) return;
-    setBusy(true);
-    try {
-      const reply = await api<PreferencePlanReply>('/preferences/apply', 'POST', {
-        partition,
-        text: ruleText.trim(),
-        ...(confirmed ? { confirmed: true, confirmedReplace: true } : {}),
-        ...(expectedRevision ? { expectedRevision } : {}),
-      });
-      if (reply.needsConfirmation) {
-        setPendingConflict({
-          mode: 'add',
-          action: reply.action,
-          partition,
-          text: ruleText.trim(),
-          before: reply.before,
-          after: reply.after,
-          compressed: reply.compressed,
-          revision: reply.revision,
-        });
-      } else {
-        setRuleText('');
-        setPendingConflict(undefined);
-        notify(reply.action === 'merge' ? '已合并到相近偏好' : '已保存偏好规则');
-        refresh();
-      }
-    } catch (error) {
-      notify((error as Error).message, true);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleSuggestion(
-    signature: string,
-    decision: 'adopt' | 'rewrite' | 'ignore',
-    payload?: { partition: PreferencePartition; text: string; scope?: string; confirmedReplace?: boolean; confirmed?: boolean; expectedRevision?: string },
-  ) {
-    setBusy(true);
-    try {
-      const reply = await api<PreferencePlanReply | PreferencesOverview>('/preferences/suggestion', 'POST', {
-        signature,
-        decision,
-        ...payload,
-      });
-      if ('needsConfirmation' in reply && reply.needsConfirmation) {
-        setPendingConflict({
-          mode: decision === 'rewrite' ? 'rewrite' : 'adopt',
-          action: reply.action,
-          signature,
-          partition: payload?.partition ?? '写作口吻',
-          text: payload?.text ?? reply.after ?? '',
-          scope: payload?.scope,
-          before: reply.before,
-          after: reply.after,
-          compressed: reply.compressed,
-          revision: reply.revision,
-        });
-      } else {
-        setRewriting(undefined);
-        setPendingConflict(undefined);
-        notify(decision === 'ignore' ? '已忽略此建议' : '已更新个人偏好');
-        refresh();
-      }
-    } catch (error) {
-      notify((error as Error).message, true);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function saveRaw() {
-    setBusy(true);
-    try {
-      const result = await api<{ overLimit: boolean; warning?: string }>('/preferences/raw', 'PUT', { raw: rawDraft });
-      if (result.overLimit && result.warning) notify(result.warning, true);
-      else {
-        setEditingRaw(false);
-        notify('已保存个人偏好');
-      }
-      refresh();
-    } catch (error) {
-      notify((error as Error).message, true);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const isOpen = expanded || state.overLimit;
-
-  if (!isOpen) {
-    const ruleSummary = state.rules.length ? `已存 ${state.rules.length} 条 AI 协作规则` : '尚未保存 AI 协作规则';
-    const extraHint = state.suggestions.length ? ` · ${state.suggestions.length} 条待确认建议` : '';
-    return <section className="paper-section" data-preferences-section>
-      <div className="pref-compact-bar">
-        <div className="pref-compact-info">
-          <strong>个人偏好</strong>
-          <span className="meta">{ruleSummary}{extraHint}</span>
-        </div>
-        <Button onClick={() => setExpanded(true)}>管理</Button>
-      </div>
-    </section>;
-  }
-
   return <section className="paper-section form-stack" data-preferences-section>
-    <div className="split">
-      <h2>个人偏好</h2>
-      <div className="actions">
-        <span className="meta">{state.lines}/{PREFERENCE_HARD_LINES} 行 · {state.chars}/{PREFERENCE_HARD_CHARS} 字</span>
-        {!state.overLimit && <Button className="text-button" onClick={() => setExpanded(false)}>收起</Button>}
-      </div>
-    </div>
-    {state.overLimit && <p role="alert" className="field-error">
-      偏好文件已超过 {PREFERENCE_HARD_LINES} 行或 {PREFERENCE_HARD_CHARS} 字符上限，已保留原文件并暂停自动注入，请整理缩减后保存。
-    </p>}
-    {state.invalidReason && !state.overLimit && <p role="alert" className="field-error">{state.invalidReason}</p>}
-    {!readonly && !state.overLimit && <div className="pref-add">
-      <Select<PreferencePartition> label="偏好分类" hideLabel value={partition} onChange={setPartition}
-        options={preferencePartitions.map(item => [item, item] as const)} />
-      <TextField label="新增规则" hideLabel placeholder="例如：全站文章少用感叹号" value={ruleText} onChange={setRuleText}
-        onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void addRule(); } }} />
-      <Button disabled={busy || !ruleText.trim()} onClick={() => void addRule()}>添加</Button>
-    </div>}
-    {(editingRaw || state.overLimit) ? <div className="form-stack">
-      <TextField label="偏好原文 (.cairn/preferences.md)" lines={10} value={rawDraft} onChange={setRawDraft} />
-      <div className="actions">
-        <Button primary disabled={busy || readonly} onClick={() => void saveRaw()}>保存整理结果</Button>
-        {!state.overLimit && <Button onClick={() => { setRawDraft(state.raw); setEditingRaw(false); }}>取消</Button>}
-      </div>
-    </div> : <>
-      {state.rules.length > 0 ? <div className="pref-groups">
-        {preferencePartitions.map(group => {
-          const items = state.rules.filter(rule => rule.partition === group);
-          if (!items.length) return null;
-          return <div key={group} className="pref-group">
-            <h3 className="meta">{group}</h3>
-            <ul className="pref-rule-list">
-              {items.map(rule => {
-                const pendingConfirm = unconfirmedSet.has(`${group}\n${rule.text}`);
-                return <li key={`${group}:${rule.text}`} className="row-with-delete">
-                  <span>{rule.text}{pendingConfirm && <span className="meta">（助手写入，待确认）</span>}</span>
-                  <div className="actions">
-                    {!readonly && pendingConfirm && <Button className="text-button" disabled={busy}
-                      onClick={() => {
-                        setBusy(true);
-                        void api('/preferences/confirm', 'POST', { partition: group, text: rule.text })
-                          .then(() => { notify('已确认纳入私人备份'); refresh(); })
-                          .catch((error: Error) => notify(error.message, true))
-                          .finally(() => setBusy(false));
-                      }}>确认</Button>}
-                    {!readonly && <Button className="icon-button" aria-label={`删除规则：${rule.text}`} disabled={busy}
-                      onClick={() => {
-                        setBusy(true);
-                        void api('/preferences/rule', 'DELETE', { partition: group, text: rule.text })
-                          .then(() => { notify('已删除偏好规则'); refresh(); })
-                          .catch((error: Error) => notify(error.message, true))
-                          .finally(() => setBusy(false));
-                      }}><Trash2 size={16} /></Button>}
-                  </div>
-                </li>;
-              })}
-            </ul>
-          </div>;
-        })}
-      </div> : <p className="meta">暂无个人偏好。添加后的规则会在 AI 协同创作与翻译时遵循，仅可随私人备份迁移，不会进入公开站点。</p>}
-      <div className="split">
-        <Check label="跨作品学习偏好" value={state.learningEnabled} onChange={enabled => {
-          if (readonly) return;
-          setBusy(true);
-          void api('/preferences/suggestion', 'POST', { decision: enabled ? 'enable' : 'disable' })
-            .then(() => { notify(enabled ? '已开启跨作品偏好学习' : '已关闭并清除未确认线索'); refresh(); })
-            .catch((error: Error) => notify(error.message, true))
-            .finally(() => setBusy(false));
-        }} />
-        {!readonly && <Button className="text-button" onClick={() => setEditingRaw(true)}>编辑原文</Button>}
-      </div>
-    </>}
-    {state.suggestions.length > 0 && <div className="pref-suggestions">
-      <h3 className="meta">跨作品重复发现</h3>
-      {state.suggestions.map(item => <div key={item.signature} className="pref-suggestion">
-        {rewriting?.signature === item.signature ? <div className="form-stack">
-          <div className="pref-add">
-            <Select<PreferencePartition> label="分类" hideLabel value={rewriting.partition}
-              onChange={next => setRewriting({ ...rewriting, partition: next })}
-              options={preferencePartitions.map(p => [p, p] as const)} />
-            <TextField label="改写规则" hideLabel value={rewriting.text}
-              onChange={next => setRewriting({ ...rewriting, text: next })} />
-            <Button primary disabled={busy || !rewriting.text.trim()}
-              onClick={() => void handleSuggestion(item.signature, 'rewrite', {
-                partition: rewriting.partition,
-                text: rewriting.text,
-                scope: item.scope,
-              })}>确认采纳</Button>
-          </div>
-          <Button className="text-button" onClick={() => setRewriting(undefined)}>取消改写</Button>
-        </div> : <>
-          <div>
-            <strong>[{item.partition}]</strong> {item.statement}
-            <p className="meta">出现在 {item.works.length} 个作品中</p>
-          </div>
-          <div className="actions">
-            <Button primary disabled={busy || readonly} onClick={() => void handleSuggestion(item.signature, 'adopt', {
-              partition: item.partition, text: item.statement, scope: item.scope,
-            })}>采纳</Button>
-            <Button disabled={busy || readonly} onClick={() => setRewriting({
-              signature: item.signature, partition: item.partition, text: item.statement,
-            })}>改写</Button>
-            <Button disabled={busy || readonly} onClick={() => void handleSuggestion(item.signature, 'ignore')}>忽略</Button>
-          </div>
-        </>}
-      </div>)}
-    </div>}
-    {pendingConflict && <Modal title={pendingConflict.action === 'merge' ? '确认合并同类偏好' : pendingConflict.compressed?.length ? '确认压缩并保存偏好' : '确认替换同范围冲突规则'} close={() => setPendingConflict(undefined)}>
-      <div className="pref-diff">
-        {pendingConflict.before && <p className="meta">现有规则：{pendingConflict.before}</p>}
-        {pendingConflict.after && <p><strong>{pendingConflict.action === 'replace' ? '改为：' : '写入后：'}</strong>{pendingConflict.after}</p>}
-        {pendingConflict.compressed?.map((item, idx) => (
-          <p key={idx} className="meta">[{item.partition}] 合并：{item.before.join(' + ')}，合为 {item.after}</p>
-        ))}
-      </div>
-      <div className="actions modal-actions">
-        <Button onClick={() => setPendingConflict(undefined)}>取消</Button>
-        <Button primary disabled={busy} onClick={() => {
-          if (pendingConflict.mode === 'add') void addRule(true, pendingConflict.revision);
-          else if (pendingConflict.signature) {
-            void handleSuggestion(pendingConflict.signature, pendingConflict.mode === 'rewrite' ? 'rewrite' : 'adopt', {
-              partition: pendingConflict.partition,
-              text: pendingConflict.text,
-              scope: pendingConflict.scope,
-              expectedRevision: pendingConflict.revision,
-              confirmedReplace: true,
-              confirmed: true,
-            });
-          }
-        }}>确认替换</Button>
-      </div>
-    </Modal>}
-  </section>;
-}
-
-function BackupSettings() {
-  const saved = useData<{ remote: string; at?: string; error?: string } | null>('/backup');
-  const [remote, setRemote] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const { refresh } = useStudio();
-  const [error, setError] = useState<string>();
-  const address = remote ?? saved?.remote ?? '';
-  return <section className="paper-section form-stack">
-    <h2>私人备份</h2>
-    <TextField label="GitHub 私人仓库地址" value={address} onChange={setRemote} />
-    <div className="actions"><Button disabled={busy || !address.trim()} onClick={async () => {
-      setBusy(true); setError(undefined);
-      try { await api('/backup', 'POST', { remote: address.trim() }); refresh(); }
-      catch (failure) { setError((failure as Error).message); }
+    <h2>个人偏好</h2>
+    <TextField label="偏好原文 (.cairn/preferences.md)" lines={10} value={draft ?? state.raw} onChange={setDraft} />
+    <div className="actions"><Button primary disabled={busy || draft === undefined || overview?.usingExampleContent} onClick={async () => {
+      setBusy(true);
+      try { await api('/preferences', 'PUT', { raw: draft }); setDraft(undefined); refresh(); }
+      catch (error) { notify((error as Error).message, true); }
       finally { setBusy(false); }
-    }}>{busy ? '备份中…' : '备份'}</Button>
-    {saved?.at && <span className="meta">上次成功：{new Date(saved.at).toLocaleString('zh-CN')}</span>}</div>
-    {(error ?? saved?.error) && <p role="alert" className="field-error">{error ?? saved?.error}</p>}
+    }}>保存</Button></div>
   </section>;
 }
 

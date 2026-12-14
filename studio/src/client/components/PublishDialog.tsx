@@ -226,7 +226,7 @@ export function PublishDialog({ promote, articles, close, finish, beforePublish 
           </li>)}</ul>
           <div className="actions">
             <Button disabled={busy} onClick={() => void task(async () => {
-              if (overview?.contentDirectory) discardIncompleteDrafts(overview.contentDirectory, incompleteItems.map(item => item.kind));
+              if (overview?.contentDirectory) await discardIncompleteDrafts(overview.contentDirectory, incompleteItems.map(item => item.kind));
               await prepare(true);
             })}>放弃未完成项并继续</Button>
           </div>

@@ -68,8 +68,8 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, keepa
 export const entryPath = (kind: Kind, key = 'index') => `/entities/${kind}/${encodeURIComponent(key)}`;
 export const getEntry = <K extends Kind>(kind: K, key?: string) => api<Entry<K>>(entryPath(kind, key));
 export function saveEntry<K extends Kind>(entry: SaveEntry<K>) {
-  const { kind, key, data, body, baseRevision, before, revision } = entry as SaveEntry<Kind> & { revision?: string };
-  return api<Entry<K>>(entryPath(kind, key), 'PUT', { data, body, baseRevision: baseRevision ?? revision, before });
+  const { kind, key, data, body, baseRevision, revision } = entry as SaveEntry<Kind> & { revision?: string };
+  return api<Entry<K>>(entryPath(kind, key), 'PUT', { data, body, baseRevision: 'baseRevision' in entry ? baseRevision : revision });
 }
 export const mediaUrl = (id: string) => `/api/media/${encodeURIComponent(id)}/file`;
 

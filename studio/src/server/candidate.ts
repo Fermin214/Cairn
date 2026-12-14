@@ -21,13 +21,12 @@ import { firstPublicationSelection, freezeContent, publicationChanges, publicati
 import type { Receipt, Selection } from './publication-state.ts';
 import { assertInsideRoot, hash, identifier, linkOrCopy, movePath, readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
 import { privateDirectory, readSettings } from './local-settings.ts';
-import { cachedMediaPath, MediaLibrary, r2Client, runFile } from './media.ts';
+import { cachedMediaPath, r2Client, runFile } from './media.ts';
 import { publishError, recordPublish } from './publish-log.ts';
 import { ContentStore } from './store.ts';
 import { validate } from './publish.ts';
 import { validationMessage } from './validation.ts';
 import { originPath, origins } from './migration.ts';
-import { syncWriting } from './writing-sources.ts';
 import { resolvePublishDependencies } from './publish-dependencies.ts';
 import { validateThemeFile } from './theme-colors.ts';
 import type { PublishDependency, PublishProgress } from '../contracts.ts';
@@ -151,6 +150,7 @@ function renderedMedia(dist: string) {
 
 export class CandidatePreview {
   private server?: Server;
+  get running() { return !!this.server; }
   async start(store: ContentStore, manifest: Manifest) {
     await this.stop();
     const dist = store.path(`${candidateDir}/${manifest.id}/dist`);
@@ -206,24 +206,10 @@ export async function reviewCandidateDependencies(store: ContentStore, input: Ca
   const base = snapshot(store, input.accountId, input.worker)?.store;
   if (!base && publicationStatus(store).state === 'new') input = selectFirstPublication(store, input);
   const full = input.full ?? (!base && !input.select.length);
-  await syncWriting(new MediaLibrary(store, false), record => full && store.get('articles', record.id)?.data.status === 'published' ||
-    input.select.some(item => item.kind === 'articles' && item.id === record.id && (!item.part || item.part === record.locale)), true);
   const temporary = mkdtempSync(join(tmpdir(), 'cairn-dependencies-'));
   try {
-    return (await resolveSharedDependencies(store, new ContentStore(temporary), base, input, full, input.url ?? store.site().url)).review;
+    return resolvePublishDependencies(store, new ContentStore(temporary), base, input.select, full, input.url ?? store.site().url, input.resolutions ?? {}).review;
   } finally { rmSync(temporary, { recursive: true, force: true }); }
-}
-
-async function resolveSharedDependencies(store: ContentStore, frozen: ContentStore, base: ContentStore | undefined, input: CandidateInput, full: boolean, url: string) {
-  const synced = new Set<string>();
-  const library = new MediaLibrary(store, false);
-  let result = resolvePublishDependencies(store, frozen, base, input.select, full, url, input.resolutions ?? {});
-  for (;;) {
-    const extra = new Set(result.select.slice(input.select.length).filter(item => item.kind === 'articles' && !synced.has(item.id)).map(item => item.id));
-    if (!extra.size || !await syncWriting(library, record => extra.has(record.id), true)) return result;
-    for (const id of extra) synced.add(id);
-    result = resolvePublishDependencies(store, frozen, base, input.select, full, url, input.resolutions ?? {});
-  }
 }
 
 export function prepareCandidate(store: ContentStore, preview: CandidatePreview, input: CandidateInput, online?: typeof cloudVersion) {
@@ -246,8 +232,6 @@ async function buildCandidate(store: ContentStore, preview: CandidatePreview, in
   const url = input.url ?? (configuredAddress || (input.accountId ? await workersAddress(input.accountId, input.worker) : undefined));
   if (!url) throw new StudioError(400, '请先连接 Cloudflare，或为本机演练填写一个公开网址。');
   if (!base && !full && !first) throw new StudioError(409, '缺少该目标的上线快照，请先整站发布建立基线');
-  await syncWriting(new MediaLibrary(store, false), record => full && store.get('articles', record.id)?.data.status === 'published' ||
-    input.select.some(item => item.kind === 'articles' && item.id === record.id && (!item.part || item.part === record.locale)), true);
   const allChanges = publicationChanges(store, base?.store);
   let selections = input.select;
   const tracked = full ? allChanges.filter(item => !item.draft || selections.some(selected => selected.kind === item.kind && selected.id === item.id))
@@ -273,7 +257,7 @@ async function buildCandidate(store: ContentStore, preview: CandidatePreview, in
   const omittedNowLinks: Manifest['omittedNowLinks'] = [];
   const uploads: NonNullable<Manifest['r2']>['uploads'] = [];
   try {
-    const resolved = await resolveSharedDependencies(store, frozen, base?.store, input, full, url);
+    const resolved = resolvePublishDependencies(store, frozen, base?.store, input.select, full, url, input.resolutions ?? {});
     if (resolved.review.some(item => !item.choices.some(choice => choice === input.resolutions?.[item.id]))) {
       throw new UnresolvedPublishDependencies(resolved.review);
     }
@@ -298,9 +282,6 @@ async function buildCandidate(store: ContentStore, preview: CandidatePreview, in
         if (record.previousPath === destination) redirects.delete(record.previousPath);
         else redirects.set(record.previousPath, destination);
       }
-      dependencies.add(originPath(record.id, record.locale));
-    }
-    for (const record of origins(store)) if (record.mode === 'shared' && (full && store.getValid('articles', record.id)?.data.status === 'published' || selections.some(item => item.kind === 'articles' && item.id === record.id && (!item.part || item.part === record.locale)))) {
       dependencies.add(originPath(record.id, record.locale));
     }
     if (redirects.size) writeJson(frozen.path('redirects.json'), Object.fromEntries(redirects));
@@ -629,8 +610,6 @@ export async function applyCandidate(store: ContentStore, id: string, dryRun: bo
     }
     let unchanged = false;
     try {
-      await syncWriting(new MediaLibrary(store, false), record => manifest.scope === 'full' && store.get('articles', record.id)?.data.status === 'published' ||
-        manifest.select.some(item => item.kind === 'articles' && item.id === record.id && (!item.part || item.part === record.locale)), true);
       unchanged = manifest.revision === selectedRevision(store, manifest.select, manifest.dependencies, manifest.scope === 'full');
     }
     catch (error) { if (!recovered) throw error; }

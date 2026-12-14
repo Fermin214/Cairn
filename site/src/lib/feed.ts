@@ -2,13 +2,13 @@ import rss from '@astrojs/rss';
 import { localize } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
 import { content } from './content.ts';
-import { previewAuthor } from './editable.ts';
+import { siteAuthor } from '@cairn/shared';
 import { href } from './i18n.ts';
 
 const xmlEntities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
 
 export function feed(locale: Locale, origin: string) {
-  const author = previewAuthor(content.site, locale).replace(/[&<>"']/g, char => xmlEntities[char]);
+  const author = siteAuthor(content.site, locale).replace(/[&<>"']/g, char => xmlEntities[char]);
   return rss({
     title: content.site.name,
     description: localize(content.site.description, locale) || content.site.name,

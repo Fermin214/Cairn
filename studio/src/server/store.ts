@@ -19,8 +19,7 @@ const bodySchema = z.object({ zh: z.string().optional(), en: z.string().optional
 const list = (directory: string) => existsSync(directory) ? readdirSync(directory, { withFileTypes: true }) : [];
 export const kinds = z.enum([...collections, 'now', 'site', ...writingPages]);
 export const revisionSchema = z.string().regex(/^[a-f0-9]{64}$/);
-export const saveSchema = z.object({ data: z.unknown(), body: bodySchema.optional(), baseRevision: revisionSchema.optional(),
-  before: z.object({ data: z.unknown().optional(), body: bodySchema.optional() }).optional() });
+export const saveSchema = z.object({ data: z.unknown(), body: bodySchema.optional(), baseRevision: revisionSchema.optional() });
 const categoryMoves = z.partialRecord(z.enum(['articleCategories', 'albumCategories']), z.record(identifier, identifier));
 export const markdownBody = (text: string) => splitMarkdown(text).markdownText;
 
@@ -76,6 +75,7 @@ export class ContentStore {
   invalidate(file?: string): WorkspaceEvent['kind'] | undefined {
     if (!this.cached) return;
     const [top, name] = file?.split('/') ?? [];
+    if (file === '.cairn/preferences.md') return 'preferences';
     if (top?.startsWith('.') || top === 'writing' || top === 'node_modules') return;
     let kind: WorkspaceEvent['kind'] = 'workspace';
     if (!top) {
@@ -174,8 +174,15 @@ export class ContentStore {
     return entry.data;
   }
 
+  checkRevision(kind: Kind, key: string, baseRevision?: string) {
+    if (baseRevision === undefined) return;
+    const disk = new ContentStore(this.root).get(kind, key);
+    if (disk?.revision !== baseRevision) throw new StudioError(409, '文件已在外部修改');
+  }
+
   save<K extends Kind>(kind: K, key: string, input: z.infer<typeof saveSchema>, moves?: z.infer<typeof categoryMoves>) {
     const [file] = this.files(kind, key);
+    this.checkRevision(kind, key, input.baseRevision);
     if (collections.some(collection => collection === kind) && !existsSync(this.path(file))) identifier.parse(key);
     const data = schemas[kind].parse(input.data);
     if (data && 'id' in data && data.id !== key && data.id !== (this.get(kind, key)?.data as { id?: string } | undefined)?.id) {

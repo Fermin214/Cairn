@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { locales } from './schemas.ts';
 
@@ -9,13 +8,7 @@ export const targetSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('theme'), field: z.literal('appearance') }),
 ]);
 export type EditTarget = z.infer<typeof targetSchema>;
-export const changeSchema = z.strictObject({ target: targetSchema, baseRevision: z.string().regex(/^[0-9a-f]{64}$/), value: z.string().max(120_000) });
-export const operationId = z.uuid();
 export const sessionSchema = z.string().regex(/^[a-z0-9-]{1,100}$/);
-
-export function fieldRevision(target: EditTarget, value: string) {
-  return createHash('sha256').update(JSON.stringify([target.kind, 'id' in target ? target.id : '', target.field, 'locale' in target ? target.locale : '', value])).digest('hex');
-}
 
 const siteLabels: Record<Extract<EditTarget, { kind: 'site' }>['field'], { zh: string; en: string }> = {
   author: { zh: '署名', en: 'Author' },

@@ -2,16 +2,16 @@
 import { localize } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
 import { articleCategory, content, imageFor, includeDrafts, mediaUrl, readTime } from '../lib/content.ts';
-import { editable, previewValue } from '../lib/editable.ts';
+import { editable } from '../lib/editable.ts';
 import { href, translated } from '../lib/i18n.ts';
 interface Props { post: typeof content.articles[number]; locale: Locale; }
 const { post, locale } = Astro.props;
 const category = articleCategory(post.category);
 const thumbnail = imageFor(post.coverMediaId);
 const target = { kind: 'articles', id: post.id, field: 'title', locale } as const;
-const title = previewValue(target, post.title[locale], localize(post.title, locale), post.title[locale === 'zh' ? 'en' : 'zh'] || '');
+const title = localize(post.title, locale);
 ---
-<a class="post-row" href={href(locale, `writing/${post.slug}`)} data-category={post.category} {...editable(target, post.title[locale], post.title[locale] ? locale : post.title.zh ? 'zh' : 'en')}>
+<a class="post-row" href={href(locale, `writing/${post.slug}`)} data-category={post.category} {...editable(target, post.title[locale] ? locale : post.title.zh ? 'zh' : 'en')}>
   <div class="post-meta-col">
     <time class="post-date tabular" datetime={post.date}>{post.date.replaceAll('-', '.')}</time>
     <span class="post-tag">{localize(category.label, locale)}</span>

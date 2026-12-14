@@ -167,3 +167,11 @@ export function SaveState({ status, retry }: { status: SaveStatus; retry(): void
   if (!editing && !recent) return null;
   return <span role="status" className="save-state" data-saving={editing || undefined}>{editing ? '保存中…' : '已保存'}</span>;
 }
+
+export function SaveConflict({ conflict, reload, overwrite }: { conflict: boolean; reload(): Promise<void>; overwrite(): Promise<boolean> }) {
+  return conflict && <div className="canvas-banner" role="alert">
+    <span>文件已在外部修改</span>
+    <Button onClick={() => void reload()}>重新载入</Button>
+    <Button onClick={() => void overwrite()}>覆盖磁盘</Button>
+  </div>;
+}

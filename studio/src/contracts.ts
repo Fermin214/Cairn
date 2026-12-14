@@ -40,7 +40,6 @@ export type SaveEntry<K extends Kind> = K extends Kind ? {
   data: ContentData[K];
   body?: Bilingual;
   baseRevision?: string;
-  before?: { data?: ContentData[K]; body?: Bilingual };
 } : never;
 export interface WorkspaceEvent {
   workspaceId: string;
@@ -54,7 +53,6 @@ export interface WorkspaceEvent {
 
 export interface LocalSettings {
   obsidianDirectory?: string;
-  sharedWriting?: { kind: 'site' } | { kind: 'vault'; subdirectory: string; attachments?: string };
   r2?: { accountId: string; bucket: string; accessKeyId: string; secretAccessKey: string; publicBaseUrl: string };
   moerise?: { enabled: boolean; baseUrl: string; token: string; tag: string };
   translation?: { baseUrl: string; apiKey: string; model: string };
@@ -98,7 +96,6 @@ export interface Overview {
     r2Bucket?: string;
     r2DashboardUrl?: string;
   };
-  git: { enabled: boolean; branch?: string; remote?: string; unpushed?: boolean };
   publication?: { state: 'live' | 'new' | 'unverified'; last?: PublicationReceipt; changes: PublishChange[] };
   activePublish?: PublishProgress;
   previewUrl?: string;
@@ -187,33 +184,8 @@ export type ObsidianScanRow = {
 };
 export type ObsidianScan = { id: string; rows: ObsidianScanRow[] };
 
-export type WritingSource = { mode: 'copy' | 'relay' | 'shared'; path: string; revision?: string; body?: string; original: string;
-  cairn: string; sourceChanged?: boolean; cairnChanged?: boolean; error?: string; projectionError?: string; issues?: string[];
-  renamed?: string; attachmentChanges?: string[]; previousCairn?: string; previousOriginal?: string };
-
 export type MediaReference = { label: string; route?: string };
 export type RemoteMedia = { id: string; url: string; objectKey: string; protectedBy?: string };
 
 export type DependencyChoice = 'keep' | 'remove' | 'publish';
 export type PublishDependency = { id: string; label: string; choices: DependencyChoice[] };
-
-export interface PreferencesOverview {
-  rules: Array<{ partition: '视觉审美' | '写作口吻' | '翻译' | '禁忌'; text: string }>;
-  unconfirmed?: string[];
-  raw: string;
-  lines: number;
-  chars: number;
-  nearLimit: boolean;
-  overLimit: boolean;
-  injectionPaused: boolean;
-  revision: string;
-  learningEnabled: boolean;
-  invalidReason?: string;
-  suggestions: Array<{
-    signature: string;
-    partition: '视觉审美' | '写作口吻' | '翻译' | '禁忌';
-    statement: string;
-    scope?: string;
-    works: string[];
-  }>;
-}

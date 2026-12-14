@@ -1,6 +1,4 @@
 import { readFileSync } from 'node:fs';
-import { changeSchema, operationId, sessionSchema } from '@cairn/shared';
-import { previewRequest } from './src/lib/preview-request.ts';
 import { relative, resolve, sep } from 'node:path';
 
 function normalizeFilePath(filePath) {
@@ -43,13 +41,10 @@ export function editingPreview(directory, refresh) {
     },
     configureServer(server) {
       const contentFile = normalizeFilePath(resolve(import.meta.dirname, 'src/lib/content.ts'));
-      const writingPaths = JSON.parse(process.env.CAIRN_PREVIEW_WRITING || '[]');
-      const roots = new Set(['site.json', 'now.json', 'theme.json', 'theme.css', 'writing', 'articles', 'gallery', 'games', 'notes', 'pages', 'media', 'assets']);
-      const watched = [...roots, '.cairn/obsidian/sources', '.cairn/media-staging'].map(path => resolve(directory, path));
-      server.watcher.add([...new Set([...watched, ...writingPaths])]);
+      const roots = new Set(['site.json', 'now.json', 'theme.json', 'theme.css', 'articles', 'gallery', 'games', 'notes', 'pages', 'media', 'assets']);
+      const watched = [...roots, '.cairn/media-staging'].map(path => resolve(directory, path));
+      server.watcher.add(watched);
       let timer;
-      let writingTimer;
-      let pendingClearedProposal;
 
       const invalidateServer = () => {
         refresh();
@@ -60,27 +55,17 @@ export function editingPreview(directory, refresh) {
         }
       };
 
-      const broadcastClient = (options = {}) => {
-        if (options.clearedProposal) pendingClearedProposal = options.clearedProposal;
+      const broadcastClient = () => {
         clearTimeout(timer);
         timer = setTimeout(() => {
-          const payload = pendingClearedProposal ? { clearedProposal: pendingClearedProposal } : {};
-          pendingClearedProposal = undefined;
-          server.environments.client.hot.send('cairn:canvas-changed', payload);
-          server.environments.client.hot.send('cairn:content-changed', payload);
+          server.environments.client.hot.send('cairn:canvas-changed', {});
+          server.environments.client.hot.send('cairn:content-changed', {});
         }, 120);
       };
 
       server.watcher.on('all', (event, file) => {
         if (!['add', 'change', 'unlink'].includes(event)) return;
         const path = relative(directory, file).split(sep).join('/');
-        if (path.startsWith('.cairn/obsidian/sources/') || /^articles\/[^/]+\/meta\.json$/.test(path) || writingPaths.some(root => {
-          const child = relative(root, file).split(sep).join('/');
-          return child && !child.startsWith('..') && !child.split('/').some(part => part.startsWith('.'));
-        })) {
-          clearTimeout(writingTimer);
-          writingTimer = setTimeout(() => process.send?.({ type: 'writing-change' }), 240);
-        }
         if (!roots.has(path.split('/')[0]) && !path.startsWith('.cairn/media-staging/')) return;
         invalidateServer();
         broadcastClient();
@@ -90,18 +75,6 @@ export function editingPreview(directory, refresh) {
           author = next;
         }
       });
-      server.middlewares.use((req, _res, next) => {
-        const params = new URL(req.url, 'http://127.0.0.1').searchParams;
-        const id = operationId.safeParse(params.get('cairn-proposal'));
-        const session = sessionSchema.safeParse(params.get('cairn-session'));
-        if (!id.success || !session.success) return next();
-        let changes;
-        try {
-          const data = JSON.parse(readFileSync(resolve(directory, '.cairn', 'proposals', `${id.data}.json`), 'utf8'));
-          if (data.session === session.data) changes = data.changes.map(item => changeSchema.strip().parse(item));
-        } catch {}
-        return changes ? previewRequest.run(changes, next) : next();
-      });
       const sharedSessions = new Set();
       process.on('message', message => {
         if (message?.type === 'selection-cleared' && typeof message.session === 'string') {
@@ -110,12 +83,11 @@ export function editingPreview(directory, refresh) {
           return;
         }
         if (message?.type === 'content-changed') {
-          const clearedProposal = typeof message.clearedProposal === 'string' ? message.clearedProposal : undefined;
           invalidateServer();
-          broadcastClient({ clearedProposal });
+          broadcastClient();
           const next = authorKey();
           if (next && next !== author) {
-            if (!clearedProposal) server.environments.client.hot.send('cairn:author-changed');
+            server.environments.client.hot.send('cairn:author-changed');
             author = next;
           }
           if (typeof message.seq === 'number') process.send?.({ type: 'content-invalidated', seq: message.seq });

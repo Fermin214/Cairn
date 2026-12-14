@@ -11,9 +11,9 @@ import type { ImportFile } from './obsidian.ts';
 import type { MediaLibrary } from './media.ts';
 import { ContentStore } from './store.ts';
 
-export type Origin = { id: string; locale: Locale; path: string; root: 'upload' | 'vault' | 'site' | 'writing'; mode: 'copy' | 'relay' | 'shared';
-  original: string; cairn: string; attachments: Record<string, string>; previousPath?: string; subdirectory?: string; directoryId?: string;
-  vaultId?: string; linkRevision?: string; attachmentMedia?: Record<string, string>; previousCairn?: string; previousOriginal?: string };
+export type Origin = { id: string; locale: Locale; path: string; root: 'upload' | 'vault'; mode: 'copy';
+  original: string; cairn: string; attachments: Record<string, string>; attachmentMedia?: Record<string, string>; previousPath?: string;
+  vaultId?: string };
 export const vaultIdentity = (root: string) => hash(root);
 export const originDirectory = '.cairn/obsidian';
 export const originPath = (id: string, locale: Locale) => `${originDirectory}/sources/${hash(id)}-${locale}.json`;
@@ -38,9 +38,6 @@ export function saveOrigin(store: ContentStore, record: Origin, assets?: Map<str
     writeFileSync(file, bytes);
   }
   writeJson(store.path(originPath(record.id, record.locale)), record);
-}
-export function originFiles(store: ContentStore) {
-  return origins(store).flatMap(record => [originPath(record.id, record.locale), ...Object.values(record.attachments).map(originalAsset)]);
 }
 export const normalizedPath = (path: string) => posix.normalize(path.replaceAll('\\', '/'));
 const scopedPath = (path: string) => !!path && path !== '.' && !path.startsWith('/') && !path.split('/').some(part => part.startsWith('.') || part === 'node_modules') && !/[:\0]/.test(path);
@@ -146,7 +143,7 @@ export function replaceReference(body: string, ref: Reference, url?: string) {
   return body.slice(0, ref.start) + value + body.slice(ref.end);
 }
 
-type MigrationInput = { files: ImportFile[]; paths?: string[] } | { paths: string[] } | { directory: string; paths?: string[] };
+type MigrationInput = { paths?: string[] } & ({ files: ImportFile[] } | { directory: string } | { files?: never; directory?: never });
 type Match = { ref: Reference; asset?: Asset; url?: string; image?: ObsidianImageMatch };
 
 export class ObsidianMigration {
@@ -175,19 +172,19 @@ export class ObsidianMigration {
     const articles = store.list('articles');
     const slugs = new Map(articles.map(({ data }) => [data.slug, data.id]));
     const categories = store.site().articleCategories;
-    const directory = 'directory' in input ? realpathSync(input.directory) : undefined;
-    this.root = 'files' in input || directory ? 'upload' : 'vault';
+    const directory = 'directory' in input && input.directory ? realpathSync(input.directory) : undefined;
+    const files = 'files' in input ? input.files : undefined;
+    this.root = files || directory ? 'upload' : 'vault';
     this.vaultRoot = this.root === 'vault' ? obsidianVaultRoot(settings.obsidianDirectory ?? '') : settings.obsidianDirectory;
     this.vaultId = this.root === 'vault' ? vaultIdentity(this.vaultRoot!) : undefined;
     const root = directory ?? this.vaultRoot;
-    const sources = 'files' in input ? uploadedFiles(input.files) : vaultFiles(root!);
-    const prefix = 'files' in input ? outerFolder([...sources.keys()]) : '';
+    const sources = files ? uploadedFiles(files) : vaultFiles(root!);
+    const prefix = files ? outerFolder([...sources.keys()]) : '';
     this.sourceIndex = fileIndex(sources, root, prefix);
     const selected = input.paths ?? [...sources.keys()].filter(path => automaticSource(path.slice(prefix.length)));
     const scopedOrigins = known.flatMap(record => {
       if (record.vaultId !== this.vaultId) return [];
       if (record.root === this.root) return [record];
-      if (this.root === 'vault' && record.root === 'writing') return [{ ...record, path: posix.join(record.subdirectory ?? '', record.path) }];
       return [];
     });
     for (const path of [...new Set(selected)].sort()) {
@@ -389,7 +386,6 @@ export class ObsidianMigration {
           if (privateNote(note.metadata)) throw new StudioError(400, '原稿已标记为私密，请先明确修改来源设置');
           const previous = originFor(store, row.id, row.locale);
           const entry = store.get('articles', row.id);
-          if (previous?.mode === 'shared') throw new StudioError(409, '稿件已转为共享写作，请打开原稿');
           if (previous && (previous.path !== row.path || previous.root !== this.root || previous.vaultId !== this.vaultId || entry?.body?.[row.locale] !== previous.cairn) || !previous && entry?.body?.[row.locale]) {
             throw new StudioError(409, '已有不同正文，请打开文章核对');
           }

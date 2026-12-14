@@ -11,7 +11,6 @@ import { DeleteButton, Publication } from '../components/EntryControls.tsx';
 import { mediaFiles, MediaMonthGrid, mediaType, MediaThumb, useMedia } from '../components/MediaPickerModal.tsx';
 import { Button, Check, Files, Header, Modal, newKey, optionalText, showText, Tabs } from '../components/ui.tsx';
 import { SortableList } from '../components/SortableList.tsx';
-import { recoverNewEntries } from '../components/useAutosave.ts';
 import { useEntryAction } from '../components/useEntryAction.ts';
 import { draftWritingFields, hasBody, savedSlug, SlugField, useWritingEntry, useWritingProperties, WritingCategories } from '../components/WritingControls.tsx';
 import { WritingPaper } from '../components/WritingPaper.tsx';
@@ -34,7 +33,7 @@ function AlbumWriting({ initial, site, albums, media }: { initial: Entry<'galler
   const { navigate, overview, bilingual, switchHint, clearSwitchHint } = useStudio();
   const paper = useRef<PaperHandle>(null);
   const action = useEntryAction();
-  const { entry, setEntry, updateBody, save, uploads, status, reload, saved, lastSaved, composition } = useWritingEntry<'gallery'>(initial, prepareAlbum);
+  const { entry, setEntry, updateBody, save, uploads, status, reload, saved, lastSaved, composition, conflict, overwrite } = useWritingEntry<'gallery'>(initial, prepareAlbum);
   const [initialLanguage] = useState<Locale>(() => (switchHint?.selection?.locale === 'en' || switchHint?.locale === 'en') ? 'en' : 'zh');
   const [locale, setLocale] = useState<Locale>(initialLanguage);
   useEffect(() => { if (switchHint) clearSwitchHint(); }, [switchHint, clearSwitchHint]);
@@ -78,7 +77,7 @@ function AlbumWriting({ initial, site, albums, media }: { initial: Entry<'galler
       remove={async () => { if (await save()) void action.remove(entry, back); }} /></div>}
   </>;
   return <>
-    <WritingPaper composition={composition} ref={paper} album summary label={label} back={back} uploads={uploads} save={save} reload={reload} promote={{ kind: 'gallery', key: entry.key }}
+    <WritingPaper composition={composition} ref={paper} album summary label={label} back={back} uploads={uploads} save={save} reload={reload} conflict={conflict} overwrite={overwrite} promote={{ kind: 'gallery', key: entry.key }}
       initialLanguage={initialLanguage} previewPath={() => { const saved = lastSaved(); return saved && `gallery/${saved.data.slug}/`; }} title={data.title} subtitle={data.subtitle} body={body}
       updateTitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, title: { ...previous.data.title, [locale]: text } } }))}
       updateSubtitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, subtitle: { ...previous.data.subtitle, [locale]: text } } }))}
@@ -224,17 +223,15 @@ export function GalleryView() {
   const { ordered, reorder } = useEntryOrder('gallery', albums);
   const [draft, setDraft] = useState<Entry<'gallery'>>();
   const media = useMedia();
-  const directory = overview?.contentDirectory;
-  const recovered = useMemo(() => directory && albums ? recoverNewEntries<'gallery'>(directory, 'gallery', albums) : [], [directory, albums]);
   const decodedKey = entryKey ? decodeURIComponent(entryKey) : '';
-  const edit = [...(albums ?? []), ...recovered].find(entry => encodeURIComponent(entry.key) === entryKey || (decodedKey && entry.data.slug === decodedKey)) ?? (draft?.key === entryKey ? draft : undefined);
+  const edit = (albums ?? []).find(entry => encodeURIComponent(entry.key) === entryKey || (decodedKey && entry.data.slug === decodedKey)) ?? (draft?.key === entryKey ? draft : undefined);
   const categories = site?.data.albumCategories ?? [];
   const options = categoryOptions(categories);
   const labels = new Map(options);
   const activeFilter = labels.has(filter) ? filter : 'all';
-  const filtered = ordered && [...ordered, ...recovered].filter(({ data }) => activeFilter === 'all' || data.category === activeFilter).sort((a, b) => a.data.order - b.data.order || a.key.localeCompare(b.key));
+  const filtered = ordered && ordered.filter(({ data }) => activeFilter === 'all' || data.category === activeFilter).sort((a, b) => a.data.order - b.data.order || a.key.localeCompare(b.key));
   const open = (entry: Entry<'gallery'>) => navigate(`gallery/${encodeURIComponent(entry.key)}`);
-  if (!mediaTab && edit && site) return <AlbumWriting key={edit.key} initial={recovered.includes(edit) ? newAlbum(edit.data.category, edit.data.order, edit.key) : edit}
+  if (!mediaTab && edit && site) return <AlbumWriting key={edit.key} initial={edit}
     site={site} albums={albums ?? []} media={media} />;
   return <>
     <Header title={overview?.sections?.gallery?.label?.zh ?? '相册'} beside={<Tabs label="媒体内容" items={[[ 'albums', '影集'], ['media', '媒体库']]} value={tab} onChange={setTab} />} actions={tab === 'albums' && <>

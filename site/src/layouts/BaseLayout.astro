@@ -13,7 +13,8 @@ import { href, otherLocale, translated } from '../lib/i18n.ts';
 import Icon from '../components/Icon.astro';
 import StudioCanvas from '../components/StudioCanvas.astro';
 import EditSelection from '../components/EditSelection.astro';
-import { editable, previewAppearance, previewAuthor } from '../lib/editable.ts';
+import { editable } from '../lib/editable.ts';
+import { siteAuthor } from '@cairn/shared';
 
 interface Props {
   locale: Locale;
@@ -48,7 +49,7 @@ const activeSection = route.split('/')[0];
 const feedPath = `${href(locale)}rss.xml`;
 const analytics = site.umami;
 const authorTarget = { kind: 'site', field: 'author', locale } as const;
-const author = previewAuthor(site, locale);
+const author = siteAuthor(site, locale);
 const buildYear = new Date().getUTCFullYear();
 const copyrightHidden = site.copyright?.hidden === true;
 const copyrightStartYear = site.copyright?.startYear;
@@ -69,7 +70,7 @@ const siteUrl = site.url || Astro.url.origin;
       document.documentElement.dataset.theme = theme === 'light' || theme === 'dark'
         ? theme : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     </script>
-    <style id="cairn-appearance" is:inline set:html={previewAppearance(content.appearance)}></style>
+    <style id="cairn-appearance" is:inline set:html={content.appearance}></style>
     <title>{title ? `${title} · ${site.name}` : site.name}</title>
     <meta name="description" content={description || localize(site.description, locale) || site.name} />
     <meta name="author" content={author} />
@@ -118,7 +119,7 @@ const siteUrl = site.url || Astro.url.origin;
     <footer class="site-footer">
       <div class="footer-row">
         <div class="footer-brand">
-          <span class="footer-brand-title" data-cairn-inline={includeDrafts ? 'author' : undefined} data-cairn-raw={includeDrafts ? (site.author[locale] ?? '') : undefined} {...editable(authorTarget, site.author[locale], site.author[locale] ? locale : site.author.zh ? 'zh' : site.author.en ? 'en' : locale)}>{author}</span>
+          <span class="footer-brand-title" data-cairn-inline={includeDrafts ? 'author' : undefined} data-cairn-raw={includeDrafts ? (site.author[locale] ?? '') : undefined} {...editable(authorTarget, site.author[locale] ? locale : site.author.zh ? 'zh' : site.author.en ? 'en' : locale)}>{author}</span>
           {(!copyrightHidden || includeDrafts) && (
             <span class="footer-brand-year tabular" data-cairn-copyright="1" data-start-year={copyrightStartYear ?? ''} data-build-year={buildYear} hidden={copyrightHidden}>{copyrightLabel}</span>
           )}

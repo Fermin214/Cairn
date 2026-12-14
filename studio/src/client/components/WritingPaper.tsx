@@ -11,7 +11,7 @@ import { useStudio } from '../context.ts';
 import { MediaPickerModal } from './MediaPickerModal.tsx';
 import type { EditorHandle, MediaInsert } from './MarkdownEditor.tsx';
 import { usePublication } from './usePublication.tsx';
-import { AutoTextarea, Button, LanguageSwitch, SaveState, TranslateButton } from './ui.tsx';
+import { AutoTextarea, Button, LanguageSwitch, SaveConflict, SaveState, TranslateButton } from './ui.tsx';
 import '../styles/writing.css';
 
 import { editor, preloadMarkdownEditor } from './editor-loader.ts';
@@ -20,7 +20,7 @@ const LazyEditor = lazy(preloadMarkdownEditor);
 
 export type PaperHandle = { addMedia(): void; locateMedia(id: string, locale: Locale): void };
 
-export function WritingPaper({ label, back, save, promote, previewPath, reload, status, body, updateBody, title, updateTitle, subtitle, updateSubtitle, meta, properties, onLanguage, initialLanguage = 'zh', uploads, composition, album = false, summary = false, source, translationSource, ref }: {
+export function WritingPaper({ label, back, save, promote, previewPath, reload, status, body, updateBody, title, updateTitle, subtitle, updateSubtitle, meta, properties, onLanguage, initialLanguage = 'zh', uploads, composition, album = false, summary = false, conflict, overwrite, ref }: {
   label: string; back?: () => void; save(): Promise<boolean>; promote?: PublishOptions['promote']; previewPath(): string | undefined;
   reload(): Promise<void>; status: SaveStatus;
   uploads: ReturnType<typeof useWritingUploads>;
@@ -33,8 +33,8 @@ export function WritingPaper({ label, back, save, promote, previewPath, reload, 
   composition: ReturnType<typeof import('./useAutosave.ts').useAutosave>['composition'];
   album?: boolean;
   summary?: boolean;
-  source?(locale: Locale): ReactNode;
-  translationSource?: { zh?: string; en?: string; revision?: string; ready: boolean; save?(text: string): Promise<void> };
+  conflict: boolean;
+  overwrite(): Promise<boolean>;
   ref?: Ref<PaperHandle>;
 }) {
   const { bilingual, notify, refresh } = useStudio();
@@ -105,6 +105,7 @@ export function WritingPaper({ label, back, save, promote, previewPath, reload, 
         <Button primary disabled={busy} onClick={() => void publication.prepare()}>发布</Button>
       </div>
     </header>
+    <SaveConflict conflict={conflict} reload={reload} overwrite={overwrite} />
     <div className="writing-layout" inert={busy}>
       <div className={`writing-desk ${mode === 'split' ? 'writing-compare' : ''}`}>
         <div className="writing-book">
@@ -117,12 +118,11 @@ export function WritingPaper({ label, back, save, promote, previewPath, reload, 
           {updateSubtitle && <AutoTextarea className="paper-subtitle" aria-label={summary ? (locale === 'zh' ? '影集摘要' : 'Album summary') : (locale === 'zh' ? '副标题' : 'Subtitle')}
             placeholder={summary ? (locale === 'zh' ? '影集摘要' : 'Album summary') : (locale === 'zh' ? '副标题' : 'Subtitle')} value={subtitle?.[locale] ?? ''} onChange={event => updateSubtitle(locale, event.target.value)} />}
           {(mode === locale || (mode === 'split' && locale === 'zh')) && meta?.(locale)}
-          {locale === 'en' && <TranslateButton visible={translationSource?.ready ?? true}
-            text={translationSource?.zh ?? chinese.markdownText} translation={translationSource?.en ?? body.en} revision={translationSource?.revision}
+          {locale === 'en' && <TranslateButton text={chinese.markdownText} translation={body.en}
             track={task => { translation.current = task; }}
-            onResult={text => translationSource?.save ? translationSource.save(text) : updateBody('en', (english.frontmatter || chinese.frontmatter) + text)} />}
+            onResult={text => updateBody('en', (english.frontmatter || chinese.frontmatter) + text)} />}
           </div>
-          {source?.(locale) ?? <Suspense fallback={<div className="markdown-paper" />}><MarkdownEditor ref={editor => { if (editor) editors.current[locale] = editor; }} value={body[locale] ?? ''} english={locale === 'en'} video={album}
+          {<Suspense fallback={<div className="markdown-paper" />}><MarkdownEditor ref={editor => { if (editor) editors.current[locale] = editor; }} value={body[locale] ?? ''} english={locale === 'en'} video={album}
             pickMedia={insert => setPicker(() => insert)}
             onChange={text => updateBody(locale, text)} trackUpload={uploads.track} /></Suspense>}
         </div>)}

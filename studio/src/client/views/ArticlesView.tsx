@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type { Article, Locale } from '@cairn/shared';
 import { readingMinutes, splitMarkdown } from '@cairn/shared/markdown';
@@ -9,10 +9,8 @@ import { CategoryDialog, categoryOptions } from '../components/CategoryDialog.ts
 import { DateField } from '../components/DateField.tsx';
 import { DeleteButton, Publication, RowDelete } from '../components/EntryControls.tsx';
 import { WritingPaper } from '../components/WritingPaper.tsx';
-import { recoverNewEntries } from '../components/useAutosave.ts';
 import { draftWritingFields, hasBody, savedSlug, SlugField, useWritingEntry, useWritingProperties, WritingCategories } from '../components/WritingControls.tsx';
 import { droppedNotes, useObsidianImport } from '../components/ObsidianImport.tsx';
-import { SharedBody, useWritingSources, WritingSourceControls } from '../components/WritingSource.tsx';
 import { usePublication } from '../components/usePublication.tsx';
 import { CoverFrame } from '../components/CoverFrame.tsx';
 import { Button, Check, Header, Language, Localized, newKey, optionalText, Select, showText, Tabs, today } from '../components/ui.tsx';
@@ -39,17 +37,7 @@ function ArticleEditor({ initial, site, articles }: {
   const { navigate, overview, switchHint, clearSwitchHint } = useStudio();
   const media = useEntries('media');
   const action = useEntryAction();
-  const { entry, setEntry, updateBody, save: saveEntry, uploads, status, reload, saved, lastSaved, composition } = useWritingEntry<'articles'>(initial, (draft, previous): Entry<'articles'> | undefined => {
-    const next = prepareArticle(draft, previous);
-    if (!next?.body) return next;
-    const body = { ...next.body };
-    for (const language of ['zh', 'en'] as const) {
-      if (sources.sources[language]?.mode === 'shared' || body[language] === previous.body?.[language]) delete body[language];
-    }
-    return { ...next, body };
-  });
-  const sources = useWritingSources(initial.key, saved, reload, initial.saved);
-  const save = async () => await sources.flush() && await saveEntry();
+  const { entry, setEntry, updateBody, save, uploads, status, reload, saved, lastSaved, composition, conflict, overwrite } = useWritingEntry<'articles'>(initial, prepareArticle);
   const properties = useWritingProperties('文章属性');
   const [manage, setManage] = useState(false);
   const [initialLanguage] = useState<Locale>(() => (switchHint?.selection?.locale === 'en' || switchHint?.locale === 'en') ? 'en' : 'zh');
@@ -68,8 +56,6 @@ function ArticleEditor({ initial, site, articles }: {
   }, [switchHint, clearSwitchHint]);
   const categories = site.data.articleCategories;
   const data = entry.data;
-  const englishSource = sources.sources.en;
-  const chineseSource = sources.sources.zh;
   const label = overview?.sections?.writing?.label?.zh ?? '文章';
   const update = (value: Partial<Article>) => setEntry(previous => ({ ...previous, data: { ...previous.data, ...value } }));
   const manageCategories = async () => { if (await save()) setManage(true); };
@@ -82,7 +68,6 @@ function ArticleEditor({ initial, site, articles }: {
     <Localized label="摘要" value={data.description} onChange={description => update({ description })} lines={1} />
     <CoverFrame label="文章封面" media={media} value={data.coverMediaId} onChange={coverMediaId => update({ coverMediaId })} trackUpload={uploads.track} />
     <SlugField collection="writing" value={data.slug} previous={lastSaved()?.data.slug} onChange={slug => update({ slug })} />
-    {saved && sources.sources[locale] !== undefined && <WritingSourceControls state={sources} locale={locale} slug={data.slug} save={saveEntry} />}
     {site.data.showReadTime && <small className="meta read-estimate">预计阅读 {minutes} 分钟（按字数自动估算）</small>}
     {saved && <div className="inspector-footer"><DeleteButton title={showText(data.title) || '未命名文章'} published={data.status === 'published'} disabled={action.busy} remove={async () => {
       if (await save()) void action.remove(entry, back);
@@ -90,21 +75,11 @@ function ArticleEditor({ initial, site, articles }: {
   </Language.Provider>;
 
   return <>
-    <WritingPaper composition={composition} label={label} back={back} uploads={uploads} save={save} reload={reload} promote={{ kind: 'articles', key: entry.key }}
+    <WritingPaper composition={composition} label={label} back={back} uploads={uploads} save={save} reload={reload} conflict={conflict} overwrite={overwrite} promote={{ kind: 'articles', key: entry.key }}
       initialLanguage={initialLanguage} previewPath={() => { const saved = lastSaved(); return saved && `writing/${saved.data.slug}/`; }} title={data.title} subtitle={data.subtitle} body={entry.body ?? {}}
       updateTitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, title: { ...previous.data.title, [locale]: text } } }))}
       updateSubtitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, subtitle: { ...previous.data.subtitle, [locale]: text } } }))}
-      updateBody={updateBody} source={language => sources.sources[language] === undefined
-        ? <p className={sources.error ? 'field-error' : 'meta'} role="status">{sources.error || '正在读取正文…'}</p>
-        : sources.sources[language]?.mode === 'shared' ? <SharedBody state={sources} locale={language} /> : undefined}
-      translationSource={{
-        zh: chineseSource?.mode === 'shared' ? sources.draft.zh?.text ?? chineseSource.body : undefined,
-        en: englishSource?.mode === 'shared' ? sources.draft.en?.text ?? englishSource.body : undefined,
-        revision: englishSource?.revision,
-        ready: englishSource !== undefined && chineseSource !== undefined && !englishSource?.error && !chineseSource?.error,
-        save: englishSource?.mode === 'shared' ? sources.translate : undefined,
-      }}
-      status={sources.error ? 'error' : sources.saving ? 'saving' : sources.draft.zh || sources.draft.en ? 'pending' : status} onLanguage={setLocale}
+      updateBody={updateBody} status={status} onLanguage={setLocale}
       meta={language => <WritingCategories locale={language} categories={categories} value={data.category} onChange={category => update({ category })} manage={() => void manageCategories()}>
         <DateField label="发布日期" value={data.date} onChange={date => update({ date })} />
       </WritingCategories>} properties={properties.panel(inspector)} />
@@ -126,9 +101,7 @@ export function ArticlesView() {
   const search = useRef<HTMLInputElement>(null);
   const [manage, setManage] = useState(false);
   const [newDraft, setNewDraft] = useState<Entry<'articles'>>();
-  const directory = overview?.contentDirectory;
-  const recovered = useMemo(() => directory && articles ? recoverNewEntries<'articles'>(directory, 'articles', articles) : [], [directory, articles]);
-  const allArticles = [...(articles ?? []), ...recovered];
+  const allArticles = articles ?? [];
   const decodedKey = entryKey ? decodeURIComponent(entryKey) : '';
   const entry = allArticles.find(item => encodeURIComponent(item.key) === entryKey || (decodedKey && item.data.slug === decodedKey))
     ?? (newDraft?.key === entryKey ? newDraft : undefined);
@@ -145,7 +118,7 @@ export function ArticlesView() {
   const activeFilter = filters.some(([id]) => id === filter) ? filter : 'all';
   const labels = new Map(options);
   if (entry && site && overview) {
-    const initial = recovered.includes(entry) ? newArticle(entry.data.category, entry.key) : entry;
+    const initial = entry;
     return <ArticleEditor key={entry.key} initial={initial} site={site} articles={articles ?? []} />;
   }
   const term = query.trim().toLowerCase();

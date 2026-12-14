@@ -1,4 +1,6 @@
 import { z } from 'zod';
+
+export const operationId = z.uuid();
 import { socialIcons } from './icons.ts';
 
 export const locales = ['zh', 'en'] as const;

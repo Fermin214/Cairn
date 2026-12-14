@@ -8,7 +8,7 @@ import { InlineCopy } from '../components/InlineCopy.tsx';
 import { MediaThumb } from '../components/MediaPickerModal.tsx';
 import { CoverFrame } from '../components/CoverFrame.tsx';
 import { useLeavePrompt } from '../components/useLeavePrompt.tsx';
-import { Button, Check, Header, Language, Localized, Modal, newKey, optionalText, SaveState, Select, showText, TextField, useLanguageChoice } from '../components/ui.tsx';
+import { Button, Check, Header, Language, Localized, Modal, newKey, optionalText, SaveConflict, SaveState, Select, showText, TextField, useLanguageChoice } from '../components/ui.tsx';
 import { SortableList } from '../components/SortableList.tsx';
 import { useEntryAction } from '../components/useEntryAction.ts';
 import { useAutosave } from '../components/useAutosave.ts';
@@ -53,7 +53,7 @@ function GameEditor({ initial, close }: { initial: Entry<'games'>; close(): void
       <Check label="首页精选" value={data.featured} onChange={featured => update({ featured })} />
       <div className="split modal-actions">
         <span>{entry.saved && <DeleteButton title={showText(data.title)} published={data.status === 'published'} disabled={busy} remove={() => void action.remove(entry, close)} />}</span>
-        <div className="actions">{initial.saved ? <><SaveState status={busy ? 'saving' : pending.status} retry={() => void save()} />
+        <div className="actions">{initial.saved ? <><SaveConflict {...pending} /><SaveState status={busy ? 'saving' : pending.status} retry={() => void save()} />
           <Button onClick={() => void leave()} disabled={busy}>完成</Button></> : <><Button disabled={busy} onClick={() => void leave()}>取消</Button>
           <Button type="submit" primary disabled={busy}>{uploading ? '上传中…' : '保存'}</Button></>}</div>
       </div>

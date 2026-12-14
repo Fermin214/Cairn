@@ -9,18 +9,18 @@ export type IncompletePublishItem = {
   targetHash: string;
 };
 
-function draftStorageKey(directory: string, kind: 'site' | 'now') {
-  return `cairn-studio-draft:${encodeURIComponent(directory)}:${kind}/index`;
+type Drafts = { site: Site; now: NowItem[] };
+const drafts = new Map<string, { read(): { data: unknown; base?: { data: unknown } }; discard(): Promise<void> }>();
+
+export function trackIncompleteDraft<K extends keyof Drafts>(directory: string, kind: K,
+  read: () => { data: Drafts[K]; base?: { data: Drafts[K] } }, discard: () => Promise<void>) {
+  const key = `${directory}:${kind}`;
+  drafts.set(key, { read, discard });
+  return () => { drafts.delete(key); };
 }
 
-function readLocalDraft<T>(directory: string, kind: 'site' | 'now'): { data: T; base?: { data: T } } | undefined {
-  try {
-    const raw = JSON.parse(localStorage.getItem(draftStorageKey(directory, kind)) ?? 'null');
-    if (!raw || typeof raw !== 'object' || !('data' in raw)) return undefined;
-    return raw as { data: T; base?: { data: T } };
-  } catch {
-    return undefined;
-  }
+function readDraft<K extends keyof Drafts>(directory: string, kind: K) {
+  return drafts.get(`${directory}:${kind}`)?.read() as { data: Drafts[K]; base?: { data: Drafts[K] } } | undefined;
 }
 
 export function findIncompleteDraftsForPublish(
@@ -33,7 +33,7 @@ export function findIncompleteDraftsForPublish(
   const includesNow = full || selection.some(item => item.kind === 'now' || item.kind === 'now-order');
 
   if (includesIdentity) {
-    const siteDraft = readLocalDraft<Site>(directory, 'site');
+    const siteDraft = readDraft(directory, 'site');
     if (siteDraft) {
       const data = siteDraft.data;
       if (!data.name?.trim()) {
@@ -63,7 +63,7 @@ export function findIncompleteDraftsForPublish(
   }
 
   if (includesNow) {
-    const nowDraft = readLocalDraft<NowItem[]>(directory, 'now');
+    const nowDraft = readDraft(directory, 'now');
     if (nowDraft) {
       const savedIds = new Set((nowDraft.base?.data ?? []).map(row => row.id));
       const badNow = (nowDraft.data ?? []).some(row => !optionalText(row.text) && (savedIds.has(row.id) || row.active || !!row.postId || !!row.gameId));
@@ -76,8 +76,6 @@ export function findIncompleteDraftsForPublish(
   return items;
 }
 
-export function discardIncompleteDrafts(directory: string, kinds: Array<'site' | 'now'>) {
-  for (const kind of new Set(kinds)) {
-    try { localStorage.removeItem(draftStorageKey(directory, kind)); } catch {}
-  }
+export async function discardIncompleteDrafts(directory: string, kinds: Array<'site' | 'now'>) {
+  for (const kind of new Set(kinds)) await drafts.get(`${directory}:${kind}`)?.discard();
 }

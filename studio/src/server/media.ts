@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, extname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { DeleteObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { contentAssetPath, extractMarkdownMediaIds }  from '@cairn/shared';
+import { contentAssetPath }  from '@cairn/shared';
 import type { Media } from '@cairn/shared';
 import exifr from 'exifr';
 import sharp from 'sharp';
@@ -13,8 +13,6 @@ import type { LocalSettings, RemoteMedia } from '../contracts.ts';
 import { hash, identifier, readJson, StudioError, writeJson } from './fs-utils.ts';
 import { privateDirectory } from './local-settings.ts';
 import { publishedMediaUsage } from './publication-state.ts';
-import { themeHistory } from './theme-history.ts';
-import { readProposal } from './edits.ts';
 import type { ContentStore } from './store.ts';
 
 export const runFile = promisify(execFile);
@@ -108,17 +106,7 @@ export class MediaLibrary {
     } finally { await rm(directory, { recursive: true, force: true }); }
   }
 
-  references() {
-    const references = this.store.references();
-    const collect = (text: string) => new Set([...extractMarkdownMediaIds(text), ...Array.from(text.matchAll(/media:([a-z0-9-]+)/g), item => item[1])]);
-    for (const { css } of themeHistory(this.store)) references.set('主题历史', collect(css));
-    const directory = this.store.path('.cairn/proposals');
-    if (existsSync(directory)) for (const file of readdirSync(directory)) {
-      if (!file.endsWith('.json') || Date.now() - statSync(join(directory, file)).mtimeMs > 24 * 60 * 60_000) continue;
-      references.set(file, collect(readProposal(this.store, file.slice(0, -5)).changes.map(change => change.value).join('\n')));
-    }
-    return references;
-  }
+  references() { return this.store.references(); }
 
   private removeLocal(key: string, media: Media) {
     if ('file' in media && !this.store.list('media').some(item => item.key !== key && 'file' in item.data && item.data.file === media.file)) {
@@ -187,7 +175,6 @@ export class MediaLibrary {
     if (media.objectKey) {
       const usage = publishedMediaUsage(this.store, media.objectKey);
       if (usage === '已上线版本') throw new StudioError(409, '已上线版本仍在使用这项媒体。请先发布移除引用的版本。');
-      if (usage === '私人备份') throw new StudioError(409, '私人备份仍在使用这项媒体。');
       if (usage) throw new StudioError(409, '待发布的访客版仍在使用这项媒体。请先撤下或重新生成访客版。');
       if (!r2) throw new StudioError(400, '请先在设置中启用 R2');
       if (!referencesRemovedOnline) throw new StudioError(400, '请确认线上已移除引用，再删除 R2 媒体');

@@ -4,7 +4,7 @@ export type DshSidebarRight = {
   commandTarget?(element: unknown): unknown;
 };
 
-export type CairnViewState = { route?: string; locale?: 'zh' | 'en'; scrollY?: number; proposal?: string } | null;
+export type CairnViewState = { route?: string; locale?: 'zh' | 'en'; scrollY?: number } | null;
 export type CairnSelectionRef = { target?: Record<string, unknown> } | null;
 
 export function openCairn(sidebarRight: Pick<DshSidebarRight, 'openTab'>, rawUrl: string) {

@@ -6,7 +6,7 @@ import ArtalkComments from '../components/ArtalkComments.astro';
 import Lightbox from '../components/Lightbox.astro';
 import SideToc from '../components/SideToc.astro';
 import { articleCategory, content, includeDrafts, readTime, sectionLabel } from '../lib/content.ts';
-import { editable, previewValue } from '../lib/editable.ts';
+import { editable } from '../lib/editable.ts';
 import { href, translated } from '../lib/i18n.ts';
 import BaseLayout from '../layouts/BaseLayout.astro';
 interface Props { post: Article & { body: Partial<Record<Locale, string>> }; locale: Locale; }
@@ -17,9 +17,9 @@ if (!entry) throw new Error(`Missing Markdown for ${post.id}`);
 const { Content, headings } = await render(entry);
 const category = articleCategory(post.category);
 const target = { kind: 'articles', id: post.id, field: 'title', locale } as const;
-const title = previewValue(target, post.title[locale], localize(post.title, locale), post.title[locale === 'zh' ? 'en' : 'zh'] || '');
+const title = localize(post.title, locale);
 const subtitleTarget = { kind: 'articles', id: post.id, field: 'subtitle', locale } as const;
-const subtitle = previewValue(subtitleTarget, post.subtitle?.[locale], post.subtitle ? localize(post.subtitle, locale) : '', '');
+const subtitle = post.subtitle ? localize(post.subtitle, locale) : '';
 const linkedGame = content.games.some(game => game.postId === post.id);
 ---
 <BaseLayout locale={locale} route={`writing/${post.slug}`} title={title} description={localize(post.description, locale)} fallback={fallback}>
@@ -34,8 +34,8 @@ const linkedGame = content.games.some(game => game.postId === post.id);
           <time class="tabular" datetime={post.date}>{post.date}</time>
           {content.site.showReadTime && <span>{readTime(post.body, locale)}</span>}
         </div>
-        <h1 class="article-title" {...editable(target, post.title[locale], post.title[locale] ? locale : post.title.zh ? 'zh' : 'en')}>{title}</h1>
-        {(post.subtitle || subtitle) && <p class="article-subtitle" {...editable(subtitleTarget, post.subtitle?.[locale], post.subtitle?.[locale] ? locale : post.subtitle?.zh ? 'zh' : 'en')}>{subtitle}</p>}
+        <h1 class="article-title" {...editable(target, post.title[locale] ? locale : post.title.zh ? 'zh' : 'en')}>{title}</h1>
+        {(post.subtitle || subtitle) && <p class="article-subtitle" {...editable(subtitleTarget, post.subtitle?.[locale] ? locale : post.subtitle?.zh ? 'zh' : 'en')}>{subtitle}</p>}
         {fallback && <p class="translation-note">{translated(locale, '此文暂提供英文原文。', 'This article is available in Chinese.')}</p>}
       </header>
       <div class="prose" lang={bodyLocale} data-lightbox-group

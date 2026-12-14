@@ -28,7 +28,7 @@ Cairn 使用锁定的 `cf` 1.1.0，`cloudflare.config.ts` 定义公开路由，`
 1. 在工作台打开「发布」，连接 Cloudflare。默认通过本机浏览器回调完成授权，授权保存在独立的 `cairn` 登录档案；若本机回调不可用可切换设备码。单账号直接选中，多账号从列表选择。终端也可运行 `npm run studio -- publish login`。
 2. 填写专用站点标识（默认网址前缀，仅限小写英文字母、数字和横杠 `-`，对应 Cloudflare Worker 名称）。留空公开主站域名时，Cairn 按账号补齐 `workers.dev` 网址。新账号先到 Cloudflare 控制台 **Compute → Workers & Pages** 开通子域，再返回重试。
 3. 按作品、语言或设置勾选要发的改动，生成并打开访客版。核对中英文详情、撤下的旧址和媒体后，确认发布。上次上线的内容会留作下次选发的基线。
-4. 已有站点缺少基线时，可以从含基线的私人备份恢复、按旧 Actions 部署记录接管，或按清单确认整站上线以建档。
+4. 已有站点缺少基线时，可以恢复保留基线的内容目录、按旧 Actions 部署记录接管，或按清单确认整站上线以建档。
 
 本机访客版屏蔽 Umami 和 Artalk 请求，待上传的 R2 媒体由本机提供，正式产物保留公开地址。直传静态素材单文件上限 25 MiB，超限时换用小文件或使用 R2。
 
@@ -37,17 +37,15 @@ npm run build
 npm exec -- cf deploy ./site/dist --profile cairn --dry-run
 ```
 
-命令行选发使用 `publish prepare --worker my-cairn-site`。指定账号用 `--account` 加账号名称。演练可加 `--url https://example.test --dry-run` 以跳过登录。执行 `npm run studio -- publish apply 候选ID` 时，终端会列出范围并要求输入完整候选 ID，追加 `--dry-run` 只演练部署。
+命令行选发使用 `publish prepare --worker my-cairn-site`。在交互终端打开返回的访客版，核对后按回车关闭。指定账号用 `--account` 加账号名称。演练可加 `--url https://example.test --dry-run` 以跳过登录。执行 `npm run studio -- publish apply 候选ID` 时，终端会列出范围并要求输入完整候选 ID，追加 `--dry-run` 只演练部署。
 
 ## 私有备份与换机恢复
 
-已有站点继续放在原目录。如果本机或站点暂不接入 GitHub，只保留内容文件夹本身的备份即可正常使用 Cairn 全部功能（`studio/` 与 `npm run build` 均不依赖 Git）。
-
-需要远程版本备份时，准备 GitHub 私人仓库并通过 `gh auth login` 登录，在工作台「设置 → 私人备份」填写仓库网址，也可运行 `npm run studio -- backup save --remote https://github.com/OWNER/REPO`。工作稿、主题、必要媒体、已确认的 `.cairn/preferences.md` 偏好规则与最近的公开基线会保存到 `cairn-backup` 分支（未确认的本地学习线索、提案缓存与运行日志不会随备份外传）。如果旧工作流会在备份分支运行，将其触发范围限制到专用发布分支或停用后再试。备份与公开部署可以分别重试。
+用自己的 Git 或云盘备份内容目录。主题、工作稿和本机媒体都在这个目录；`.cairn/` 还包含个人偏好、发布记录与本机设置，其中的密钥须私下保管。
 
 换机或重装恢复步骤：
 1. 在新电脑安装 Node 24 LTS 与 Cairn 程序仓并执行 `npm ci && npm run build:studio`。
-2. 检出私人仓库的 `cairn-backup` 分支，向空目录运行 `npm run studio -- backup restore --dir 新内容目录 --source 备份目录`（同时恢复内容、主题、`site.json`、写作源与已确认的 `.cairn/preferences.md`）。
+2. 恢复备份的内容目录，再从工作台打开该目录。
 3. 重新运行 `npm run studio -- publish login` 连接 Cloudflare，并在工作台设置页补回 R2 密钥、翻译密钥或 Moerise 令牌；只存于 R2 的媒体依赖原存储桶。
 
 ## 旧站升级与无 AI 运行

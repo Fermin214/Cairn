@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 
@@ -54,4 +54,25 @@ export function movePath(source: string, destination: string) {
     } finally { rmSync(staging, { recursive: true, force: true }); }
     rmSync(source, { recursive: true });
   }
+}
+
+export function withEditLock<T>(root: string, write: () => T): T {
+  const lock = join(root, '.cairn', 'edit.lock');
+  mkdirSync(dirname(lock), { recursive: true });
+  let descriptor: number;
+  try { descriptor = openSync(lock, 'wx'); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new StudioError(409, '此站点正在写入，请稍后继续');
+    throw error;
+  }
+  const release = () => { closeSync(descriptor); rmSync(lock, { force: true }); };
+  let pending = false;
+  try {
+    const result = write();
+    if (result instanceof Promise) {
+      pending = true;
+      return result.finally(release) as T;
+    }
+    return result;
+  } finally { if (!pending) release(); }
 }

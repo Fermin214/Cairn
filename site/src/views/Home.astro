@@ -6,7 +6,7 @@ import GameCard from '../components/GameCard.astro';
 import AlbumCard from '../components/AlbumCard.astro';
 import Icon from '../components/Icon.astro';
 import { articleFor, content, imageFor, includeDrafts, mediaUrl } from '../lib/content.ts';
-import { editable, previewValue } from '../lib/editable.ts';
+import { editable } from '../lib/editable.ts';
 import { copy, href, translated } from '../lib/i18n.ts';
 const { locale } = Astro.props as { locale: Locale };
 const { site, sections, now, articles, games, gallery } = content;
@@ -34,13 +34,12 @@ const count = (key: 'writing' | 'games' | 'gallery', fallback: number) =>
   contentBlocks.find(block => block.key === key)?.limit ?? fallback;
 const homeGames = (games.some(game => game.featured) ? games.filter(game => game.featured) : games).slice(0, count('games', 4));
 const homeAlbums = (gallery.some(album => album.featured) ? gallery.filter(album => album.featured) : gallery).slice(0, count('gallery', 2));
-const copyValue = (field: 'greeting' | 'description', fallback: string) => previewValue({ kind: 'site', field, locale },
-  site[field][locale], localize(site[field], locale) || fallback, site[field][locale === 'zh' ? 'en' : 'zh'] || fallback);
+const copyValue = (field: 'greeting' | 'description', fallback: string) => localize(site[field], locale) || fallback;
 const hasExplicitGreeting = !!(site.greeting.zh?.trim() || site.greeting.en?.trim());
 const greeting = copyValue('greeting', site.name);
 const description = copyValue('description', '');
 const showGreeting = includeDrafts || hasExplicitGreeting || !!description || !!hero || contentBlocks.length > 0 || showNow || site.social.length > 0 || !!site.email;
-const siteField = (field: 'greeting' | 'description') => editable({ kind: 'site', field, locale }, site[field][locale],
+const siteField = (field: 'greeting' | 'description') => editable({ kind: 'site', field, locale },
   site[field][locale] ? locale : site[field].zh ? 'zh' : site[field].en ? 'en' : locale);
 ---
 <div class="home-blocks">
@@ -86,15 +85,15 @@ const siteField = (field: 'greeting' | 'description') => editable({ kind: 'site'
 </div>
 {!nameCard && contentBlocks.map(({ key }) => <Fragment>
 {key === 'writing' && <section data-home-block="writing" class="home-col">
-  <div class="section-label-row home-section-head"><h2><a class="section-label section-label-link" href={href(locale, 'writing')} data-cairn-inline={includeDrafts ? 'homeRecentWriting' : undefined} data-cairn-raw={includeDrafts ? (site.copy?.homeRecentWriting?.[locale] ?? '') : undefined} {...editable({ kind: 'site', field: 'homeRecentWriting', locale }, site.copy?.homeRecentWriting?.[locale])}>{previewValue({ kind: 'site', field: 'homeRecentWriting', locale }, site.copy?.homeRecentWriting?.[locale], site.copy?.homeRecentWriting?.[locale] ?? t.recentWritingHeading, t.recentWritingHeading)}</a></h2></div>
+  <div class="section-label-row home-section-head"><h2><a class="section-label section-label-link" href={href(locale, 'writing')} data-cairn-inline={includeDrafts ? 'homeRecentWriting' : undefined} data-cairn-raw={includeDrafts ? (site.copy?.homeRecentWriting?.[locale] ?? '') : undefined} {...editable({ kind: 'site', field: 'homeRecentWriting', locale })}>{site.copy?.homeRecentWriting?.[locale] ?? t.recentWritingHeading}</a></h2></div>
   <div class="writing-list" id="homeWritingList">{articles.slice(0, count('writing', 5)).map(post => <PostRow post={post} locale={locale} />)}</div>
 </section>}
 {key === 'games' && <section data-home-block="games" class="home-col home-shelf-section">
-  <div class="section-label-row home-shelf-head"><h2><a class="section-label section-label-link" href={href(locale, 'games')} data-cairn-inline={includeDrafts ? 'homeRecentGames' : undefined} data-cairn-raw={includeDrafts ? (site.copy?.homeRecentGames?.[locale] ?? '') : undefined} {...editable({ kind: 'site', field: 'homeRecentGames', locale }, site.copy?.homeRecentGames?.[locale])}>{previewValue({ kind: 'site', field: 'homeRecentGames', locale }, site.copy?.homeRecentGames?.[locale], site.copy?.homeRecentGames?.[locale] ?? t.homeRecentGames, t.homeRecentGames)}</a></h2></div>
+  <div class="section-label-row home-shelf-head"><h2><a class="section-label section-label-link" href={href(locale, 'games')} data-cairn-inline={includeDrafts ? 'homeRecentGames' : undefined} data-cairn-raw={includeDrafts ? (site.copy?.homeRecentGames?.[locale] ?? '') : undefined} {...editable({ kind: 'site', field: 'homeRecentGames', locale })}>{site.copy?.homeRecentGames?.[locale] ?? t.homeRecentGames}</a></h2></div>
   <div class="home-games-row">{homeGames.map(game => <GameCard game={game} locale={locale} home />)}</div>
 </section>}
 {key === 'gallery' && <section data-home-block="gallery" class="home-col home-shelf-section">
-  <div class="section-label-row home-shelf-head"><h2><a class="section-label section-label-link" href={href(locale, 'gallery')} data-cairn-inline={includeDrafts ? 'homeFeaturedAlbums' : undefined} data-cairn-raw={includeDrafts ? (site.copy?.homeFeaturedAlbums?.[locale] ?? '') : undefined} {...editable({ kind: 'site', field: 'homeFeaturedAlbums', locale }, site.copy?.homeFeaturedAlbums?.[locale])}>{previewValue({ kind: 'site', field: 'homeFeaturedAlbums', locale }, site.copy?.homeFeaturedAlbums?.[locale], site.copy?.homeFeaturedAlbums?.[locale] ?? t.homeFeaturedAlbums, t.homeFeaturedAlbums)}</a></h2></div>
+  <div class="section-label-row home-shelf-head"><h2><a class="section-label section-label-link" href={href(locale, 'gallery')} data-cairn-inline={includeDrafts ? 'homeFeaturedAlbums' : undefined} data-cairn-raw={includeDrafts ? (site.copy?.homeFeaturedAlbums?.[locale] ?? '') : undefined} {...editable({ kind: 'site', field: 'homeFeaturedAlbums', locale })}>{site.copy?.homeFeaturedAlbums?.[locale] ?? t.homeFeaturedAlbums}</a></h2></div>
   <div class="home-albums-row">{homeAlbums.map(album => <AlbumCard album={album} locale={locale} />)}</div>
 </section>}
 </Fragment>)}

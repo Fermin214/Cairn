@@ -40,7 +40,7 @@ export function useWritingEntry<K extends 'articles' | 'gallery' | 'projects' | 
   const state = useAutosave<K>(initial, prepare);
   const uploads = useWritingUploads();
   const save = async () => await uploads.finish() && state.flush();
-  useNavigationGuard(save);
+  useNavigationGuard(async leaving => await uploads.finish() && state.flush(leaving));
   useSaveShortcut(() => void save());
   return { ...state, uploads, save, updateBody: (locale: Locale, text: string) => state.setEntry(previous => ({ ...previous, body: { ...previous.body, [locale]: text } })) };
 }

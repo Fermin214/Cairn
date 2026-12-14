@@ -1,17 +1,13 @@
 export type Connection = { port: number; token: string; pid: number; owner: string };
-type Call = (connection: Connection, command: Record<string, unknown>) => Promise<unknown>;
+export type ApiRequest = { method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: string; body?: unknown };
+type Call = (connection: Connection, request: ApiRequest) => Promise<unknown>;
 type Options = { find(): Promise<Connection | undefined>; start(): Promise<Connection>; call: Call };
 type Binding = { connection: Connection; owned: boolean };
 
 export class ConnectionRejected extends Error {}
 export const disconnected = (error: unknown) => error instanceof ConnectionRejected || error instanceof TypeError;
-export const isReadOnlyCommand = (command: Record<string, unknown>) =>
-  ['status', 'list', 'get', 'read', 'proposals'].includes(String(command.action)) ||
-  command.action === 'preview' && !command.stop && !command.refresh ||
-  command.action === 'selection' && !command.clear ||
-  command.action === 'import-notes' && !command.rows ||
-  command.action === 'publish-check' && !command.input ||
-  command.action === 'preferences' && ['get', 'propose'].includes((command.input as { subaction?: string })?.subaction ?? '');
+export const isReadOnlyRequest = ({ method, path, body }: ApiRequest) => method === 'GET' || path === '/publish/plan' ||
+  method === 'POST' && path === '/preview' && !(body as { refresh?: boolean } | undefined)?.refresh;
 
 export class LocalStudio {
   private binding?: Promise<Binding>;
@@ -30,12 +26,12 @@ export class LocalStudio {
   private async drain(binding: Promise<Binding> | undefined, sessions: string[]) {
     const active = await binding?.catch(() => undefined);
     if (!active) return;
-    for (const session of sessions) await this.cleanup(active.connection, { action: 'end-session', session });
-    if (active.owned) await this.cleanup(active.connection, { action: 'shutdown' });
+    for (const session of sessions) await this.cleanup(active.connection, { method: 'POST', path: '/end-session', body: { session } });
+    if (active.owned) await this.cleanup(active.connection, { method: 'POST', path: '/shutdown' });
   }
 
-  private async cleanup(connection: Connection, command: Record<string, unknown>) {
-    return this.options.call(connection, command).catch(error => { if (!disconnected(error)) throw error; });
+  private async cleanup(connection: Connection, request: ApiRequest) {
+    return this.options.call(connection, request).catch(error => { if (!disconnected(error)) throw error; });
   }
 
   reset() {
@@ -51,8 +47,8 @@ export class LocalStudio {
     return draining;
   }
 
-  call(session: string, command: Record<string, unknown>) {
-    const pending = this.invoke(session, command);
+  call(session: string, request: ApiRequest) {
+    const pending = this.invoke(session, request);
     if (!this.sessions.has(session) && !this.opening.has(session)) {
       this.opening.set(session, pending);
       const clear = () => { if (this.opening.get(session) === pending) this.opening.delete(session); };
@@ -61,7 +57,7 @@ export class LocalStudio {
     return pending;
   }
 
-  private async invoke(session: string, command: Record<string, unknown>) {
+  private async invoke(session: string, request: ApiRequest) {
     const generation = this.generation;
     await this.draining;
     const check = () => { if (this.generation !== generation) throw new Error('站点配置已改变，请重新打开 Cairn 预览。'); };
@@ -73,14 +69,14 @@ export class LocalStudio {
         binding = await pending;
         check();
         this.sessions.add(session);
-        const result = await this.options.call(binding.connection, { ...command, ...('session' in command ? { session } : {}) });
+        const result = await this.options.call(binding.connection, request);
         check();
         return result;
       } catch (error) {
         if (!binding || disconnected(error)) {
           if (this.binding === pending) this.binding = undefined;
-          if (binding && retry && isReadOnlyCommand(command)) return invoke.call(this, false);
-          if (binding && !isReadOnlyCommand(command)) throw new Error('Cairn 连接中断，操作结果未知。请先查看工作稿和剩余提案。');
+          if (binding && retry && isReadOnlyRequest(request)) return invoke.call(this, false);
+          if (binding && !isReadOnlyRequest(request)) throw new Error('Cairn 连接中断，操作结果未知。请先查看工作稿。');
         }
         throw error;
       }
@@ -94,9 +90,9 @@ export class LocalStudio {
     const binding = this.binding;
     const active = await binding;
     if (!active) return;
-    await this.cleanup(active.connection, { action: 'end-session', session });
+    await this.cleanup(active.connection, { method: 'POST', path: '/end-session', body: { session } });
     if (active.owned && !this.sessions.size && this.binding === binding) {
-      const reply = await this.cleanup(active.connection, { action: 'shutdown' }) as { shutdown?: boolean } | undefined;
+      const reply = await this.cleanup(active.connection, { method: 'POST', path: '/shutdown' }) as { shutdown?: boolean } | undefined;
       if (reply?.shutdown !== false && this.binding === binding) this.binding = undefined;
     }
   }

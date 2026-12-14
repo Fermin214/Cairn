@@ -7,7 +7,7 @@ import { useData, useDataState, useEntries, useEntrySelection, useStudio } from 
 import { DateField } from '../components/DateField.tsx';
 import { Publication } from '../components/EntryControls.tsx';
 import { MediaPickerModal, MediaThumb } from '../components/MediaPickerModal.tsx';
-import { Button, Check, Header, Language, Localized, newKey, optionalText, SaveState, showText, today, TranslateButton, useLanguageChoice } from '../components/ui.tsx';
+import { Button, Check, Header, Language, Localized, newKey, optionalText, SaveConflict, SaveState, showText, today, TranslateButton, useLanguageChoice } from '../components/ui.tsx';
 import { useAutosave } from '../components/useAutosave.ts';
 import { useNavigationGuard } from '../context.ts';
 import { useEntryAction } from '../components/useEntryAction.ts';
@@ -38,7 +38,7 @@ function NoteEditor({ initial, close, quick = false }: { initial: Entry<'notes'>
     if (!optionalText(data.text) || action.busy || uploading) return;
     void action.save<'notes'>(prepare(entry), () => setEntry(() => newNote()));
   };
-  useNavigationGuard(() => quick ? Promise.resolve(true) : pending.flush());
+  useNavigationGuard(leaving => quick ? Promise.resolve(true) : pending.flush(leaving));
   const image = data.image && media?.find(({ data: item }) => item.id === data.image?.mediaId)?.data;
   const setImage = (mediaId: string) => update({ image: { mediaId, title: data.image?.title ?? {} } });
   return <section className={`quick-composer${quick ? '' : ' composer-inline'}`}
@@ -68,7 +68,7 @@ function NoteEditor({ initial, close, quick = false }: { initial: Entry<'notes'>
           <DateField label="日期" value={data.date} onChange={date => update({ date })} />
           <div className="composer-actions">{language}
             {quick ? <Button type="submit" primary disabled={!optionalText(data.text) || action.busy || uploading}>保存</Button> : <>
-              <SaveState status={uploading ? 'saving' : pending.status} retry={() => void pending.flush()} />
+              <SaveConflict {...pending} /><SaveState status={uploading ? 'saving' : pending.status} retry={() => void pending.flush()} />
               <Button type="submit" disabled={uploading}>完成</Button></>}
           </div>
         </div>

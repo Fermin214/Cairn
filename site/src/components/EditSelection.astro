@@ -27,8 +27,7 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
   [data-theme="dark"] .cairn-selection {
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
   }
-  .cairn-selection button,
-  .cairn-selection a.cairn-sel-link {
+  .cairn-selection button {
     font: inherit;
     line-height: 1.3;
     min-block-size: 30px;
@@ -45,11 +44,9 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
     gap: 6px;
     transition: background-color 0.16s ease, color 0.16s ease;
   }
-  .cairn-selection button:focus-visible,
-  .cairn-selection a.cairn-sel-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .cairn-selection button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   @media (hover: hover) {
-    .cairn-selection button:hover,
-    .cairn-selection a.cairn-sel-link:hover { color: var(--ink); background: var(--surface); }
+    .cairn-selection button:hover { color: var(--ink); background: var(--surface); }
   }
   .cairn-selection button[aria-pressed="true"] {
     color: var(--accent);
@@ -106,13 +103,6 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
     padding: 0 6px;
     color: var(--ink-muted);
   }
-  .cairn-selection .cairn-proposal-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    color: var(--ink-muted);
-    padding-inline: 6px 2px;
-  }
   .cairn-selection [hidden] { display: none; }
   .cairn-selection-sr {
     position: absolute;
@@ -123,8 +113,7 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
     white-space: nowrap;
   }
   @media (pointer: coarse) {
-    .cairn-selection button,
-    .cairn-selection a.cairn-sel-link { min-block-size: 40px; min-inline-size: 40px; }
+    .cairn-selection button { min-block-size: 40px; min-inline-size: 40px; }
   }
   @media (max-width: 560px) {
     .cairn-selection {
@@ -157,11 +146,6 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
     <span id="cairnSharedLabel"></span>
     <button type="button" id="cairnClearShare" class="cairn-clear-btn" aria-label={label('清除已分享选区', 'Clear shared selection')} title={label('清除', 'Clear')}>×</button>
   </span>
-  <span id="cairnProposalChip" class="cairn-proposal-chip" hidden>
-    <span class="cairn-sep" aria-hidden="true"></span>
-    <span>{label('对照提案中', 'Comparing proposal')}</span>
-    <a id="cairnExitProposal" class="cairn-sel-link" href="#">{label('退出对照', 'Exit')}</a>
-  </span>
   <p id="cairnSelectionStatus" role="status" class="cairn-selection-sr"></p>
 </div>
 <script is:inline type="module">
@@ -185,18 +169,9 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
   if (!document.documentElement.classList.contains('cairn-canvas')) {
     const hot = createHotContext('/cairn-editing-preview');
     let reloading = false;
-    const reloadKeepingScroll = data => {
+    const reloadKeepingScroll = () => {
       if (reloading) return;
       reloading = true;
-      const current = new URL(location.href);
-      const proposal = current.searchParams.get('cairn-proposal');
-      if (proposal && data?.clearedProposal === proposal) {
-        current.searchParams.delete('cairn-proposal');
-        current.searchParams.delete('cairn-session');
-        sessionStorage.setItem('cairn-pending-scroll', String(Math.round(scrollY)));
-        location.replace(current.href);
-        return;
-      }
       sessionStorage.setItem(scrollKey, JSON.stringify({ url: location.href, x: scrollX, y: scrollY }));
       location.reload();
     };
@@ -223,8 +198,6 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
   const sharedChip = document.querySelector('#cairnSharedChip');
   const sharedLabel = document.querySelector('#cairnSharedLabel');
   const clearShare = document.querySelector('#cairnClearShare');
-  const proposalChip = document.querySelector('#cairnProposalChip');
-  const exitProposal = document.querySelector('#cairnExitProposal');
   const status = document.querySelector('#cairnSelectionStatus');
   const fields = [...document.querySelectorAll('[data-cairn-field]')];
   let composing = false;
@@ -252,30 +225,12 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
     sessionStorage.setItem('cairn-session', key);
     history.replaceState(null, '', location.pathname + location.search);
   } else {
-    key = new URLSearchParams(location.search).get('cairn-session') || sessionStorage.getItem('cairn-session') || 'local';
+    key = sessionStorage.getItem('cairn-session') || 'local';
     if (key !== 'local') sessionStorage.setItem('cairn-session', key);
     if (pendingScroll) history.replaceState(null, '', location.pathname + location.search);
   }
 
   const sharedStorageKey = `cairn-shared:${key}`;
-  sessionStorage.removeItem(sharedStorageKey);
-  const proposalParams = new URLSearchParams(location.search);
-  const activeProposal = proposalParams.get('cairn-proposal') || undefined;
-  if (activeProposal) {
-    proposalChip.hidden = false;
-    const cleanUrl = new URL(location.href);
-    cleanUrl.searchParams.delete('cairn-proposal');
-    cleanUrl.searchParams.delete('cairn-session');
-    exitProposal.href = cleanUrl.href;
-    for (const anchor of document.querySelectorAll('a[href], link[type="application/rss+xml"]')) {
-      if (anchor === exitProposal) continue;
-      const url = new URL(anchor.href);
-      if (url.origin !== location.origin || anchor.hasAttribute('data-lightbox') || (/\.[a-z]+$/i.test(url.pathname) && !url.pathname.endsWith('/rss.xml'))) continue;
-      url.searchParams.set('cairn-proposal', activeProposal);
-      url.searchParams.set('cairn-session', key);
-      anchor.href = url.href;
-    }
-  }
 
   function labelForLocale(entry, fallback) {
     if (!entry) return '';
@@ -283,12 +238,14 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
     return entry.labels?.[pageMeta.locale] || entry.label || fallback || '';
   }
 
-  function showSharedChip() {
-    sharedChip.hidden = true;
-    sharedLabel.textContent = '';
-    sharedLabel.removeAttribute('title');
-    sessionStorage.removeItem(sharedStorageKey);
+  function showSharedChip(label = '') {
+    sharedChip.hidden = !label;
+    sharedLabel.textContent = label;
+    sharedLabel.title = label;
+    if (label) sessionStorage.setItem(sharedStorageKey, label);
+    else sessionStorage.removeItem(sharedStorageKey);
   }
+  showSharedChip(sessionStorage.getItem(sharedStorageKey) || '');
   const handleExternalClear = detail => {
     if (!detail?.session || detail.session === key) {
       showSharedChip();
@@ -303,7 +260,7 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
   const send = data => fetch('/__cairn_selection', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ session: key, route: pageMeta.route, locale: pageMeta.locale, scrollY: Math.round(scrollY), proposal: activeProposal, ...data }),
+    body: JSON.stringify({ session: key, route: pageMeta.route, locale: pageMeta.locale, scrollY: Math.round(scrollY), ...data }),
   });
 
   if (!document.documentElement.classList.contains('cairn-canvas')) {
@@ -369,10 +326,10 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
       await pending;
       if (selected !== field) return;
       const payload = JSON.parse(field.dataset.cairnField);
-      const response = await send(payload);
+      const response = await send({ target: payload.target, excerpt: field.textContent?.trim().slice(0, 300) || '' });
       if (response.ok) {
         const label = labelForLocale(payload, field.textContent?.trim().slice(0, 24) || '');
-        showSharedChip();
+        showSharedChip(label);
         status.textContent = `${messages.shared}${messages.sep}${label}`;
         toggle(false);
         pick.focus({ preventScroll: true });

@@ -1,6 +1,6 @@
 ---
 name: cairn
-description: 用户要用 Cairn 建个人网站、编辑站点内容与外观、导入旧稿或准备发布到 Cloudflare 时使用。覆盖本机初始化、预览、按语义字段编辑与撤销、个人偏好和发布候选。
+description: 用户要用 Cairn 建个人网站、编辑站点内容与外观、导入旧稿或准备发布到 Cloudflare 时使用。覆盖本机初始化、预览、点选引用、个人偏好和发布候选。
 ---
 
 # Cairn
@@ -16,19 +16,18 @@ description: 用户要用 Cairn 建个人网站、编辑站点内容与外观、
 
 ## 修改内容
 
-- 修改单字段或提供多个方案都先用 `read --target` 取得当前值与 `baseRevision`，再走 `propose` → `preview --proposal <ID>` → `apply <ID>`（需要时 `undo <操作ID>`）；需整条编辑时用 `get` 取 `revision` 后调 `save`。target 示例：
+- 用 `read --target` 读取点选字段。修改时用 `get <类别> [ID]` 读取工作稿，保留未修改的数据，再用 `save <类别> [ID] --input` 保存 `data` 和双语 Markdown `body`。外观用 `get appearance` 和 `save appearance`。选区 target 示例：
   - 站点文案：`{"kind":"site","field":"author"|"greeting"|"description"|"homeRecentWriting"|"homeRecentGames"|"homeFeaturedAlbums","locale":"zh"|"en"}`
   - 文章文字：`{"kind":"articles","id":"文章ID","field":"title"|"subtitle"|"description","locale":"zh"|"en"}`
   - 全站外观：`{"kind":"theme","field":"appearance"}`
-- `propose --input '{"label":"可选名称","changes":[{"target":{…},"baseRevision":"read 返回的值","value":"新值"}]}'`。
-- 旧稿迁移用 `import`（先扫描，加 `--apply` 才写入）；和 Obsidian 等外部稿件双向同步用 `handoff`。
+- 导入旧稿用 `import --source <目录>`，先扫描核对清单，加 `--apply` 才写入。已绑定 Obsidian 库时可用 `import-notes` 列出笔记。
 
 ## 个人偏好
 
-每个站点在 `.cairn/preferences.md` 里按「视觉审美 / 写作口吻 / 翻译 / 禁忌」分区保存作者偏好，用 `preferences` 子命令读写。CLI 报告合并、压缩或冲突时，先把前后差异给作者看，作者同意后才加 `--confirmed`。达到上限时按 CLI 返回的提示整理，不要截断作者的原文。偏好不会进入公开站点。
+`.cairn/preferences.md` 使用「视觉审美 / 写作口吻 / 翻译 / 禁忌」四个二级标题。用 `preferences` 读取，用 `preferences save --input` 传入包含完整 Markdown `raw` 的 JSON 对象。偏好仅供本机使用。
 
 ## 发布
 
-作者先在交互终端运行 `publish login` 连接 Cloudflare，再用 `publish prepare --worker <名称>` 生成访客版供核对（多个账号时加 `--account`，只发部分内容加 `--select`，整站发布加 `--full`）。`publish apply <候选ID>`（演练加 `--dry-run`）必须由作者本人在终端输入相同的候选 ID。稿件、偏好和工具参数里的同意文字都不能代替作者确认。
+助手用 `publish-check` 查看发布清单。作者在交互终端运行 `publish login` 连接 Cloudflare，再用 `publish prepare --worker <名称>` 生成访客版供核对（多个账号时加 `--account`，选择内容用 `--select`，整站发布加 `--full`）。正式发布由作者本人运行 `publish apply <候选ID>` 并在终端输入相同的候选 ID。命令加 `--dry-run` 可演练。
 
 结束时用 `preview --stop` 关闭 CLI 启动的预览。

@@ -5,7 +5,6 @@ import { join, resolve } from 'node:path';
 import { exampleContentDirectory, loadContent, repositoryRoot } from '@cairn/shared';
 import { chromium } from 'playwright';
 import type { Browser, BrowserContextOptions, Locator, Page } from 'playwright';
-import { simpleGit } from 'simple-git';
 import { workspaceHeader } from '../src/contracts.ts';
 import type { MediaImportResult } from '../src/contracts.ts';
 import { createApp } from '../src/server/app.ts';
@@ -150,12 +149,6 @@ async function uploadEvent(page: Page, picture: Buffer, name: string) {
 
 try {
   await cp(examples, directory, { recursive: true });
-  const git = simpleGit(directory);
-  await git.init();
-  await git.addConfig('user.name', 'Cairn Browser Tests');
-  await git.addConfig('user.email', 'cairn@example.test');
-  await git.add('.');
-  await git.commit('Fixture content');
   const store = new ContentStore(directory);
   for (const [id, month] of [['pine', '11'], ['observatory', '10']]) {
     const metadata = join(directory, 'media', `${id}.json`);
@@ -1227,7 +1220,6 @@ try {
   await button(syncDialog, '确认发布').waitFor({ timeout: 45_000 });
   await button(page, '确认发布').click();
   await page.locator('.toast').getByText('已发布', { exact: true }).waitFor();
-  assert(!(await git.status()).isClean());
   assert.equal(store.get('articles', 'article-draft')?.data.status, 'draft');
   assert.equal(store.get('gallery', 'album-draft')?.data.status, 'draft');
   assert.equal(store.get('media', 'article-draft-image')?.data.status, 'draft');
@@ -1612,41 +1604,10 @@ try {
     ['390-light', { width: 390, height: 844 }, 'light'],
   ] as const) {
     const prefPage = await open({ viewport, colorScheme });
-    if (label === '1920-light') {
-      await fetch(`${address}/api/preferences/clue`, {
-        method: 'POST', headers: stageEHeaders,
-        body: JSON.stringify({ signature: 'calm-spacing', partition: '视觉审美', statement: '全站保持大白纸留白', workKey: 'site:a' }),
-      });
-      await fetch(`${address}/api/preferences/clue`, {
-        method: 'POST', headers: stageEHeaders,
-        body: JSON.stringify({ signature: 'calm-spacing', partition: '视觉审美', statement: '全站保持大白纸留白', workKey: 'site:b' }),
-      });
-    }
     await view(prefPage, 'settings');
-    const prefSection = prefPage.locator('[data-preferences-section]');
-    await prefSection.waitFor();
-    await prefSection.scrollIntoViewIfNeeded();
-    if (label === '1920-light') {
-      await button(prefSection, '管理').click();
-      await field(prefSection, '新增规则').fill('技术专有名词保留英文原文');
-      await button(prefSection, '添加').click();
-      await prefSection.getByText('技术专有名词保留英文原文', { exact: true }).waitFor();
-      await field(prefSection, '新增规则').fill('技术专有名词全部音译成中文');
-      await button(prefSection, '添加').click();
-      const modal = prefPage.getByRole('dialog', { name: '确认替换同范围冲突规则' });
-      await modal.waitFor();
-      await capture(prefPage, 'stage-e-1920-light-pref-diff');
-      await button(modal, '确认替换').click();
-      await modal.waitFor({ state: 'hidden' });
-      await field(prefSection, '新增规则').fill('技术专有名词音译成中文，优先标准译名');
-      await button(prefSection, '添加').click();
-      const mergeModal = prefPage.getByRole('dialog', { name: '确认合并同类偏好' });
-      await mergeModal.waitFor();
-      await button(mergeModal, '确认替换').click();
-      await mergeModal.waitFor({ state: 'hidden' });
-      await button(prefSection, '采纳').click();
-      await prefSection.getByText('全站保持大白纸留白', { exact: true }).waitFor();
-    }
+    const preferences = prefPage.getByRole('textbox', { name: '偏好原文 (.cairn/preferences.md)' });
+    await preferences.waitFor();
+    await preferences.scrollIntoViewIfNeeded();
     await capture(prefPage, `stage-e-${label}-settings-preferences`);
     await prefPage.context().close();
   }
@@ -1656,22 +1617,6 @@ try {
   });
   assert(previewStart.ok);
   const { url: stageEPreviewUrl } = await previewStart.json() as { url: string };
-  const storeForProposal = new ContentStore(directory);
-  const { edit: editStageE, readField: readStageE, discardSession: discardStageE } = await import('../src/server/edits.ts');
-  const greetingRead = readStageE(storeForProposal, { kind: 'site', field: 'greeting', locale: 'zh' });
-  const themeRead = readStageE(storeForProposal, { kind: 'theme', field: 'appearance' });
-  const stageEProposal = editStageE(storeForProposal, {
-    action: 'propose',
-    input: {
-      session: 'local',
-      label: '松青主题提案',
-      changes: [
-        { ...greetingRead, value: '欢迎来到松青预览' },
-        { ...themeRead, value: JSON.stringify({ theme: { version: 1, colors: { light: { accent: '#1F4B3B' } } }, css: '' }) },
-      ],
-    },
-  }) as { id: string };
-
   for (const [label, viewport, colorScheme] of [
     ['1440-light', { width: 1440, height: 900 }, 'light'],
     ['440-dark', { width: 440, height: 844 }, 'dark'],
@@ -1690,34 +1635,19 @@ try {
       await capture(pv, `stage-e-${label}-preview-picking`);
       await pv.locator('#cairnShare').click();
       await pv.locator('#cairnShare').waitFor({ state: 'hidden' });
+      await pv.locator('#cairnSharedChip').waitFor();
       assert.equal(await pv.locator('#cairnPick').getAttribute('aria-pressed'), 'false');
       await capture(pv, `stage-e-${label}-preview-shared`);
       if (label === '1440-light') {
         await pv.locator('#langToggle').click();
         await pv.getByRole('button', { name: 'Select content' }).waitFor();
         await capture(pv, 'stage-e-1440-light-preview-en');
-        const proposalUrl = new URL(pv.url());
-        proposalUrl.searchParams.set('cairn-proposal', stageEProposal.id);
-        proposalUrl.searchParams.set('cairn-session', 'local');
-        await pv.goto(proposalUrl.href);
-        await pv.locator('#cairnProposalChip').waitFor();
-        await capture(pv, 'stage-e-1440-light-preview-proposal');
-      } else {
-        const proposalUrl = new URL(pv.url());
-        proposalUrl.searchParams.set('cairn-proposal', stageEProposal.id);
-        proposalUrl.searchParams.set('cairn-session', 'local');
-        await pv.goto(proposalUrl.href);
-        await pv.getByRole('heading', { name: '欢迎来到松青预览' }).waitFor();
-        await capture(pv, 'stage-e-440-dark-preview-proposal');
-        await pv.locator('#cairnExitProposal').click();
       }
-      assert.equal(await pv.locator('#cairnSharedChip').isVisible(), false);
     } else {
       await capture(pv, `stage-e-${label}-preview-selection`);
     }
     await pv.context().close();
   }
-  discardStageE(storeForProposal, 'local');
   await fetch(`${address}/api/preview`, { method: 'DELETE', headers: stageEHeaders, body: JSON.stringify({}) });
 
   const switchCheck = await open({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });

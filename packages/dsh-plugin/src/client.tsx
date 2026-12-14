@@ -62,13 +62,12 @@ type ClientContext = {
 };
 
 type DiscoveredSite = { directory: string; name: string; active: boolean };
-type CairnProposalSummary = { id: string; label?: string; changes?: { target: { field?: string; locale?: string }; before: string; value: string }[] };
 type CairnSelection = {
   target: Record<string, unknown>;
-  baseRevision: string;
-  displayedLocale: 'zh' | 'en';
-  label?: string;
-  sharedAt: number;
+  session: string;
+  shareId: number;
+  route: string;
+  excerpt: string;
   consumed?: boolean;
 };
 
@@ -83,9 +82,9 @@ type CairnStatusReply = {
   studioUrl?: string;
   site?: { id?: string; name?: string; url?: string | null; bilingual?: boolean; publication?: string; counts?: { articles: number; gallery: number } };
   selection?: CairnSelection | null;
+  consumed?: boolean;
   viewState?: CairnViewState;
   studioKey?: string;
-  proposals?: CairnProposalSummary[];
   discovered: { programDirectory?: string; contentDirectory?: string; sites: DiscoveredSite[] };
   message?: string;
 };
@@ -263,10 +262,6 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
   const studioLocation = useRef<string>(undefined);
   const studioKey = useRef<string>(undefined);
   const [frame, setFrame] = useState<{ url: string; studioUrl: string }>();
-  const [active, setActive] = useState<string>();
-  const [indexes, setIndexes] = useState<number[]>([]);
-  const [operation, setOperation] = useState<string>();
-  const [proposals, setProposals] = useState<CairnProposalSummary[]>([]);
   const [selection, setSelection] = useState<CairnSelection | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -275,16 +270,14 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
   const connection = useRef<{ generation: number; studioUrl?: string; ready: boolean }>(undefined);
   const shared = useRef<CairnSelection | null>(null);
   const [retryQuote, setRetryQuote] = useState(false);
-  const attemptedQuote = useRef<string>(undefined);
+  const attemptedQuote = useRef<number>(undefined);
   const scope = useRef(0);
-  const activeChange = useRef<string>(undefined);
   const view = useRef<CairnViewState>(null);
-  const proposed = proposals.find(item => item.id === active);
   const canQuote = () => visible.current && !document.hidden && document.hasFocus() && !composing.current;
 
   function syncSelection(next: CairnSelection | null) {
     const previous = shared.current;
-    if (next?.sharedAt !== previous?.sharedAt || next?.baseRevision !== previous?.baseRevision) {
+    if (next?.shareId !== previous?.shareId) {
       attemptedQuote.current = undefined;
       setRetryQuote(false);
     }
@@ -294,11 +287,11 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
   }
 
   async function quote(next: CairnSelection, retry = false) {
-    const identity = `${next.sharedAt}:${next.baseRevision}`;
+    const identity = next.shareId;
     if (!canQuote() || next.consumed || !retry && attemptedQuote.current === identity) return;
     const revision = scope.current;
     attemptedQuote.current = identity;
-    const payload = { sessionId, sharedAt: next.sharedAt, baseRevision: next.baseRevision };
+    const payload = { sessionId, shareId: next.shareId };
     const claimed = await callApi('quote', { ...payload, result: 'claim' });
     if (!claimed.accepted || revision !== scope.current) return;
     let accepted = false;
@@ -306,7 +299,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
     finally {
       await callApi('quote', { ...payload, result: accepted ? 'consumed' : 'retry' });
       if (revision === scope.current) {
-        if (accepted && shared.current?.sharedAt === next.sharedAt) syncSelection({ ...next, consumed: true });
+        if (accepted && shared.current?.shareId === next.shareId) syncSelection({ ...next, consumed: true });
         else if (!canQuote()) attemptedQuote.current = undefined;
         else setRetryQuote(true);
       }
@@ -314,25 +307,22 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
   }
 
   function forget() {
-    syncSelection(null); setProposals([]); setOperation(undefined); setActive(undefined); setIndexes([]);
+    syncSelection(null);
     setMode('preview'); setStudioFrame(undefined); studioLocation.current = undefined;
-    activeChange.current = undefined;
     studioKey.current = undefined;
     lastPreviewDestination.current = undefined;
     studioEntryHash.current = undefined;
   }
 
-  async function showPreview(proposal?: string, from = view.current, refresh = false, entry?: StudioPreviewEntry) {
+  async function showPreview(from = view.current, refresh = false, entry?: StudioPreviewEntry) {
     const revision = scope.current;
-    const result = await callApi('preview', { sessionId, proposal, route: from?.locale === 'en' ? `en/${from.route ?? ''}` : from?.route, entry, scrollY: from?.scrollY, refresh });
+    const result = await callApi('preview', { sessionId, route: from?.locale === 'en' ? `en/${from.route ?? ''}` : from?.route, entry, scrollY: from?.scrollY, refresh });
     if (revision !== scope.current || connection.current && result.generation !== connection.current.generation) return false;
     connection.current = { generation: Number(result.generation), studioUrl: String(result.studioUrl), ready: true };
     studioKey.current = result.studioKey as string | undefined;
     const url = String(result.url);
     if (refresh && iframe.current?.src === url) iframe.current.src = url;
     setFrame({ url, studioUrl: String(result.studioUrl) });
-    setActive(proposal);
-    activeChange.current = proposal;
     return true;
   }
 
@@ -375,12 +365,12 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
     const destination = hash && hash !== studioEntryHash.current ? mapStudioHashToPreviewRoute(hash) : undefined;
     if (!destination) { setMode('preview'); return; }
     void task(async () => {
-      if (await showPreview(active, { route: destination.route, locale: view.current?.locale }, false, destination.entry)) setMode('preview');
+      if (await showPreview( { route: destination.route, locale: view.current?.locale }, false, destination.entry)) setMode('preview');
     });
   }
 
   function refreshFrame() {
-    if (mode === 'preview') return void task(() => showPreview(active, view.current, true));
+    if (mode === 'preview') return void task(() => showPreview( view.current, true));
     if (studioFrame) studio.current?.contentWindow?.postMessage({ type: 'cairn:studio-refresh' }, new URL(studioFrame).origin);
   }
 
@@ -420,7 +410,6 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
     document.addEventListener('compositionend', endComposition, true);
     async function poll() {
       try {
-        const selected = activeChange.current;
         const status = await callApi('sidebar-status', { sessionId, skipSelection: !canQuote() }) as CairnStatusReply;
         if (!mounted) return;
         const previous = connection.current;
@@ -432,25 +421,20 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
         if (!status.ready) { setError(status.message ?? '请设置 Cairn 站点目录。'); attempted = false; return; }
         if (status.running) {
           if (!composing.current && status.selection !== undefined) {
-            syncSelection(status.selection);
-            if (status.selection) await quote(status.selection);
+            const selection = status.selection && { ...status.selection, consumed: status.consumed };
+            syncSelection(selection);
+            if (selection) await quote(selection);
           }
           if (!mounted) return;
-          const items = status.proposals ?? [];
-          setProposals(items);
           if (status.viewState !== undefined) {
             view.current = status.viewState;
             studioKey.current = status.studioKey;
-          }
-          if (selected && selected === activeChange.current && !items.some(item => item.id === selected)) {
-            await task(() => showPreview());
-            return;
           }
         }
         const lost = previous?.studioUrl && previous.studioUrl !== status.studioUrl;
         if (!previous || changed || !previous.ready || lost && !attempted) {
           attempted = true;
-          await task(() => showPreview(status.running ? activeChange.current : undefined));
+          await task(() => showPreview());
         } else if (status.running) attempted = false;
       } catch (error) { if (mounted) setError((error as Error).message); }
       finally { if (mounted) timer = setTimeout(poll, 1400); }
@@ -479,7 +463,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
       </div>
     </div>
     {mode === 'preview' && retryQuote && selection && !selection.consumed && <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 4, border: '1px solid var(--dsw-alias-border-default)', borderRadius: 6, paddingInline: 8 }}>
-      <span title={selection.label} style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selection.label || '页面选区'}</span>
+      <span title={selection.excerpt} style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selection.excerpt || '页面选区'}</span>
       <Button size="sm" variant="ghost" disabled={busy} style={{ flexShrink: 0 }} onClick={() => void task(() => quote(selection, true))}>引用到聊天</Button>
       <Button size="sm" variant="ghost" style={{ borderInlineStart: '1px solid var(--dsw-alias-border-default)', flexShrink: 0 }} aria-label="清除选区" onClick={() => void task(async () => {
         const revision = scope.current;
@@ -489,32 +473,6 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
         if (frame) iframe.current?.contentWindow?.postMessage({ type: 'cairn:selection-cleared' }, new URL(frame.url).origin);
       })}>×</Button>
     </div>}
-    {mode === 'preview' && !!proposals.length && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-      <Button size="sm" variant={active ? 'outline' : 'primary'} disabled={busy} onClick={() => void task(() => showPreview())}>原稿</Button>
-      {proposals.map((item, index) => <Button key={item.id} size="sm" variant={active === item.id ? 'primary' : 'outline'} disabled={busy}
-        onClick={() => { setIndexes(item.changes?.map((_, index) => index) ?? []); void task(() => showPreview(item.id)); }}>{item.label || `提案 ${index + 1}`}</Button>)}
-    </div>}
-    {mode === 'preview' && proposed && <details open style={{ maxHeight: '32%', overflow: 'auto', overflowWrap: 'anywhere' }}>
-      <summary>修改内容</summary>
-      {proposed.changes?.map(({ target, before, value }, index) => <div key={index} style={{ paddingBlock: 6 }}>
-        <label><input type="checkbox" disabled={busy} checked={indexes.includes(index)} onChange={event => {
-          setIndexes(event.target.checked ? [...indexes, index] : indexes.filter(value => value !== index));
-        }} />{({ author: '署名', greeting: '问候语', description: '简介', title: '标题', subtitle: '副标题', appearance: '外观', homeRecentWriting: '文章区标题', homeRecentGames: '游戏区标题', homeFeaturedAlbums: '影集区标题' })[target.field as 'author'] ?? target.field}{target.locale ? ` · ${target.locale === 'en' ? 'EN' : '中文'}` : ''}</label>
-        <div style={{ whiteSpace: 'pre-wrap' }}>原稿 · {before || '空'}</div><div style={{ whiteSpace: 'pre-wrap' }}>提案 · {value || '空'}</div>
-      </div>)}
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        <Button size="sm" variant="primary" disabled={busy || !indexes.length} onClick={() => void task(async () => {
-          const reply = await callApi('apply', { id: active, indexes, sessionId });
-          setOperation(String(reply.id)); await showPreview();
-        })}>采纳所选</Button>
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void task(async () => {
-          await callApi('discard', { id: active, sessionId }); await showPreview();
-        })}>放弃</Button>
-      </div>
-    </details>}
-    {mode === 'preview' && operation && <div><Button size="sm" variant="outline" disabled={busy} onClick={() => void task(async () => {
-      await callApi('undo', { id: operation, sessionId }); setOperation(undefined); await showPreview();
-    })}>撤销采纳</Button></div>}
     {error && <p role="alert" style={{ margin: 0, overflowWrap: 'anywhere' }}>{error}</p>}
     {frame && <iframe key={frame.studioUrl} ref={iframe} src={frame.url} title="Cairn 预览" style={{ ...embedded, display: mode === 'preview' ? 'block' : 'none' }} />}
     {studioFrame && <iframe ref={studio} src={studioFrame} title="Cairn 工作台" onLoad={() => {
@@ -525,8 +483,6 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
     </Modal>}
   </div>;
 }
-
-const cairnQuoteIdentity = (selection: CairnSelection) => `版本 ${selection.baseRevision.slice(0, 8)} · ${new Date(selection.sharedAt).toLocaleTimeString()}`;
 
 function CairnHeaderButton({ open }: { open: () => void }) {
   return <Button size="sm" variant="ghost" title="打开 Cairn 工作台" aria-label="打开 Cairn 工作台" style={{ flexShrink: 0 }} onClick={open}>
@@ -564,12 +520,12 @@ export function apply(ctx: ClientContext) {
     const actx = sessions?.scope(sessionId);
     const input = actx?.get?.('conversation')?.input?.for(actx);
     if (!input?.insertQuote) return false;
-    const label = selection.label || String(selection.target.field ?? '页面选区');
-    const quoteText = `Cairn 页面选区「${label}」\n\`\`\`json\n${JSON.stringify({ target: selection.target, baseRevision: selection.baseRevision })}\n\`\`\``;
+    const label = selection.excerpt || String(selection.target.field ?? '页面选区');
+    const quoteText = `Cairn 页面选区「${label}」\n\`\`\`json\n${JSON.stringify({ shareId: selection.shareId, route: selection.route, target: selection.target, excerpt: selection.excerpt })}\n\`\`\``;
     return input.insertQuote(quoteText, {
       label: 'Cairn：',
       title: `已选择页面对象：${label}`,
-      detail: cairnQuoteIdentity(selection),
+      detail: selection.route,
       body: label,
     });
   };

@@ -58,16 +58,6 @@ export function publicationStatus(store: ContentStore) {
   return { state: (pending ? 'unverified' : last ? 'live' : existsSync(store.path('.cairn/new-site.json')) ? 'new' : 'unverified') as 'live' | 'new' | 'unverified', last };
 }
 
-const backupMediaPath = '.cairn/backup-media.json';
-export function backupMediaKeys(store: ContentStore) {
-  return new Set((json(store, backupMediaPath) ?? []) as string[]);
-}
-export function recordBackupMedia(store: ContentStore, keys: Iterable<string>) {
-  const saved = backupMediaKeys(store);
-  for (const key of keys) saved.add(key);
-  privateDirectory(store.root);
-  writeJson(store.path(backupMediaPath), [...saved].sort());
-}
 export function publishedMediaUsage(store: ContentStore, objectKey: string) {
   for (const [directory, manifest, usage] of [
     ['.cairn/public', 'receipt.json', '已上线版本'],
@@ -84,7 +74,6 @@ export function publishedMediaUsage(store: ContentStore, objectKey: string) {
       if (input.list('media').some(({ data }) => data.objectKey === objectKey)) return usage;
     }
   }
-  if (backupMediaKeys(store).has(objectKey)) return '私人备份';
 }
 
 type Work = { meta?: Record<string, unknown>; zh?: string; en?: string };

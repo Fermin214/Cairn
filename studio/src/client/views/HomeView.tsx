@@ -1,3 +1,4 @@
+import { trackIncompleteDraft } from '../components/incompleteDrafts.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Eye, Monitor, PanelRightClose, PanelRightOpen, Smartphone, Trash2, X } from 'lucide-react';
 import { homeContentBlocks, resolveHomeConfig, sectionVisibility, siteSchema } from '@cairn/shared/schemas';
@@ -5,13 +6,13 @@ import type { HeroSize, HomeContentBlock, Locale, NowItem, Section, Site } from 
 import type { ColorMode } from '@cairn/shared/theme';
 import { socialIcons, socialIconPaths } from '@cairn/shared/icons';
 import type { Entry } from '../../contracts.ts';
-import { canonicalJson, homeFieldNames, homeFieldValue, setHomeField } from '../../home-fields.ts';
+import { canonicalJson, homeFieldNames, homeFieldValue } from '../../home-fields.ts';
 import { entryPath, api } from '../api.ts';
 import { useData, useEntries, useNavigationGuard, useStudio } from '../context.ts';
 import { AppearanceEditor } from '../components/AppearanceEditor.tsx';
 import { CoverFrame } from '../components/CoverFrame.tsx';
 import { useWritingUploads } from '../components/useWritingUploads.ts';
-import { Button, Check, Header, Language, Localized, newKey, optionalText, SaveState, Select, showText, TextField } from '../components/ui.tsx';
+import { Button, Check, Header, Language, Localized, newKey, optionalText, SaveConflict, SaveState, Select, showText, TextField } from '../components/ui.tsx';
 import { SortableList } from '../components/SortableList.tsx';
 import { useAutosave, useSaveQueue, useSaveShortcut } from '../components/useAutosave.ts';
 import type { SaveStatus } from '../components/useAutosave.ts';
@@ -126,19 +127,14 @@ function prepareNow(entry: Entry<'now'>, previous: Entry<'now'>): Entry<'now'> {
   };
 }
 
-async function saveHome(entry: Entry<'site'>, previous: Entry<'site'>) {
+async function saveHome(entry: Entry<'site'>, previous: Entry<'site'>, baseRevision?: string) {
   const changes = homeFieldNames.flatMap(field => {
     const before = homeFieldValue(previous.data, field);
     const value = homeFieldValue(entry.data, field);
-    return canonicalJson(before) === canonicalJson(value) ? [] : [{ field, before, value }];
+    return canonicalJson(before) === canonicalJson(value) ? [] : [{ field, value }];
   });
-  if (!changes.length) return entry;
-  const confirmed = await api<Entry<'site'>>('/home', 'PATCH', changes);
-  const nextData: Site = structuredClone(previous.data);
-  for (const { field } of changes) {
-    setHomeField(nextData, field, homeFieldValue(confirmed.data, field));
-  }
-  return { ...entry, data: nextData };
+  if (!changes.length && baseRevision) return previous;
+  return api<Entry<'site'>>('/home', 'PATCH', { changes, baseRevision });
 }
 
 function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNow: Entry<'now'> }) {
@@ -414,6 +410,8 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const savedNowIds = useMemo(() => new Set((initialNow.data ?? []).map(item => item.id)), [initialNow]);
   const site = useAutosave(initial, prepareHomeWithMeta, enqueue, saveHome, entry => invalidHomeWithMeta(entry).size > 0);
   const now = useAutosave(initialNow, prepareNow, enqueue, undefined, entry => entry.data.some(item => isNowRowIncomplete(item, savedNowIds)));
+  useEffect(() => trackIncompleteDraft(overview!.contentDirectory, 'site', () => ({ data: site.entry.data }), site.reload), [overview?.contentDirectory, site.entry]);
+  useEffect(() => trackIncompleteDraft(overview!.contentDirectory, 'now', () => ({ data: now.entry.data, base: now.lastSaved() }), now.reload), [overview?.contentDirectory, now.entry]);
   const media = useEntries('media');
   const articles = useEntries('articles');
   const games = useEntries('games');
@@ -703,14 +701,8 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
         data-overlay={overlayInspector || undefined}
         data-device={device}>
         <div className="home-canvas">
-          {site.conflict && <div className="canvas-banner" role="alert">
-            <span>{site.conflict}</span>
-            <Button onClick={() => void site.reload().then(() => {
-              socialMeta.current = site.entry.data.social.map(item => ({ id: newKey('soc'), saved: item }));
-              footerMeta.current = site.entry.data.footer.map(item => ({ id: newKey('ftr'), saved: item }));
-              whisperMeta.current = site.entry.data.whispers.map(item => ({ id: newKey('wsp'), saved: item }));
-            })}>载入已保存版本</Button>
-          </div>}
+          <SaveConflict {...site} />
+          <SaveConflict {...now} />
           {previewSrc ? (
             <div className="canvas-viewport" data-device={device}>
               <iframe ref={frame} title="网站编辑预览" src={previewSrc} />
