@@ -803,7 +803,8 @@ try {
   await page.waitForFunction(title => document.querySelector('.game-rows .content-row strong')?.textContent !== title, firstGame);
 
 
-  await writeFile(join(directory, 'media/spare-photo.json'), JSON.stringify({ id: 'spare-photo', kind: 'image', file: 'alley.jpg', width: 1200, height: 900 }));
+  await cp(join(examples, 'assets/alley.jpg'), join(directory, 'assets/spare-photo.jpg'));
+  await writeFile(join(directory, 'media/spare-photo.json'), JSON.stringify({ id: 'spare-photo', kind: 'image', file: 'spare-photo.jpg', width: 1200, height: 900 }));
   await view(page, 'gallery');
   await page.locator('.album-card').first().hover();
   await capture(page, '1440-gallery-hover');
