@@ -6,7 +6,7 @@ export default defineConfig({
   outDir: './dist-ssr',
   trailingSlash: 'ignore',
   devToolbar: { enabled: false },
-  integrations: [{
+  adapter: {
     name: 'cairn-engine',
     hooks: {
       'astro:config:done': ({ setAdapter }) => setAdapter({
@@ -16,5 +16,5 @@ export default defineConfig({
         supportedAstroFeatures: { serverOutput: 'stable', sharpImageService: 'stable' },
       }),
     },
-  }],
+  },
 });

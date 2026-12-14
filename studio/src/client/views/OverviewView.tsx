@@ -1,14 +1,13 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import type { Kind, PendingChange, PublishProgress, Pulse } from '../../contracts.ts';
 import { api, mediaUrl } from '../api.ts';
 import { useStudio } from '../context.ts';
 import { Publication } from '../components/EntryControls.tsx';
 import { Button, Header } from '../components/ui.tsx';
+import { PublishDialog } from '../components/PublishDialog.tsx';
 import { PublishFailureDetails, PublishProgressBar } from '../components/PublishLog.tsx';
 import { WorkspaceDialog } from '../components/WorkspaceDialog.tsx';
-
-const PublishDialog = lazy(() => import('../components/PublishDialog.tsx').then(module => ({ default: module.PublishDialog })));
 
 const kinds: Record<PendingChange['kind'], string> = {
   articles: '文章', gallery: '影集', games: '游戏', notes: '动态', projects: '项目', media: '媒体', now: '近况', about: '关于', site: '站点', file: '文件',
@@ -201,7 +200,7 @@ export function OverviewView() {
         </ul>
       </section>}
     </div>
-    {publicationOpen && <Suspense fallback={null}><PublishDialog close={() => setPublicationOpen(false)} /></Suspense>}
+    {publicationOpen && <PublishDialog close={() => setPublicationOpen(false)} />}
     {setup && <WorkspaceDialog title="开始建你的个人站" close={() => setSetup(false)} />}
   </>;
 }
