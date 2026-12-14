@@ -1056,8 +1056,14 @@ try {
   await nav.getByRole('link', { name: '网站设计', exact: true }).click();
   await button(leave, '放弃并离开').click();
   await button(page, '名片').waitFor();
-  assert.equal(JSON.parse(await readFile(join(directory, 'site.json'), 'utf8')).sections.writing.label.en, 'Field Journal');
   assert.equal(await nav.getByRole('link', { name: '动态' }).getAttribute('data-disabled'), 'true');
+  const siteAfterSettings = store.site();
+  const writingSection = siteAfterSettings.sections?.writing;
+  const englishLabel = writingSection?.label?.en;
+  assert.equal(englishLabel, 'Field Journal');
+  store.save('site', 'index', { data: { ...siteAfterSettings, sections: {
+    ...siteAfterSettings.sections, writing: { ...writingSection, label: { en: englishLabel } },
+  } } });
 
   await view(page, 'notes');
   const noteRow = page.locator('.row-with-delete').filter({ hasText: note.text.zh });
