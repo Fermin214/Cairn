@@ -684,7 +684,7 @@ try {
   await publishUpdate.getByText(/在安静的网页里慢慢阅读/).waitFor();
   await button(publishUpdate, '确认发布').click();
   await page.locator('.toast').getByText('已发布', { exact: true }).waitFor();
-  await button(page, '文章').click();
+  await page.getByRole('navigation', { name: '工作台导航' }).getByRole('link', { name: '文章', exact: true }).click();
   await button(page, '管理分类').click();
   const categories = page.getByRole('dialog', { name: '管理文章分类' });
   await drag(page, categories.locator('.drag-handle'));
@@ -752,7 +752,7 @@ try {
   await importing.getByRole('checkbox', { name: '散步手记', exact: true }).check();
   await button(importing, '导入 1 篇').click();
   await field(page, '正文').locator('.milkdown-table-block table.children').waitFor();
-  await field(page, '正文').locator('img[src^="/api/media/media-"][alt=""]').waitFor();
+  await field(page, '正文').locator('img[src^="/api/assets/media-"][alt=""]').waitFor();
   assert.equal(await field(page, '摘要').inputValue(), '');
   assert.equal(await field(page, '正文').locator('h1').count(), 0);
   const missing = field(page, '正文').getByText('缺少图片 · 缺失.png', { exact: true });
@@ -762,7 +762,7 @@ try {
   await button(field(page, '正文'), '选择图片').click();
   await (await chooseReplacement).setFiles({ name: '补图.jpg', mimeType: 'image/jpeg', buffer: picture });
   await missing.waitFor({ state: 'hidden' });
-  assert.equal(await field(page, '正文').locator('img[src^="/api/media/media-"]').count(), 2);
+  assert.equal(await field(page, '正文').locator('img[src^="/api/assets/media-"]').count(), 2);
   await button(page, '文章').click();
   await page.locator('.content-row').filter({ hasText: '散步手记' }).hover();
   await button(page, '删除散步手记').click();
