@@ -51,7 +51,7 @@ npm run studio -- publish adopt --dir 站点目录 --source 内容仓目录 --wo
 
 ## 私有备份与换机恢复
 
-已有站点继续放在原目录。如果本机或站点暂不接入 GitHub，只保留内容文件夹本身的备份即可正常使用 Cairn 全部分功能（`studio/` 与 `npm run build` 均不依赖 Git）。
+已有站点继续放在原目录。如果本机或站点暂不接入 GitHub，只保留内容文件夹本身的备份即可正常使用 Cairn 全部功能（`studio/` 与 `npm run build` 均不依赖 Git）。
 
 需要远程版本备份时，准备 GitHub 私人仓库并通过 `gh auth login` 登录，在工作台「设置 → 私人备份」填写仓库网址，也可运行 `npm run studio -- backup save --remote https://github.com/OWNER/REPO`。工作稿、主题、必要媒体、已确认的 `.cairn/preferences.md` 偏好规则与最近的公开基线会保存到 `cairn-backup` 分支（未确认的本地学习线索、提案缓存与运行日志不会随备份外传）。如果旧工作流会在备份分支运行，将其触发范围限制到专用发布分支或停用后再试。备份与公开部署可以分别重试。
 

@@ -28,7 +28,7 @@ npm pack
 
 1. **自动发现与图形配置**：插件会自动扫描 `CAIRN_PROGRAM_DIR` / `CAIRN_CONTENT_DIR`、仓库 `.env`、`~/Cairn Site` 与活动中的 `.cairn/studio-session.json`。在 DSH 插件详情页可填写程序目录、站点目录和 Node 命令，也可从发现列表选站。宿主明确填写的字段优先，并显示为只读；其他字段保存后立即切换连接。
 2. **可见入口**：对话页顶栏右上角提供叠石 SVG 图标直达按钮（`icon.svg`），点击一键打开或聚焦右侧栏 `Cairn 工作台`；也可在右侧栏指南页点击入口，或按快捷键 `Ctrl+Alt+Shift+O`（macOS 为 `Cmd+Alt+Shift+O`）唤起。
-3. **侧栏与工作台联动**：右侧栏 `Cairn 工作台` 顶栏支持「预览 | 工作台」原地切换与双向路由同步（切换保留提案、选区、语言与页面路径，不结束会话）、刷新与外开独立大窗口，并支持多方案提案切换（`.cairn/proposals/`，最多 3 份）。
-4. **扁平选区胶囊与跨入口共享**：预览页选区控制条以单层无套框胶囊悬浮在视口边缘，点击「交给助手」后立即退回单个「点选内容」按钮；引用卡片成功插入聊天输入框后，侧栏顶部不再常驻多占一行（仅插入失败需重试时展示）。无论从 DSH 专用预览还是独立浏览器预览点选，均供 `cairn_site selection` 读取。
+3. **侧栏与工作台联动**：右侧栏 `Cairn 工作台` 可在「预览 | 工作台」之间原地切换，两边路由同步，切换时保留提案、选区、语言与页面路径；支持刷新、在独立大窗口打开，以及在多份提案之间切换。
+4. **选区分享**：在 DSH 预览或独立浏览器预览里点选内容并「交给助手」，引用卡片会插入聊天输入框，助手通过 `cairn_site` 的 `selection` 读取。
 
-插件只停止自己启动且所有会话及界面均已关闭的本机 Cairn 进程，不会误关由用户自行启动的工作台。`cairn_site` 工具支持 `status`、`list`、`get`、`read`、`save`、`delete`、`reorder`、`import-media`、`import-notes`、`publish-check`、`preview`、`selection`、`propose`、`proposals`、`discard`、`apply`、`undo` 与 `preferences`。
+插件只停止自己启动、且所有会话和界面都已关闭的本机 Cairn 进程，不会关掉用户自己启动的工作台。
