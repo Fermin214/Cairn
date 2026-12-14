@@ -14,12 +14,12 @@ import { CairnCore } from './core.ts';
 import type { CoreOptions } from './core.ts';
 import { connectionFile, connectionFor } from './connection.ts';
 import type { Connection } from './connection.ts';
-import { CloudflareAuthorization, cfAccounts } from './cloudflare.ts';
+import { CloudflareAuthorization } from './cloudflare.ts';
+import type { CloudflareAccount } from '../contracts.ts';
 import { StudioError } from './fs-utils.ts';
 import { privateDirectory } from './local-settings.ts';
 import { hasFfmpeg } from './media.ts';
 import type { ImportFile } from './obsidian.ts';
-import { publicationLock } from './candidate.ts';
 import { validationMessage } from './validation.ts';
 import { initializeWorkspace, inspectWorkspace, pickDirectory, saveWorkspaceDirectory, switchInput, workspaceInput } from './workspace.ts';
 
@@ -52,9 +52,9 @@ async function* mediaUploads(request: FastifyRequest) {
 
 export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'> & {
   directory: string; clientDirectory?: string; envFile?: string; localOwner?: Connection['owner']; ffmpeg?: boolean;
-  accounts?: typeof cfAccounts; authorize?: ConstructorParameters<typeof CloudflareAuthorization>[1];
+  accounts?: () => Promise<CloudflareAccount[]>; authorize?: ConstructorParameters<typeof CloudflareAuthorization>[1];
 }) {
-  const accounts = options.accounts ?? cfAccounts;
+  const accounts = options.accounts ?? (() => core.cloudflare.listAccounts());
   const authorization = new CloudflareAuthorization(accounts, options.authorize);
   const app = Fastify({ bodyLimit: 8 * 1024 * 1024 });
   const ffmpeg = options.ffmpeg ?? await hasFfmpeg();
@@ -67,6 +67,8 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   let core = makeCore(options.directory);
   let connection: Connection | undefined;
   let stopWatching: (() => void) | undefined;
+  let warmup: NodeJS.Timeout | undefined;
+  let warmedAccounts: Promise<CloudflareAccount[]> | undefined;
 
   function broadcast(change: Omit<WorkspaceEvent, 'workspaceId' | 'at' | 'version'>) {
     const event: WorkspaceEvent = { ...change, workspaceId: core.workspaceId, at: Date.now(), version: core.store.version };
@@ -131,7 +133,13 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   });
   app.addHook('onListen', async () => { stopWatching = mountWorkspace(); bind(); });
   app.addHook('preClose', async () => { stopWatching?.(); for (const client of eventClients) client.end(); unbind(); });
-  app.addHook('onClose', async () => { await authorization.stop(); await core.close(); });
+  app.addHook('onReady', async () => {
+    warmup = setTimeout(() => {
+      warmedAccounts = accounts();
+      void warmedAccounts.catch(() => {});
+    }, 500).unref();
+  });
+  app.addHook('onClose', async () => { clearTimeout(warmup); await authorization.stop(); await core.close(); });
   app.setErrorHandler((error, _request, reply) => {
     const message = validationMessage(error, core.store.root);
     if (message) return reply.code(400).send({ message });
@@ -162,7 +170,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.post('/api/end-session', assistant, request => core.endSession(sessionSchema.parse((request.body as { session?: string })?.session)));
   app.post('/api/shutdown', assistant, (request, reply) => {
     if (!request.headers.authorization || connection?.owner === 'studio') throw new StudioError(403, '请从工作台关闭此进程');
-    const shutdown = !core.sessions.size && !windows.size && !core.visitor.running;
+    const shutdown = !core.sessions.size && !windows.size && !core.isPublishing;
     if (shutdown) reply.raw.once('finish', () => void app.close());
     return { shutdown };
   });
@@ -172,6 +180,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.get<{ Params: { kind: string } }>('/api/entities/:kind', assistant, request => core.list(request.params.kind));
   app.get<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key', assistant, request => core.get(request.params.kind, request.params.key));
   app.put<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key', assistant, request => core.save(request.params.kind, request.params.key, request.body));
+  app.post<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key/rename', assistant, request => core.rename(request.params.kind, request.params.key, request.body));
   app.patch('/api/home', assistant, request => core.saveHome(request.body));
   app.delete<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key', assistant, request => core.delete(request.params.kind, request.params.key, request.body));
   app.put<{ Params: { kind: string } }>('/api/order/:kind', assistant, request => core.reorder(request.params.kind, request.body));
@@ -219,9 +228,6 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.patch('/api/appearance', assistant, request => core.patchAppearance(request.body));
   app.post('/api/appearance/sample', assistant, request => core.sampleColors(request.body));
   app.post('/api/publish/plan', assistant, request => core.publishPlan(request.body));
-  app.post('/api/publish/dependencies', request => core.publishDependencies(request.body));
-  app.post('/api/publish/prepare', request => core.preparePublish(request.body));
-  app.delete<{ Params: { id: string } }>('/api/publish/candidate/:id', request => core.discardPublish(request.params.id));
   app.get('/api/publish/status', () => core.publishProgress ?? null);
   app.get<{ Params: { id: string } }>('/api/publish/log/:id', request => core.publishLog(request.params.id));
   app.post('/api/publish', request => core.publish(request.body, error => app.log.error(error)));
@@ -230,12 +236,23 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
     if (result.url) return reply.redirect(result.url);
     return reply.type(lookup(result.file!) ?? 'application/octet-stream').send(createReadStream(result.file!));
   });
+  app.get<{ Params: { file: string }; Querystring: { poster?: string } }>('/api/assets/:file', (request, reply) => {
+    const result = core.assetFile(request.params.file, !!request.query.poster);
+    if (result.url) return reply.redirect(result.url);
+    return reply.type(lookup(result.file!) ?? 'application/octet-stream').send(createReadStream(result.file!));
+  });
   app.get('/api/obsidian/image', assistant, (request, reply) => {
     const image = core.noteImage(request.query);
     return reply.type(lookup(image.name) ?? 'application/octet-stream').send(image.bytes);
   });
-  app.get('/api/cloudflare/accounts', () => accounts());
+  app.get('/api/cloudflare/accounts', () => {
+    const result = warmedAccounts ?? accounts();
+    warmedAccounts = undefined;
+    return result;
+  });
   app.post('/api/cloudflare/login', request => {
+    clearTimeout(warmup);
+    warmedAccounts = undefined;
     const { mode } = z.object({ mode: z.enum(['browser', 'device']).default('browser') }).parse(request.body ?? {});
     return authorization.start(mode);
   });
@@ -247,7 +264,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   });
   app.delete('/api/preview', assistant, request => {
     const session = z.object({ session: sessionSchema.optional() }).parse(request.body ?? {}).session;
-    if (request.headers.authorization && (windows.size || core.visitor.running)) throw new StudioError(409, '工作台窗口或访客版仍在使用');
+    if (request.headers.authorization && windows.size) throw new StudioError(409, '工作台窗口仍在使用');
     return core.stopPreview(session);
   });
   app.get('/api/selection', assistant, request => core.selection(z.object({ session: sessionSchema.default('local') }).parse(request.query).session));
@@ -263,7 +280,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.post('/api/system/pick-directory', async () => ({ directory: await pickDirectory() ?? null }));
   app.post('/api/workspace/inspect', request => inspectWorkspace(workspaceInput.parse(request.body).directory));
   app.post('/api/workspace/switch', async request => {
-    if (publicationLock(core.store)) throw new StudioError(409, '请等访客版处理完成后再切换站点');
+    if (core.isPublishing) throw new StudioError(409, '请在发布完成后切换站点');
     const directory = initializeWorkspace(switchInput.parse(request.body));
     if (options.envFile) saveWorkspaceDirectory(options.envFile, directory);
     unbind();

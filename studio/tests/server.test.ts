@@ -3,14 +3,13 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { parseEnv } from 'node:util';
 import { DeleteObjectCommand, HeadBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { exampleContentDirectory, extractMarkdownMediaIds, loadAllContent, loadContent, repositoryRoot, splitMarkdown } from '@cairn/shared';
+import { exampleContentDirectory, bundleMediaPath, markdownMedia, parseMarkdownFile, writeBundleFile, loadAllContent, loadContent, repositoryRoot, splitMarkdown } from '@cairn/shared';
 import exifr from 'exifr';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalSettings, MediaImportResult, Overview } from '../src/contracts.ts';
 import { workspaceHeader } from '../src/contracts.ts';
 import { createApp } from '../src/server/app.ts';
-import { streamDeploy } from '../src/server/candidate.ts';
 import { cfError } from '../src/server/cloudflare.ts';
 import { importMoerise, moeriseNotes, translate } from '../src/server/external.ts';
 import { assertInsideRoot, hash, withEditLock, writeJson } from '../src/server/fs-utils.ts';
@@ -22,7 +21,6 @@ import { overviewStats } from '../src/server/insights.ts';
 import { validate } from '../src/server/publish.ts';
 import { Preview } from '../src/server/preview.ts';
 import { publishError } from '../src/server/publish-log.ts';
-import { publicationStatus, selectionRevision } from '../src/server/publication-state.ts';
 import { ContentStore } from '../src/server/store.ts';
 import { inspectWorkspace, pickDirectory, saveWorkspaceDirectory } from '../src/server/workspace.ts';
 
@@ -88,28 +86,6 @@ describe('本机 API 与内容文件', () => {
     } finally { list.mockRestore(); controller.abort(); await app.close(); }
   });
 
-  it('后台看到新版本后仍等部署进程完成访问入口配置', async () => {
-    const marker = join(directory, 'version-visible');
-    const script = `const { existsSync } = require('node:fs');
-      const timer = setInterval(() => {
-        if (!existsSync(process.argv[1])) return;
-        clearInterval(timer);
-        console.log('workers.dev enabled');
-      }, 10);`;
-    const deployed = { versionId: '19cf36aa-4536-4afb-8947-84498b449a26', time: undefined, message: undefined };
-    const verify = vi.fn(async () => {
-      writeFileSync(marker, '');
-      return deployed;
-    });
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    try {
-      const result = streamDeploy(process.execPath, ['-e', script, marker], { cwd: directory, env: process.env }, verify);
-      await vi.advanceTimersByTimeAsync(15_000);
-      await expect(result).resolves.toEqual({ stdout: 'workers.dev enabled\n', deployed });
-      expect(verify).toHaveBeenCalledOnce();
-    } finally { vi.useRealTimers(); }
-  });
-
   it('发布日志只记录上游 HTTP 状态与脱敏网络错误码', () => {
     const reset = cfError({ stderr: 'fetch failed: ECONNRESET https://example.test?token=private' });
     expect(reset.statusCode).toBe(502);
@@ -127,7 +103,7 @@ describe('本机 API 与内容文件', () => {
       const headers = { authorization: `Bearer ${original.token}` };
       expect(await callApi(original, 'GET', '/api/connection')).toMatchObject({ id: hash(directory) });
       expect((await app.inject({ method: 'PUT', url: '/api/preferences', headers, payload: { raw: '## 翻译\n- 保留 Cairn\n' } })).statusCode).toBe(200);
-      for (const [method, url] of [['GET', '/api/settings'], ['POST', '/api/publish'], ['POST', '/api/publish/prepare'],
+      for (const [method, url] of [['GET', '/api/settings'], ['POST', '/api/publish'],
         ['DELETE', '/api/media/remote'], ['DELETE', '/api/entities/media/pine'], ['POST', '/api/workspace/switch'], ['POST', '/local/cairn']] as const) {
         expect((await app.inject({ method, url, headers })).statusCode).toBe(url.startsWith('/local/') ? 404 : 403);
       }
@@ -145,19 +121,15 @@ describe('本机 API 与内容文件', () => {
     } finally { await app.close(); }
   });
 
-  it('助手发布预检接受候选参数并返回变更清单', async () => {
+  it('助手可读发布清单，正式发布需要工作台权限', async () => {
     const app = await createApp({ directory, localOwner: 'studio', ffmpeg: false });
     try {
       await app.listen({ host: '127.0.0.1', port: 0 });
       const connection = connectionFor(store)!;
-      const target = { worker: 'test-site' };
+      const target = { accountId: 'a'.repeat(32), worker: 'fixture' };
       const plan = await callApi(connection, 'POST', '/api/publish/plan', target);
-      expect(plan).toMatchObject({
-        changes: expect.any(Array), full: expect.any(Boolean), initial: expect.any(Array), articleVisibility: expect.any(Object),
-      });
-      expect(await callApi(connection, 'POST', '/api/publish/plan', {
-        ...target, url: 'https://example.test', full: false, select: [],
-      })).toEqual(plan);
+      expect(plan).toMatchObject({ target, confirmOverwrite: true, contentDigest: expect.stringMatching(/^[a-f0-9]{64}$/) });
+      await expect(callApi(connection, 'POST', '/api/publish', target)).rejects.toThrow();
     } finally { await app.close(); }
   });
 
@@ -227,7 +199,7 @@ describe('本机 API 与内容文件', () => {
       expect(rejected.json().message).toContain('请刷新工作台');
       expect(existsSync(join(next, 'notes', 'old-tab.json'))).toBe(false);
       expect((await app.inject({ method: 'POST', url: '/api/publish', headers: before })).statusCode).toBe(412);
-      for (const kind of ['about', 'projects']) expect(existsSync(join(next, 'pages', kind, 'zh.md'))).toBe(false);
+      for (const kind of ['about', 'projects']) expect(existsSync(join(next, 'pages', kind, 'index.md'))).toBe(false);
       expect((await post('inspect', { directory: next })).json().site).toEqual(site);
       expect((await post('switch', { directory: next, site: { ...site, name: '替换名称' } })).statusCode).toBe(200);
       expect((await overview()).siteName).toBe('山舍');
@@ -296,13 +268,13 @@ describe('本机 API 与内容文件', () => {
     store.save('site', 'index', { data: { ...data, umami: { mode: 'self-hosted', websiteId, scriptUrl: 'https://stats.example/tools/script.js' } } });
     const article = draftArticle('recent-draft', '正文');
     const newest = new Date('2035-01-01T00:00:00Z');
-    utimesSync(join(directory, 'articles', article.key, 'zh.md'), newest, newest);
+    utimesSync(join(directory, 'articles', article.key, 'index.md'), newest, newest);
     const total = store.list('media').length;
     store.save('media', 'hosted', { data: {
-      id: 'hosted', kind: 'image', width: 32, height: 20, url: 'https://media.example/media/image.webp', objectKey: 'media/image.webp',
+      id: 'hosted', kind: 'image', file: 'hosted.webp', width: 32, height: 20, url: 'https://media.example/media/image.webp', objectKey: 'media/image.webp',
     } });
     saveSettings(directory, { r2 });
-    await library.image(await png(), r2);
+    await library.image(await png());
     const fetcher = vi.fn<typeof fetch>();
     const app = await createApp({ directory, ffmpeg: false, fetcher });
     const overview = async () => (await app.inject({ url: '/api/overview', headers: { host: 'localhost' } })).json();
@@ -310,7 +282,7 @@ describe('本机 API 与内容文件', () => {
       const summary = await overview();
       expect(summary).toMatchObject({
         bilingual: false, counts: { media: total + 2 },
-        mediaSummary: { total: total + 2, r2Published: 1, r2Pending: 0, local: total + 1 },
+        mediaSummary: { total: total + 2, r2Published: 1, r2Pending: total, local: 1 },
         services: { artalkUrl: 'https://comments.example', artalkSite: site.data.name,
           umamiUrl: 'https://stats.example', umamiMode: 'self-hosted', r2Bucket: r2.bucket, r2DashboardUrl: 'https://dash.cloudflare.com/' },
       });
@@ -351,20 +323,21 @@ describe('本机 API 与内容文件', () => {
 
   it('概览和发布校验翻译错误时保留出错的内容文件', async () => {
     const album = store.get('gallery', 'kyoto')!;
-    writeFileSync(store.path('gallery/kyoto/meta.json'), JSON.stringify({ ...album.data, title: {} }));
+    writeFileSync(store.path('gallery/kyoto/index.md'), writeBundleFile({ ...album.data, title: {} }, 'zh', album.body!.zh!));
+    rmSync(store.path('gallery/kyoto/index.en.md'));
     const app = await createApp({ directory, ffmpeg: false });
     const headers = workspaceHeaders();
     try {
-      const message = 'gallery/kyoto/meta.json：请填写标题';
+      const message = 'gallery/kyoto/index.md：请填写标题';
       const overview = await app.inject({ url: '/api/overview', headers });
       expect(overview.json().issues).toContain(message);
-      const response = await app.inject({ url: '/api/publish/prepare', method: 'POST', headers, payload: { worker: 'test-site', full: true } });
-      expect(response.statusCode).toBe(400);
-      expect(response.json().message).toBe(message);
+      const response = await app.inject({ url: '/api/publish/plan', method: 'POST', headers, payload: { worker: 'test-site', accountId: 'a'.repeat(32) } });
+      expect(response.statusCode).toBe(200);
+      expect(response.json().issues).toContain(message);
     } finally { await app.close(); }
   });
 
-  it.each([['articles', '文章'], ['gallery', '影集']] as const)('阻止 %s 自动保存复用其他条目的链接', async (kind, label) => {
+  it.each(['articles', 'gallery'] as const)('阻止 %s 自动保存改名', async kind => {
     const [entry, other] = store.list(kind);
     const app = await createApp({ directory, ffmpeg: false });
     try {
@@ -372,7 +345,7 @@ describe('本机 API 与内容文件', () => {
         payload: { baseRevision: entry.revision, data: { ...entry.data, slug }, body: { zh: '正在写的正文' } } });
       const response = await save(other.data.slug);
       expect(response.statusCode).toBe(400);
-      expect(response.json().message).toBe(`自定义链接已被其他${label}使用，请换一个`);
+      expect(response.json().message).toBe('请使用重命名修改自定义链接');
       expect(store.get(kind, entry.key)).toEqual(entry);
 
       expect((await save(entry.data.slug)).statusCode).toBe(200);
@@ -500,7 +473,7 @@ describe('本机 API 与内容文件', () => {
   });
 
   it('允许只有正文的草稿落盘，转正时检查标题和缺图', async () => {
-    const entry = store.save('articles', 'raw-draft', { body: { zh: '山水，a quiet day。\n\n![图](media:missing)' },
+    const entry = store.save('articles', 'raw-draft', { body: { zh: '山水，a quiet day。\n\n![图](cairn-missing:missing.png)' },
       data: { id: 'raw-draft', slug: 'raw-draft', category: 'essay', status: 'draft', date: '2026-12-10', title: {}, description: {} } });
     const album = store.list('gallery')[0];
     const stats = overviewStats([entry, album], new Map([[album.key, '2026-01-05']]), new Date('2026-12-10T12:00:00Z'));
@@ -513,10 +486,10 @@ describe('本机 API 与内容文件', () => {
       const headers = workspaceHeaders();
       const overview = await app.inject({ url: '/api/overview', headers });
       expect(overview.json().issues).toEqual([]);
-      const options = { method: 'POST' as const, url: '/api/publish/prepare', headers, payload: { worker: 'test-site', full: true, select: [{ kind: 'articles', id: entry.key }] } };
-      expect((await app.inject(options)).json().message).toContain('请填写标题');
-      store.save('articles', entry.key, { data: { ...entry.data, title: { zh: '山水' } } });
-      expect((await app.inject(options)).json().message).toContain('找不到媒体 missing');
+      const expose = (title: Record<string, string>) => app.inject({ method: 'PUT', url: `/api/entities/articles/${entry.key}`, headers,
+        payload: { data: { ...entry.data, title, status: 'published' } } });
+      expect((await expose({})).json().message).toContain('请填写标题');
+      expect((await expose({ zh: '山水' })).json().message).toContain('缺少图片：missing.png');
       expect(store.get('articles', entry.key)?.data.status).toBe('draft');
     } finally { await app.close(); }
   });
@@ -600,19 +573,23 @@ describe('本机 API 与内容文件', () => {
       expect(loadAllContent(directory).articles.some(item => item.id === article.key)).toBe(true);
       expect(loadContent(directory).articles.some(item => item.id === article.key)).toBe(false);
       const url = `/api/entities/articles/${article.key}`;
-      const bodyPath = join(directory, `articles/${article.key}/zh.md`);
+      const bodyPath = join(directory, `articles/${article.key}/index.md`);
       expect((await app.inject({ url, headers })).json().body.zh).toBe('---\ntags: [obsidian]\n---\n正文');
       const payload = { baseRevision: article.revision, data: article.data, body: { zh: '---\r\ntags: [obsidian]\r\n---\r\n工作台内容' } };
-      writeFileSync(bodyPath, '外部内容');
+      const original = readFileSync(bodyPath, 'utf8');
+      const external = original.replace(/正文$/, '外部内容');
+      writeFileSync(bodyPath, external);
       const saved = await app.inject({ url, headers, method: 'PUT', payload });
       expect(saved.statusCode).toBe(409);
       expect(saved.json().message).toBe('文件已在外部修改');
-      expect(readFileSync(bodyPath, 'utf8')).toBe('外部内容');
-      writeFileSync(bodyPath, '再次外部编辑');
+      expect(readFileSync(bodyPath, 'utf8')).toBe(external);
+      writeFileSync(bodyPath, original.replace(/正文$/, '再次外部编辑'));
       expect((await app.inject({ url, headers, method: 'DELETE' })).statusCode).toBe(200);
       expect(store.get('articles', article.key)).toBeUndefined();
       store.save('about', 'index', { data: null, body: { zh: '---\nlayout: folded\n---\n关于' } });
-      expect(store.get('about', 'index')?.body?.zh).toBe('---\nlayout: folded\n---\n关于');
+      expect(store.get('about', 'index')?.body?.zh).toBe('关于');
+      store.save('about', 'index', { data: null, body: { zh: '关于本站' } });
+      expect(readFileSync(join(directory, 'pages/about/index.md'), 'utf8')).toBe('---\nlayout: folded\n---\n关于本站');
     } finally { await app.close(); }
   });
 });
@@ -626,7 +603,7 @@ describe('本地媒体与 Obsidian', () => {
     }).toBuffer();
     expect(await exifr.gps(source)).toMatchObject({ latitude: 32, longitude: -96 });
     const saved = await library.image(source);
-    expect(saved.data).toMatchObject({ kind: 'image', width: 32, height: 20, status: 'draft' });
+    expect(saved.data).toMatchObject({ kind: 'image', width: 32, height: 20 });
     expect(saved.data.exif).toContain('35 mm');
     expect(saved.data.exif).toContain('1/125 s');
     expect(saved.data.exif).not.toContain('Private');
@@ -675,13 +652,14 @@ describe('本地媒体与 Obsidian', () => {
     ], library);
     if (!('entry' in imported)) throw new Error(imported.error);
     expect(imported.missing).toEqual(['图 一.png', '未选.png']);
-    expect(imported.entry.body?.zh).toMatch(/^---\ntags: \[归档\]\ncategory: .+\n---\n/);
-    const ids = extractMarkdownMediaIds(splitMarkdown(imported.entry.body!.zh!).markdownText);
+    expect(parseMarkdownFile(readFileSync(store.path(`articles/${imported.entry.key}/index.md`), 'utf8')).fields.tags).toEqual(['归档']);
+    const ids = [...new Set(markdownMedia(imported.entry.body!.zh!).filter(({ src }) => src.startsWith('../../assets/'))
+      .map(({ src }) => store.list('media').find(({ data }) => bundleMediaPath(data.file) === src)!.key))];
     expect(ids).toHaveLength(1);
-    expect(imported.entry.body?.zh).toContain(`![一帧](media:${ids[0]})`);
-    expect(imported.entry.body?.zh).toContain(`![相对](media:${ids[0]} "窗外")`);
+    expect(imported.entry.body?.zh).toContain(`![一帧](${bundleMediaPath(store.get('media', ids[0])!.data.file)})`);
+    expect(imported.entry.body?.zh).toContain(`![相对](${bundleMediaPath(store.get('media', ids[0])!.data.file)} "窗外")`);
     const media = store.get('media', ids[0])!;
-    store.save('about', 'index', { data: null, body: { zh: `![照片](media:${media.key})` } });
+    store.save('about', 'index', { data: null, body: { zh: `![照片](${bundleMediaPath(media.data.file)})` } });
     await expect(library.remove(media.key)).rejects.toThrow('关于页');
     await expect(library.remove(media.key)).rejects.toThrow('文章 · 《新文章》');
     const spare = await library.image(await sharp(await png()).flop().negate().png().toBuffer());
@@ -707,10 +685,10 @@ describe('本地媒体与 Obsidian', () => {
     expect(result.missing).toEqual(['远景.png']);
     expect(result.entry.data).toMatchObject({ title: { zh: '川边' }, description: {} });
     expect(splitMarkdown(result.entry.body!.zh!).markdownText).toMatch(/^先在河边走了一段。/);
-    const ids = extractMarkdownMediaIds(result.entry.body!.zh!);
+    const ids = markdownMedia(result.entry.body!.zh!).filter(({ src }) => src.startsWith('../../assets/')).map(({ src }) => store.list('media').find(({ data }) => bundleMediaPath(data.file) === src)!.key);
     expect(ids).toHaveLength(3);
     expect(store.get('media', ids[0])?.data.width).toBe(32);
-    expect(result.entry.body?.zh).toContain(`![](media:${ids[0]})`);
+    expect(result.entry.body?.zh).toContain(`![](${bundleMediaPath(store.get('media', ids[0])!.data.file)})`);
     expect(result.entry.body?.zh).toContain('cairn-missing:');
   });
 
@@ -742,7 +720,7 @@ describe('本地媒体与 Obsidian', () => {
     const note = imported.find(item => item.path === '导入.md')!;
     if (!('entry' in note)) throw new Error(note.error);
     expect(note.missing).toEqual(['坏图.png']);
-    expect(note.entry.body?.zh).toMatch(/!\[\[另一篇笔记\.md\]\][\s\S]*!\[\]\(cairn-missing:[^)]+\)[\s\S]*!\[\]\(media:media-/);
+    expect(note.entry.body?.zh).toMatch(/!\[\[另一篇笔记\.md\]\][\s\S]*!\[\]\(cairn-missing:[^)]+\)[\s\S]*!\[\]\(\.\.\/\.\.\/assets\/media-/);
   });
 
   it('多标签不推断分类，指定分类后沿用扫描结果导入', async () => {
@@ -758,14 +736,14 @@ describe('本地媒体与 Obsidian', () => {
 
   it('R2 媒体删除需要确认线上已去引用，本地仍有引用时拒绝', async () => {
     const media = store.save('media', 'remote-photo', { data: {
-      id: 'remote-photo', kind: 'image', width: 10, height: 10, status: 'published',
+      id: 'remote-photo', kind: 'image', file: 'remote-photo.webp', width: 10, height: 10,
       url: 'https://media.example/media/remote-photo.webp', objectKey: 'media/remote-photo.webp',
     } });
     saveSettings(directory, { r2 });
     const send = vi.spyOn(S3Client.prototype, 'send').mockResolvedValue(undefined);
     const app = await createApp({ directory, ffmpeg: false });
     const headers = workspaceHeaders();
-    const reference = draftArticle('remote-photo-reference', '![图片](media:remote-photo)');
+    const reference = draftArticle('remote-photo-reference', '![图片](../../assets/remote-photo.webp)');
     const remove = (referencesRemovedOnline?: boolean) => app.inject({ method: 'DELETE', url: '/api/entities/media/remote-photo', headers,
       payload: { referencesRemovedOnline } });
     try {
@@ -774,22 +752,16 @@ describe('本地媒体与 Obsidian', () => {
       expect((await remove(true)).json().message).toContain('媒体仍被引用');
       store.remove('articles', reference.key);
       expect((await remove()).json().message).toContain('确认线上已移除引用');
-      for (const [slot, record, message] of [
-        ['public/other-account-other-worker', 'receipt.json', '已上线版本'],
-        ['candidates/f4607eb3-77e1-441b-b466-34f549ef7c28', 'candidate.json', '待发布的访客版'],
-      ]) {
-        const path = store.path(`.cairn/${slot}`);
-        const snapshotDir = record === 'receipt.json' ? 'snapshots/f4607eb3-77e1-441b-b466-34f549ef7c28/input' : undefined;
-        writeJson(join(path, record), { media: ['older-id'], ...(snapshotDir && {
-          id: 'f4607eb3-77e1-441b-b466-34f549ef7c28', accountId: 'other-account', worker: 'other-worker',
-          url: 'https://test.example', versionId: 'fixture', time: '2026-12-13', program: 'fixture', routes: ['/'],
-        }) });
-        writeJson(join(path, snapshotDir ?? 'input', 'media/older-id.json'), { ...media.data, id: 'older-id' });
-        const blocked = await remove(true);
-        expect(blocked.statusCode).toBe(409);
-        expect(blocked.json().message).toContain(message);
-        rmSync(path, { recursive: true });
-      }
+      const receipt = { accountId: 'a'.repeat(32), worker: 'other-worker', versionId: 'fixture',
+        url: 'https://test.example', publishedAt: '2026-12-13', items: {}, remoteObjectKeys: [media.data.objectKey] };
+      const lastTarget = `${'b'.repeat(32)}:current-worker`;
+      const otherTarget = `${receipt.accountId}:${receipt.worker}`;
+      const publication = store.path('.cairn/publication.json');
+      writeJson(publication, { lastTarget, targets: { [otherTarget]: receipt, [lastTarget]: { ...receipt, remoteObjectKeys: [] } } });
+      const blocked = await remove(true);
+      expect(blocked.statusCode).toBe(409);
+      expect(blocked.json().message).toContain('已上线版本');
+      writeJson(publication, { lastTarget, targets: { [lastTarget]: { ...receipt, remoteObjectKeys: [] } } });
       expect(send).not.toHaveBeenCalled();
       expect(store.get('media', media.key)).toBeDefined();
       expect((await remove(true)).statusCode).toBe(200);
@@ -828,8 +800,8 @@ describe('外部只读集成', () => {
 
   it('OpenAI 兼容翻译保留 Markdown 媒体引用并拦截丢图译文', async () => {
     const cfg = { baseUrl: 'http://127.0.0.1:3000/v1/', apiKey: 'translation-token', model: 'local' };
-    const source = '**你好**\n\n![树](media:pine)';
-    const english = '**Hello**\n\n![Pine](media:pine)';
+    const source = '**你好**\n\n![树](../../assets/pine.jpg)';
+    const english = '**Hello**\n\n![Pine](../../assets/pine.jpg)';
     const fetcher = vi.fn<typeof fetch>(async (input, init) => {
       expect(input).toBe('http://127.0.0.1:3000/v1/chat/completions');
       expect(JSON.parse(String(init?.body))).toMatchObject({ model: 'local', messages: [expect.anything(), { role: 'user', content: source }] });
@@ -841,93 +813,6 @@ describe('外部只读集成', () => {
 });
 
 describe('发布与内容仓边界', () => {
-  it('发布只接受工作台提交的候选 ID', async () => {
-    const app = await createApp({ directory, ffmpeg: false });
-    const headers = workspaceHeaders();
-    try {
-      expect((await app.inject({ method: 'POST', url: '/api/publish', headers: { host: headers.host, [workspaceHeader]: headers[workspaceHeader] }, payload: { confirmed: true } })).statusCode).toBe(403);
-      expect((await app.inject({ method: 'POST', url: '/api/publish', headers: { ...headers, origin: 'http://localhost' }, payload: { confirmed: true } })).statusCode).toBe(400);
-      expect(publicationStatus(store).state).toBe('unverified');
-    } finally { await app.close(); }
-  });
-
-  it('同一候选在发布中复接结果，进度和完成状态随站点隔离', async () => {
-    const id = 'f4607eb3-77e1-441b-b466-34f549ef7c28';
-    const versionId = '19cf36aa-4536-4afb-8947-84498b449a26';
-    const path = store.path(`.cairn/candidates/${id}`);
-    writeJson(join(path, 'candidate.json'), { id, siteId: hash(directory), worker: 'test-site', accountId: '0123456789abcdef'.repeat(2),
-      url: 'https://test.example', revision: selectionRevision(store, [], []), select: [], dependencies: [], changes: [],
-      addedRoutes: [], removedRoutes: [], omittedNowLinks: [], routes: ['/'], media: [], blobs: [], localMedia: {}, program: 'fixture', scope: 'selected' });
-    mkdirSync(join(path, 'dist'));
-    writeJson(join(path, 'input/site.json'), store.site());
-    let finishDeploy!: (result: { stdout: string }) => void;
-    let firstEntered!: () => void;
-    let secondEntered!: () => void;
-    const paused = new Promise<{ stdout: string }>(resolve => { finishDeploy = resolve; });
-    const entered = new Promise<void>(resolve => { firstEntered = resolve; });
-    const reentered = new Promise<void>(resolve => { secondEntered = resolve; });
-    const deploy = vi.fn(() => { firstEntered(); return paused; });
-    const app = await createApp({ directory, ffmpeg: false, deploy });
-    let requests = 0;
-    app.addHook('preHandler', (request, _reply, done) => {
-      if (request.method === 'POST' && request.url === '/api/publish' && ++requests === 2) setImmediate(secondEntered);
-      done();
-    });
-    const headers = { ...workspaceHeaders(), origin: 'http://localhost' };
-    const publish = () => app.inject({ method: 'POST', url: '/api/publish', headers, payload: { id } });
-    let first: ReturnType<typeof publish> | undefined;
-    let second: ReturnType<typeof publish> | undefined;
-    try {
-      expect((await app.inject('/api/publish/status')).json()).toBeNull();
-      first = publish();
-      await entered;
-      second = publish();
-      await reentered;
-      const progress = (await app.inject('/api/publish/status')).json();
-      expect(progress).toMatchObject({ id, worker: 'test-site', stage: 'deploying' });
-      expect((await app.inject('/api/overview')).json().activePublish).toEqual(progress);
-      finishDeploy({ stdout: `Current Version ID: ${versionId}\nDeploy complete` });
-      const original = await first;
-      const duplicate = await second;
-      expect(original.statusCode).toBe(200);
-      expect(duplicate.json()).toEqual(original.json());
-      expect(original.json()).not.toHaveProperty('accessOk');
-      expect(publicationStatus(store).last?.receipt).toMatchObject({ id, versionId });
-      const log = (await app.inject(`/api/publish/log/${id}`)).json();
-      expect(log).toEqual(expect.arrayContaining([
-        expect.objectContaining({ stage: 'deploying', elapsedMs: expect.any(Number) }),
-        expect.objectContaining({ stage: 'done', at: expect.any(String) }),
-      ]));
-      expect(deploy).toHaveBeenCalledOnce();
-      expect((await app.inject('/api/publish/status')).json()).toMatchObject({ id, stage: 'done', url: 'https://test.example' });
-      const other = join(directory, '另一站');
-      const switched = await app.inject({ method: 'POST', url: '/api/workspace/switch', headers, payload: { directory: other, site: { name: '另一站' } } });
-      expect(switched.statusCode).toBe(200);
-      expect((await app.inject('/api/publish/status')).json()).toBeNull();
-    } finally {
-      finishDeploy({ stdout: '' });
-      await Promise.allSettled([first, second]);
-      await app.close();
-    }
-  });
-
-  it('助手发布预检保留作者正在确认的访客版', async () => {
-    const app = await createApp({ directory, localOwner: 'studio', ffmpeg: false, deploy: vi.fn() });
-    const input = { worker: 'test-site', url: 'https://example.test', full: true, select: [] };
-    try {
-      await app.listen({ host: '127.0.0.1', port: 0 });
-      const ready = await app.inject({ method: 'POST', url: '/api/publish/prepare', headers: workspaceHeaders(), payload: input });
-      expect(ready.statusCode).toBe(200);
-      const candidate = ready.json();
-      const connection = connectionFor(store)!;
-      expect(await callApi(connection, 'POST', '/api/publish/plan', input)).toMatchObject({ changes: expect.any(Array) });
-      const response = await fetch(candidate.preview);
-      await response.text();
-      expect(response.status).toBe(200);
-      expect(existsSync(store.path(`.cairn/candidates/${candidate.id}/candidate.json`))).toBe(true);
-    } finally { await app.close(); }
-  }, 30_000);
-
   it('拖拽排序接口写入游戏和影集顺序', async () => {
     const app = await createApp({ directory, ffmpeg: false });
     try {
@@ -942,12 +827,12 @@ describe('发布与内容仓边界', () => {
   });
 
   it('媒体校验识别 Markdown 图片完整地址，跳过正文和代码示例', () => {
-    const body = '正文提到 media:example，行内代码 `![图](media:example)`。\n\n```md\n![图](media:example)\n```\n\n![实图][pine]\n\n[pine]: media:pine';
-    expect(extractMarkdownMediaIds(body)).toEqual(['pine']);
+    const body = '正文提到 media:example，行内代码 `![图](media:example)`。\n\n```md\n![图](media:example)\n```\n\n![实图][pine]\n\n[pine]: ../../assets/pine.jpg';
+    expect(markdownMedia(body).map(({ src }) => src)).toEqual(['../../assets/pine.jpg']);
     const article = draftArticle('media-reference-check', body);
     expect(() => validate(store)).not.toThrow();
-    store.save('articles', article.key, { data: { ...article.data, status: 'published' }, body: { zh: `${body}\n\n![错误](media:pine_old)` } });
-    expect(() => validate(store)).toThrow('找不到媒体 pine_old');
+    store.save('articles', article.key, { data: { ...article.data, status: 'published' }, body: { zh: `${body}\n\n![错误](../../assets/pine_old.jpg)` } });
+    expect(() => validate(store)).toThrow('assets/pine_old.jpg: 找不到媒体文件');
   });
 
   it('清空最后一种区块标题译文后清理空对象，且支持站名与项目/关于导航位置补丁', async () => {
@@ -1054,19 +939,10 @@ describe('发布与内容仓边界', () => {
 });
 
 it('浏览器授权完成后读取账号，切换设备码时先结束旧授权', async () => {
-  const { CloudflareAuthorization, cfAccounts, cfLoginArgs, cfSubdomainModules } = await import('../src/server/cloudflare.ts');
-  const accounts = [{ id: 'a'.repeat(32), name: '样本文档' }, { id: 'b'.repeat(32), name: '另一个账号' }];
-  const run = vi.fn<NonNullable<Parameters<typeof cfAccounts>[0]>>().mockRejectedValueOnce({ stderr: 'auth profile cairn not found' })
-    .mockRejectedValueOnce({ stderr: 'connection refused' }).mockResolvedValueOnce({ stdout: JSON.stringify(accounts) });
-  await expect(cfAccounts(run)).rejects.toThrow('尚未连接');
-  await expect(cfAccounts(run)).rejects.toThrow('检查网络');
-  await expect(cfAccounts(run)).resolves.toEqual(accounts);
-  expect(run.mock.calls[2][1]).toEqual(expect.arrayContaining(['--profile', 'cairn']));
+  const { CloudflareAuthorization, cfLoginArgs } = await import('../src/server/cloudflare.ts');
+  const accounts = [{ id: 'a'.repeat(32), name: '样本文档' }];
   expect(cfLoginArgs('browser')).toEqual(['auth', 'create', 'cairn', '--no-device', '--scopes', 'account:read', 'workers_scripts:write']);
   expect(cfLoginArgs('device')).toContain('--device');
-  const [auth, oauth] = await Promise.all(cfSubdomainModules().map(path => import(path)));
-  expect(typeof auth.t).toBe('function');
-  expect(typeof oauth.h).toBe('function');
   const events: string[] = [];
   let complete!: () => void;
   let fail!: (error: Error) => void;

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, extname, join } from 'node:path';
+import { extname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { DeleteObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { contentAssetPath }  from '@cairn/shared';
@@ -10,9 +10,8 @@ import type { Media } from '@cairn/shared';
 import exifr from 'exifr';
 import sharp from 'sharp';
 import type { LocalSettings, RemoteMedia } from '../contracts.ts';
-import { hash, identifier, readJson, StudioError, writeJson } from './fs-utils.ts';
-import { privateDirectory } from './local-settings.ts';
-import { publishedMediaUsage } from './publication-state.ts';
+import { hash, readJson, StudioError, writeJson } from './fs-utils.ts';
+import { publishedMediaUsage } from './publish.ts';
 import type { ContentStore } from './store.ts';
 
 export const runFile = promisify(execFile);
@@ -28,10 +27,8 @@ export function r2Client(config: NonNullable<LocalSettings['r2']>) {
     credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey } });
 }
 
-export const cachedMediaPath = (store: ContentStore, id: string, objectKey: string) => store.path(`.cairn/media-cache/${identifier.parse(id)}/${hash(objectKey)}/${basename(objectKey)}`);
-
 export function mediaFile(store: ContentStore, file: string) {
-  return contentAssetPath(store.root, file, true);
+  return contentAssetPath(store.root, file);
 }
 
 export class MediaLibrary {
@@ -49,19 +46,19 @@ export class MediaLibrary {
 
   private save(bytes: Buffer, extension: string, fields: { width: number; height: number; exif?: string } & (
     { kind: 'image' | 'gif' } | { kind: 'video'; duration: number; posterMediaId: string }
-  ), r2?: LocalSettings['r2']) {
+  )) {
     const digest = hash(bytes);
     const existing = this.store.list('media').find(entry => entry.data.hash === digest);
     if (existing) return existing;
     const id = `media-${digest.slice(0, 24)}`;
     const file = `${id}.${extension}`;
-    const directory = r2 ? join(privateDirectory(this.store.root), 'media-staging') : this.store.path('assets');
+    const directory = this.store.path('assets');
     mkdirSync(directory, { recursive: true });
     writeFileSync(join(directory, file), bytes);
-    return this.store.save('media', id, { data: { id, file, status: 'draft', hash: digest, ...fields } });
+    return this.store.save('media', id, { data: { id, file, hash: digest, ...fields } });
   }
 
-  async image(bytes: Buffer, r2?: LocalSettings['r2']) {
+  async image(bytes: Buffer) {
     const metadata = await sharp(bytes).metadata().catch(() => { throw new StudioError(400, '无法读取图片'); });
     const animated = (metadata.pages ?? 1) > 1;
     const optical = await exifr.parse(bytes, { pick: opticalFields, gps: false }).catch(() => undefined);
@@ -77,12 +74,12 @@ export class MediaLibrary {
       .catch(() => { throw new StudioError(400, '无法读取图片'); });
     const { pageHeight, height, width } = await sharp(data, { animated }).metadata();
     return this.save(data, 'webp', { kind: animated ? 'gif' : 'image', width: width ?? info.width,
-      height: pageHeight ?? height ?? info.height, exif: exif || undefined }, r2);
+      height: pageHeight ?? height ?? info.height, exif: exif || undefined });
   }
 
-  async import(bytes: Buffer, name: string, r2?: LocalSettings['r2']) {
+  async import(bytes: Buffer, name: string) {
     const ext = extname(name).toLowerCase();
-    if (!['.mp4', '.mov', '.webm'].includes(ext)) return this.image(bytes, r2);
+    if (!['.mp4', '.mov', '.webm'].includes(ext)) return this.image(bytes);
     if (!this.ffmpeg) throw new StudioError(400, '视频需要 FFmpeg。可运行 winget install Gyan.FFmpeg，安装后重启工作台。');
     const directory = await mkdtemp(join(tmpdir(), 'cairn-media-'));
     try {
@@ -100,16 +97,16 @@ export class MediaLibrary {
         'stream=width,height:format=duration', '-of', 'json', video]);
       const { streams: [size], format } = JSON.parse(stdout);
       await run('ffmpeg', ['-nostdin', '-i', video, '-frames:v', '1', frame]);
-      const poster = await this.image(await readFile(frame), r2);
+      const poster = await this.image(await readFile(frame));
       return this.save(await readFile(video), 'mp4', { kind: 'video', width: size.width, height: size.height,
-        duration: Number(format.duration), posterMediaId: poster.data.id }, r2);
+        duration: Number(format.duration), posterMediaId: poster.data.id });
     } finally { await rm(directory, { recursive: true, force: true }); }
   }
 
   references() { return this.store.references(); }
 
   private removeLocal(key: string, media: Media) {
-    if ('file' in media && !this.store.list('media').some(item => item.key !== key && 'file' in item.data && item.data.file === media.file)) {
+    if (!this.store.list('media').some(item => item.key !== key && item.data.file === media.file)) {
       rmSync(mediaFile(this.store, media.file), { force: true });
     }
     this.store.remove('media', key);
@@ -117,14 +114,19 @@ export class MediaLibrary {
 
   private remotePath(objectKey: string) { return this.store.path(`.cairn/remote-media/${hash(objectKey)}.json`); }
 
+  rememberRemote({ id, objectKey, url }: Media) {
+    if (objectKey && url) writeJson(this.remotePath(objectKey), { id, objectKey, url });
+  }
+
   remoteItems(): RemoteMedia[] {
     const path = this.store.path('.cairn/remote-media');
     const removed = existsSync(path) ? readdirSync(path).map(file => readJson(join(path, file)) as RemoteMedia) : [];
-    const present = this.store.list('media').flatMap(({ data }) => data.objectKey && 'url' in data ? [{ id: data.id, url: data.url, objectKey: data.objectKey }] : []);
+    const present = this.store.list('media').flatMap(({ data }) => data.objectKey && data.url ? [{ id: data.id, url: data.url, objectKey: data.objectKey }] : []);
+    const currentKeys = new Set(present.map(item => item.objectKey));
     const items = new Map([...removed, ...present].map(item => [item.objectKey, item]));
     const references = this.references();
     return [...items.values()].map(item => ({ ...item, protectedBy: publishedMediaUsage(this.store, item.objectKey) ||
-      this.store.mediaReferenceLocations(item.id, references).map(item => item.label).join('、') || undefined }));
+      (currentKeys.has(item.objectKey) ? this.store.mediaReferenceLocations(item.id, references).map(item => item.label).join('、') : undefined) || undefined }));
   }
 
   async removeRemote(objectKey: string, r2: LocalSettings['r2']) {
@@ -149,16 +151,13 @@ export class MediaLibrary {
     const remove = ({ key, data }: typeof selected[number], poster = false) => {
       const references = this.store.mediaReferenceLocations(data.id, this.references()).map(item => item.label);
       if (references.length) { if (!poster) kept.push({ id: data.id, references }); return; }
-      if (data.objectKey && 'url' in data) {
-        privateDirectory(this.store.root);
-        writeJson(this.remotePath(data.objectKey), { id: data.id, objectKey: data.objectKey, url: data.url });
-      }
+      this.rememberRemote(data);
       this.removeLocal(key, data);
       removed.push(key);
     };
     for (const item of selected.filter(item => item.data.kind === 'video')) {
       remove(item);
-      if (item.data.kind !== 'video' || !removed.includes(item.key)) continue;
+      if (!item.data.posterMediaId || !removed.includes(item.key)) continue;
       const poster = this.store.get('media', item.data.posterMediaId);
       if (poster) remove(poster, true);
     }
@@ -173,9 +172,7 @@ export class MediaLibrary {
     if (references.length) throw new StudioError(400, `媒体仍被引用\n${references.join('\n')}`);
     const media = entry.data;
     if (media.objectKey) {
-      const usage = publishedMediaUsage(this.store, media.objectKey);
-      if (usage === '已上线版本') throw new StudioError(409, '已上线版本仍在使用这项媒体。请先发布移除引用的版本。');
-      if (usage) throw new StudioError(409, '待发布的访客版仍在使用这项媒体。请先撤下或重新生成访客版。');
+      if (publishedMediaUsage(this.store, media.objectKey)) throw new StudioError(409, '已上线版本仍在使用这项媒体。请先发布移除引用的版本。');
       if (!r2) throw new StudioError(400, '请先在设置中启用 R2');
       if (!referencesRemovedOnline) throw new StudioError(400, '请确认线上已移除引用，再删除 R2 媒体');
       const client = this.makeR2(r2);
@@ -186,6 +183,6 @@ export class MediaLibrary {
   }
 }
 
-export function mediaKey(media: Media) {
-  return 'file' in media ? `media/${basename(media.file)}` : media.objectKey ?? `media/${media.id}`;
+export function mediaKey(media: Media, digest: string) {
+  return `media/${digest}${extname(media.file)}`;
 }

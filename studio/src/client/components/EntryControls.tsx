@@ -2,7 +2,7 @@ import { Trash2 } from 'lucide-react';
 import type { Entry } from '../../contracts.ts';
 import { useEntryAction } from './useEntryAction.ts';
 import { useState } from 'react';
-import { Button, Modal } from './ui.tsx';
+import { Button, Modal, Tabs } from './ui.tsx';
 
 export function DeleteButton({ title, remove, disabled, published, r2, icon = false }: {
   title: string; remove(): void; disabled?: boolean; published?: boolean; r2?: boolean; icon?: boolean;
@@ -19,7 +19,11 @@ export function DeleteButton({ title, remove, disabled, published, r2, icon = fa
 }
 
 export function Publication({ status }: { status: 'draft' | 'local' | 'published' }) {
-  return <span className={status === 'published' ? 'status-published' : 'meta'}>{status === 'draft' ? '草稿' : status === 'local' ? '未上线' : '已发布'}</span>;
+  return status === 'draft' ? <span className="meta">草稿</span> : null;
+}
+
+export function PublicationSwitch({ value, onChange }: { value: 'draft' | 'published'; onChange(value: 'draft' | 'published'): void }) {
+  return <Tabs label="公开状态" items={[[ 'draft', '草稿'], ['published', '公开']]} value={value} onChange={onChange} />;
 }
 
 export function RowDelete({ entry, title, after }: { entry: Entry; title: string; after?(): void }) {

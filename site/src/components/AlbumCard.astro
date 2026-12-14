@@ -1,13 +1,13 @@
 ---
 import { localize } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
-import { imageFor, includeDrafts, mediaUrl } from '../lib/content.ts';
+import { coverFor, includeDrafts, mediaUrl } from '../lib/content.ts';
 import type { PublicAlbum } from '../lib/content.ts';
 import { href, translated } from '../lib/i18n.ts';
 interface Props { album: PublicAlbum; locale: Locale; }
 const { album, locale } = Astro.props;
 const title = localize(album.title, locale);
-const cover = imageFor(album.coverMediaId);
+const cover = coverFor(album.coverMediaId);
 const subtitle = album.subtitle && localize(album.subtitle, locale);
 ---
 <a class="album-cover-card" href={href(locale, `gallery/${album.slug}`)}>

@@ -1,5 +1,5 @@
-import { markdownMediaId, mediaAlt } from '@cairn/shared/markdown';
-import { resolveMedia } from '@cairn/shared';
+import { mediaReferenceFile, mediaAlt } from '@cairn/shared/markdown';
+import { publicMediaUrl, resolveMedia } from '@cairn/shared';
 import type { Media } from '@cairn/shared';
 import type { Element, ElementContent, Root } from 'hast';
 
@@ -7,20 +7,22 @@ const element = (tagName: string, properties: Element['properties'], children: E
   type: 'element', tagName, properties, children,
 });
 
-const mediaUrl = (item: Media) => 'file' in item ? `/assets/${encodeURIComponent(item.file)}` : item.url;
 const text = (value: string) => ({ type: 'text' as const, value });
 
-export function mediaFigures({ media, draftMediaIds, includeDrafts = false }: {
-  media: Media[]; draftMediaIds?: ReadonlySet<string>; includeDrafts?: boolean;
+export function mediaFigures({ media, assetPaths, includeDrafts = false }: {
+  media: Media[]; assetPaths: ReadonlyMap<string, string>; includeDrafts?: boolean;
 }) {
   const items = new Map(media.map(item => [item.id, item]));
+  const byFile = new Map(media.map(item => [item.file, item]));
+  const localFile = (src: string) => mediaReferenceFile(src, 'pages/about');
+  const mediaUrl = (item: Media) => publicMediaUrl(item, includeDrafts && assetPaths.has(item.file));
   function visit(parent: Root | Element, inParagraph = false, linked = false) {
     for (let index = 0; index < parent.children.length; index++) {
       const node = parent.children[index];
       if (node.type !== 'element') continue;
       if (node.tagName === 'p' && node.children.length > 1) {
         const images = node.children.filter(child => child.type !== 'text' || child.value.trim());
-        if (images.length && images.every(child => child.type === 'element' && child.tagName === 'img' && markdownMediaId(String(child.properties.src)))) {
+        if (images.length && images.every(child => child.type === 'element' && child.tagName === 'img' && localFile(String(child.properties.src)))) {
           parent.children.splice(index, 1, ...images.map(img => element('p', {}, [img])));
           index--;
           continue;
@@ -32,18 +34,19 @@ export function mediaFigures({ media, draftMediaIds, includeDrafts = false }: {
         continue;
       }
       const reference = String(img.properties.src ?? '');
-      const id = markdownMediaId(reference);
-      if (id === undefined) continue;
-      const media = resolveMedia(id, items, draftMediaIds);
-      if (media === 'draft') {
-        parent.children.splice(index, 1);
-        index--;
+      const file = localFile(reference);
+      if (!file) continue;
+      const registered = byFile.get(file);
+      if (!registered && assetPaths.has(file)) {
+        img.properties.src = publicMediaUrl({ file });
+        img.properties.loading = 'lazy';
         continue;
       }
+      const media = registered && resolveMedia(registered.id, items);
       const alt = mediaAlt(String(img.properties.alt ?? ''));
       const caption = String(img.properties.title ?? '').trim() || alt;
       if (!media) {
-        if (!includeDrafts) throw new Error(`正文找不到已发布的媒体「${id}」`);
+        if (!includeDrafts) throw new Error(`正文找不到媒体「${file}」`);
         parent.children[index] = element(node === img ? 'span' : 'p', { className: ['missing-media'] }, [
           element('span', { lang: 'zh' }, [text('媒体缺失')]),
           element('span', { lang: 'en' }, [text('Media unavailable')]),

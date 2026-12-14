@@ -5,7 +5,7 @@ import type { Entry, MoeriseNote } from '../../contracts.ts';
 import { api, entryPath, importSingleMedia } from '../api.ts';
 import { useData, useDataState, useEntries, useEntrySelection, useStudio } from '../context.ts';
 import { DateField } from '../components/DateField.tsx';
-import { Publication } from '../components/EntryControls.tsx';
+import { Publication, PublicationSwitch } from '../components/EntryControls.tsx';
 import { MediaPickerModal, MediaThumb } from '../components/MediaPickerModal.tsx';
 import { Button, Check, Header, Language, Localized, newKey, optionalText, SaveConflict, SaveState, showText, today, TranslateButton, useLanguageChoice } from '../components/ui.tsx';
 import { useAutosave } from '../components/useAutosave.ts';
@@ -35,7 +35,7 @@ function NoteEditor({ initial, close, quick = false }: { initial: Entry<'notes'>
   const update = (value: Partial<Note>) => setEntry(previous => ({ ...previous, data: { ...previous.data, ...value } }));
   const save = async () => {
     if (!quick) { if (!uploading && await pending.flush()) close(); return; }
-    if (!optionalText(data.text) || action.busy || uploading) return;
+    if ((data.status === 'published' && !optionalText(data.text)) || action.busy || uploading) return;
     void action.save<'notes'>(prepare(entry), () => setEntry(() => newNote()));
   };
   useNavigationGuard(leaving => quick ? Promise.resolve(true) : pending.flush(leaving));
@@ -67,7 +67,11 @@ function NoteEditor({ initial, close, quick = false }: { initial: Entry<'notes'>
           <Button className="text-button icon-button" title="配图" aria-label="配图" onClick={() => setPicker(true)} disabled={uploading}><ImagePlus size={19} aria-hidden="true" /></Button>
           <DateField label="日期" value={data.date} onChange={date => update({ date })} />
           <div className="composer-actions">{language}
-            {quick ? <Button type="submit" primary disabled={!optionalText(data.text) || action.busy || uploading}>保存</Button> : <>
+            <PublicationSwitch value={data.status} onChange={status => {
+              if (status === 'published' && !optionalText(data.text)) { notify('公开前请填写动态内容', true); return; }
+              update({ status });
+            }} />
+            {quick ? <Button type="submit" primary disabled={(data.status === 'published' && !optionalText(data.text)) || action.busy || uploading}>保存</Button> : <>
               <SaveConflict {...pending} /><SaveState status={uploading ? 'saving' : pending.status} retry={() => void pending.flush()} />
               <Button type="submit" disabled={uploading}>完成</Button></>}
           </div>

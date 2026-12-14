@@ -1,4 +1,4 @@
-import { loadContent, locales, localize, readingMinutes, resolveTranslation } from '@cairn/shared';
+import { loadContent, locales, localize, publicMediaUrl, readingMinutes, resolveTranslation } from '@cairn/shared';
 import type { Frame, Locale, Media, Section } from '@cairn/shared';
 import { copy, translated } from './i18n.ts';
 
@@ -35,13 +35,16 @@ export function gamePageTitle(locale: Locale) {
   return site.copy?.gamesTitle?.[locale] ?? site.sections?.games?.label?.[locale] ?? copy(locale).gamesTitle;
 }
 
-export function mediaUrl(item: Media): string {
-  return 'file' in item ? `/assets/${encodeURIComponent(item.file)}` : item.url;
-}
+export const mediaUrl = (item: Pick<Media, 'file' | 'url'>) => publicMediaUrl(item, includeDrafts && content.assetPaths.has(item.file));
 
 export function imageFor(id?: string) {
   const item = id ? media.get(id) : undefined;
-  return item?.kind === 'video' ? media.get(item.posterMediaId) : item;
+  return item?.posterMediaId ? media.get(item.posterMediaId) : item;
+}
+
+export function coverFor(id?: string) {
+  const item = imageFor(id);
+  return item ?? (id && content.assetPaths.has(id) ? { file: id } : undefined);
 }
 
 export function articleFor(id?: string) {
@@ -50,7 +53,12 @@ export function articleFor(id?: string) {
 
 export function frameFor(frame: Frame, locale: Locale, albumTitle?: string) {
   const item = media.get(frame.mediaId);
-  const image = imageFor(frame.mediaId);
+  const image = coverFor(frame.mediaId);
+  if (!item && image) {
+    const title = localize(frame.title, locale);
+    return { src: mediaUrl(image), preview: mediaUrl(image), title, captionTitle: title, width: undefined, height: undefined,
+      note: frame.note && localize(frame.note, locale), meta: undefined, duration: undefined };
+  }
   if (!item || !image) return;
   const title = localize(frame.title, locale);
   return {

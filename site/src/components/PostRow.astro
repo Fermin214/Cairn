@@ -1,13 +1,13 @@
 ---
 import { localize } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
-import { articleCategory, content, imageFor, includeDrafts, mediaUrl, readTime } from '../lib/content.ts';
+import { articleCategory, content, coverFor, includeDrafts, mediaUrl, readTime } from '../lib/content.ts';
 import { editable } from '../lib/editable.ts';
 import { href, translated } from '../lib/i18n.ts';
 interface Props { post: typeof content.articles[number]; locale: Locale; }
 const { post, locale } = Astro.props;
 const category = articleCategory(post.category);
-const thumbnail = imageFor(post.coverMediaId);
+const thumbnail = coverFor(post.coverMediaId);
 const target = { kind: 'articles', id: post.id, field: 'title', locale } as const;
 const title = localize(post.title, locale);
 ---

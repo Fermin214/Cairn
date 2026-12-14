@@ -96,7 +96,7 @@ export interface Overview {
     r2Bucket?: string;
     r2DashboardUrl?: string;
   };
-  publication?: { state: 'live' | 'new' | 'unverified'; last?: PublicationReceipt; changes: PublishChange[] };
+  publication?: PublicationPlan;
   activePublish?: PublishProgress;
   previewUrl?: string;
   ffmpeg: boolean;
@@ -105,16 +105,15 @@ export interface Overview {
   translation: boolean;
 }
 
-export interface PublishOptions {
-  articles?: string[];
-  promote?: { kind: 'articles' | 'gallery'; key: string };
-}
-
 export interface PublicationPlan {
-  entries: PendingChange[];
-  draftMedia: number;
-  uploadMedia: number;
-  promotion?: string;
+  target?: PublishTarget;
+  last?: Pick<PublicationReceipt, 'accountId' | 'worker' | 'url' | 'publishedAt'>;
+  url?: string;
+  defaultUrl: boolean;
+  confirmOverwrite: boolean;
+  contentDigest: string;
+  changes: PublishChange[];
+  issues: string[];
 }
 
 export interface WorkspaceChoice {
@@ -134,22 +133,19 @@ export interface Pulse {
   umami?: { visitors: number; views: number };
 }
 
-export interface PublishSelection {
-  kind: 'articles' | 'gallery' | 'games' | 'notes' | 'now' | 'now-order' | 'about' | 'projects' | 'site' | 'theme';
-  id: string;
-  part?: 'zh' | 'en' | 'shared';
-}
-export interface PublishChange extends PublishSelection {
-  error?: string;
-  imageIssues?: Partial<Record<'zh' | 'en', { message: string; chineseFallback: boolean }>>;
+export interface PublishChange {
+  key: string;
   label: string;
   action: 'add' | 'update' | 'remove';
-  draft?: boolean;
-  impact?: string;
-  before?: string;
-  after?: string;
 }
-export interface PublicationReceipt { accountId: string; worker: string; url: string; time: string }
+export interface PublishTarget { accountId: string; worker: string }
+export interface PublicationReceipt extends PublishTarget {
+  url: string;
+  versionId: string;
+  publishedAt: string;
+  items: Record<string, string>;
+  remoteObjectKeys: string[];
+}
 export interface PublishProgress {
   id: string;
   worker: string;
@@ -186,6 +182,3 @@ export type ObsidianScan = { id: string; rows: ObsidianScanRow[] };
 
 export type MediaReference = { label: string; route?: string };
 export type RemoteMedia = { id: string; url: string; objectKey: string; protectedBy?: string };
-
-export type DependencyChoice = 'keep' | 'remove' | 'publish';
-export type PublishDependency = { id: string; label: string; choices: DependencyChoice[] };

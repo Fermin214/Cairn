@@ -65,7 +65,7 @@ cairn
 
 1. 在 Windows 安装 Node 24，从固定版本的仓库启动工作台
 2. 建立独立的内容目录，先预览空站名片或已有文章
-3. 核对 Cloudflare 静态候选，或接入单独触发的 GitHub Actions 部署
+3. 核对全站变更并发布到 Cloudflare，或接入单独触发的 GitHub Actions 部署
 4. 按需配置 R2、Obsidian、Artalk、Umami、英文翻译与 Moerise
 
 ## 目录结构

@@ -1,6 +1,6 @@
 ---
 name: cairn
-description: 用户要用 Cairn 建个人网站、编辑站点内容与外观、导入旧稿或准备发布到 Cloudflare 时使用。覆盖本机初始化、预览、点选引用、个人偏好和发布候选。
+description: 用户要用 Cairn 建个人网站、编辑站点内容与外观、导入旧稿或准备发布到 Cloudflare 时使用。覆盖本机初始化、预览、点选引用、个人偏好和发布清单。
 ---
 
 # Cairn
@@ -21,6 +21,7 @@ description: 用户要用 Cairn 建个人网站、编辑站点内容与外观、
   - 文章文字：`{"kind":"articles","id":"文章ID","field":"title"|"subtitle"|"description","locale":"zh"|"en"}`
   - 全站外观：`{"kind":"theme","field":"appearance"}`
 - 导入旧稿用 `import --source <目录>`，先扫描核对清单，加 `--apply` 才写入。已绑定 Obsidian 库时可用 `import-notes` 列出笔记。
+- 文章、影集修改网址时用 `rename <类别> <旧slug> --input` 传入包含新 `slug` 的 JSON。Cairn 会同步引用并保留旧网址跳转。
 
 ## 个人偏好
 
@@ -28,6 +29,6 @@ description: 用户要用 Cairn 建个人网站、编辑站点内容与外观、
 
 ## 发布
 
-助手用 `publish-check` 查看发布清单。作者在交互终端运行 `publish login` 连接 Cloudflare，再用 `publish prepare --worker <名称>` 生成访客版供核对（多个账号时加 `--account`，选择内容用 `--select`，整站发布加 `--full`）。正式发布由作者本人运行 `publish apply <候选ID>` 并在终端输入相同的候选 ID。命令加 `--dry-run` 可演练。
+助手用 `publish plan` 或 DSH 的 `publish-plan` 查看全站变更。作者在概览页发布，或在交互终端运行 `publish login` 连接 Cloudflare，再用 `publish run` 核对变更并输入 Worker 名称确认。首次可用 `--worker` 和 `--account` 指定目标。稿件的「草稿 / 公开」状态决定发布范围。
 
 结束时用 `preview --stop` 关闭 CLI 启动的预览。

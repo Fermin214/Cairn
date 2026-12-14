@@ -1,4 +1,4 @@
-import { extractMarkdownMediaIds } from '@cairn/shared';
+import { markdownMedia } from '@cairn/shared';
 import type { LocalSettings, MoeriseNote } from '../contracts.ts';
 import { hash, StudioError } from './fs-utils.ts';
 import type { MediaLibrary } from './media.ts';
@@ -63,7 +63,7 @@ export async function importMoerise(ids: string[], settings: LocalSettings, libr
         const url = new URL(attachment.url, config.baseUrl);
         const headers = url.origin === new URL(config.baseUrl).origin ? { Authorization: `Bearer ${config.token}` } : undefined;
         const response = await request(fetcher, url.href, 'Moerise 配图', { headers });
-        const media = await library.image(Buffer.from(await response.arrayBuffer()), settings.r2);
+        const media = await library.image(Buffer.from(await response.arrayBuffer()));
         image = { mediaId: media.data.id, title: {} };
         break;
       } catch (error) {
@@ -89,14 +89,15 @@ export async function translate(text: string, config?: LocalSettings['translatio
   const response = await request(fetcher, `${canonicalBase(config.baseUrl)}/chat/completions`, '翻译服务', {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}) },
     body: JSON.stringify({ model: config.model, messages: [
-      { role: 'system', content: `Translate to idiomatic English. Keep Markdown structure, code, links, and media:<id> references unchanged. Return only the translated text, without a surrounding code fence.${styleNote}` },
+      { role: 'system', content: `Translate to idiomatic English. Keep Markdown structure, code, links, and image and video paths unchanged. Return only the translated text, without a surrounding code fence.${styleNote}` },
       { role: 'user', content: text },
     ] }),
   });
   const result = await response.json() as { choices?: { message: { content: string } }[] };
   const english = result.choices?.[0]?.message.content?.trim();
   if (!english) throw new StudioError(502, '翻译服务未返回正文');
-  if (extractMarkdownMediaIds(text).sort().join() !== extractMarkdownMediaIds(english).sort().join()) {
+  const paths = (body: string) => JSON.stringify(markdownMedia(body).map(({ src }) => src).sort());
+  if (paths(text) !== paths(english)) {
     throw new StudioError(502, '译文修改了媒体引用，请重新生成');
   }
   return english;

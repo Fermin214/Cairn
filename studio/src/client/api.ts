@@ -72,6 +72,7 @@ export function saveEntry<K extends Kind>(entry: SaveEntry<K>) {
   return api<Entry<K>>(entryPath(kind, key), 'PUT', { data, body, baseRevision: 'baseRevision' in entry ? baseRevision : revision });
 }
 export const mediaUrl = (id: string) => `/api/media/${encodeURIComponent(id)}/file`;
+export const assetUrl = (file: string) => `/api/assets/${encodeURIComponent(file)}?poster=1`;
 
 export function upload<T>(path: string, files: File[]) {
   const form = new FormData();

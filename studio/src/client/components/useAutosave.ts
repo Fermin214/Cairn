@@ -47,7 +47,7 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
     replace(next);
   }
   async function reload() {
-    try { loadDisk(await getEntry<K>(initial.kind as K, initial.key)); }
+    try { loadDisk(await getEntry<K>(initial.kind as K, committed.current.key)); }
     catch (error) { notify((error as Error).message, true); }
   }
   function markConflict() {
@@ -68,7 +68,7 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
       task.current = enqueue(async () => {
         setStatus('saving');
         try {
-          const stored = await (save ? save(input, previous, baseRevision) : saveEntry<K>({ ...input, baseRevision }));
+          const stored = await (save ? save(input, previous, baseRevision) : saveEntry<K>({ ...input, key: previous.saved ? previous.key : input.key, baseRevision }));
           committed.current = stored;
           written.current = snapshot;
           blocked.current = false;
@@ -94,11 +94,11 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
   useEffect(() => {
     let active = true;
     const unsubscribe = subscribeWorkspace(async event => {
-      if (event.kind !== 'workspace' && (event.kind !== initial.kind || event.key && event.key !== initial.key)) return;
+      if (event.kind !== 'workspace' && (event.kind !== initial.kind || event.key && event.key !== committed.current.key)) return;
       if (event.revision && event.revision === committed.current.revision) return;
       if (!committed.current.saved && !committed.current.revision) return;
       await task.current;
-      const disk = await getEntry<K>(initial.kind as K, initial.key).catch(() => undefined);
+      const disk = await getEntry<K>(initial.kind as K, committed.current.key).catch(() => undefined);
       if (!active || !disk || disk.revision === committed.current.revision) return;
       if (latest.current.dirty() || composing.current) markConflict();
       else loadDisk(disk);
@@ -115,7 +115,7 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
     if (changed() && !blocked.current) schedule();
     return () => clearTimeout(timer.current);
   }, [entry]);
-  return { entry, setEntry, flush, reload, status, conflict, overwrite: () => flush(false, true),
+  return { entry, setEntry, replace, flush, reload, status, conflict, overwrite: () => flush(false, true),
     saved: committed.current.saved, lastSaved: () => committed.current.saved ? committed.current : undefined,
     composition: {
       onCompositionStart: () => { composing.current = true; },

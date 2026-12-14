@@ -1,4 +1,3 @@
-import { trackIncompleteDraft } from '../components/incompleteDrafts.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Eye, Monitor, PanelRightClose, PanelRightOpen, Smartphone, Trash2, X } from 'lucide-react';
 import { homeContentBlocks, resolveHomeConfig, sectionVisibility, siteSchema } from '@cairn/shared/schemas';
@@ -140,7 +139,7 @@ async function saveHome(entry: Entry<'site'>, previous: Entry<'site'>, baseRevis
 function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNow: Entry<'now'> }) {
   const { overview, bilingual, notifyUndo, refresh, switchHint, clearSwitchHint, navigate } = useStudio();
   const workspaceId = overview!.workspaceId;
-  const isEmptySite = !overview?.profileReady && !overview?.hasContent && overview?.publication?.state === 'new';
+  const isEmptySite = !overview?.profileReady && !overview?.hasContent && !overview?.publication?.last;
 
   const [initialHint] = useState(() => switchHint);
   const [hashTarget] = useState(() => parseHashQuery());
@@ -414,8 +413,6 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     whisperMeta.current = data.whispers.map(item => ({ id: newKey('wsp'), saved: item }));
   });
   const now = useAutosave(initialNow, prepareNow, enqueue, undefined, entry => entry.data.some(item => isNowRowIncomplete(item, savedNowIds)));
-  useEffect(() => trackIncompleteDraft(overview!.contentDirectory, 'site', () => ({ data: site.entry.data }), site.reload), [overview?.contentDirectory, site.entry]);
-  useEffect(() => trackIncompleteDraft(overview!.contentDirectory, 'now', () => ({ data: now.entry.data, base: now.lastSaved() }), now.reload), [overview?.contentDirectory, now.entry]);
   const media = useEntries('media');
   const articles = useEntries('articles');
   const games = useEntries('games');

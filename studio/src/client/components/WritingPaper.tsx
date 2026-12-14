@@ -3,14 +3,13 @@ import type { ReactNode, Ref } from 'react';
 import { PanelRight } from 'lucide-react';
 import type { Locale } from '@cairn/shared';
 import { splitMarkdown } from '@cairn/shared/markdown';
-import type { Bilingual, PublishOptions } from '../../contracts.ts';
+import type { Bilingual } from '../../contracts.ts';
 import type { SaveStatus } from './useAutosave.ts';
 import type { useWritingUploads } from './useWritingUploads.ts';
 import { api } from '../api.ts';
 import { useStudio } from '../context.ts';
 import { MediaPickerModal } from './MediaPickerModal.tsx';
 import type { EditorHandle, MediaInsert } from './MarkdownEditor.tsx';
-import { usePublication } from './usePublication.tsx';
 import { AutoTextarea, Button, LanguageSwitch, SaveConflict, SaveState, TranslateButton } from './ui.tsx';
 import '../styles/writing.css';
 
@@ -20,8 +19,8 @@ const LazyEditor = lazy(preloadMarkdownEditor);
 
 export type PaperHandle = { addMedia(): void; locateMedia(id: string, locale: Locale): void };
 
-export function WritingPaper({ label, back, save, promote, previewPath, reload, status, body, updateBody, title, updateTitle, subtitle, updateSubtitle, meta, properties, onLanguage, initialLanguage = 'zh', uploads, composition, album = false, summary = false, conflict, overwrite, ref }: {
-  label: string; back?: () => void; save(): Promise<boolean>; promote?: PublishOptions['promote']; previewPath(): string | undefined;
+export function WritingPaper({ label, back, save, visibility, previewPath, reload, status, body, updateBody, title, updateTitle, subtitle, updateSubtitle, meta, properties, onLanguage, initialLanguage = 'zh', uploads, composition, album = false, summary = false, conflict, overwrite, ref }: {
+  label: string; back?: () => void; save(): Promise<boolean>; visibility?: ReactNode; previewPath(): string | undefined;
   reload(): Promise<void>; status: SaveStatus;
   uploads: ReturnType<typeof useWritingUploads>;
   body: Bilingual; updateBody(locale: Locale, text: string): void;
@@ -44,19 +43,7 @@ export function WritingPaper({ label, back, save, promote, previewPath, reload, 
   const [picker, setPicker] = useState<MediaInsert>();
   const [previewing, setPreviewing] = useState(false);
   const translation = useRef<Promise<void>>(undefined);
-  const publication = usePublication({ promote }, {
-    async beforePrepare() {
-      if (!await save()) return false;
-      if (promote && !previewPath()) throw new Error('请填写标题和正文');
-      return true;
-    },
-    async beforePublish() {
-      await translation.current;
-      return save();
-    },
-    reload,
-  });
-  const busy = previewing || publication.busy;
+  const busy = previewing;
   const mode = bilingual ? language : 'zh';
   const chosen = mode === 'split' ? active : mode;
   const chinese = splitMarkdown(body.zh ?? '');
@@ -103,7 +90,7 @@ export function WritingPaper({ label, back, save, promote, previewPath, reload, 
           {properties && <Button className={properties.open ? '' : 'text-button'} aria-expanded={properties.open} onClick={properties.toggle}>
             <PanelRight size={17} aria-hidden="true" />属性</Button>}
           <Button className="text-button" disabled={busy} onClick={() => void preview()}>预览</Button>
-          <Button primary disabled={busy} onClick={() => void publication.prepare()}>发布</Button>
+          {visibility}
         </div>
       </div>
       <SaveConflict conflict={conflict} reload={reload} overwrite={overwrite} />
@@ -133,6 +120,5 @@ export function WritingPaper({ label, back, save, promote, previewPath, reload, 
       {properties?.content}
     </div>
     {picker && <MediaPickerModal close={() => setPicker(undefined)} imagesOnly={!album} multiple trackUpload={uploads.track} select={picker} />}
-    {publication.dialog}
   </section>;
 }

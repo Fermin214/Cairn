@@ -142,7 +142,7 @@ export const publishedArticleSchema = z.object({
   title: localized,
   description: translations.default({}),
   subtitle: localized.optional(),
-  coverMediaId: id.optional(),
+  cover: text.optional(),
 });
 
 export const articleSchema = z.union([
@@ -150,11 +150,11 @@ export const articleSchema = z.union([
   publishedArticleSchema.extend({ status: z.literal('draft'), title: translations }),
 ]);
 
-export const gameSchema = z.object({
+const publishedGameSchema = z.object({
   id,
   title: localized,
   year: z.number().int().min(1970).max(9999),
-  status: publication,
+  status: z.literal('published').default('published'),
   goty: z.boolean().default(false),
   gotyQuote: localized.optional(),
   note: localized,
@@ -164,6 +164,7 @@ export const gameSchema = z.object({
   featured: z.boolean().default(false),
   order: z.number().int().default(0),
 });
+export const gameSchema = z.union([publishedGameSchema, publishedGameSchema.extend({ status: z.literal('draft'), title: translations, note: translations })]);
 
 const frame = z.object({
   mediaId: id,
@@ -179,7 +180,9 @@ export const publishedAlbumSchema = z.object({
   category: categoryId,
   title: localized,
   subtitle: localized.optional(),
-  coverMediaId: id.optional(),
+  description: translations.default({}),
+  date: date.optional(),
+  cover: text.optional(),
   featured: z.boolean().default(false),
   order: z.number().int().default(0),
 });
@@ -189,29 +192,29 @@ export const albumSchema = z.union([
   publishedAlbumSchema.extend({ status: z.literal('draft'), title: translations }),
 ]);
 
-export const noteSchema = z.object({
+const publishedNoteSchema = z.object({
   id,
   date,
-  status: publication,
+  status: z.literal('published').default('published'),
   text: localized,
   image: frame.optional(),
   sourceId: text.optional(),
 });
+export const noteSchema = z.union([publishedNoteSchema, publishedNoteSchema.extend({ status: z.literal('draft'), text: translations })]);
 
-const mediaFields = {
+export const mediaSchema = z.object({
   id,
-  status: publication,
+  file: asset,
+  url: url.optional(),
   width: z.number().int().positive(),
   height: z.number().int().positive(),
   hash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   objectKey: text.optional(),
   exif: text.optional(),
-};
-const mediaSource = z.union([z.object({ file: asset }), z.object({ url })]);
-export const mediaSchema = z.intersection(mediaSource, z.discriminatedUnion('kind', [
-  z.object({ ...mediaFields, kind: z.enum(['image', 'gif']) }),
-  z.object({ ...mediaFields, kind: z.literal('video'), posterMediaId: id, duration: z.number().positive() }),
-]));
+  kind: z.enum(['image', 'gif', 'video']),
+  posterMediaId: id.optional(),
+  duration: z.number().positive().optional(),
+}).refine(item => item.kind !== 'video' || !!item.posterMediaId && !!item.duration, '视频需要封面与时长');
 
 export const aboutSchema = localized;
 export type Site = z.infer<typeof siteSchema>;

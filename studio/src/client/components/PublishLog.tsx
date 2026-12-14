@@ -3,8 +3,8 @@ import type { PublishLogEntry } from '../../contracts.ts';
 import { useData } from '../context.ts';
 
 const stageLabels: Record<PublishLogEntry['stage'], string> = {
-  preparing: '检查候选', uploading: '上传媒体', deploying: '部署', verifying: '确认版本',
-  finalizing: '保存快照', done: '完成', failed: '发布失败', probe: '公网探测',
+  preparing: '检查发布内容', uploading: '上传媒体', deploying: '部署', verifying: '确认版本',
+  finalizing: '保存回执', done: '完成', failed: '发布失败', probe: '公网探测',
 };
 
 function PublishLog({ id }: { id: string }) {

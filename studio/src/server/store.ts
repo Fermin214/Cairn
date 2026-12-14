@@ -1,9 +1,9 @@
-import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import {
-  aboutSchema, albumSchema, articleImageIssue, articleSchema, ContentValidationError, extractMarkdownMediaIds, gameSchema, locales, localize,
-  mediaSchema, noteSchema, nowSchema, parseContent, siteSchema, splitMarkdown,
+  aboutSchema, albumSchema, articleImageIssue, articleSchema, bundleFiles, ContentValidationError, gameSchema, locales, localize,
+  mediaReferences, mediaSchema, noteSchema, nowSchema, parseBundle, parseContent, siteSchema, splitMarkdown, writeBundleFile,
 } from '@cairn/shared';
 import type { Site } from '@cairn/shared';
 import { collections, isWritingCollection, isWritingPage, writingPages } from '../contracts.ts';
@@ -40,7 +40,6 @@ export class ContentStore {
   private entries = new Map<string, Entry | undefined>();
   private keys = new Map<Collection, string[]>();
   private derived = new Map<string, { value: unknown } | { error: unknown }>();
-  private snapshots = new Map<string, ContentStore>();
 
   constructor(root: string, cached = false) { this.root = root; this.cached = cached; }
 
@@ -56,15 +55,6 @@ export class ContentStore {
     }
     if ('error' in result) throw result.error;
     return structuredClone(result.value) as T;
-  }
-
-  publishedSnapshot(target: string, input: string) {
-    if (!this.cached) return new ContentStore(input);
-    const previous = this.snapshots.get(target);
-    if (previous?.root === input) return previous;
-    const snapshot = new ContentStore(input, true);
-    this.snapshots.set(target, snapshot);
-    return snapshot;
   }
 
   invalidateDerived() {
@@ -118,8 +108,7 @@ export class ContentStore {
   files(kind: Kind, key: string) {
     const path = contentPath(kind, key);
     if (!isWritingPage(kind) && !isWritingCollection(kind)) return [path];
-    const bodies = locales.map(locale => `${path}/${locale}.md`);
-    return isWritingCollection(kind) ? [`${path}/meta.json`, ...bodies] : bodies;
+    return locales.map(locale => `${path}/${bundleFiles[locale]}`);
   }
 
   get<K extends Kind>(kind: K, key: string): Entry<K> | undefined {
@@ -130,21 +119,18 @@ export class ContentStore {
   }
 
   private read<K extends Kind>(kind: K, key: string): Entry<K> | undefined {
-    const [first] = this.files(kind, key);
-    const hasData = !isWritingPage(kind) && existsSync(this.path(first));
-    if (!hasData && kind !== 'now' && !isWritingPage(kind)) return;
-    const data = isWritingPage(kind) ? null : parseContent<unknown>(schemas[kind], hasData ? readJson(this.path(first)) : [], this.path(first));
-    let body: Bilingual | undefined;
-    let saved = hasData;
+    const [first, second] = this.files(kind, key);
+    const primary = readText(this.path(first));
+    if (primary === undefined && kind !== 'now' && !isWritingPage(kind)) return;
+    const saved = primary !== undefined;
     if (isWritingCollection(kind) || isWritingPage(kind)) {
-      const folder = contentPath(kind, key);
-      body = Object.fromEntries(locales.map(locale => {
-        const text = readText(this.path(`${folder}/${locale}.md`));
-        if (text !== undefined) saved = true;
-        return [locale, text ?? ''];
-      }));
+      const files = { zh: primary ?? '', en: readText(this.path(second)) ?? '' };
+      const bundle = parseBundle(key, files);
+      const data = isWritingPage(kind) ? null : parseContent<unknown>(schemas[kind], bundle.data, this.path(first));
+      return { kind, key, data, body: bundle.body, saved, revision: hash(canonicalJson(files)) } as Entry<K>;
     }
-    return { kind, key, data, body, saved, revision: hash(canonicalJson({ kind, key, data, body, saved })) } as Entry<K>;
+    const data = parseContent<unknown>(schemas[kind], saved ? readJson(this.path(first)) : [], this.path(first));
+    return { kind, key, data, saved, revision: hash(canonicalJson({ kind, key, data, saved })) } as Entry<K>;
   }
 
   getValid<K extends Collection>(kind: K, key: string) {
@@ -180,18 +166,19 @@ export class ContentStore {
     if (disk?.revision !== baseRevision) throw new StudioError(409, '文件已在外部修改', 'revision_conflict');
   }
 
-  save<K extends Kind>(kind: K, key: string, input: z.infer<typeof saveSchema>, moves?: z.infer<typeof categoryMoves>) {
+  save<K extends Kind>(kind: K, key: string, input: z.infer<typeof saveSchema>, moves?: z.infer<typeof categoryMoves>, frontmatter?: Bilingual): Entry<K> {
     const [file] = this.files(kind, key);
     this.checkRevision(kind, key, input.baseRevision);
     if (collections.some(collection => collection === kind) && !existsSync(this.path(file))) identifier.parse(key);
-    const data = schemas[kind].parse(input.data);
+    const writing = isWritingCollection(kind);
+    const data = schemas[kind].parse(writing && input.data && typeof input.data === 'object' ? { ...input.data, id: key } : input.data);
     if (data && 'id' in data && data.id !== key && data.id !== (this.get(kind, key)?.data as { id?: string } | undefined)?.id) {
       throw new StudioError(400, '新条目的标识须与文件名一致');
     }
     if (kind === 'site') {
       const site = data as Site;
       const migration = categoryMoves.optional().parse(moves);
-      const changes: { path: string; before: string; after: object }[] = [];
+      const changes: { path: string; before: string; after: Record<string, unknown> }[] = [];
       for (const [collection, field] of [['articles', 'articleCategories'], ['gallery', 'albumCategories']] as const) {
         const ids = new Set(site[field].map(category => category.id));
         for (const entry of this.list(collection)) {
@@ -206,7 +193,7 @@ export class ContentStore {
       const sitePath = this.path('site.json');
       const before = readText(sitePath);
       try {
-        for (const change of changes) this.writeJson(change.path, change.after);
+        for (const { path, before, after } of changes) this.writeText(path, writeBundleFile(after, 'zh', markdownBody(before), before));
         this.writeJson('site.json', site);
       } catch (error) {
         for (const { path, before } of changes) writeText(this.path(path), before);
@@ -219,11 +206,10 @@ export class ContentStore {
       const site = this.site();
       const categories = kind === 'articles' ? site.articleCategories : site.albumCategories;
       if (!categories.some(category => category.id === data.category)) throw new StudioError(400, '所选分类已不存在，请重新选择');
-      if (this.list(kind, true).some(entry => entry.key !== key && entry.data.slug === data.slug)) {
-        throw new StudioError(400, `自定义链接已被其他${kind === 'articles' ? '文章' : '影集'}使用，请换一个`);
-      }
+      if (existsSync(this.path(file)) && data.slug !== key) throw new StudioError(400, '请使用重命名修改自定义链接');
+      if (data.slug !== key && existsSync(this.path(contentPath(kind, data.slug)))) throw new StudioError(400, '自定义链接已被使用，请换一个');
     }
-    if (isWritingCollection(kind) && data && 'status' in data && data.status === 'published' && (input.body || kind === 'articles')) {
+    if (isWritingCollection(kind) && data && 'status' in data && data.status === 'published') {
       const existing = this.get(kind, key)?.body;
       const body = aboutSchema.parse(Object.fromEntries(locales.map(locale => [locale, markdownBody(input.body?.[locale] ?? existing?.[locale] ?? '').trim() || undefined])));
       if (kind === 'articles') for (const locale of this.site().bilingual ? locales : [body.zh ? 'zh' : 'en'] as const) {
@@ -231,18 +217,53 @@ export class ContentStore {
         if (issue) throw new StudioError(400, `${key}：${issue}`);
       }
     }
-    if (!isWritingPage(kind)) this.writeJson(file, data);
-    if (input.body && (isWritingCollection(kind) || isWritingPage(kind))) {
-      const folder = contentPath(kind, key);
+    if (isWritingCollection(kind) || isWritingPage(kind)) {
+      const destination = isWritingCollection(kind) && data && 'slug' in data ? data.slug as string : key;
+      const paths = this.files(kind, destination);
       for (const locale of locales) {
-        const text = input.body[locale];
-        if (text === undefined) continue;
-        const path = `${folder}/${locale}.md`;
-        if (text) this.writeText(path, text);
-        else this.removeFile(path);
+        const path = paths[locales.indexOf(locale)];
+        const previous = readText(this.path(path)) ?? '';
+        const body = input.body?.[locale] ?? markdownBody(previous);
+        const text = isWritingCollection(kind) ? writeBundleFile(data as Record<string, unknown>, locale, body, previous, frontmatter?.[locale])
+          : splitMarkdown(body).frontmatter ? body : `${splitMarkdown(previous).frontmatter}${body}`;
+        if (text || locale === 'zh' && (writing || input.body)) this.writeText(path, text);
+        else if (previous) this.removeFile(path);
       }
+      return this.get(kind, destination)!;
     }
+    this.writeJson(file, data);
     return this.get(kind, key)!;
+  }
+
+  addRedirects(redirects: Record<string, string>) {
+    if (!Object.keys(redirects).length) return;
+    const path = this.path('redirects.json');
+    const table = existsSync(path) ? z.record(z.string(), z.string()).parse(readJson(path)) : {};
+    for (const [source, target] of Object.entries(table)) if (redirects[target]) table[source] = redirects[target];
+    Object.assign(table, redirects);
+    for (const from of Object.keys(table)) if (from === table[from]) delete table[from];
+    this.writeJson('redirects.json', table);
+  }
+
+  rename(kind: 'articles' | 'gallery', key: string, slug: string, baseRevision?: string) {
+    this.checkRevision(kind, key, baseRevision);
+    const entry = this.get(kind, key);
+    if (!entry) throw new StudioError(404, '内容不存在');
+    if (key === slug) return entry;
+    schemas[kind].parse({ ...entry.data, id: slug, slug });
+    const from = contentPath(kind, key);
+    const to = contentPath(kind, slug);
+    if (existsSync(this.path(to))) throw new StudioError(400, '自定义链接已被使用，请换一个');
+    const games = kind === 'articles' ? this.list('games').filter(game => game.data.postId === key) : [];
+    const now = kind === 'articles' ? this.get('now', 'index')!.data : [];
+    const route = kind === 'articles' ? 'writing' : 'gallery';
+    this.addRedirects(Object.fromEntries(['', '/en'].map(prefix => [`${prefix}/${route}/${key}/`, `${prefix}/${route}/${slug}/`])));
+    renameSync(this.path(from), this.path(to));
+    this.invalidate(from);
+    this.invalidate(to);
+    for (const game of games) this.save('games', game.key, { data: { ...game.data, postId: slug } });
+    if (now.some(item => item.postId === key)) this.save('now', 'index', { data: now.map(item => item.postId === key ? { ...item, postId: slug } : item) });
+    return this.get(kind, slug)!;
   }
 
   remove(kind: Collection, key: string) {
@@ -298,10 +319,6 @@ export class ContentStore {
         const entry = media.get(id);
         if (!entry) continue;
         items.add(entry);
-        if (entry.data.kind === 'video') {
-          const poster = media.get(entry.data.posterMediaId);
-          if (poster) items.add(poster);
-        }
       }
     }
     return items;
@@ -313,25 +330,18 @@ export class ContentStore {
 
   private scanReferences() {
     const sources = new Map<string, Set<string>>();
-    const scan = (value: unknown, ids: Set<string>) => {
-      if (Array.isArray(value)) value.forEach(item => scan(item, ids));
-      else if (value && typeof value === 'object') {
-        for (const [key, item] of Object.entries(value)) {
-          if ((key === 'mediaId' || key.endsWith('MediaId')) && typeof item === 'string') ids.add(item);
-          scan(item, ids);
-        }
-      }
-    };
+    const media = this.list('media').map(entry => entry.data);
+    const byId = new Map(media.map(item => [item.id, item]));
+    const byFile = new Map(media.map(item => [item.file, item]));
     const visit = (directory: string) => {
       for (const file of list(directory)) {
         if (file.name.startsWith('.') || file.name === 'node_modules' || (directory === this.root && ['assets', 'projects', 'writing'].includes(file.name))) continue;
         const path = join(directory, file.name);
         if (file.isDirectory()) { visit(path); continue; }
         if (!file.isFile() || !/\.(json|md)$/i.test(file.name)) continue;
-        const ids = new Set<string>();
-        if (path === this.path('site.json')) scan(this.site(), ids);
-        else if (/\.json$/i.test(file.name)) scan(readJson(path), ids);
-        else for (const id of extractMarkdownMediaIds(markdownBody(readText(path)!))) ids.add(id);
+        const dir = relative(this.root, directory).split(sep).join('/');
+        const markdown = /\.md$/i.test(file.name);
+        const { ids } = mediaReferences(markdown ? null : readJson(path), markdown ? [readText(path)!] : [], dir, byId, byFile);
         if (ids.size) sources.set(relative(this.root, path).split(sep).join('/'), ids);
       }
     };

@@ -2,7 +2,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { articleSchema, contentDirectory, loadContent, nowSchema, resolveTranslation, signalParts, siteSchema, socialIcons } from '@cairn/shared';
+import { articleSchema, contentDirectory, loadContent, nowSchema, resolveTranslation, signalParts, siteSchema, socialIcons, writeBundleFile } from '@cairn/shared';
 
 const demo = contentDirectory(join('examples', 'content'));
 let fixture: string | undefined;
@@ -11,6 +11,14 @@ function write(path: string[], value: unknown) {
   const file = join(fixture!, ...path);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify(value));
+}
+
+function bundle(kind: string, slug: string, data: Record<string, unknown>, zh = '', en = '') {
+  const path = join(fixture!, kind, slug);
+  mkdirSync(path, { recursive: true });
+  writeFileSync(join(path, 'index.md'), writeBundleFile(data, 'zh', zh));
+  const translation = writeBundleFile(data, 'en', en);
+  if (translation) writeFileSync(join(path, 'index.en.md'), translation);
 }
 
 function blankSite() {
@@ -49,11 +57,7 @@ describe('public content', () => {
       { id: 'b', text: { zh: '读' } },
       { id: 'c', active: false, text: { zh: '新版《近况》' } },
     ]);
-    write(['articles', 'example', 'meta.json'], {
-      id: 'example', slug: 'example', category: 'essay', date: '2026-12-10', title: { zh: '示例' },
-      description: { zh: '简介' }, gameId: 'missing',
-    });
-    writeFileSync(join(directory, 'articles', 'example', 'zh.md'), '正文');
+    bundle('articles', 'example', { category: 'essay', date: '2026-12-10', title: { zh: '示例' }, description: { zh: '简介' } }, '正文');
     const loaded = loadContent(directory);
     expect(loaded.site.bilingual).toBe(false);
     expect(loaded.site).not.toHaveProperty('signatureMediaId');
@@ -87,13 +91,13 @@ describe('public content', () => {
   it('reports missing nested media references', () => {
     const directory = blankSite();
     write(['notes', 'note.json'], { id: 'note', date: '2026-12-10', text: { zh: '雨' }, image: { mediaId: 'missing', title: { zh: '雨' } } });
-    expect(() => loadContent(directory)).toThrow('notes/note: mediaId "missing"');
+    expect(() => loadContent(directory)).toThrow('media/missing: 找不到媒体或视频封面');
   });
 
   it('filters drafts and hides optional sections that have no published content', () => {
     const directory = blankSite();
     write(['notes', 'draft.json'], { id: 'draft', date: '2026-12-10', status: 'draft', text: { en: 'Draft' } });
-    write(['articles', 'draft', 'meta.json'], {
+    bundle('articles', 'draft', {
       id: 'draft', slug: 'draft', category: 'essay', date: '2026-12-10', status: 'draft', title: { en: 'Draft' }, description: { en: 'Draft' },
     });
     const content = loadContent(directory);
@@ -106,21 +110,19 @@ describe('public content', () => {
   it('loads all preview draft types and skips draft media whose local file is missing', () => {
     const directory = blankSite();
     const demoContent = loadContent(demo);
-    const image = { kind: 'image', width: 32, height: 20, status: 'draft' };
+    const image = { kind: 'image', width: 32, height: 20, };
     write(['media', 'draft-photo.json'], { ...image, id: 'draft-photo', file: 'draft.webp' });
     write(['media', 'missing.json'], { ...image, id: 'missing', file: 'missing.webp' });
-    mkdirSync(join(directory, '.cairn', 'media-staging'), { recursive: true });
-    writeFileSync(join(directory, '.cairn', 'media-staging', 'draft.webp'), 'draft bytes');
-    write(['gallery', 'draft-gallery', 'meta.json'], { id: 'draft-gallery', slug: 'draft-gallery', category: 'photo', status: 'draft', title: {} });
-    writeFileSync(join(directory, 'gallery/draft-gallery/zh.md'), '![照片](media:draft-photo)\n\n![缺图](media:missing)');
+    mkdirSync(join(directory, 'assets'), { recursive: true });
+    writeFileSync(join(directory, 'assets', 'draft.webp'), 'draft bytes');
+    bundle('gallery', 'draft-gallery', { category: 'photo', status: 'draft', title: {} }, '![照片](../../assets/draft.webp)\n\n![缺图](../../assets/missing.webp)');
     const { coverMediaId: _cover, postId: _post, ...game } = demoContent.games[0];
     write(['games', 'draft-game.json'], { ...game, status: 'draft' });
     write(['now.json'], [{ id: 'draft-now', text: { zh: '草稿近况' }, status: 'draft' }]);
     write(['notes', 'draft-note.json'], { id: 'draft-note', date: '2026-12-11', text: { zh: '草稿动态' }, status: 'draft' });
-    write(['articles', 'draft', 'meta.json'], {
+    bundle('articles', 'draft', {
       id: 'draft', slug: 'draft', category: 'essay', date: '2026-12-11', status: 'draft', title: {},
-    });
-    writeFileSync(join(directory, 'articles', 'draft', 'zh.md'), '这段正文也会作为摘要。');
+    }, '这段正文也会作为摘要。');
 
     vi.stubEnv('CAIRN_PREVIEW_DRAFTS', '1');
     try {
@@ -131,7 +133,7 @@ describe('public content', () => {
       expect(preview.games).toHaveLength(1);
       expect(preview.notes).toHaveLength(1);
       expect(preview.gallery[0].items.map(item => item.mediaId)).toEqual(['draft-photo']);
-      expect(preview.media.map(item => item.id)).toEqual(['draft-photo']);
+      expect([...preview.assetPaths.keys()]).toEqual(['draft.webp']);
       const production = loadContent(directory, { includeDrafts: false });
       for (const kind of ['articles', 'now', 'games', 'notes', 'gallery', 'media'] as const) expect(production[kind]).toEqual([]);
     } finally { vi.unstubAllEnvs(); }
@@ -141,8 +143,8 @@ describe('public content', () => {
     const directory = blankSite();
     const about = join(directory, 'pages', 'about');
     mkdirSync(about, { recursive: true });
-    writeFileSync(join(about, 'zh.md'), '\uFEFF---\r\ntags: [private]\r\n---\r\n你好。');
-    writeFileSync(join(about, 'en.md'), '---\ntags: [private]\n---\n\n');
+    writeFileSync(join(about, 'index.md'), '\uFEFF---\r\ntags: [private]\r\n---\r\n你好。');
+    writeFileSync(join(about, 'index.en.md'), '---\ntags: [private]\n---\n\n');
     const content = loadContent(directory);
     expect(content.sections.about).toBe(true);
     expect(resolveTranslation(content.about, 'en')).toEqual({ body: '你好。', locale: 'zh', fallback: true });
@@ -151,25 +153,21 @@ describe('public content', () => {
 
   it('preserves code indentation after stripping article frontmatter', () => {
     const directory = blankSite();
-    write(['articles', 'example', 'meta.json'], {
-      id: 'example', slug: 'example', category: 'essay', date: '2026-12-10', title: { zh: '示例' }, description: { zh: '代码' },
-    });
     const code = '    const value = 1;\n    console.log(value);\n';
-    writeFileSync(join(directory, 'articles', 'example', 'zh.md'), `---\ntags: [private]\n---\n${code}`);
+    bundle('articles', 'example', { category: 'essay', date: '2026-12-10', title: { zh: '示例' } }, code);
     expect(loadContent(directory).articles[0].body.zh).toBe(code);
   });
 
   it('derives album photos, videos, captions and cover from bilingual Markdown', () => {
     const directory = blankSite();
     const image = { kind: 'image', width: 800, height: 600, url: 'https://media.example/image.jpg', exif: '35mm' };
-    write(['media', 'public.json'], { ...image, id: 'public' });
-    write(['media', 'english.json'], { ...image, id: 'english' });
+    write(['media', 'public.json'], { ...image, id: 'public', file: 'public.jpg' });
+    write(['media', 'english.json'], { ...image, id: 'english', file: 'english.jpg' });
     write(['media', 'clip.json'], {
-      id: 'clip', kind: 'video', width: 1920, height: 1080, url: 'https://media.example/clip.mp4', duration: 3, posterMediaId: 'public',
+      id: 'clip', file: 'clip.mp4', kind: 'video', width: 1920, height: 1080, url: 'https://media.example/clip.mp4', duration: 3, posterMediaId: 'public',
     });
-    write(['gallery', 'essay', 'meta.json'], { id: 'essay', slug: 'essay', category: 'photo', title: { zh: '影集' } });
-    writeFileSync(join(directory, 'gallery/essay/zh.md'), '---\ntags: [private]\n---\n---\n\n![石阶][stairs]\n\n---\n\n![小溪](media:clip)\n\n[stairs]: media:public "午后"');
-    writeFileSync(join(directory, 'gallery/essay/en.md'), '![Steps](media:public "Afternoon")\n\n![](media:english)');
+    bundle('gallery', 'essay', { category: 'photo', title: { zh: '影集' } }, '![石阶][stairs]\n\n---\n\n![小溪](../../assets/clip.mp4)\n\n[stairs]: ../../assets/public.jpg "午后"',
+      '![Steps](../../assets/public.jpg "Afternoon")\n\n![](../../assets/english.jpg)');
     const { site, gallery: [album] } = loadContent(directory);
     expect(album.coverMediaId).toBe('public');
     expect(album.items.map(item => item.mediaId)).toEqual(['public', 'clip', 'english']);
@@ -179,28 +177,24 @@ describe('public content', () => {
     expect(loadContent(directory).site.showReadTime).toBe(false);
   });
 
-  it('skips drafts and videos with draft posters in published albums, including the cover', () => {
+  it('publishes only actual references, including the video poster and an unregistered cover', () => {
     const directory = blankSite();
     const image = { kind: 'image', width: 800, height: 600, url: 'https://media.example/image.jpg' };
-    write(['media', 'draft.json'], { ...image, id: 'draft', status: 'draft' });
-    write(['media', 'photo.json'], { ...image, id: 'photo' });
-    write(['media', 'clip.json'], {
-      id: 'clip', kind: 'video', width: 1920, height: 1080, url: 'https://media.example/clip.mp4', duration: 3, posterMediaId: 'draft',
-    });
-    write(['gallery', 'essay', 'meta.json'], { id: 'essay', slug: 'essay', category: 'photo', title: { zh: '影集' }, coverMediaId: 'clip' });
-    const path = join(directory, 'gallery/essay/zh.md');
-    const body = '![草稿](media:draft)\n\n![视频](media:clip)\n\n正文 ![照片](media:photo)';
-    writeFileSync(path, body);
-
-    const [album] = loadContent(directory).gallery;
-    expect(album.coverMediaId).toBe('photo');
-    expect(album.items.map(item => item.mediaId)).toEqual(['photo']);
-    const [preview] = loadContent(directory, { includeDrafts: true }).gallery;
-    expect(preview.coverMediaId).toBe('clip');
-    expect(preview.items.map(item => item.mediaId)).toEqual(['draft', 'clip', 'photo']);
-
-    writeFileSync(path, `${body}\n\n![缺图](media:missing)`);
-    expect(() => loadContent(directory)).toThrow('gallery/essay: 正文找不到已发布的媒体「missing」');
+    write(['media', 'poster.json'], { ...image, id: 'poster', file: 'poster.jpg' });
+    write(['media', 'unused.json'], { ...image, id: 'unused', file: 'unused.jpg' });
+    write(['media', 'clip.json'], { id: 'clip', file: 'clip.mp4', kind: 'video', width: 1920, height: 1080,
+      url: 'https://media.example/clip.mp4', duration: 3, posterMediaId: 'poster' });
+    mkdirSync(join(directory, 'assets'));
+    writeFileSync(join(directory, 'assets', '封面.jpg'), 'local image');
+    const data = { category: 'photo', title: { zh: '影集' }, cover: '../../assets/%E5%B0%81%E9%9D%A2.jpg', featured: true, order: 7 };
+    bundle('gallery', 'essay', data, '![视频](../../assets/clip.mp4)');
+    const { gallery: [album], media, assetPaths } = loadContent(directory);
+    expect(album).toMatchObject({ coverMediaId: '封面.jpg', featured: true, order: 7 });
+    expect(album.items.map(item => item.mediaId)).toEqual(['clip']);
+    expect(media.map(item => item.id)).toEqual(['clip', 'poster']);
+    expect([...assetPaths.keys()]).toEqual(['封面.jpg']);
+    bundle('gallery', 'essay', data, '![缺图](../../assets/missing.jpg)');
+    expect(() => loadContent(directory)).toThrow('assets/missing.jpg: 找不到媒体文件');
   });
 
   it('loads legacy site settings with default categories', () => {
@@ -226,20 +220,18 @@ describe('public content', () => {
     write(['site.json'], site);
     const article = { id: 'example', slug: 'example', date: '2026-12-10', title: { en: 'Title' }, description: { en: 'Text' } };
     const album = { id: 'example', slug: 'example', title: { en: 'Album' } };
-    write(['articles', 'example', 'meta.json'], { ...article, category: 'essay' });
-    writeFileSync(join(directory, 'articles', 'example', 'en.md'), 'Example');
+    bundle('articles', 'example', { ...article, category: 'essay' }, '', 'Example');
     expect(() => loadContent(directory)).toThrow('articles/example: unknown category "essay"');
-    write(['articles', 'example', 'meta.json'], { ...article, category: 'field-notes' });
-    write(['gallery', 'example', 'meta.json'], { ...album, category: 'photo' });
-    writeFileSync(join(directory, 'gallery/example/en.md'), '![Image](media:media)');
+    bundle('articles', 'example', { ...article, category: 'field-notes' }, '', 'Example');
+    bundle('gallery', 'example', { ...album, category: 'photo' }, '', 'Gallery');
     expect(() => loadContent(directory)).toThrow('gallery/example: unknown category "photo"');
-    write(['gallery', 'example', 'meta.json'], { ...album, category: 'night' });
-    write(['media', 'media.json'], { id: 'media', kind: 'image', width: 800, height: 600, url: 'https://media.example/image.jpg' });
+    bundle('gallery', 'example', { ...album, category: 'night' }, '', 'Gallery');
+    write(['media', 'media.json'], { id: 'media', file: 'photo.jpg', kind: 'image', width: 800, height: 600, url: 'https://media.example/image.jpg' });
     write(['notes', 'note.json'], { id: 'note', date: '2026-12-10', text: { en: 'Note' } });
     mkdirSync(join(directory, 'pages', 'projects'), { recursive: true });
-    writeFileSync(join(directory, 'pages', 'projects', 'en.md'), '## Project\n\n[Read more](https://example.com)');
+    writeFileSync(join(directory, 'pages', 'projects', 'index.en.md'), '## Project\n\n[Read more](https://example.com)');
     mkdirSync(join(directory, 'pages', 'about'), { recursive: true });
-    writeFileSync(join(directory, 'pages', 'about', 'en.md'), 'About');
+    writeFileSync(join(directory, 'pages', 'about', 'index.en.md'), 'About');
     const loaded = loadContent(directory);
     expect(loaded.sections).toEqual({ writing: true, games: true, gallery: true, notes: false, projects: false, about: false });
     expect(loaded.articles[0].category).toBe('field-notes');

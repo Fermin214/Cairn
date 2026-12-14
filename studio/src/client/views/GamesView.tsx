@@ -3,7 +3,7 @@ import type { Game } from '@cairn/shared';
 import type { Entry } from '../../contracts.ts';
 import { entryPath } from '../api.ts';
 import { useData, useEntries, useEntryOrder, useEntrySelection, useStudio } from '../context.ts';
-import { DeleteButton, Publication, RowDelete } from '../components/EntryControls.tsx';
+import { DeleteButton, Publication, PublicationSwitch, RowDelete } from '../components/EntryControls.tsx';
 import { InlineCopy } from '../components/InlineCopy.tsx';
 import { MediaThumb } from '../components/MediaPickerModal.tsx';
 import { CoverFrame } from '../components/CoverFrame.tsx';
@@ -24,7 +24,7 @@ function GameEditor({ initial, close }: { initial: Entry<'games'>; close(): void
   const prepare = (entry: Entry<'games'>) => ({ ...entry, data: { ...entry.data, title: optionalText(entry.data.title) ?? {}, note: optionalText(entry.data.note) ?? {}, gotyQuote: optionalText(entry.data.gotyQuote) } });
   const pending = useAutosave(initial, value => initial.saved ? prepare(value) : undefined);
   const { entry, setEntry } = pending;
-  const { bilingual } = useStudio();
+  const { bilingual, notify } = useStudio();
   const [locale, language] = useLanguageChoice(bilingual);
   const media = useEntries('media');
   const articles = useEntries('articles');
@@ -51,6 +51,10 @@ function GameEditor({ initial, close }: { initial: Entry<'games'>; close(): void
       <Check label="标记年度游戏" value={data.goty} onChange={goty => update({ goty })} />
       {data.goty && <Localized label="年度寄语" value={data.gotyQuote} lines={1} onChange={gotyQuote => update({ gotyQuote })} translate />}
       <Check label="首页精选" value={data.featured} onChange={featured => update({ featured })} />
+      <PublicationSwitch value={data.status} onChange={status => {
+        if (status === 'published' && (!optionalText(data.title) || !optionalText(data.note))) { notify('公开前请填写游戏名称和短评', true); return; }
+        update({ status });
+      }} />
       <div className="split modal-actions">
         <span>{entry.saved && <DeleteButton title={showText(data.title)} published={data.status === 'published'} disabled={busy} remove={() => void action.remove(entry, close)} />}</span>
         <div className="actions">{initial.saved ? <><SaveConflict {...pending} /><SaveState status={busy ? 'saving' : pending.status} retry={() => void save()} />

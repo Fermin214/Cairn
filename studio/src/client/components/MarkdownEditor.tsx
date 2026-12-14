@@ -10,19 +10,19 @@ import { NodeSelection, Plugin } from '@milkdown/kit/prose/state';
 import type { EditorState } from '@milkdown/kit/prose/state';
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view';
 import { $prose } from '@milkdown/kit/utils';
-import { markdownMediaId, missingImageName, splitMarkdown } from '@cairn/shared/markdown';
+import { bundleMediaPath, mediaReferenceFile, missingImageName, splitMarkdown } from '@cairn/shared/markdown';
 import type { Media } from '@cairn/shared';
 import type { MediaImportResult } from '../../contracts.ts';
-import { importMedia, importSingleMedia, mediaImportMessage, mediaUrl } from '../api.ts';
+import { assetUrl, importMedia, importSingleMedia, mediaImportMessage } from '../api.ts';
 import { useStudio } from '../context.ts';
 import { EditorToolbar, slashMenu } from './EditorFormat.tsx';
 
 export type MediaInsert = (items: Media[]) => void;
-export type EditorHandle = { pick(): void; locate(id: string): void };
+export type EditorHandle = { pick(): void; locate(file: string): void };
 type TrackUpload = (task: Promise<boolean>) => void;
 const feature = Crepe.Feature;
 const external = 'cairn-content';
-const mediaAttrs = (item: Media) => ({ src: `media:${item.id}`, alt: '' });
+const mediaAttrs = (item: Media) => ({ src: bundleMediaPath(item.file), alt: '' });
 
 export function MarkdownEditor({ value, onChange, english, video, pickMedia, trackUpload, ref }: {
   value: string; onChange(value: string): void; english: boolean; video: boolean; pickMedia(insert: MediaInsert): void;
@@ -57,10 +57,10 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
     });
   }
 
-  useImperativeHandle(ref, () => ({ pick, locate(mediaId) {
+  useImperativeHandle(ref, () => ({ pick, locate(file) {
     const view = context.current?.get(editorViewCtx);
     view?.state.doc.descendants((node, position) => {
-      if (node.attrs.src !== `media:${mediaId}`) return;
+      if (typeof node.attrs.src !== 'string' || mediaReferenceFile(node.attrs.src, 'pages/about') !== file) return;
       const element = view.nodeDOM(position);
       if (element instanceof HTMLElement) element.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
       return false;
@@ -81,15 +81,15 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
         [feature.CodeMirror]: { theme: [], searchPlaceholder: '搜索语言', copyText: '复制', noResultText: '没有匹配的语言' },
         [feature.ImageBlock]: {
           onUpload(file) {
-            const task = importSingleMedia(file).then(item => { latest.current.refresh(); return `media:${item.id}`; })
+            const task = importSingleMedia(file).then(item => { latest.current.refresh(); return bundleMediaPath(item.file); })
               .catch(error => { latest.current.notify(error.message, true); return ''; });
             latest.current.trackUpload(task.then(src => new Promise<boolean>(resolve => setTimeout(() => resolve(!!src), 0))));
             return task;
           },
           proxyDomURL(url) {
             if (missingImageName(url)) return 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-            const id = markdownMediaId(url);
-            return id === undefined ? url : `${mediaUrl(id)}${video ? '?poster=1' : ''}`;
+            const file = mediaReferenceFile(url, 'pages/about');
+            return file ? assetUrl(file) : url;
           },
           blockUploadButton: '上传图片', inlineUploadButton: '上传图片', blockConfirmButton: '插入',
           blockCaptionPlaceholderText: '图片说明', blockUploadPlaceholderText: '或粘贴图片地址', inlineUploadPlaceholderText: '或粘贴图片地址',
@@ -198,7 +198,7 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
                 view.state.doc.descendants((current, start) => { if (current === node) position = start; });
                 latest.current.refresh();
                 if (position === undefined) return false;
-                view.dispatch(view.state.tr.setNodeMarkup(position, undefined, { ...node.attrs, src: `media:${item.id}` }));
+                view.dispatch(view.state.tr.setNodeMarkup(position, undefined, { ...node.attrs, src: bundleMediaPath(item.file) }));
                 return true;
               }).catch(error => { latest.current.notify(error.message, true); return false; }).finally(() => { button.disabled = false; }));
             };

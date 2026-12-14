@@ -162,11 +162,12 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
     get: ['读取工作稿，单页可省略 id。外观用 kind: appearance。', { kind: 'articles', id: 'hello-world' }],
     read: ['读取选区对应的字段。', { target: { kind: 'site', field: 'greeting', locale: 'zh' } }],
     save: ['直接保存工作稿。data 是完整结构化内容，body 可传 zh/en Markdown；外观用 kind: appearance 和 colors、typography、density、customCss 或 css。', { kind: 'notes', id: 'first-note', data: { id: 'first-note', text: { zh: '一条动态' }, date: '2026-12-14', status: 'draft' } }],
+    rename: ['修改文章或影集的 slug，同时保留旧网址跳转。', { kind: 'articles', id: 'old-slug', slug: 'new-slug' }],
     delete: ['删除内容或从本机移除媒体。', { kind: 'notes', id: 'first-note' }],
     reorder: ['按完整 ID 列表排序游戏或影集。', { kind: 'games', ids: ['first-game', 'second-game'] }],
     'import-media': ['导入作者指定的本机媒体文件，接受完整路径或已绑定 Obsidian 库内的相对路径。', { path: '附件/封面.jpg' }],
     'import-notes': ['列出已绑定 Obsidian 库中的笔记，传 paths 扫描，传 rows 后导入。每行可填 path、category、date 和 slug。', { paths: ['文章/旅行.md'] }],
-    'publish-check': ['查看发布清单，可选传 worker 和 accountId 指定目标。', {}],
+    'publish-plan': ['查看全站发布清单，可选传 worker 和 accountId 指定目标。', {}],
     preview: ['打开或刷新本机预览。', { route: 'en/writing/hello-world', refresh: true }],
     selection: ['读取作者主动分享的页面选区，也可传 clear 清除。', {}],
     preferences: ['读取或直接保存四个分区的 Markdown，保存时传完整 raw。', { subaction: 'get' }],
@@ -198,6 +199,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
           if (!data.target) throw new Error('请提供 args.target。');
           result = await run('GET', `/target?${new URLSearchParams({ target: JSON.stringify(data.target) })}`); break;
         case 'save': result = kind === 'appearance' ? await run('PATCH', '/appearance', data) : await run('PUT', entry(), data); break;
+        case 'rename': result = await run('POST', `${entry()}/rename`, { slug: data.slug, baseRevision: data.baseRevision }); break;
         case 'delete': result = kind === 'media' ? await run('POST', '/media/remove-local', [key]) : await run('DELETE', entry()); break;
         case 'reorder':
           if (kind !== 'games' && kind !== 'gallery') throw new Error('args.kind 须为 games 或 gallery。');
@@ -209,10 +211,10 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
           if (!data.paths && !data.rows) { result = await run('GET', '/obsidian/paths'); break; }
           const rows = data.rows as { path: string }[] | undefined;
           const scan = await run('POST', '/obsidian/scan', { paths: data.paths ?? rows?.map(row => row.path) }) as { id: string };
-          result = rows ? await run('POST', '/obsidian/apply', { id: scan.id, rows, redirects: data.redirects, acceptSuggestions: data.acceptSuggestions }) : scan;
+          result = rows ? await run('POST', '/obsidian/apply', { id: scan.id, rows, acceptSuggestions: data.acceptSuggestions }) : scan;
           break;
         }
-        case 'publish-check': result = await run('POST', '/publish/plan', Object.keys(data).length ? data : undefined); break;
+        case 'publish-plan': result = await run('POST', '/publish/plan', Object.keys(data).length ? data : undefined); break;
         case 'preview': {
           const { stop, ...options } = data;
           result = stop ? await run('DELETE', '/preview', { session }) : await run('POST', '/preview', { ...options, session }); break;

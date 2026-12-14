@@ -2,14 +2,15 @@ import assert from 'node:assert/strict';
 import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { exampleContentDirectory, loadContent, repositoryRoot } from '@cairn/shared';
+import { bundleMediaPath, exampleContentDirectory, loadContent, parseMarkdownFile, repositoryRoot, writeBundleFile } from '@cairn/shared';
 import { chromium } from 'playwright';
 import type { Browser, BrowserContextOptions, Locator, Page } from 'playwright';
 import { workspaceHeader } from '../src/contracts.ts';
 import type { MediaImportResult } from '../src/contracts.ts';
 import { createApp } from '../src/server/app.ts';
 import { hash } from '../src/server/fs-utils.ts';
-import { recordReceipt, snapshotPath } from '../src/server/publication-state.ts';
+import { CloudflareClient } from '../src/server/cloudflare.ts';
+import { planPublish } from '../src/server/publish.ts';
 import { ContentStore } from '../src/server/store.ts';
 
 const examples = join(repositoryRoot, 'examples', 'content');
@@ -29,13 +30,9 @@ const account = { id: '0123456789abcdef'.repeat(2), name: '测试账号' };
 const worker = 'fixture-site';
 const deployment = '19cf36aa-4536-4afb-8947-84498b449a26';
 async function publishDialog(page: Page) {
+  await button(page, '发布').click();
   const dialog = page.getByRole('dialog');
-  await button(dialog, '查看清单').click();
-  const prepared = page.waitForResponse(response => response.url().endsWith('/api/publish/prepare'), { timeout: 45_000 });
-  await button(dialog, '生成预览').click();
-  const response = await prepared;
-  assert(response.ok(), await response.text());
-  await button(dialog, '确认发布').waitFor({ timeout: 45_000 });
+  await button(dialog, '确认发布').waitFor();
   return dialog;
 }
 
@@ -157,31 +154,51 @@ try {
     await utimes(metadata, time, time);
     await utimes(join(directory, 'assets', file), time, time);
   }
-  await cp(examples, store.path(`${snapshotPath(account.id, worker)}/snapshots/${deployment}/input`), { recursive: true });
-  recordReceipt(store, { id: deployment, accountId: account.id, worker, versionId: deployment, url: store.site().url, time: '2026-12-12T00:00:00Z', program: 'fixture', routes: [], media: [] });
+  const target = { accountId: account.id, worker };
+  const targetKey = `${account.id}:${worker}`;
+  const baseline = planPublish(store, target);
+  await mkdir(store.path('.cairn'), { recursive: true });
+  await writeFile(store.path('.cairn/publication.json'), JSON.stringify({ lastTarget: targetKey, targets: {
+    [targetKey]: { ...target, versionId: deployment.replaceAll('-', ''), url: store.site().url, publishedAt: '2026-12-12T00:00:00Z',
+      items: Object.fromEntries(baseline.changes.map(change => [change.key, 'previous'])), remoteObjectKeys: [] },
+  } }));
   const picture = await readFile(join(examples, 'assets', 'pine.jpg'));
-  const article = join(directory, 'articles/quiet-web-reading/zh.md');
+  const article = join(directory, 'articles/quiet-web-reading/index.md');
   const frontmatter = '---\ntags: [观测]\n---\n';
+  const articleData = store.get('articles', 'quiet-web-reading')!.data;
+  const articleFile = (body: string) => writeBundleFile(articleData, 'zh', body, frontmatter);
   const table = '| 景物 | 时间 |\n| --- | --- |\n| [松枝](https://cairn.example/) | **傍晚** |';
-  const sample = `${frontmatter}## 夜读\n\n这里有 **粗体**、*斜体* 与 \`行内代码\`。\n\n> 纸上有一间安静的屋子。\n\n${table}\n\n\`\`\`ts\nconst light = "pine";\n\`\`\`\n\n![松枝](media:pine)\n\n继续正文。`;
-  await writeFile(article, sample);
+  const sample = `## 夜读\n\n这里有 **粗体**、*斜体* 与 \`行内代码\`。\n\n> 纸上有一间安静的屋子。\n\n${table}\n\n\`\`\`ts\nconst light = "pine";\n\`\`\`\n\n![松枝](../../assets/pine.jpg)\n\n继续正文。`;
+  await writeFile(article, articleFile(sample));
   const aboutPath = join(directory, 'pages/about');
-  const aboutChinese = await readFile(join(aboutPath, 'zh.md'), 'utf8');
+  const aboutChinese = await readFile(join(aboutPath, 'index.md'), 'utf8');
   const englishHeader = '---\ntags: [original-english]\n---\n';
-  await writeFile(join(aboutPath, 'zh.md'), frontmatter + aboutChinese);
-  const aboutEnglish = await readFile(join(aboutPath, 'en.md'), 'utf8');
-  await writeFile(join(aboutPath, 'en.md'), `${englishHeader}${aboutEnglish}\n\n| | |\n| --- | --- |\n| Legacy | row |\n`);
-  const englishArticle = join(directory, 'articles/quiet-web-reading/en.md');
+  await writeFile(join(aboutPath, 'index.md'), frontmatter + aboutChinese);
+  const aboutEnglish = await readFile(join(aboutPath, 'index.en.md'), 'utf8');
+  await writeFile(join(aboutPath, 'index.en.md'), `${englishHeader}${aboutEnglish}\n\n| | |\n| --- | --- |\n| Legacy | row |\n`);
+  const englishArticle = join(directory, 'articles/quiet-web-reading/index.en.md');
   const articleEnglishSource = await readFile(englishArticle, 'utf8');
   await rm(englishArticle);
   const pendingNote = join(directory, 'notes/2026-12-08.json');
   const note = JSON.parse(await readFile(pendingNote, 'utf8'));
   await writeFile(pendingNote, JSON.stringify({ ...note, status: 'draft', image: { mediaId: 'note-photo', title: {} } }));
   for (const id of ['note-photo', 'unused-photo']) {
-    await writeFile(join(directory, 'media', `${id}.json`), JSON.stringify({ id, file: 'pine.jpg', kind: 'image', width: 1200, height: 1200, status: 'draft' }));
+    await writeFile(join(directory, 'assets', `${id}.jpg`), picture);
+    await writeFile(join(directory, 'media', `${id}.json`), JSON.stringify({ id, file: `${id}.jpg`, kind: 'image', width: 1200, height: 1200 }));
   }
   app = await createApp({ directory, clientDirectory: join(repositoryRoot, 'studio/dist/client'), ffmpeg: false,
-    accounts: async () => [account], deploy: async () => ({ stdout: `Current Version ID: ${deployment}\nDeploy complete` }),
+    accounts: async () => [account], cloudflare: new CloudflareClient(async input => {
+      const endpoint = String(input);
+      const result = endpoint.endsWith('/deployments') ? { deployments: [{ versions: [{ version_id: deployment, percentage: 100 }] }] }
+        : endpoint.endsWith('/assets-upload-session') ? { jwt: 'upload-token', buckets: [] } : { deployment_id: deployment };
+      return Response.json({ success: true, result });
+    }, async () => 'fixture-token'),
+    build: async (_command, args) => {
+      const output = args.at(-1)!;
+      await mkdir(output, { recursive: true });
+      await writeFile(join(output, 'index.html'), '<h1>Cairn</h1>');
+      return { stdout: '', stderr: '' };
+    },
     fetcher: async (input, init) => {
       const url = new URL(String(input));
       if (url.pathname.endsWith('chat/completions')) {
@@ -236,31 +253,6 @@ try {
       await shot.context().close();
     }
   }
-  const originalNow = store.get('now', 'index')!.data;
-  const source = store.get('articles', 'quiet-web-reading')!;
-  store.save('articles', 'dependency-fixture', { data: { ...source.data, id: 'dependency-fixture', slug: 'dependency-fixture', title: { zh: '尚未公开的手记' }, status: 'draft' }, body: { zh: '正文' } });
-  store.save('now', 'index', { data: [{ id: 'dependency-update', active: false, status: 'published', text: { zh: '下一篇手记' }, postId: 'dependency-fixture' }, ...originalNow] });
-  const dependency = await open({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
-  await view(dependency, 'overview');
-  await button(dependency, '发布').click();
-  const dependencyDialog = dependency.getByRole('dialog');
-  await button(dependencyDialog, '查看清单').click();
-  await dependencyDialog.getByRole('checkbox', { name: /下一篇手记/ }).check();
-  await button(dependencyDialog, '生成预览').click();
-  const decision = dependencyDialog.getByLabel(/下一篇手记 引用/);
-  await decision.waitFor();
-  await decision.selectOption('remove');
-  await capture(dependency, '1440-dark-dependency-choice');
-  await button(dependencyDialog, '生成预览').click();
-  await button(dependencyDialog, '确认发布').waitFor({ timeout: 45_000 });
-  await dependencyDialog.getByText(/下一篇手记.*解除引用/).waitFor();
-  await capture(dependency, '1440-dark-dependency-candidate');
-  const discarded = dependency.waitForResponse(response => response.request().method() === 'DELETE' && response.url().includes('/publish/candidate/'));
-  await button(dependencyDialog, '关闭').click();
-  await discarded;
-  await dependency.context().close();
-  store.remove('articles', 'dependency-fixture');
-  store.save('now', 'index', { data: originalNow });
   const stopped = await app.inject({ method: 'DELETE', url: '/api/preview', headers: sameOrigin });
   assert.equal(stopped.statusCode, 200, stopped.body);
 
@@ -271,7 +263,6 @@ try {
     await nav.getByRole('link', { name: '概览' }).waitFor();
     assert.deepEqual(await nav.getByRole('link').allTextContents(), navigation);
     assert.equal(await nav.getByRole('list').count(), 4);
-    await page.locator('.pending-list').getByText('动态 · 草稿', { exact: true }).waitFor();
     assert.equal(await page.getByRole('checkbox').count(), 0);
     assert.equal(await page.locator('.recent-link[href^="#media/"]').count(), 0);
     await page.locator('.creation-rhythm > span').last().hover();
@@ -279,8 +270,7 @@ try {
     if (colorScheme === 'dark') {
       await button(page, '发布').click();
       const dialog = page.getByRole('dialog');
-      await button(dialog, '查看清单').click();
-      await button(dialog, '生成预览').hover();
+      await button(dialog, '确认发布').hover();
       await capture(page, '1920-dark-publish-dialog');
       await button(dialog, '关闭').click();
     }
@@ -295,7 +285,7 @@ try {
     const prose = field(page, '正文');
     const grid = prose.locator('.milkdown-table-block table.children');
     await grid.waitFor();
-    await prose.locator('img[src="/api/media/pine/file"]').waitFor();
+    await prose.locator('img[src="/api/assets/pine.jpg?poster=1"]').waitFor();
     assert.equal(await prose.locator('blockquote').evaluate(quote => getComputedStyle(quote).paddingInlineStart), '16px');
     assert.equal(await prose.locator('.milkdown-code-block').count(), 1);
     assert.equal(await grid.getByRole('link', { name: '松枝' }).getAttribute('href'), 'https://cairn.example/');
@@ -433,7 +423,7 @@ try {
   unblock();
   assert((await finalWrite).ok());
   const draft = (await folders()).find(key => !before.includes(key))!;
-  assert.equal((await readFile(join(directory, 'articles', draft, 'zh.md'), 'utf8')).trim(), '开始落笔。');
+  assert.equal(parseMarkdownFile(await readFile(join(directory, 'articles', draft, 'index.md'), 'utf8')).body.trim(), '开始落笔。');
   await field(page, '摘要').fill('本地草稿');
   const savedSummary = put(page);
   await body.press('Control+s');
@@ -510,19 +500,19 @@ try {
   await articleEnglish.press('Control+s');
   await bilingualWrite;
   const draftPath = join(directory, 'articles', draft);
-  const droppedMarkdown = await readFile(join(draftPath, 'zh.md'), 'utf8');
+  const droppedMarkdown = await readFile(join(draftPath, 'index.md'), 'utf8');
   assert.match(droppedMarkdown, /开始落笔。[\s\S]*中文对照补记。/);
-  assert.match(droppedMarkdown, /!\[\]\(media:media-[\da-f]+\)/);
+  assert.match(droppedMarkdown, /!\[\]\(\.\.\/\.\.\/assets\/media-[\da-f]+\.webp\)/);
   assert.doesNotMatch(droppedMarkdown, /观测站/);
-  assert.doesNotMatch(await readFile(join(draftPath, 'zh.md'), 'utf8'), /English/);
-  assert.match(await readFile(join(draftPath, 'en.md'), 'utf8'), /A separate English manuscript.[\s\S]*English comparison note./);
-  assert.doesNotMatch(await readFile(join(draftPath, 'en.md'), 'utf8'), /中文/);
+  assert.doesNotMatch(await readFile(join(draftPath, 'index.md'), 'utf8'), /English/);
+  assert.match(await readFile(join(draftPath, 'index.en.md'), 'utf8'), /A separate English manuscript.[\s\S]*English comparison note./);
+  assert.doesNotMatch(await readFile(join(draftPath, 'index.en.md'), 'utf8'), /中文/);
   await button(page, '中文').click();
   const autosavedTitle = put(page);
   await title.fill('自动保存的标题');
   assert.equal(await page.locator('.save-state').innerText(), '保存中…');
   await autosavedTitle;
-  assert.equal(JSON.parse(await readFile(join(directory, 'articles', draft, 'meta.json'), 'utf8')).title.zh, '自动保存的标题');
+  assert.equal(parseMarkdownFile(await readFile(join(directory, 'articles', draft, 'index.md'), 'utf8')).fields.title, '自动保存的标题');
   await page.reload();
   assert.equal(await title.inputValue(), '自动保存的标题');
   const paper = (await page.locator('.writing-paper:not([hidden])').boundingBox())!;
@@ -532,10 +522,10 @@ try {
   }, [...screen]);
   const blockedActions: string[] = [];
   const recordWritingAction = (request: { url(): string }) => {
-    if (/\/api\/(preview|publish\/prepare)$/.test(request.url())) blockedActions.push(request.url());
+    if (/\/api\/(preview|publish)$/.test(request.url())) blockedActions.push(request.url());
   };
   page.on('request', recordWritingAction);
-  for (const label of ['预览', '发布']) {
+  for (const label of ['预览']) {
     let rejectUpload!: () => void;
     const rejected = new Promise<void>(resolve => { rejectUpload = resolve; });
     await page.route('**/api/media/import', async route => {
@@ -553,8 +543,6 @@ try {
     await page.getByRole('alert').getByText('无法读取图片', { exact: true }).waitFor();
     await page.waitForFunction(() => !document.querySelector('.writing-right .primary:disabled'));
     await closed;
-    assert.equal(await page.getByRole('dialog', { name: '发布当前作品' }).count(), 0);
-    if (label === '发布') await capture(page, '1440-review-upload-failed');
     await button(page, '关闭提示').click();
   }
   page.off('request', recordWritingAction);
@@ -567,12 +555,10 @@ try {
   const missingArticle = join(directory, 'articles/preview-missing-image');
   const missingPhoto = join(directory, 'media/preview-missing-image.json');
   await mkdir(missingArticle);
-  await writeFile(join(missingArticle, 'meta.json'), JSON.stringify({ id: 'preview-missing-image', slug: 'preview-missing-image',
-    category: 'essay', date: '2026-12-10', status: 'draft', title: { zh: '山路手记', en: 'Along the mountain trail' } }));
-  await writeFile(join(missingArticle, 'zh.md'), '松林小径。\n\n![松林](media:preview-missing-image)\n\n回程时下了雨。');
-  await writeFile(join(missingArticle, 'en.md'), 'A pine trail.\n\n![Pine trail](media:preview-missing-image)\n\nIt rained on the way back.');
-  await writeFile(missingPhoto, JSON.stringify({ id: 'preview-missing-image', file: 'missing-image.jpg', kind: 'image',
-    status: 'draft', width: 600, height: 400 }));
+  const missingData = { ...articleData, title: { zh: '松林小径', en: 'Pine trail' }, status: 'draft' };
+  await writeFile(join(missingArticle, 'index.md'), writeBundleFile(missingData, 'zh', '松林小径。\n\n![松林](../../assets/preview-missing-image.jpg)\n\n回程时下了雨。'));
+  await writeFile(join(missingArticle, 'index.en.md'), writeBundleFile(missingData, 'en', 'A pine trail.\n\n![Pine trail](../../assets/preview-missing-image.jpg)\n\nIt rained on the way back.'));
+  await writeFile(missingPhoto, JSON.stringify({ id: 'preview-missing-image', file: 'preview-missing-image.jpg', kind: 'image', width: 600, height: 400 }));
   const previewRequests: string[] = [];
   await page.context().route(/https:\/\/(comments|analytics)\.test\//, route => {
     previewRequests.push(route.request().url());
@@ -594,15 +580,15 @@ try {
   assert.equal(draftPreview.url(), 'about:blank');
   releasePaste();
   const { imported: [{ entry: { data: pasted } }] }: MediaImportResult = await (await pasteResponse).json();
-  const { slug } = JSON.parse(await readFile(join(draftPath, 'meta.json'), 'utf8'));
+  const slug = draft;
   await draftPreview.getByRole('heading', { name: '自动保存的标题', exact: true }).waitFor({ timeout: 40_000 });
   assert.equal(new URL(draftPreview.url()).pathname, `/writing/${slug}/`);
-  await draftPreview.locator(`img[src*="${pasted.id}"]`).waitFor();
-  const pastedMarkdown = await readFile(join(draftPath, 'zh.md'), 'utf8');
-  assert(pastedMarkdown.includes(`![](media:${pasted.id})`) && !pastedMarkdown.includes('data:image/'));
+  await draftPreview.locator(`img[src*="${pasted.file}"]`).waitFor();
+  const pastedMarkdown = await readFile(join(draftPath, 'index.md'), 'utf8');
+  assert(pastedMarkdown.includes(`![](${bundleMediaPath(pasted.file)})`) && !pastedMarkdown.includes('data:image/'));
   await draftPreview.waitForLoadState('networkidle');
   await capture(draftPreview, '1440-draft-preview');
-  await draftPreview.locator(`img[src*="${pasted.id}"]`).scrollIntoViewIfNeeded();
+  await draftPreview.locator(`img[src*="${pasted.file}"]`).scrollIntoViewIfNeeded();
   await capture(draftPreview, '1440-draft-preview-pasted-image');
   const previewBase = draftPreview.url();
   await draftPreview.goto(new URL('/writing/preview-missing-image/', previewBase).href);
@@ -628,6 +614,8 @@ try {
   }
   await slugField.fill('Forest Notes');
   assert.equal(await slugField.inputValue(), 'forest-notes');
+  await button(page, '重命名').click();
+  await page.waitForURL('**/#articles/forest-notes');
   await button(page, 'EN').click();
   await field(page, 'Article title').fill('A quiet draft');
   const englishPreviewOpened = page.waitForEvent('popup');
@@ -641,15 +629,10 @@ try {
   await capture(englishPreview, '1440-english-draft-preview');
   await englishPreview.close();
   await button(page, '中文').click();
-  await button(page, '发布').click();
-  const publishDraft = await publishDialog(page);
-  await publishDraft.getByText(/单篇发布测试/).waitFor();
-  await button(publishDraft, '确认发布').hover();
-  await capture(page, '1440-single-publish');
-  await button(publishDraft, '确认发布').click();
-  await page.locator('.toast').getByText('已发布', { exact: true }).waitFor();
-  assert.equal(store.get('articles', draft)?.data.status, 'published');
-  assert.equal(store.get('media', 'note-photo')?.data.status, 'draft');
+  const publishedDraft = put(page);
+  await button(page, '公开').click();
+  await publishedDraft;
+  assert.equal(store.get('articles', englishSlug)?.data.status, 'published');
   await button(page, '停止预览').click();
   await page.getByText('已停止预览', { exact: true }).waitFor();
   await button(page, '文章').click();
@@ -674,12 +657,12 @@ try {
   assert.equal(await page.locator('.save-state').innerText(), '保存中…');
   releaseImage();
   await button(page, '写新文章').waitFor();
-  assert.match(await readFile(article, 'utf8'), /!\[[^\]]*\]\(media:media-/);
-  assert((await readFile(article, 'utf8')).startsWith(frontmatter));
+  assert.match(await readFile(article, 'utf8'), /!\[[^\]]*\]\(\.\.\/\.\.\/assets\/media-/);
+  assert.deepEqual(parseMarkdownFile(await readFile(article, 'utf8')).fields.tags, ['观测']);
   assert((await readFile(article, 'utf8')).includes(table));
   await page.locator('.content-row').filter({ hasText: '在安静的网页里慢慢阅读' }).click();
   await page.route('**/api/entities/articles/quiet-web-reading', async route => {
-    if (route.request().method() === 'PUT') await writeFile(article, `${frontmatter}外部修改`);
+    if (route.request().method() === 'PUT') await writeFile(article, articleFile('外部修改'));
     await route.continue();
   });
   await body.press('Control+End');
@@ -692,11 +675,11 @@ try {
   await conflict.waitFor();
   const banner = (await conflict.boundingBox())!;
   assert(banner.y >= 0 && banner.y + banner.height <= page.viewportSize()!.height);
-  assert.equal(await readFile(article, 'utf8'), `${frontmatter}外部修改`);
+  assert.equal(await readFile(article, 'utf8'), articleFile('外部修改'));
   await button(conflict, '重新载入').click();
   await conflict.waitFor({ state: 'hidden' });
   assert.equal(await body.innerText(), '外部修改');
-  await button(page, '发布').click();
+  await view(page, 'overview');
   const publishUpdate = await publishDialog(page);
   await publishUpdate.getByText(/在安静的网页里慢慢阅读/).waitFor();
   await button(publishUpdate, '确认发布').click();
@@ -718,7 +701,7 @@ try {
   await field(categories, '名称').last().fill('Essay');
   await button(categories, '保存').click();
   await categories.waitFor({ state: 'hidden' });
-  const metadata = JSON.parse(await readFile(join(directory, 'articles/quiet-web-reading/meta.json'), 'utf8'));
+  const metadata = parseMarkdownFile(await readFile(article, 'utf8')).fields;
   assert.equal(metadata.category, 'building');
   const migratedSite = JSON.parse(await readFile(join(directory, 'site.json'), 'utf8'));
   assert(!migratedSite.articleCategories.some((row: { id: string }) => row.id === 'essay'));
@@ -918,19 +901,16 @@ try {
   assert.equal(await albumPreview.locator('.pswp__button--arrow--prev').isVisible(), false);
   await capture(albumPreview, '1440-darkroom-uncaptioned');
   await albumPreview.close();
-  await button(page, '发布').click();
-  await publishDialog(page);
-  await publishDraft.getByText(/松间旅途/).waitFor();
-  await capture(page, '1440-album-publish');
-  await button(publishDraft, '确认发布').click();
-  await page.locator('.toast').getByText('已发布', { exact: true }).waitFor();
+  const publishedAlbum = put(page);
+  await button(page, '公开').click();
+  await publishedAlbum;
   const albumKey = (await readdir(albumDirectory)).find(id => !beforeAlbums.includes(id))!;
-  const albumMeta = JSON.parse(await readFile(join(albumDirectory, albumKey, 'meta.json'), 'utf8'));
+  const albumMeta = parseMarkdownFile(await readFile(join(albumDirectory, albumKey, 'index.md'), 'utf8')).fields;
   assert.equal(albumMeta.status, 'published');
-  assert.equal(albumMeta.coverMediaId, 'campfire');
+  assert.equal(albumMeta.cover, '../../assets/campfire.jpg');
   assert(!Object.hasOwn(albumMeta, 'items'));
-  assert.match(await readFile(join(albumDirectory, albumKey, 'zh.md'), 'utf8'), /media:campfire/);
-  assert.match(await readFile(join(albumDirectory, albumKey, 'en.md'), 'utf8'), /walk through the pines/);
+  assert.match(await readFile(join(albumDirectory, albumKey, 'index.md'), 'utf8'), /campfire\.jpg/);
+  assert.match(await readFile(join(albumDirectory, albumKey, 'index.en.md'), 'utf8'), /walk through the pines/);
   await button(page, '停止预览').click();
 
   await view(page, 'home');
@@ -1144,7 +1124,7 @@ try {
 
   await view(page, 'projects');
   const projectsFile = join(directory, 'pages/projects');
-  const originalProject = await readFile(join(projectsFile, 'zh.md'), 'utf8');
+  const originalProject = await readFile(join(projectsFile, 'index.md'), 'utf8');
   await field(page, '正文').getByRole('heading', { name: 'Cairn' }).waitFor();
   await capture(page, '1440-projects');
   await button(page, 'EN').click();
@@ -1154,8 +1134,8 @@ try {
   save = put(page);
   await articleEnglish.press('Control+s');
   await save;
-  assert.match(await readFile(join(projectsFile, 'en.md'), 'utf8'), /Notes on my tools/);
-  assert.equal(await readFile(join(projectsFile, 'zh.md'), 'utf8'), originalProject);
+  assert.match(await readFile(join(projectsFile, 'index.en.md'), 'utf8'), /Notes on my tools/);
+  assert.equal(await readFile(join(projectsFile, 'index.md'), 'utf8'), originalProject);
   await page.locator('.save-state').waitFor({ state: 'hidden' });
   await view(page, 'about');
   await button(page, '对照').click();
@@ -1175,35 +1155,15 @@ try {
   }, { times: 1 });
   await button(page, 'AI 译自中文').click();
   assert.equal((await translate).postDataJSON(), aboutChinese);
-  await button(page, '发布').click();
-  const aboutPublish = await publishDialog(page);
-  const confirmed = button(aboutPublish, '确认发布');
-  const publicationRequests: string[] = [];
-  page.on('request', request => { if (request.url().endsWith('/api/publish')) publicationRequests.push(request.url()); });
-  await button(aboutPublish, '确认发布').hover();
-  await capture(page, '1440-about-publish-translation');
-  await page.route('**/api/entities/about/index', route => route.fulfill({ status: 503, json: { message: '正在发布，请稍后重试。' } }), { times: 1 });
-  await confirmed.click();
-  await button(aboutPublish, '正在发布…').waitFor();
   renderTranslation();
-  await page.locator('.toast').getByText('正在发布，请稍后重试。').waitFor();
-  assert.equal(publicationRequests.length, 0);
-  assert.equal(await readFile(join(aboutPath, 'en.md'), 'utf8'), `${englishHeader}${aboutEnglish}\n\n| | |\n| --- | --- |\n| Legacy | row |\n`);
-  await capture(page, '1440-about-publish-save-failed');
-  await confirmed.click();
-  await aboutPublish.getByText(/候选引用的内容已变化/).waitFor();
-  await button(aboutPublish, '返回').click();
-  await button(aboutPublish, '生成预览').click();
-  await confirmed.click({ timeout: 45_000 });
-  await page.locator('.toast').getByText('已发布', { exact: true }).waitFor();
-  assert.equal(publicationRequests.length, 2);
-  assert((await readFile(join(aboutPath, 'en.md'), 'utf8')).startsWith(`${englishHeader}English draft`));
+  await english.getByText(/English draft/).waitFor();
+  await english.press('Control+s');
   await capture(page, '1440-about-translated');
   save = put(page);
   await english.fill('English edited by hand.');
   await english.press('Control+s');
   await save;
-  assert.equal((await readFile(join(aboutPath, 'en.md'), 'utf8')).trimEnd(), englishHeader + 'English edited by hand.');
+  assert.equal((await readFile(join(aboutPath, 'index.en.md'), 'utf8')).trimEnd(), englishHeader + 'English edited by hand.');
   await page.reload();
   await button(page, 'EN').click();
   await english.waitFor();
@@ -1231,31 +1191,20 @@ try {
     await writeFile(join(directory, 'assets', file), picture);
     store.save('media', media, { data: { id: media, kind: 'image', file, width: 1200, height: 1200, status: 'draft' } });
     store.save(kind, key, { data: { id: key, slug: key, title: { zh: title }, category, date: '2026-12-11', status: 'draft' },
-      body: { zh: `![照片](media:${media})` } });
+      body: { zh: `![照片](${bundleMediaPath(file)})` } });
   }
   await view(page, 'overview');
   await page.getByText('近 7 天 · 12 访客 · 27 浏览').waitFor();
-  for (const label of ['未完成的文章', '未完成的影集']) {
-    const row = page.locator('.pending-list li').filter({ hasText: label });
-    await row.getByText(/草稿/).waitFor();
-  }
   await page.getByText('近 7 天 · 12 访客 · 27 浏览').scrollIntoViewIfNeeded();
   await capture(page, '1440-overview-pulse');
   assert.equal(await page.getByRole('checkbox').count(), 0);
-  await button(page, '发布').click();
-  await button(page, '查看清单').click();
-  const syncDialog = page.getByRole('dialog');
-  await syncDialog.getByText(/未完成的文章/).waitFor();
-  await syncDialog.getByText(/未完成的影集/).waitFor();
+  const syncDialog = await publishDialog(page);
+  assert.equal(await syncDialog.getByText(/未完成的文章|未完成的影集/).count(), 0);
   await capture(page, '1440-publish-dialog');
-  await button(syncDialog, '生成预览').click();
-  await button(syncDialog, '确认发布').waitFor({ timeout: 45_000 });
   await button(page, '确认发布').click();
   await page.locator('.toast').getByText('已发布', { exact: true }).waitFor();
   assert.equal(store.get('articles', 'article-draft')?.data.status, 'draft');
   assert.equal(store.get('gallery', 'album-draft')?.data.status, 'draft');
-  assert.equal(store.get('media', 'article-draft-image')?.data.status, 'draft');
-  assert.equal(store.get('media', 'album-draft-image')?.data.status, 'draft');
   const publicContent = loadContent(directory);
   assert(publicContent.games.some(item => item.title.zh === '星际拓荒测试'));
   assert(publicContent.notes.some(item => item.text.zh === '把今天的星光收好。'));
@@ -1312,16 +1261,6 @@ try {
     await button(wide, 'EN').click();
     await field(wide, 'English body').waitFor();
     await capture(wide, `1920-${colorScheme}-about`);
-    if (colorScheme === 'dark') {
-      await field(wide, 'English body').fill('A few notes about the site.');
-      await button(wide, '发布').click();
-      await publishDialog(wide);
-      await wide.getByRole('dialog').getByText(/关于页/).waitFor();
-      await button(wide, '确认发布').hover();
-      await capture(wide, `1920-${colorScheme}-single-publish`);
-      await button(wide, '确认发布').click();
-      await wide.locator('.toast').getByText('已发布', { exact: true }).waitFor();
-    }
     await view(wide, 'settings');
     await field(wide, '文章显示名').waitFor();
     await field(wide, 'Umami 访问令牌').scrollIntoViewIfNeeded();
@@ -1330,15 +1269,13 @@ try {
   }
 
   const mobile = await open({ viewport: { width: 390, height: 844 }, colorScheme: 'light', isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
-  const projectEnglish = join(projectsFile, 'en.md');
+  const projectEnglish = join(projectsFile, 'index.en.md');
   await writeFile(projectEnglish, `${await readFile(projectEnglish, 'utf8')}\n\nTool notes.\n`);
   await view(mobile, 'overview');
   await mobile.locator('.overview-counts').waitFor();
   assert.equal(await mobile.getByRole('checkbox').count(), 0);
   await capture(mobile, '390-overview');
-  await button(mobile, '发布').click();
-  const mobilePublication = mobile.getByRole('dialog');
-  await button(mobilePublication, '查看清单').click();
+  const mobilePublication = await publishDialog(mobile);
   await mobilePublication.getByText(/项目页/).waitFor();
   await capture(mobile, '390-overview-publish');
   await button(mobilePublication, '关闭').click();
@@ -1478,7 +1415,7 @@ try {
   store.save('site', 'index', { data: { ...finalSite, hero: { ...finalSite.hero,
     dark: { mediaId: 'observatory', x: 37, y: 65, alt: { zh: '夜空', en: 'Night sky' } } } } });
   const finalArticle = store.get('articles', 'quiet-web-reading')!;
-  await writeFile(article, `${finalArticle.body?.zh ?? ''}\n\n最后一段只准备中文。`);
+  await writeFile(article, writeBundleFile(finalArticle.data, 'zh', `${finalArticle.body?.zh ?? ''}\n\n最后一段只准备中文。`, await readFile(article, 'utf8')));
   store.save('site', 'index', { data: { ...store.site(), bilingual: true } });
   for (const [width, height] of [[2560, 1440], [1920, 1080], [1440, 900], [390, 844]]) {
     for (const colorScheme of ['light', 'dark'] as const) {
@@ -1487,16 +1424,9 @@ try {
       await view(shot, 'overview');
       await button(shot, '发布').waitFor();
       await capture(shot, `${tag}-overview`);
-      await button(shot, '发布').click();
-      await button(shot, '查看清单').click();
-      await button(shot, '生成预览').hover();
+      const dialog = await publishDialog(shot);
+      await button(dialog, '更改发布目标').hover();
       await capture(shot, `${tag}-publish`);
-      const diff = shot.getByText('查看差异', { exact: true }).first();
-      await diff.click();
-      await capture(shot, `${tag}-difference`);
-      await button(shot, '生成预览').click();
-      await button(shot, '确认发布').waitFor({ timeout: 45_000 });
-      await capture(shot, `${tag}-candidate`);
       await button(shot, '关闭').click();
       await view(shot, 'home');
       const inline = canvas(shot).getByRole('textbox', { name: '站点简介' });

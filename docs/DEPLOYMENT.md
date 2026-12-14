@@ -23,12 +23,12 @@ npm run studio -- preview
 
 ## 核对静态部署
 
-Cairn 使用锁定的 `cf` 1.1.0，`cloudflare.config.ts` 定义公开路由，`wrangler.config.ts` 提供静态资源构建设置。Wrangler 由 cf 调用。
+Cairn 使用锁定的 `cf` 1.1.0 登录 Cloudflare，工作台通过 Cloudflare API 直传静态资源。
 
-1. 在工作台打开「发布」，连接 Cloudflare。默认通过本机浏览器回调完成授权，授权保存在独立的 `cairn` 登录档案；若本机回调不可用可切换设备码。单账号直接选中，多账号从列表选择。终端也可运行 `npm run studio -- publish login`。
+1. 在工作台概览打开「发布」，连接 Cloudflare。授权保存在独立的 `cairn` 登录档案。浏览器回调不可用时可切换设备码。终端也可运行 `npm run studio -- publish login`。
 2. 填写专用站点标识（默认网址前缀，仅限小写英文字母、数字和横杠 `-`，对应 Cloudflare Worker 名称）。留空公开主站域名时，Cairn 按账号补齐 `workers.dev` 网址。新账号先到 Cloudflare 控制台 **Compute → Workers & Pages** 开通子域，再返回重试。
-3. 按作品、语言或设置勾选要发的改动，生成并打开访客版。核对中英文详情、撤下的旧址和媒体后，确认发布。上次上线的内容会留作下次选发的基线。
-4. 已有站点缺少基线时，可以恢复保留基线的内容目录、按旧 Actions 部署记录接管，或按清单确认整站上线以建档。
+3. 在编辑页把准备上线的稿件切为「公开」，需要撤下的稿件切回「草稿」。在概览中核对全站变更后确认发布。首次发布、更换目标或线上版本已被其他工具更新时，需要确认覆盖 Worker。
+4. 发布成功后，Cairn 在内容目录记下各目标的最后一次回执，供下次计算变更和保护仍在线上使用的 R2 文件。
 
 本机访客版屏蔽 Umami 和 Artalk 请求，待上传的 R2 媒体由本机提供，正式产物保留公开地址。直传静态素材单文件上限 25 MiB，超限时换用小文件或使用 R2。
 
@@ -37,7 +37,7 @@ npm run build
 npm exec -- cf deploy ./site/dist --profile cairn --dry-run
 ```
 
-命令行选发使用 `publish prepare --worker my-cairn-site`。在交互终端打开返回的访客版，核对后按回车关闭。指定账号用 `--account` 加账号名称。演练可加 `--url https://example.test --dry-run` 以跳过登录。执行 `npm run studio -- publish apply 候选ID` 时，终端会列出范围并要求输入完整候选 ID，追加 `--dry-run` 只演练部署。
+命令行可用 `npm run studio -- publish plan` 查看清单，用 `npm run studio -- publish run` 在交互终端确认并发布。首次可加 `--worker my-cairn-site` 指定 Worker，多账号可用 `--account` 指定账号。
 
 ## 私有备份与换机恢复
 
@@ -46,11 +46,11 @@ npm exec -- cf deploy ./site/dist --profile cairn --dry-run
 换机或重装恢复步骤：
 1. 在新电脑安装 Node 24 LTS 与 Cairn 程序仓并执行 `npm ci && npm run build:studio`。
 2. 恢复备份的内容目录，再从工作台打开该目录。
-3. 重新运行 `npm run studio -- publish login` 连接 Cloudflare，并在工作台设置页补回 R2 密钥、翻译密钥或 Moerise 令牌；只存于 R2 的媒体依赖原存储桶。
+3. 重新运行 `npm run studio -- publish login` 连接 Cloudflare，并在工作台设置页补回 R2 密钥、翻译密钥或 Moerise 令牌。
 
 ## 旧站升级与无 AI 运行
 
-- **旧站升级**：Cairn 程序代码与站点内容目录分离。升级到新版本 Cairn 时只需更新程序目录（重新 `npm ci && npm run build:studio`），再用工作台或 `--dir` 打开原有内容目录即可。
+- **内容目录**：文章、影集和单页使用 Page Bundle。每篇以 `index.md` 保存主稿及 YAML 元数据，英文译稿为同目录下的 `index.en.md`。正文中的站内媒体写作 `../../assets/<文件名>`。使用旧版 `meta.json`、`zh.md`、`en.md` 格式的内容目录，需要先转换 Markdown 和媒体元数据再打开。
 - **无 AI 运行**：不配置翻译密钥、不安装 DSH 插件、不调用 `skills/cairn/SKILL.md` 时，仍可在工作台直接完成写作、外观调试、个人偏好手写编辑与静默发布全流程。
 
 ## 使用 GitHub Actions 实际上线
@@ -114,7 +114,7 @@ jobs:
 ## 可选服务
 
 - **Obsidian**：在「设置 → 本机路径」选择笔记库，文章页的「导入」入口支持从已绑定库、本机文件或文件夹选稿，自动解析本地附件；缺图稿可先存草稿，在正文占位原位点选或拖入补图。
-- **R2**：在「设置」填写存储桶、公开媒体域名和访问凭据，发布时上传候选引用的媒体。
+- **R2**：在「设置」填写存储桶、公开媒体域名和访问凭据。发布时按文件哈希同步公开页面引用的已登记媒体。
 - **Artalk、Umami**：在「设置」启用对应服务，并填写评论服务地址或统计网站标识。
 - **英文翻译**：启用双语后，在「设置」接入兼容的翻译服务。
 - **Moerise**：使用带 `notes:read` 的令牌，在动态页按标签手动导入。

@@ -3,13 +3,14 @@ import { sectionVisibility } from './schemas.ts';
 import type { Section } from './schemas.ts';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
   aboutSchema, albumSchema, articleSchema, gameSchema, locales, mediaSchema,
   noteSchema, nowSchema, siteSchema,
 } from './schemas.ts';
 import type { Locale, Media } from './schemas.ts';
-import { albumFramesFromMarkdown, articleDescriptions, articleImageIssue, missingMarkdownImages, splitMarkdown } from './markdown.ts';
+import { albumFramesFromMarkdown, articleDescriptions, articleImageIssue, bundleFiles, mediaReferenceFile, mediaReferences, missingMarkdownImages, parseBundle, parseMarkdownFile } from './markdown.ts';
 
 export const repositoryRoot = resolve(import.meta.dirname, '..', '..', '..');
 export const exampleContentDirectory = join(repositoryRoot, 'examples', 'content');
@@ -17,17 +18,22 @@ export function contentDirectory(value = process.env.CAIRN_CONTENT_DIR): string 
   return resolve(repositoryRoot, value?.trim() || exampleContentDirectory);
 }
 
-export function contentAssetPath(directory: string, file: string, staged = false) {
-  const draft = join(directory, '.cairn', 'media-staging', file);
-  return staged && existsSync(draft) ? draft : join(directory, 'assets', file);
+export const contentAssetPath = (directory: string, file: string) => join(directory, 'assets', file);
+export const mediaCachePath = (directory: string, id: string, key: string) =>
+  join(directory, '.cairn', 'media-cache', id, createHash('sha256').update(key).digest('hex'), key.split('/').at(-1)!);
+
+export function localMediaPath(directory: string, item: Media) {
+  const file = contentAssetPath(directory, item.file);
+  if (existsSync(file)) return file;
+  const cached = item.objectKey && mediaCachePath(directory, item.id, item.objectKey);
+  if (cached && existsSync(cached)) return cached;
+}
+
+export function publicMediaUrl(item: { file: string; url?: string }, preferLocal = false) {
+  return (!preferLocal && item.url) || `/assets/${encodeURIComponent(item.file)}`;
 }
 
 type Translations = Partial<Record<Locale, string>>;
-const referenceKeys = {
-  mediaId: 'media', coverMediaId: 'media', avatarMediaId: 'media',
-  posterMediaId: 'media', gameId: 'games', postId: 'articles',
-} as const;
-
 export class ContentValidationError extends Error {
   readonly source: string;
   constructor(source: string, cause: z.ZodError) {
@@ -56,29 +62,28 @@ function list(directory: string) {
   return existsSync(directory) ? readdirSync(directory, { withFileTypes: true }) : [];
 }
 
-function readMarkdown(directory: string): Translations {
-  const translations: Translations = {};
-  for (const locale of locales) {
-    const path = join(directory, `${locale}.md`);
-    if (!existsSync(path)) continue;
-    const { markdownText: body } = splitMarkdown(readFileSync(path, 'utf8'));
-    if (body.trim()) translations[locale] = body;
-  }
-  return translations;
+function readBundle(directory: string): Translations {
+  return Object.fromEntries(locales.flatMap(locale => {
+    const path = join(directory, bundleFiles[locale]);
+    return existsSync(path) ? [[locale, readFileSync(path, 'utf8')]] : [];
+  }));
 }
+
+const pageBodies = (files: Translations): Translations => Object.fromEntries(locales.flatMap(locale => {
+  const body = parseMarkdownFile(files[locale] ?? '').body.trim();
+  return body ? [[locale, body]] : [];
+}));
 
 export function resolveTranslation(body: Translations, requested: Locale) {
   const other = requested === 'zh' ? 'en' : 'zh';
-  const locale = body[requested] || !body[other] ? requested : other;
+  const locale = body[requested]?.trim() || !body[other]?.trim() ? requested : other;
   return { body: body[locale] ?? '', locale, fallback: locale !== requested };
 }
 
-export function resolveMedia(id: string, media: ReadonlyMap<string, Media>, draftIds?: ReadonlySet<string>): { item: Media; poster?: Media } | 'draft' | undefined {
-  if (draftIds?.has(id)) return 'draft';
+export function resolveMedia(id: string, media: ReadonlyMap<string, Media>): { item: Media; poster?: Media } | undefined {
   const item = media.get(id);
   if (item?.kind !== 'video') return item && { item };
-  if (draftIds?.has(item.posterMediaId)) return 'draft';
-  const poster = media.get(item.posterMediaId);
+  const poster = item.posterMediaId && media.get(item.posterMediaId);
   return poster && poster.kind !== 'video' ? { item, poster } : undefined;
 }
 
@@ -103,20 +108,23 @@ export function loadAllContent(directory = contentDirectory()) {
   const now = existsSync(nowPath) ? readJson(nowSchema, nowPath) : [];
   const writing = <T extends { status: string }>(collection: string, schema: z.ZodType<T>) =>
     list(join(directory, collection)).filter(entry => entry.isDirectory())
-    .map(entry => {
+    .flatMap(entry => {
       const folder = join(directory, collection, entry.name);
-      const data = readJson(schema, join(folder, 'meta.json'));
-      const body = readMarkdown(folder);
-      if (data.status === 'published') parseContent(aboutSchema, body, folder);
-      return { ...data, body };
+      const files = readBundle(folder);
+      if (files.zh === undefined) return [];
+      const bundle = parseBundle(entry.name, files);
+      const data = parseContent(schema, bundle.data, join(folder, bundleFiles.zh));
+      if (data.status === 'published') parseContent(aboutSchema, pageBodies(files), folder);
+      return [{ ...data, body: bundle.body, files }];
     });
   const articles = writing('articles', articleSchema);
   const games = rows('games', gameSchema);
   const gallery = writing('gallery', albumSchema);
   const notes = rows('notes', noteSchema);
-  const projects = readMarkdown(join(directory, 'pages', 'projects'));
+  const pages = { about: readBundle(join(directory, 'pages', 'about')), projects: readBundle(join(directory, 'pages', 'projects')) };
+  const projects = pageBodies(pages.projects);
   const media = rows('media', mediaSchema);
-  const about = readMarkdown(join(directory, 'pages', 'about'));
+  const about = pageBodies(pages.about);
   for (const [collection, entries, categories] of [
     ['articles', articles, site.articleCategories], ['gallery', gallery, site.albumCategories],
   ] as const) {
@@ -125,71 +133,85 @@ export function loadAllContent(directory = contentDirectory()) {
       if (!categoryIds.has(entry.category)) throw new Error(`${collection}/${entry.id}: unknown category "${entry.category}"`);
     }
   }
-  return { directory, site, now, articles, games, gallery, notes, projects, media, about };
+  return { directory, site, now, articles, games, gallery, notes, projects, media, about, pages };
 }
 
 export function loadContent(directory = contentDirectory(), { includeDrafts = process.env.CAIRN_PREVIEW_DRAFTS === '1' } = {}) {
-  const { site, now, articles, games, gallery, notes, projects, media, about } = loadAllContent(directory);
-  const ids = {
-    articles: unique(articles, entry => entry.id, 'articles'),
-    games: unique(games, entry => entry.id, 'games'),
-    media: unique(media, entry => entry.id, 'media'),
-  };
+  const { site: sourceSite, now, articles, games, gallery, notes, projects, media, about, pages } = loadAllContent(directory);
+  const site = process.env.CAIRN_SITE_URL ? { ...sourceSite, url: new URL(process.env.CAIRN_SITE_URL).origin } : sourceSite;
+  const articleIds = unique(articles, entry => entry.id, 'articles');
+  const gameIds = unique(games, entry => entry.id, 'games');
+  unique(media, entry => entry.id, 'media');
   unique(articles, entry => entry.slug, 'articles');
   unique(gallery, entry => entry.slug, 'gallery');
   for (const [name, entries] of Object.entries({ now, gallery, notes })) {
     unique<{ id: string }>(entries, entry => entry.id, name);
   }
 
-  const checkReferences = (source: string, record: unknown): void => {
-    if (Array.isArray(record)) {
-      record.forEach(item => checkReferences(source, item));
-    } else if (record && typeof record === 'object') {
-      for (const [key, value] of Object.entries(record)) {
-        const target = referenceKeys[key as keyof typeof referenceKeys];
-        if (target && typeof value === 'string' && !ids[target].has(value)) {
-          throw new Error(`${source}: ${key} "${value}" was not found in ${target}`);
-        }
-        checkReferences(source, value);
-      }
-    }
-  };
-  checkReferences('site.json', site);
-  for (const [name, entries] of Object.entries({ now, articles, games, gallery, notes, media })) {
-    for (const entry of entries) {
-      if (includeDrafts || entry.status === 'published') checkReferences(`${name}/${entry.id}`, entry);
-    }
-  }
   const visible = <T extends { status: string }>(entries: T[]) =>
     entries.filter(entry => includeDrafts || entry.status === 'published');
-  const publicMedia = visible(media).filter(entry => {
-    if (!('file' in entry)) return true;
-    if (existsSync(contentAssetPath(directory, entry.file, entry.status === 'draft'))) return true;
-    if (includeDrafts) return false;
-    throw new Error(`media/${entry.id}: missing asset "${entry.file}"`);
-  });
   const byDate = (a: { date: string }, b: { date: string }) => b.date.localeCompare(a.date);
+  const visibleSection = (section: Section) => sectionVisibility(site, section).public;
+  const visibleArticles = visibleSection('writing') ? visible(articles) : [];
+  const visibleAlbums = visibleSection('gallery') ? visible(gallery) : [];
+  const visibleGames = visibleSection('games') ? visible(games) : [];
+  const visibleNow = visible(now);
+  const publicNotes = visibleSection('notes') ? visible(notes).sort(byDate) : [];
+  for (const [kind, entries] of [['games', visibleGames], ['now', visibleNow]] as const) {
+    for (const entry of entries) {
+      if (entry.postId && !articleIds.has(entry.postId)) throw new Error(`${kind}/${entry.id}: postId "${entry.postId}" was not found in articles`);
+      if ('gameId' in entry && entry.gameId && !gameIds.has(entry.gameId)) throw new Error(`${kind}/${entry.id}: gameId "${entry.gameId}" was not found in games`);
+    }
+  }
+  const mediaById = new Map(media.map(item => [item.id, item]));
+  const mediaByFile = new Map(media.map(item => [item.file, item]));
+  const referencedIds = new Set<string>();
+  const referencedFiles = new Set<string>();
+  const addReferences = (data: unknown, documents: string[], folder: string) => {
+    const refs = mediaReferences(data, documents, folder, mediaById, mediaByFile);
+    for (const id of refs.ids) referencedIds.add(id);
+    for (const file of refs.files) referencedFiles.add(file);
+  };
+  const publicDocuments = (body: Translations) => site.bilingual ? Object.values(body) : [resolveTranslation(body, 'zh').body];
+  addReferences({ avatarMediaId: site.avatarMediaId, hero: site.home?.mode === 'card' ? undefined : site.hero, visibleGames, publicNotes }, [], '');
+  for (const [folder, entries] of [['articles', visibleArticles], ['gallery', visibleAlbums]] as const) {
+    for (const entry of entries) addReferences({ cover: entry.cover }, publicDocuments(entry.body), `${folder}/${entry.slug}`);
+  }
+  for (const page of ['about', 'projects'] as const) if (includeDrafts || visibleSection(page)) {
+    addReferences(null, publicDocuments(page === 'about' ? about : projects), `pages/${page}`);
+  }
+  for (const id of referencedIds) {
+    if (!resolveMedia(id, mediaById) && !includeDrafts) throw new Error(`media/${id}: 找不到媒体或视频封面`);
+  }
+  const assetPaths = new Map<string, string>();
+  for (const file of referencedFiles) {
+    const item = mediaByFile.get(file);
+    if (item?.url && !includeDrafts) continue;
+    const path = item && includeDrafts ? localMediaPath(directory, item) : contentAssetPath(directory, file);
+    if (path && existsSync(path)) assetPaths.set(file, path);
+    else if (!includeDrafts) throw new Error(`assets/${file}: 找不到媒体文件`);
+  }
+  const publicMedia = media.filter(item => referencedIds.has(item.id) && (item.url || assetPaths.has(item.file)));
+  const availableMedia = new Map(publicMedia.map(item => [item.id, item]));
+  const coverId = (cover: string | undefined, folder: string) => {
+    const file = cover && mediaReferenceFile(cover, folder);
+    if (!file) return undefined;
+    const item = mediaByFile.get(file);
+    return item ? resolveMedia(item.id, availableMedia)?.item.id : assetPaths.has(file) ? file : undefined;
+  };
   const byOrder = (a: { order: number; id: string }, b: { order: number; id: string }) => a.order - b.order || a.id.localeCompare(b.id);
-  const publicNotes = visible(notes).sort(byDate);
-  const mediaById = new Map(publicMedia.map(item => [item.id, item]));
-  const draftMediaIds = new Set(includeDrafts ? [] : media.filter(item => item.status === 'draft').map(item => item.id));
-  const publicGallery = (sectionVisibility(site, 'gallery').public ? visible(gallery) : []).map(album => {
-    const items = albumFramesFromMarkdown(album.body, site.bilingual, mediaById).filter(({ mediaId }) => {
-      const media = resolveMedia(mediaId, mediaById, draftMediaIds);
-      if (!media && !includeDrafts) throw new Error(`gallery/${album.id}: 正文找不到已发布的媒体「${mediaId}」`);
-      return media && media !== 'draft';
-    });
-    const cover = album.coverMediaId && resolveMedia(album.coverMediaId, mediaById, draftMediaIds);
-    return { ...album, items, coverMediaId: cover && cover !== 'draft' ? album.coverMediaId : items[0]?.mediaId,
+  const publicGallery = visibleAlbums.map(({ files, ...album }) => {
+    const items = albumFramesFromMarkdown(album.body, site.bilingual, mediaByFile)
+      .filter(({ mediaId }) => resolveMedia(mediaId, availableMedia) || assetPaths.has(mediaId));
+    return { ...album, items, coverMediaId: coverId(album.cover, `gallery/${album.slug}`) ?? items[0]?.mediaId,
       title: album.title.zh || album.title.en ? album.title : { zh: '未命名影集', en: 'Untitled Album' } };
   }).sort(byOrder);
-  const visibleSection = (section: Section) => sectionVisibility(site, section).public;
   const themePath = join(directory, 'theme.json');
   const theme = existsSync(themePath) ? readJson(themeSchema, themePath) : { version: 1 as const };
   const cssPath = join(directory, 'theme.css');
   const appearance = themeCss(theme) + (theme.customCss !== false && existsSync(cssPath) ? safeThemeCss(readFileSync(cssPath, 'utf8')) : '');
   return {
-    appearance, directory, site, about, now: visible(now), articles: (visibleSection('writing') ? visible(articles) : []).sort(byDate).map(article => {
+    appearance, directory, site, about, now: visibleNow, articles: visibleArticles.sort(byDate).map(({ files, ...article }) => {
       const body = { ...article.body };
       for (const locale of site.bilingual ? locales : [resolveTranslation(body, 'zh').locale]) {
         const text = body[locale];
@@ -199,15 +221,15 @@ export function loadContent(directory = contentDirectory(), { includeDrafts = pr
             `${result.slice(0, start)}${locale === 'en' ? 'Missing image' : '缺少图片'} · ${name.replace(/[\\`*_[\]<>]/g, '\\$&')}${result.slice(end)}`, text);
         } else {
           const issue = articleImageIssue(text, locale);
-          if (issue) throw new Error(`articles/${article.id}/${locale}.md: ${issue}`);
+          if (issue) throw new Error(`articles/${article.id}/${bundleFiles[locale]}: ${issue}`);
         }
       }
-      return { ...article, body, title: article.title.zh || article.title.en ? article.title : { zh: '未命名草稿', en: 'Untitled Draft' },
+      return { ...article, body, coverMediaId: coverId(article.cover, `articles/${article.slug}`), title: article.title.zh || article.title.en ? article.title : { zh: '未命名草稿', en: 'Untitled Draft' },
       description: articleDescriptions(article.description, body) };
     }),
-    games: (visibleSection('games') ? visible(games) : []).sort((a, b) => b.year - a.year || byOrder(a, b)),
-    gallery: visibleSection('gallery') ? publicGallery : [],
-    notes: visibleSection('notes') ? publicNotes : [], projects, media: publicMedia, draftMediaIds,
+    games: visibleGames.sort((a, b) => b.year - a.year || byOrder(a, b)),
+    gallery: publicGallery,
+    notes: publicNotes, projects, media: publicMedia, assetPaths,
     sections: {
       writing: visibleSection('writing'), games: visibleSection('games'), gallery: visibleSection('gallery'),
       notes: visibleSection('notes') && publicNotes.length > 0, projects: visibleSection('projects') && Object.keys(projects).length > 0,

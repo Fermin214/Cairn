@@ -1,3 +1,10 @@
+---
+title: "Why I Rebuilt My Personal Site: From Loose Scripts to Cairn"
+subtitle: Notes on tool restraint, content ownership, and keeping personal software calm.
+description: Unifying static builds, bilingual schemas, 1080p clip compression,
+  and calm paper typography into one quiet system.
+---
+
 ## 1. Bringing Essays, Games, and Frames Under One Roof
 
 Over the past few years, my essays lived in one blog, game logs in spreadsheets, and 35mm scans in scattered folders. Looking back at a single year meant hopping across four disconnected apps.

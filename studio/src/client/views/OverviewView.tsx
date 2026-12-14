@@ -6,7 +6,7 @@ import { useStudio } from '../context.ts';
 import { Publication } from '../components/EntryControls.tsx';
 import { Button, Header } from '../components/ui.tsx';
 import { PublishFailureDetails } from '../components/PublishLog.tsx';
-import { usePublication } from '../components/usePublication.tsx';
+import { PublishDialog } from '../components/PublishDialog.tsx';
 import { WorkspaceDialog } from '../components/WorkspaceDialog.tsx';
 
 const kinds: Record<PendingChange['kind'], string> = {
@@ -23,7 +23,7 @@ function editHref(kind: Kind, key: string) {
 
 export function OverviewView() {
   const { overview, revision, reloadWorkspace, refresh, notify } = useStudio();
-  const publication = usePublication();
+  const [publicationOpen, setPublicationOpen] = useState(false);
   const [setup, setSetup] = useState(false);
   const [initBusy, setInitBusy] = useState(false);
   const [showSetup, setShowSetup] = useState(() => sessionStorage.getItem('cairn-hide-example-setup') !== '1');
@@ -49,15 +49,14 @@ export function OverviewView() {
   const pending = overview?.pending ?? [];
   const works = pending.filter(item => item.kind !== 'media');
   const media = pending.filter(item => item.kind === 'media');
-  const state = overview?.publication?.state;
   const live = overview?.publication?.last;
   const services = overview?.services;
   const issues = overview?.issues ?? [];
   const profileReady = !!overview?.profileReady;
   const hasContent = !!overview?.hasContent;
-  const isEmptySite = !overview?.usingExampleContent && state === 'new' && !profileReady && !hasContent;
-  const isProfileOnlyNew = !overview?.usingExampleContent && state === 'new' && profileReady && !hasContent;
-  const showMetrics = !!overview && (hasContent || state === 'live' || state === 'unverified' || overview.usingExampleContent);
+  const isEmptySite = !overview?.usingExampleContent && !live && !profileReady && !hasContent;
+  const isProfileOnlyNew = !overview?.usingExampleContent && !live && profileReady && !hasContent;
+  const showMetrics = !!overview && (hasContent || live || overview.usingExampleContent);
   const months = overview?.months ?? [];
   const activeMonthCount = months.filter(item => item.count > 0).length;
   const firstActiveMonth = months.findIndex(item => item.count > 0);
@@ -110,8 +109,7 @@ export function OverviewView() {
   return <>
     <Header title="概览" actions={<>
       {live?.url && <a className="button" href={live.url} target="_blank" rel="noreferrer">访问线上站</a>}
-      {!overview?.usingExampleContent && !isEmptySite && !isProfileOnlyNew && <Button primary disabled={publication.busy}
-        onClick={() => void publication.prepare()}>{state === 'new' ? '准备首发' : '发布'}</Button>}
+      {!overview?.usingExampleContent && <Button primary disabled={!overview} onClick={() => setPublicationOpen(true)}>发布</Button>}
     </>} />
     <div className="overview">
       {live?.url && !overview?.siteUrl && <p className="meta">默认地址 {live.url}</p>}
@@ -127,7 +125,6 @@ export function OverviewView() {
         <div className="actions">
           <a className="button primary" href="#home?panel=card&focus=greeting">完善名片</a>
           <a className="button" href="#articles">开始创作或导入</a>
-          <Button disabled={publication.busy} onClick={() => void publication.prepare()}>准备首发</Button>
         </div>
       </section>}
 
@@ -136,11 +133,10 @@ export function OverviewView() {
         <div className="actions">
           <a className="button" href="#home">继续设计</a>
           <a className="button" href="#articles">开始创作或导入</a>
-          <Button primary disabled={publication.busy} onClick={() => void publication.prepare()}>准备首发</Button>
         </div>
       </section>}
 
-      {!overview?.usingExampleContent && state === 'new' && hasContent && !profileReady && <section className="workspace-intro split">
+      {!overview?.usingExampleContent && !live && hasContent && !profileReady && <section className="workspace-intro split">
         <span>尚未填写个人介绍与名片</span>
         <a className="button" href="#home?panel=card&focus=greeting">完善名片</a>
       </section>}
@@ -153,7 +149,6 @@ export function OverviewView() {
       </section>}
       {livePublish?.stage === 'failed' && <PublishFailureDetails id={livePublish.id} />}
 
-      {!overview?.usingExampleContent && state === 'unverified' && !publishRunning && <p className="meta">待核对线上版本</p>}
 
       {showMetrics && overview && <div className="overview-intro">
         <nav className="overview-counts" aria-label="内容概数">{counts.map(kind =>
@@ -179,7 +174,7 @@ export function OverviewView() {
           <ul className="rows pending-list">{media.map(pendingRow)}</ul></details>}
       </section>}
 
-      {overview && (overview.recent.length > 0 || state === 'live') && <section className="paper-section">
+      {overview && (overview.recent.length > 0 || live) && <section className="paper-section">
         <h2>最近编辑</h2>
         {overview.recent.length ? <ul className="rows">{overview.recent.map(({ kind, key, label, status, updatedAt }) =>
           <li key={`${kind}/${key}`}><a className="split overview-row recent-link" href={editHref(kind, key)}>
@@ -210,7 +205,7 @@ export function OverviewView() {
         </ul>
       </section>}
     </div>
-    {publication.dialog}
+    {publicationOpen && <PublishDialog close={() => setPublicationOpen(false)} />}
     {setup && <WorkspaceDialog title="开始建你的个人站" close={() => setSetup(false)} />}
   </>;
 }

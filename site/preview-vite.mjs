@@ -32,17 +32,10 @@ export function editingPreview(directory, refresh) {
   let author = authorKey();
   return {
     name: 'cairn-editing-preview',
-    config() {
-      const excluded = ['.cairn/candidates', '.cairn/public'].map(path => normalizeFilePath(resolve(directory, path)));
-      return { server: { watch: { ignored: file => excluded.some(path => {
-        const normalized = normalizeFilePath(file);
-        return normalized === path || normalized.startsWith(`${path}/`);
-      }) } } };
-    },
     configureServer(server) {
       const contentFile = normalizeFilePath(resolve(import.meta.dirname, 'src/lib/content.ts'));
       const roots = new Set(['site.json', 'now.json', 'theme.json', 'theme.css', 'articles', 'gallery', 'games', 'notes', 'pages', 'media', 'assets']);
-      const watched = [...roots, '.cairn/media-staging'].map(path => resolve(directory, path));
+      const watched = [...roots].map(path => resolve(directory, path));
       server.watcher.add(watched);
       let timer;
 
@@ -66,7 +59,7 @@ export function editingPreview(directory, refresh) {
       server.watcher.on('all', (event, file) => {
         if (!['add', 'change', 'unlink'].includes(event)) return;
         const path = relative(directory, file).split(sep).join('/');
-        if (!roots.has(path.split('/')[0]) && !path.startsWith('.cairn/media-staging/')) return;
+        if (!roots.has(path.split('/')[0])) return;
         invalidateServer();
         broadcastClient();
         if (path === 'site.json') {

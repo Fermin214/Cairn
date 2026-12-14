@@ -4,13 +4,39 @@ import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
 import { SKIP, visit } from 'unist-util-visit';
+import { parse, stringify } from 'yaml';
 
 export function parseMarkdown(markdown: string) {
   return fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
 }
 
-export function markdownMediaId(url: string) {
-  return url.startsWith('media:') ? url.slice(6) : undefined;
+export const bundleFiles = { zh: 'index.md', en: 'index.en.md' } as const;
+const translationFields = ['title', 'subtitle', 'description'] as const;
+
+export function parseMarkdownFile(value: string) {
+  const { frontmatter, markdownText } = splitMarkdown(value);
+  const fields: unknown = frontmatter.length > 1 ? parse(frontmatter.trim().split(/\r?\n/).slice(1, -1).join('\n')) : {};
+  if (fields != null && (typeof fields !== 'object' || Array.isArray(fields))) throw new Error('YAML Frontmatter 必须是对象');
+  return { fields: (fields ?? {}) as Record<string, unknown>, body: markdownText };
+}
+
+export function parseBundle(slug: string, files: Partial<Record<Locale, string>>) {
+  const zh = parseMarkdownFile(files.zh ?? '');
+  const en = parseMarkdownFile(files.en ?? '');
+  const data = { ...zh.fields };
+  for (const key of translationFields) {
+    if (key === 'subtitle' && !zh.fields[key] && !en.fields[key]) continue;
+    data[key] = { zh: zh.fields[key], en: en.fields[key] };
+  }
+  return { data: { ...data, id: slug, slug }, body: { zh: zh.body, en: en.body } };
+}
+
+export function writeBundleFile(data: Record<string, unknown>, locale: Locale, body: string, previous = '', source?: string) {
+  const fields = { ...parseMarkdownFile(source ?? '').fields, ...parseMarkdownFile(previous).fields };
+  if (locale === 'zh') for (const key of ['category', 'date', 'status', 'cover', 'featured', 'order']) fields[key] = data[key];
+  for (const key of translationFields) fields[key] = (data[key] as Partial<Record<Locale, string>> | undefined)?.[locale];
+  for (const key of Object.keys(fields)) if (fields[key] === undefined) delete fields[key];
+  return Object.keys(fields).length ? `---\n${stringify(fields)}---\n${body}` : body;
 }
 
 const missingImagePrefix = 'cairn-missing:';
@@ -42,18 +68,17 @@ export function articleImageIssue(body: string, locale: Locale) {
   if (names.length) return `${locale === 'zh' ? '中文' : '英文'}正文缺少图片：${names.join('、')}`;
 }
 
-function markdownMedia(body: string) {
+export function markdownMedia(body: string) {
   const tree = parseMarkdown(body);
   const definitions = new Map<string, { url: string; title?: string | null }>();
   visit(tree, 'definition', node => {
     if (!definitions.has(node.identifier)) definitions.set(node.identifier, node);
   });
-  const items: { id: string; alt: string; caption: string }[] = [];
+  const items: { src: string; alt: string; caption: string }[] = [];
   visit(tree, node => {
     if (node.type !== 'image' && node.type !== 'imageReference') return;
     const reference = node.type === 'image' ? node : definitions.get(node.identifier);
-    const id = reference && markdownMediaId(reference.url);
-    if (id !== undefined) items.push({ id, alt: mediaAlt(node.alt), caption: reference?.title?.trim() ?? '' });
+    if (reference) items.push({ src: reference.url, alt: mediaAlt(node.alt), caption: reference.title?.trim() ?? '' });
   });
   return items;
 }
@@ -62,18 +87,18 @@ export function mediaAlt(value?: string | null) {
   return (value ?? '').replace(/^\d+\.\d+$|\|\d+\.\d{2}$/, '').trim();
 }
 
-export function extractMarkdownMediaIds(body: string): string[] {
-  return [...new Set(markdownMedia(body).map(item => item.id))];
-}
-
-export function albumFramesFromMarkdown(body: Partial<Record<Locale, string>>, bilingual = true, media?: ReadonlyMap<string, Media>): Frame[] {
+export function albumFramesFromMarkdown(body: Partial<Record<Locale, string>>, bilingual: boolean, mediaByFile: ReadonlyMap<string, Media>): Frame[] {
   const frames = new Map<string, Frame>();
   for (const locale of bilingual ? locales : body.zh ? ['zh'] as const : ['en'] as const) {
-    for (const { id, alt, caption } of markdownMedia(body[locale] ?? '')) {
+    for (const { src, alt, caption } of markdownMedia(body[locale] ?? '')) {
+      const file = mediaReferenceFile(src, 'gallery/album');
+      if (!file) continue;
+      const item = mediaByFile.get(file);
+      const id = item?.id ?? file;
       const frame = frames.get(id) ?? { mediaId: id, title: {} };
       if (!frame.title[locale] && (alt || caption)) frame.title[locale] = alt || caption;
       if (caption && alt && caption !== alt) frame.note = { ...frame.note, [locale]: caption };
-      const exif = media?.get(id)?.exif;
+      const exif = item?.exif;
       if (exif) frame.meta = { zh: exif, en: exif };
       frames.set(id, frame);
     }
@@ -125,6 +150,57 @@ export const imageFilePath = (path: string) => imageExtension.test(path);
 export function decodeImagePath(path: string) {
   try { return decodeURIComponent(path).replaceAll('\\', '/'); }
   catch { return path.replaceAll('%20', ' ').replaceAll('\\', '/'); }
+}
+
+export function mediaReferenceFile(src: string, docDir: string) {
+  if (/^(?:[a-z][\w+.-]*:|\/\/|#)/i.test(src)) return;
+  const input = decodeImagePath(src.split(/[?#]/, 1)[0]);
+  const segments: string[] = input.startsWith('/') ? [] : docDir.split('/').filter(Boolean);
+  for (const part of input.split('/')) {
+    if (part === '..') segments.pop();
+    else if (part && part !== '.') segments.push(part);
+  }
+  const [folder, file] = segments;
+  if (segments.length === 2 && folder === 'assets' && /^[^./\\:?#\0][^/\\:?#\0]*$/.test(file)) return file;
+}
+
+export function bundleMediaPath(file: string) {
+  return `../../assets/${encodeURIComponent(file).replaceAll('(', '%28').replaceAll(')', '%29')}`;
+}
+
+export function mediaReferences(data: unknown, documents: readonly string[], docDir: string, mediaById: ReadonlyMap<string, Media>, mediaByFile: ReadonlyMap<string, Media>) {
+  const ids = new Set<string>();
+  const files = new Set<string>();
+  const addId = (id: string) => {
+    if (ids.has(id)) return;
+    ids.add(id);
+    const item = mediaById.get(id);
+    if (!item) return;
+    files.add(item.file);
+    if (item.kind === 'video' && item.posterMediaId) addId(item.posterMediaId);
+  };
+  const addPath = (src: string) => {
+    const file = mediaReferenceFile(src, docDir);
+    if (!file) return;
+    files.add(file);
+    const item = mediaByFile.get(file);
+    if (item) addId(item.id);
+  };
+  const scan = (value: unknown) => {
+    if (Array.isArray(value)) value.forEach(scan);
+    else if (value && typeof value === 'object') for (const [key, field] of Object.entries(value)) {
+      if (typeof field === 'string' && (key === 'mediaId' || key.endsWith('MediaId'))) addId(field);
+      else if (key === 'cover' && typeof field === 'string') addPath(field);
+      else scan(field);
+    }
+  };
+  scan(data);
+  for (const document of documents) {
+    const { fields, body } = parseMarkdownFile(document);
+    if (typeof fields.cover === 'string') addPath(fields.cover);
+    for (const { src } of markdownMedia(body)) addPath(src);
+  }
+  return { ids, files };
 }
 
 export function imageReferencePath(target: string) {

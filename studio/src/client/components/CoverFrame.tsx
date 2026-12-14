@@ -6,10 +6,10 @@ import { useStudio } from '../context.ts';
 import { imageFiles, MediaPickerModal, MediaThumb } from './MediaPickerModal.tsx';
 import { Button } from './ui.tsx';
 
-export function CoverFrame({ label, value, fallback, fallbackNote, onChange, media, ratio = 'landscape', trackUpload, directUpload = false, primaryText }: {
+export function CoverFrame({ label, value, fallback, fallbackNote, onChange, media, ratio = 'landscape', trackUpload, directUpload = false, primaryText, byFile = false }: {
   label: string; value?: string; fallback?: string; fallbackNote?: string; onChange(value?: string): void; media?: Entry<'media'>[];
   ratio?: 'landscape' | 'portrait' | 'square'; trackUpload?(task: Promise<boolean>): void;
-  directUpload?: boolean; primaryText?: string;
+  directUpload?: boolean; primaryText?: string; byFile?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [over, setOver] = useState(false);
@@ -23,7 +23,7 @@ export function CoverFrame({ label, value, fallback, fallbackNote, onChange, med
   workspaceRef.current = overview?.workspaceId;
 
   const current = value ?? fallback;
-  const item = media?.find(entry => entry.data.id === current)?.data;
+  const item = media?.find(entry => (byFile ? entry.data.file : entry.data.id) === current)?.data;
   const hasLibraryImages = !!media?.some(entry => entry.data.kind !== 'video');
 
   function uploadFile(file: File) {
@@ -40,8 +40,9 @@ export function CoverFrame({ label, value, fallback, fallbackNote, onChange, med
     setUploadedId(undefined);
     const task = importSingleMedia(file).then(imported => {
       if (tokenRef.current !== token || workspaceRef.current !== workspaceId) return true;
-      setUploadedId(imported.id);
-      onChange(imported.id);
+      const selected = byFile ? imported.file : imported.id;
+      setUploadedId(selected);
+      onChange(selected);
       refresh();
       return true;
     }).catch(err => {
@@ -89,7 +90,7 @@ export function CoverFrame({ label, value, fallback, fallbackNote, onChange, med
       }} />}
       <button type="button" className="cover-select" aria-label={buttonLabel} title={buttonLabel} disabled={busy}
         onClick={() => directUpload ? fileInput.current?.click() : setOpen(true)}>
-        {current ? <MediaThumb media={item} /> : <span className="cover-empty-hint"><ImagePlus size={22} aria-hidden="true" />{primaryText ? <span>{primaryText}</span> : null}</span>}
+        {current ? <MediaThumb media={item} file={byFile ? current : undefined} /> : <span className="cover-empty-hint"><ImagePlus size={22} aria-hidden="true" />{primaryText ? <span>{primaryText}</span> : null}</span>}
         {busy && <span className="cover-status" role="status">正在上传…</span>}
         {current && !busy && <span className="cover-change">{primaryText || '更换'}</span>}
       </button>
@@ -100,6 +101,6 @@ export function CoverFrame({ label, value, fallback, fallbackNote, onChange, med
       <p className="field-error" role="alert">{error}</p>
       {uploadedId && <Button type="button" className="text-button" onClick={() => { setError(''); onChange(uploadedId); }}>重新应用</Button>}
     </div>}
-    {open && <MediaPickerModal close={() => setOpen(false)} select={([picked]) => { if (picked) { tokenRef.current++; setError(''); onChange(picked.id); } }} imagesOnly trackUpload={trackUpload} />}
+    {open && <MediaPickerModal close={() => setOpen(false)} select={([picked]) => { if (picked) { tokenRef.current++; setError(''); onChange(byFile ? picked.file : picked.id); } }} imagesOnly trackUpload={trackUpload} />}
   </div>;
 }

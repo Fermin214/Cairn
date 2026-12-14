@@ -279,7 +279,7 @@ test('built host registers the workbench actions with examples and required argu
     on() {}, inject() {}, effect() {},
   });
   assert(tool);
-  const actions = ['status', 'list', 'get', 'read', 'save', 'delete', 'reorder', 'import-media', 'import-notes', 'publish-check', 'preview', 'selection', 'preferences'];
+  const actions = ['status', 'list', 'get', 'read', 'save', 'rename', 'delete', 'reorder', 'import-media', 'import-notes', 'publish-plan', 'preview', 'selection', 'preferences'];
   assert.deepEqual(tool.parameters.properties.action.enum, actions);
   for (const action of actions) assert(tool.description.includes(`"action":"${action}","args":`));
   await assert.rejects(tool.execute({ action: 'preferences', args: { subaction: 'save' } }, { agent: { session: { id: 'fixture' } } }), /args\.raw/);

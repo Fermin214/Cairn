@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Film, Image } from 'lucide-react';
 import type { Media } from '@cairn/shared';
 import type { MediaListEntry } from '../../contracts.ts';
-import { api, importMedia, mediaImportMessage, mediaUrl } from '../api.ts';
+import { api, assetUrl, importMedia, mediaImportMessage, mediaUrl } from '../api.ts';
 import { useData, useStudio } from '../context.ts';
 import { Button, Files, Modal } from './ui.tsx';
 
@@ -11,10 +11,11 @@ export const mediaType = (media: Media) => media.kind === 'video' ? '视频' : m
 export const imageFiles = 'image/jpeg,image/png,image/webp,image/gif';
 export const mediaFiles = `${imageFiles},.mp4,.mov,.webm`;
 
-export function MediaThumb({ media, alt = '' }: { media?: Media; alt?: string }) {
+export function MediaThumb({ media, file, alt = '' }: { media?: Media; file?: string; alt?: string }) {
+  if (!media && file) return <span className="media-thumb"><img src={assetUrl(file)} alt={alt} loading="lazy" /></span>;
   if (!media) return <span className="media-thumb media-placeholder"><Image size={22} aria-hidden="true" /></span>;
   return <span className="media-thumb">
-    <img src={mediaUrl(media.kind === 'video' ? media.posterMediaId : media.id)} loading="lazy" alt={alt} />
+    <img src={mediaUrl(media.posterMediaId ?? media.id)} loading="lazy" alt={alt} />
     {media.kind === 'video' && <span className="clip-indicator" aria-label="视频"><Film size={16} /></span>}
   </span>;
 }

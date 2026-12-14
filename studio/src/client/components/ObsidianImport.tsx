@@ -191,8 +191,8 @@ export function useObsidianImport(categories: AlbumCategory[], imported: (ids: s
       attach={(attachFiles, choice) => void task(async () => {
         const query = new URLSearchParams({ id: scan.id, ...(choice ? { path: choice.path, reference: String(choice.reference) } : {}) });
         setScan(await api<ObsidianScan>(`/obsidian/attachments?${query}`, 'POST', upload(attachFiles)));
-      })} apply={(rows, redirects, acceptSuggestions) => void task(async () => {
-        const next = await api<Result[]>('/obsidian/apply', 'POST', { id: scan.id, rows, redirects, acceptSuggestions });
+      })} apply={(rows, acceptSuggestions) => void task(async () => {
+        const next = await api<Result[]>('/obsidian/apply', 'POST', { id: scan.id, rows, acceptSuggestions });
         const merged = [...results.filter(item => !next.some(result => result.path === item.path)), ...next];
         refresh();
         const failed = next.filter(item => item.error);
@@ -284,7 +284,7 @@ const imageStatus: Record<ObsidianImageMatch['state'], string> = {
 
 function ScanDialog({ scan, categories, bilingual, results, busy, error, close, apply, attach }: {
   scan: ObsidianScan; categories: AlbumCategory[]; bilingual: boolean; results: Result[]; busy: boolean; error: string; close(id?: string): void;
-  apply(rows: Item[], redirects: boolean, acceptSuggestions: boolean): void;
+  apply(rows: Item[], acceptSuggestions: boolean): void;
   attach(files: LocalFile[], choice?: { path: string; reference: number }): void;
 }) {
   const [included, setIncluded] = useState(() => new Set(scan.rows.filter(row => !row.blocked && row.state !== 'existing').map(row => row.path)));
@@ -294,7 +294,6 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
   const [slugsById, setSlugsById] = useState<Record<string, string>>(() =>
     Object.fromEntries(scan.rows.map(row => [row.id, row.slug])));
   const [manualSlugIds, setManualSlugIds] = useState<Set<string>>(() => new Set());
-  const [redirects, setRedirects] = useState(false);
   const [acceptSuggestions, setAcceptSuggestions] = useState(false);
   const [previewThumb, setPreviewThumb] = useState<{ src: string; name: string; path: string; reference: number; editable: boolean }>();
   const attachmentDirectory = useRef<HTMLInputElement>(null);
@@ -400,7 +399,7 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
         </ul>}
       </>}
       {result?.error && <div className="actions"><p role="alert" className="field-error">{result.error}</p>
-        <Button disabled={busy || !category(item) || !!slugError(item)} onClick={() => apply([candidate(item)], redirects, acceptSuggestions)}>重试这一篇</Button></div>}
+        <Button disabled={busy || !category(item) || !!slugError(item)} onClick={() => apply([candidate(item)], acceptSuggestions)}>重试这一篇</Button></div>}
     </li>;
   };
 
@@ -420,12 +419,11 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
         </div>
         {unmatched.length >= 2 && <Select label="为未分类稿件指定分类" options={options} value={batch} onChange={setBatch} />}
         {suggestions && <Check label="采用已绑定 Obsidian 库中的明确路径匹配" value={acceptSuggestions} onChange={setAcceptSuggestions} />}
-        {scan.rows.some(item => item.previousPath) && <Check label="保留已知旧网址的重定向" value={redirects} onChange={setRedirects} />}
         <ul className="rows import-rows">{scan.rows.map(row)}</ul>
         {error && <p role="alert" className="field-error">{error}</p>}
         <div className="actions modal-actions">
           <Button onClick={() => close()} disabled={busy}>{loaded ? '关闭' : '取消'}</Button>
-          <Button primary disabled={busy || !ready.length} onClick={() => apply(ready.map(candidate), redirects, acceptSuggestions)}>
+          <Button primary disabled={busy || !ready.length} onClick={() => apply(ready.map(candidate), acceptSuggestions)}>
             {busy ? '正在导入…' : `导入 ${ready.length} 篇`}
           </Button>
         </div>

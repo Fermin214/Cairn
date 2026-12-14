@@ -2,10 +2,10 @@ import type { Element, Root } from 'hast';
 import { expect, it } from 'vitest';
 import { mediaFigures } from '../src/lib/media-figures.ts';
 
-const transform = mediaFigures({
-  media: [{ id: 'alley', kind: 'image', status: 'published', file: 'alley.jpg', width: 800, height: 600 }],
+const transform = mediaFigures({ assetPaths: new Map(),
+  media: [{ id: 'alley', kind: 'image', file: 'alley.jpg', width: 800, height: 600 }],
 });
-const image = (src = 'media:alley'): Element => ({ type: 'element', tagName: 'img', properties: { src, alt: '石阶' }, children: [] });
+const image = (src = '../../assets/alley.jpg'): Element => ({ type: 'element', tagName: 'img', properties: { src, alt: '石阶' }, children: [] });
 const element = (tagName: string, ...children: Element['children']): Element => ({ type: 'element', tagName, properties: {}, children });
 
 it('renders standalone and inline captions and lightbox links without breaking a paragraph', () => {
@@ -69,7 +69,7 @@ it('keeps EXIF without generating a caption from the asset filename', () => {
   const img = image();
   img.properties.alt = '';
   const tree: Root = { type: 'root', children: [element('p', img)] };
-  mediaFigures({ media: [{ id: 'alley', kind: 'image', status: 'published', file: 'IMG_0142.jpg', width: 800, height: 600, exif: '35mm' }] })(tree);
+  mediaFigures({ assetPaths: new Map(), media: [{ id: 'alley', kind: 'image', file: 'alley.jpg', width: 800, height: 600, exif: '35mm' }] })(tree);
   const figure = tree.children[0] as Element;
   expect(figure.children[0]).toMatchObject({ properties: { 'data-meta': '35mm' } });
   expect(figure.children[0]).not.toHaveProperty('properties.data-title');
@@ -77,31 +77,22 @@ it('keeps EXIF without generating a caption from the asset filename', () => {
 });
 
 it('rejects unresolved media in nested images', () => {
-  const tree: Root = { type: 'root', children: [element('ul', element('li', image('media:missing')))] };
-  expect(() => transform(tree)).toThrow('正文找不到已发布的媒体「missing」');
-});
-
-it('omits draft images and videos with draft posters from published prose', () => {
-  const paragraph = element('p', { type: 'text', value: '已经发布的正文' }, image('media:clip'));
-  const tree: Root = { type: 'root', children: [element('p', image('media:draft')), paragraph] };
-  mediaFigures({ media: [
-    { id: 'clip', kind: 'video', status: 'published', file: 'clip.mp4', width: 1920, height: 1080, duration: 18, posterMediaId: 'draft' },
-  ], draftMediaIds: new Set(['draft']) })(tree);
-  expect(tree.children).toEqual([element('p', { type: 'text', value: '已经发布的正文' })]);
+  const tree: Root = { type: 'root', children: [element('ul', element('li', image('../../assets/missing.jpg')))] };
+  expect(() => transform(tree)).toThrow('正文找不到媒体「missing.jpg」');
 });
 
 it('shows a local preview placeholder for missing standalone and inline images', () => {
-  const tree: Root = { type: 'root', children: [element('p', image('media:missing')), element('li', image('media:missing'))] };
-  mediaFigures({ media: [], includeDrafts: true })(tree);
+  const tree: Root = { type: 'root', children: [element('p', image('../../assets/missing.jpg')), element('li', image('../../assets/missing.jpg'))] };
+  mediaFigures({ assetPaths: new Map(), media: [], includeDrafts: true })(tree);
   expect(tree.children[0]).toMatchObject({ tagName: 'p', properties: { className: ['missing-media'] } });
   expect(tree.children[1]).toMatchObject({ children: [{ tagName: 'span', properties: { className: ['missing-media'] } }] });
 });
 
 it('renders Markdown videos with a poster, caption and lightbox playback', () => {
-  const tree: Root = { type: 'root', children: [element('p', image('media:clip'))] };
-  mediaFigures({ media: [
-    { id: 'clip', kind: 'video', status: 'published', file: 'clip.mp4', width: 1920, height: 1080, duration: 18, posterMediaId: 'poster' },
-    { id: 'poster', kind: 'image', status: 'published', file: 'poster.webp', width: 1920, height: 1080 },
+  const tree: Root = { type: 'root', children: [element('p', image('../../assets/clip.mp4'))] };
+  mediaFigures({ assetPaths: new Map(), media: [
+    { id: 'clip', kind: 'video', file: 'clip.mp4', width: 1920, height: 1080, duration: 18, posterMediaId: 'poster' },
+    { id: 'poster', kind: 'image', file: 'poster.webp', width: 1920, height: 1080 },
   ] })(tree);
   expect(tree.children[0]).toMatchObject({ tagName: 'figure', children: [
     { tagName: 'div', children: [

@@ -1,56 +1,231 @@
-import { existsSync } from 'node:fs';
-import { loadContent, localize, sectionVisibility } from '@cairn/shared';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { PutObjectCommand } from '@aws-sdk/client-s3';
+import { loadContent, localize, repositoryRoot, resolveHomeConfig } from '@cairn/shared';
+import type { Media } from '@cairn/shared';
+import { lookup } from 'mrmime';
+import { z } from 'zod';
 import { collections, writingPages } from '../contracts.ts';
-import type { Entry, Kind, PendingChange } from '../contracts.ts';
-import { StudioError } from './fs-utils.ts';
-import { mediaFile } from './media.ts';
-import type { ContentStore } from './store.ts';
+import type { Entry, Kind, PendingChange, PublicationPlan, PublicationReceipt, PublishProgress, PublishTarget } from '../contracts.ts';
+import { canonicalJson } from '../home-fields.ts';
+import { accountIdSchema, type CloudflareClient, workerSchema } from './cloudflare.ts';
+import { hash, readText, StudioError, writeJson } from './fs-utils.ts';
+import { readSettings } from './local-settings.ts';
+import { mediaFile, mediaKey, r2Client, runFile, type MediaLibrary } from './media.ts';
+import { publishError, recordPublish } from './publish-log.ts';
+import { ContentStore, revisionSchema } from './store.ts';
+import { validateThemeFile } from './theme-colors.ts';
+import { validationMessage } from './validation.ts';
 
+const receiptPath = '.cairn/publication.json';
 const pageLabels = { about: '关于页', projects: '项目页', now: '首页近况', site: '站点配置' } as const;
-const mediaLabel = (kind: string) => kind === 'video' ? '视频' : kind === 'gif' ? '动图' : '图片';
+const fileLabels: Record<string, string> = { 'theme.json': '站点外观', 'theme.css': '自定义样式', 'redirects.json': '网址重定向' };
+const targetKey = ({ accountId, worker }: PublishTarget) => `${accountId}:${worker}`;
+export const publishTarget = z.object({ accountId: accountIdSchema.toLowerCase(), worker: workerSchema });
+export const publishInput = publishTarget.extend({ expectedDigest: revisionSchema, confirmOverwrite: z.boolean().default(false) });
+
+export function publicationReceipts(store: ContentStore): { lastTarget?: string; targets: Record<string, PublicationReceipt> } {
+  const text = readText(store.path(receiptPath));
+  return text ? JSON.parse(text) : { targets: {} };
+}
+
+export function publishedMediaUsage(store: ContentStore, key: string) {
+  return Object.values(publicationReceipts(store).targets).some(receipt => receipt.remoteObjectKeys.includes(key)) ? '已上线版本' : undefined;
+}
 
 export function describeChange(entry: Entry): PendingChange & { kind: Kind } {
   const { kind, key, data } = entry;
-  if (kind === 'now') return { kind, key, label: pageLabels.now, draft: false };
-  if (kind === 'site' || kind === 'about' || kind === 'projects') return { kind, key, label: pageLabels[kind], draft: false };
-  const label = 'title' in data ? localize(data.title, 'zh') : 'text' in data ? localize(data.text, 'zh') : mediaLabel(data.kind);
-  return { kind, key, label: label || (kind === 'gallery' ? '未命名影集' : '未命名文章'), draft: data.status === 'draft' };
+  if (kind === 'now' || kind === 'site' || kind === 'about' || kind === 'projects') return { kind, key, label: pageLabels[kind], draft: false };
+  const label = 'title' in data ? localize(data.title, 'zh') : 'text' in data ? localize(data.text, 'zh') : data.file;
+  return { kind, key, label: label || (kind === 'gallery' ? '未命名影集' : '未命名文章'), draft: 'status' in data && data.status === 'draft' };
 }
 
-export function validate(store: ContentStore, onlyPublic = false) {
-  return store.remember(`validate:${onlyPublic}`, () => validateContent(store, onlyPublic));
+export function validate(store: ContentStore) {
+  return store.remember('validate', () => {
+    const content = loadContent(store.root, { includeDrafts: false });
+    const entries = [store.get('site', 'index')!, store.get('now', 'index')!, ...writingPages.map(kind => store.get(kind, 'index')!),
+      ...collections.flatMap(kind => store.list(kind))];
+    const publicEntries = new Set(['site/index', ...(content.now.length ? ['now/index'] : []),
+      ...writingPages.filter(page => content.sections[page]).map(page => `${page}/index`),
+      ...(['articles', 'gallery', 'games', 'notes'] as const).flatMap(kind => content[kind].map(item => `${kind}/${item.id}`))]);
+    return { entries, publicEntries, publicMedia: new Set(content.media.map(item => item.id)) };
+  });
 }
 
-function validateContent(store: ContentStore, onlyPublic: boolean) {
-  try { loadContent(store.root, { includeDrafts: false }); }
-  catch (error) {
-    if (error instanceof Error && error.cause) throw error;
-    throw new StudioError(400, (error as Error).message);
+function publicInput(store: ContentStore, freeze = false) {
+  const content = loadContent(store.root, { includeDrafts: false });
+  validateThemeFile(store.root);
+  const items: Record<string, string> = {};
+  const labels = new Map<string, string>();
+  const files = new Map<string, string | Buffer>();
+  const media = new Map<string, { item: Media; digest?: string; bytes?: Buffer; revision?: string }>();
+  function add(key: string, label: string, value: unknown) {
+    items[key] = hash(canonicalJson(value));
+    labels.set(key, label);
   }
-  const entries = [store.get('site', 'index')!, store.get('now', 'index')!, ...writingPages.map(kind => store.get(kind, 'index')!),
-    ...collections.flatMap(kind => store.list(kind))];
-  const references = store.references();
-  const media = new Map(entries.filter(entry => entry.kind === 'media').map(entry => [entry.data.id, entry]));
-  const draftMedia = new Map<string, Entry<'media'>>();
-  const requireMedia = (path: string, id: string) => {
-    const item = media.get(id);
-    if (!item) throw new StudioError(400, `${path}：找不到媒体 ${id}`);
-    if (item.data.status === 'draft') draftMedia.set(id, item);
-    return item.data;
-  };
-  const sections = { articles: 'writing', gallery: 'gallery', games: 'games', notes: 'notes', about: 'about', projects: 'projects' } as const;
+  function keep(key: string, value: string | Buffer | undefined) {
+    if (freeze && value !== undefined) files.set(key, value);
+  }
+  const site = store.site();
+  const articleIds = new Set(content.articles.map(item => item.id));
+  const gameIds = new Set(content.games.map(item => item.id));
+  add('site/index', pageLabels.site, site);
+  keep('site.json', JSON.stringify(site));
+  if (resolveHomeConfig(site).showNow && site.home?.mode !== 'card' && content.now.length) {
+    const now = content.now.map(item => ({ ...item, postId: item.postId && articleIds.has(item.postId) ? item.postId : undefined,
+      gameId: item.gameId && gameIds.has(item.gameId) ? item.gameId : undefined }));
+    add('now/index', pageLabels.now, now);
+    keep('now.json', JSON.stringify(now));
+  }
+  const entries = [
+    ...content.articles.map(({ id }) => store.get('articles', id)!), ...content.gallery.map(({ id }) => store.get('gallery', id)!),
+    ...content.games.map(({ id }) => store.get('games', id)!), ...content.notes.map(({ id }) => store.get('notes', id)!),
+    ...writingPages.filter(kind => content.sections[kind]).map(kind => store.get(kind, 'index')!),
+  ];
   for (const entry of entries) {
-    if (onlyPublic && entry.kind in sections && !sectionVisibility(store.site(), sections[entry.kind as keyof typeof sections]).public) continue;
-    if (entry.data && 'status' in entry.data && entry.data.status === 'draft') continue;
-    for (const path of store.files(entry.kind, entry.key)) for (const id of references.get(path) ?? []) {
-      const item = requireMedia(path, id);
-      if (item.kind === 'video' && (entry.kind === 'media' || requireMedia(path, item.posterMediaId).kind === 'video')) {
-        throw new StudioError(400, `${path}：视频封面须为图片`);
-      }
+    const { kind, key, label } = describeChange(entry);
+    if (entry.kind === 'games') {
+      const data = { ...entry.data, postId: entry.data.postId && articleIds.has(entry.data.postId) ? entry.data.postId : undefined };
+      add(`${kind}/${key}`, label, { data });
+      keep(store.files(kind, key)[0], JSON.stringify(data));
+      continue;
     }
+    add(`${kind}/${key}`, label, { data: entry.data, body: entry.body });
+    for (const file of store.files(kind, key)) keep(file, freeze ? readText(store.path(file)) : undefined);
   }
-  for (const { data } of draftMedia.values()) {
-    if ('file' in data && !existsSync(mediaFile(store, data.file))) throw new StudioError(400, `media/${data.id}：找不到文件 ${data.file}`);
+  for (const [file, label] of Object.entries(fileLabels)) {
+    const value = readText(store.path(file));
+    if (value === undefined) continue;
+    add(file, label, file.endsWith('.json') ? JSON.parse(value) : value);
+    keep(file, value);
   }
-  return { entries, references, media, draftMedia };
+  const registered = new Set(content.media.map(item => item.file));
+  for (const [file, path] of content.assetPaths) {
+    if (registered.has(file)) continue;
+    const bytes = readFileSync(path);
+    add(`assets/${file}`, file, hash(bytes));
+    keep(`assets/${file}`, bytes);
+  }
+  for (const item of content.media) {
+    const path = mediaFile(store, item.file);
+    const bytes = statSync(path, { throwIfNoEntry: false })?.isFile() ? readFileSync(path) : undefined;
+    const digest = bytes && hash(bytes);
+    add(`media/${item.id}`, item.file, { ...item, hash: digest ?? item.hash });
+    if (freeze) media.set(item.id, { item, digest, bytes, revision: store.get('media', item.id)?.revision });
+    if (!item.url) keep(`assets/${item.file}`, bytes);
+  }
+  return { site, items, files, media, labels, contentDigest: hash(canonicalJson(items)) };
+}
+
+export function planPublish(store: ContentStore, requested?: PublishTarget): PublicationPlan {
+  const { targets, lastTarget } = publicationReceipts(store);
+  const previous = lastTarget && targets[lastTarget] || undefined;
+  const target = requested ?? (previous && { accountId: previous.accountId, worker: previous.worker });
+  const key = target && targetKey(target);
+  const receipt = key ? targets[key] : undefined;
+  const last = receipt && { accountId: receipt.accountId, worker: receipt.worker, url: receipt.url, publishedAt: receipt.publishedAt };
+  const url = store.site().url;
+  const base = { target, last, url: url || last?.url, defaultUrl: !url, confirmOverwrite: !!target && key !== lastTarget };
+  try {
+    const { items, labels, contentDigest } = publicInput(store);
+    const before = receipt?.items ?? {};
+    const changes = [...new Set([...Object.keys(items), ...Object.keys(before)])].sort()
+      .filter(key => items[key] !== before[key]).map(key => ({ key, label: labels.get(key) ?? fileLabels[key] ?? key,
+        action: items[key] === undefined ? 'remove' as const : before[key] === undefined ? 'add' as const : 'update' as const }));
+    return { ...base, contentDigest, changes, issues: [] };
+  } catch (error) {
+    return { ...base, contentDigest: '', changes: [], issues: [validationMessage(error, store.root) ?? (error as Error).message] };
+  }
+}
+
+export function checkAssetSizes(dist: string) {
+  const files = new Map<string, string>();
+  for (const file of readdirSync(dist, { recursive: true, withFileTypes: true })) {
+    if (!file.isFile()) continue;
+    const path = join(file.parentPath, file.name);
+    const name = path.slice(dist.length + 1).replaceAll('\\', '/');
+    if (statSync(path).size > 25 * 1024 * 1024) throw new StudioError(400, `文件超过 25 MiB：${name}`);
+    files.set(name, path);
+  }
+  return files;
+}
+
+export async function executePublish(library: MediaLibrary, input: z.infer<typeof publishInput>, cloud: CloudflareClient,
+  onProgress: (progress: PublishProgress) => void, makeR2 = r2Client,
+  build: (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => Promise<unknown> = runFile, fetcher = fetch) {
+  const { store } = library;
+  const { accountId, worker, expectedDigest, confirmOverwrite } = input;
+  const key = targetKey(input);
+  const receipts = publicationReceipts(store);
+  const disk = new ContentStore(store.root);
+  const batch = publicInput(disk, true);
+  if (expectedDigest !== batch.contentDigest) throw new StudioError(409, '内容已变化，请重新查看发布清单', 'publish_changed');
+  const r2 = readSettings(store.root).r2;
+  const id = randomUUID();
+  const startedAt = Date.now();
+  const progress = (stage: PublishProgress['stage'], message: string, details: Partial<PublishProgress> = {}) => {
+    const updatedAt = Date.now();
+    recordPublish(store, { id, stage, elapsedMs: updatedAt - startedAt, error: details.error });
+    onProgress({ id, worker, stage, message, startedAt, updatedAt, ...details });
+  };
+  const latest = await cloud.getLatestDeployment(accountId, worker);
+  if (!confirmOverwrite && (receipts.lastTarget !== key || latest !== receipts.targets[key]?.versionId)) {
+    throw new StudioError(409, '将覆盖已有 Worker，请确认发布目标', 'publish_overwrite');
+  }
+  const url = batch.site.url || `https://${worker}.${await cloud.getSubdomain(accountId)}.workers.dev`;
+  const location = mkdtempSync(join(tmpdir(), 'cairn-publish-'));
+  const client = r2 && makeR2(r2);
+  try {
+    progress('uploading', '正在同步媒体');
+    for (const { item, digest, bytes, revision } of batch.media.values()) {
+      let metadata = item;
+      if (r2 && client && digest && bytes && (!item.url || !item.objectKey || item.hash !== digest)) {
+        const objectKey = mediaKey(item, digest);
+        await client.send(new PutObjectCommand({ Bucket: r2.bucket, Key: objectKey, Body: bytes, ContentType: lookup(item.file) ?? 'application/octet-stream' }));
+        const url = `${r2.publicBaseUrl.replace(/\/+$/, '')}/${objectKey.split('/').map(encodeURIComponent).join('/')}`;
+        metadata = { ...item, hash: digest, url, objectKey };
+        if (revision && disk.get('media', item.id)?.revision === revision) {
+          if (objectKey !== item.objectKey) library.rememberRemote(item);
+          store.save('media', item.id, { data: metadata });
+        }
+        batch.files.delete(`assets/${item.file}`);
+        batch.items[`media/${item.id}`] = hash(canonicalJson(metadata));
+      }
+      batch.files.set(`media/${item.id}.json`, JSON.stringify(metadata));
+      if (metadata.objectKey) batch.media.get(item.id)!.item = metadata;
+    }
+    const source = join(location, 'content');
+    for (const [file, value] of batch.files) {
+      const path = join(source, file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, value);
+    }
+    const dist = join(location, 'dist');
+    progress('deploying', '正在构建公开站点');
+    await build(process.execPath, [join(repositoryRoot, 'scripts/build-site.ts'), '--outDir', dist], {
+      cwd: repositoryRoot, env: { ...process.env, CAIRN_CONTENT_DIR: source, CAIRN_SITE_URL: url, CAIRN_PREVIEW_DRAFTS: '0' },
+    });
+    const files = checkAssetSizes(dist);
+    progress('deploying', '正在上传站点');
+    const versionId = await cloud.deployStaticAssets(accountId, worker, files, !latest);
+    progress('finalizing', '正在保存发布回执');
+    const remoteObjectKeys = [...new Set([...batch.media.values()].flatMap(({ item }) => item.objectKey ? [item.objectKey] : []))];
+    const receipt: PublicationReceipt = { accountId, worker, url, versionId, publishedAt: new Date().toISOString(), items: batch.items, remoteObjectKeys };
+    writeJson(store.path(receiptPath), { lastTarget: key, targets: { ...receipts.targets, [key]: receipt } });
+    store.invalidateDerived();
+    progress('done', '发布完成', { url });
+    const probeStarted = Date.now();
+    void fetcher(url, { method: 'HEAD', signal: AbortSignal.timeout(10_000) }).then(response => {
+      recordPublish(store, { id, stage: 'probe', elapsedMs: Date.now() - probeStarted, status: response.status });
+    }).catch(error => recordPublish(store, { id, stage: 'probe', elapsedMs: Date.now() - probeStarted, ...publishError(error) }));
+    return { id, url, versionId };
+  } catch (error) {
+    progress('failed', '发布失败', { error: (error as Error).message });
+    throw error;
+  } finally {
+    client?.destroy();
+    rmSync(location, { recursive: true, force: true });
+  }
 }

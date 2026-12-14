@@ -1,17 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type { Article, Locale } from '@cairn/shared';
-import { readingMinutes, splitMarkdown } from '@cairn/shared/markdown';
+import { bundleMediaPath, mediaReferenceFile, readingMinutes, splitMarkdown } from '@cairn/shared/markdown';
 import type { Entry } from '../../contracts.ts';
 import { entryPath, api } from '../api.ts';
 import { useData, useEntries, useStudio } from '../context.ts';
 import { CategoryDialog, categoryOptions } from '../components/CategoryDialog.tsx';
 import { DateField } from '../components/DateField.tsx';
-import { DeleteButton, Publication, RowDelete } from '../components/EntryControls.tsx';
+import { DeleteButton, Publication, PublicationSwitch, RowDelete } from '../components/EntryControls.tsx';
 import { WritingPaper } from '../components/WritingPaper.tsx';
 import { draftWritingFields, hasBody, savedSlug, SlugField, useWritingEntry, useWritingProperties, WritingCategories } from '../components/WritingControls.tsx';
 import { droppedNotes, useObsidianImport } from '../components/ObsidianImport.tsx';
-import { usePublication } from '../components/usePublication.tsx';
 import { CoverFrame } from '../components/CoverFrame.tsx';
 import { Button, Check, Header, Language, Localized, newKey, optionalText, Select, showText, Tabs, today } from '../components/ui.tsx';
 import { useEntryAction } from '../components/useEntryAction.ts';
@@ -24,11 +23,10 @@ function newArticle(category: string, key = newKey('article')): Entry<'articles'
 function prepareArticle(entry: Entry<'articles'>, previous: Entry<'articles'>): Entry<'articles'> | undefined {
   const { data, body } = entry;
   if (!entry.saved && !optionalText(data.title) && !optionalText(data.subtitle) && !optionalText(data.description)
-    && !hasBody(body) && !data.coverMediaId && !data.slug.trim()) return;
+    && !hasBody(body) && !data.cover && !data.slug.trim()) return;
   const name = (data.title.en || data.title.zh || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 54).replace(/-$/, '');
-  const slug = savedSlug(data.slug, previous.data.slug, `${name || `article-${data.date}`}-${entry.key.split('-').at(-1)}`);
-  const { body: savedBody, ...fields } = draftWritingFields(entry, previous);
-  return { ...entry, body: savedBody, data: { ...data, ...fields, slug, description: optionalText(data.description) ?? {} } };
+  const slug = previous.saved ? previous.key : savedSlug(data.slug, '', `${name || `article-${data.date}`}-${entry.key.split('-').at(-1)}`);
+  return { ...entry, data: { ...data, ...draftWritingFields(entry), slug, description: optionalText(data.description) ?? {} } };
 }
 
 function ArticleEditor({ initial, site, articles }: {
@@ -37,7 +35,7 @@ function ArticleEditor({ initial, site, articles }: {
   const { navigate, overview, switchHint, clearSwitchHint } = useStudio();
   const media = useEntries('media');
   const action = useEntryAction();
-  const { entry, setEntry, updateBody, save, uploads, status, reload, saved, lastSaved, composition, conflict, overwrite } = useWritingEntry<'articles'>(initial, prepareArticle);
+  const { entry, setEntry, updateBody, save, rename, changePublication, uploads, status, reload, saved, lastSaved, composition, conflict, overwrite } = useWritingEntry<'articles'>(initial, prepareArticle);
   const properties = useWritingProperties('文章属性');
   const [manage, setManage] = useState(false);
   const [initialLanguage] = useState<Locale>(() => (switchHint?.selection?.locale === 'en' || switchHint?.locale === 'en') ? 'en' : 'zh');
@@ -66,8 +64,9 @@ function ArticleEditor({ initial, site, articles }: {
 
   const inspector = <Language.Provider value={locale}>
     <Localized label="摘要" value={data.description} onChange={description => update({ description })} lines={1} />
-    <CoverFrame label="文章封面" media={media} value={data.coverMediaId} onChange={coverMediaId => update({ coverMediaId })} trackUpload={uploads.track} />
-    <SlugField collection="writing" value={data.slug} previous={lastSaved()?.data.slug} onChange={slug => update({ slug })} />
+    <CoverFrame label="文章封面" byFile media={media} value={data.cover ? mediaReferenceFile(data.cover, 'articles/article') : undefined}
+      onChange={file => update({ cover: file ? bundleMediaPath(file) : undefined })} trackUpload={uploads.track} />
+    <SlugField collection="writing" value={data.slug} previous={lastSaved()?.data.slug} onChange={slug => update({ slug })} rename={rename} />
     {site.data.showReadTime && <small className="meta read-estimate">预计阅读 {minutes} 分钟（按字数自动估算）</small>}
     {saved && <div className="inspector-footer"><DeleteButton title={showText(data.title) || '未命名文章'} published={data.status === 'published'} disabled={action.busy} remove={async () => {
       if (await save()) void action.remove(entry, back);
@@ -75,7 +74,8 @@ function ArticleEditor({ initial, site, articles }: {
   </Language.Provider>;
 
   return <>
-    <WritingPaper composition={composition} label={label} back={back} uploads={uploads} save={save} reload={reload} conflict={conflict} overwrite={overwrite} promote={{ kind: 'articles', key: entry.key }}
+    <WritingPaper composition={composition} label={label} back={back} uploads={uploads} save={save} reload={reload} conflict={conflict} overwrite={overwrite}
+      visibility={<PublicationSwitch value={data.status} onChange={changePublication} />}
       initialLanguage={initialLanguage} previewPath={() => { const saved = lastSaved(); return saved && `writing/${saved.data.slug}/`; }} title={data.title} subtitle={data.subtitle} body={entry.body ?? {}}
       updateTitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, title: { ...previous.data.title, [locale]: text } } }))}
       updateSubtitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, subtitle: { ...previous.data.subtitle, [locale]: text } } }))}
@@ -112,7 +112,6 @@ export function ArticlesView() {
   const open = (value: Entry<'articles'>) => navigate(`articles/${encodeURIComponent(value.key)}`);
   const categories = site?.data.articleCategories ?? [];
   const migration = useObsidianImport(categories, ids => { setImported(ids); setSelected(ids); setFilter(':imported'); }, id => navigate(`articles/${encodeURIComponent(id)}`));
-  const publication = usePublication({ articles: selected });
   const options = categoryOptions(categories);
   const filters = [['all', '全部'], ...options, ...(imported.length ? [[':imported', '本次导入']] as const : []), ...(bilingual && !!overview?.missingEnglish ? [[':missing', '待补英文']] as const : [])] as const;
   const activeFilter = filters.some(([id]) => id === filter) ? filter : 'all';
@@ -147,7 +146,6 @@ export function ArticlesView() {
       <Button disabled={!selected.length || !batchCategory} onClick={async () => {
         try { await api('/articles/categories', 'POST', { ids: selected, category: batchCategory }); refresh(); } catch (error) { notify((error as Error).message, true); }
       }}>应用分类</Button>
-      <Button disabled={!selected.length || publication.busy} onClick={() => void publication.prepare()}>发布选中的 {selected.length} 篇</Button>
     </div>}
     <ul className="rows content-rows">{shown.map(item => <li key={item.key} className="row-with-delete">
       {activeFilter === ':imported' && <Check hideLabel label={`选择 ${showText(item.data.title)}`} value={selected.includes(item.key)} onChange={checked => setSelected(current => checked ? [...current, item.key] : current.filter(key => key !== item.key))} />}
@@ -156,7 +154,7 @@ export function ArticlesView() {
         <span className="row-meta"><span className="row-category">{labels.get(item.data.category)}</span><span>{item.data.date}</span><Publication status={item.data.status} /></span>
       </button><RowDelete entry={item} title={showText(item.data.title) || '未命名文章'} /></li>)}</ul>
     {articles && !shown.length && <p className="empty">没有匹配的文章</p>}
-    {migration.dialogs}{publication.dialog}
+    {migration.dialogs}
     {manage && site && articles && <CategoryDialog initial={site} field="articleCategories" entries={articles} close={() => setManage(false)} />}
   </section>;
 }
