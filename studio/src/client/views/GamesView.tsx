@@ -1,15 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Game } from '@cairn/shared';
 import type { Entry } from '../../contracts.ts';
-import { getEntry } from '../api.ts';
+import { entryPath } from '../api.ts';
 import { useData, useEntries, useEntryOrder, useEntrySelection, useStudio } from '../context.ts';
-import { DeleteButton, Publication, RowDelete } from '../components/EntryControls.tsx';
+import { DeleteButton, DraftCheck, Publication, RowDelete, RowDraft } from '../components/EntryControls.tsx';
 import { InlineCopy } from '../components/InlineCopy.tsx';
 import { MediaThumb } from '../components/MediaPickerModal.tsx';
 import { CoverFrame } from '../components/CoverFrame.tsx';
 import { useLeavePrompt } from '../components/useLeavePrompt.tsx';
-import { Button, Check, Header, Language, Localized, Modal, newKey, optionalText, Select, showText, SortableList, TextField, useLanguageChoice } from '../components/ui.tsx';
+import { Button, Check, Header, Language, Localized, Modal, newKey, optionalText, SaveConflict, SaveState, Select, showText, TextField, useLanguageChoice } from '../components/ui.tsx';
+import { SortableList } from '../components/SortableList.tsx';
 import { useEntryAction } from '../components/useEntryAction.ts';
+import { useAutosave } from '../components/useAutosave.ts';
 import { useWritingUploads } from '../components/useWritingUploads.ts';
 
 function newGame(order: number): Entry<'games'> {
@@ -19,9 +21,12 @@ function newGame(order: number): Entry<'games'> {
 }
 
 function GameEditor({ initial, close }: { initial: Entry<'games'>; close(): void }) {
-  const [entry, setEntry] = useState(initial);
-  const { bilingual } = useStudio();
-  const [locale, language] = useLanguageChoice(bilingual);
+  const prepare = (entry: Entry<'games'>) => ({ ...entry, data: { ...entry.data, title: optionalText(entry.data.title) ?? {}, note: optionalText(entry.data.note) ?? {}, gotyQuote: optionalText(entry.data.gotyQuote) } });
+  const pending = useAutosave({ initial, prepare: value => initial.saved ? prepare(value) : undefined });
+  const { entry, setEntry } = pending;
+  const { bilingual, switchHint, clearSwitchHint } = useStudio();
+  const [locale, language] = useLanguageChoice(bilingual, switchHint?.locale);
+  useEffect(() => { if (switchHint) clearSwitchHint(); }, [switchHint, clearSwitchHint]);
   const media = useEntries('media');
   const articles = useEntries('articles');
   const action = useEntryAction();
@@ -29,26 +34,30 @@ function GameEditor({ initial, close }: { initial: Entry<'games'>; close(): void
   const busy = action.busy || uploading;
   const data = entry.data;
   const update = (item: Partial<Game>) => setEntry(previous => ({ ...previous, data: { ...previous.data, ...item } }));
-  const save = () => busy ? Promise.resolve(false) : action.save<'games'>({ ...entry, data: { ...data, status: 'published', title: optionalText(data.title) ?? {},
-    note: optionalText(data.note) ?? {}, gotyQuote: optionalText(data.gotyQuote) } }, close);
-  const { confirm, prompt } = useLeavePrompt({ title: '游戏尚未保存', busy, save, dirty: JSON.stringify(data) !== JSON.stringify(initial.data) });
-  const leave = async () => { if (await confirm()) close(); };
+  const save = async () => {
+    if (busy) return false;
+    return initial.saved ? pending.flush() : action.save<'games'>(prepare(entry), close);
+  };
+  const { confirm, prompt } = useLeavePrompt({ title: '游戏尚未保存', busy, save, dirty: !initial.saved && JSON.stringify(data) !== JSON.stringify(initial.data) });
+  const leave = async () => { if (initial.saved ? await save() : await confirm()) close(); };
   return <><Modal title={entry.saved ? '编辑游戏' : '新增游戏'} close={() => void leave()} closeDisabled={busy} tools={language}>
     <Language.Provider value={locale}>
-    <form className="form-stack" noValidate onSubmit={event => { event.preventDefault(); void save(); }}>
+    <form className="form-stack" {...pending.composition} noValidate onSubmit={event => { event.preventDefault(); void save(); }}>
       <div className="game-identity"><div className="form-stack"><Localized label="名称" value={data.title} onChange={title => update({ title })} />
         <TextField label="年份" value={data.year || ''} type="number" min={1970} max={9999} required onChange={year => update({ year: Number(year) })} />
       </div><CoverFrame label="游戏封面" ratio="portrait" value={data.coverMediaId} media={media} onChange={coverMediaId => update({ coverMediaId })} trackUpload={track} /></div>
-      <Localized label="短评" value={data.note} onChange={note => update({ note })} lines={3} translate />
+      <Localized label="短评" value={data.note} onChange={note => update({ note })} lines={1} translate />
         <Select label="关联玩后感" value={data.postId ?? ''} onChange={postId => update({ postId: postId || undefined })}
           options={[[ '', '无'], ...(articles ?? []).map(({ data }) => [data.id, showText(data.title)] as const)]} />
       <Check label="标记年度游戏" value={data.goty} onChange={goty => update({ goty })} />
-      {data.goty && <Localized label="年度寄语" value={data.gotyQuote} lines={2} onChange={gotyQuote => update({ gotyQuote })} translate />}
+      {data.goty && <Localized label="年度寄语" value={data.gotyQuote} lines={1} onChange={gotyQuote => update({ gotyQuote })} translate />}
       <Check label="首页精选" value={data.featured} onChange={featured => update({ featured })} />
+      <DraftCheck value={data.status} onChange={status => update({ status })} />
       <div className="split modal-actions">
         <span>{entry.saved && <DeleteButton title={showText(data.title)} published={data.status === 'published'} disabled={busy} remove={() => void action.remove(entry, close)} />}</span>
-        <div className="actions"><Button disabled={busy} onClick={() => void leave()}>取消</Button>
-          <Button type="submit" primary disabled={busy}>{uploading ? '上传中…' : '保存'}</Button></div>
+        <div className="actions">{initial.saved ? <><SaveConflict {...pending} /><SaveState status={busy ? 'saving' : pending.status} retry={() => void save()} />
+          <Button onClick={() => void leave()} disabled={busy}>完成</Button></> : <><Button disabled={busy} onClick={() => void leave()}>取消</Button>
+          <Button type="submit" primary disabled={busy}>{uploading ? '上传中…' : '保存'}</Button></>}</div>
       </div>
     </form>
     </Language.Provider>
@@ -61,7 +70,7 @@ export function GamesView() {
   const media = useEntries('media');
   const [year, setYear] = useState('all');
   const [edit, setEdit] = useEntrySelection(entries);
-  const site = useData(() => getEntry('site'));
+  const site = useData<Entry<'site'>>(entryPath('site'));
   const years = [...new Set(entries?.map(({ data }) => data.year) ?? [])].sort((a, b) => b - a);
   const games = (ordered ?? []).filter(({ data }) => year === 'all' || String(data.year) === year)
     .sort((a, b) => b.data.year - a.data.year || a.data.order - b.data.order || a.key.localeCompare(b.key));
@@ -74,15 +83,16 @@ export function GamesView() {
       <SortableList key={value} items={games.filter(item => item.data.year === value)} identify={item => item.key} onChange={reorder} render={(entry, _index, handle) => {
       const { data } = entry;
       const cover = media?.find(item => item.data.id === data.coverMediaId)?.data;
+      const note = showText(data.note);
       return <div className="row-with-delete sorted-content-row">{handle}<button type="button" className="content-row split" onClick={() => setEdit(entry)}>
         <span className="row-with-image">{cover ? <MediaThumb media={cover} /> : <span className="game-initial" aria-hidden="true">{data.typoChar ?? showText(data.title).slice(0, 1)}</span>}
-          <span><strong>{showText(data.title)}</strong>
-            <span className="row-summary">{showText(data.note)}</span></span></span>
+          <span><strong>{showText(data.title)}<Publication status={data.status} /></strong>
+            {note && <span className="row-summary">{note}</span>}</span></span>
         <span className="row-meta"><span>{data.year}</span>
-          {data.goty && <span>年度游戏</span>}<Publication status={data.status} /></span>
-      </button><RowDelete entry={entry} title={showText(data.title)} /></div>;
+          {data.goty && <span>年度游戏</span>}</span>
+      </button><div className="actions row-actions"><RowDraft entry={entry} /><RowDelete entry={entry} title={showText(data.title) || '未命名游戏'} /></div></div>;
     }} />)}</div>
     {entries && !games.length && <p className="empty">没有匹配的游戏</p>}
-    {edit && <GameEditor initial={edit} close={() => setEdit(undefined)} />}
+    {edit && <GameEditor key={edit.key} initial={edit} close={() => setEdit(undefined)} />}
   </>;
 }

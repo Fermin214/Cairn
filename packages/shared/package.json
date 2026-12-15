@@ -2,12 +2,30 @@
   "name": "@cairn/shared",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts", "./icons": "./src/icons.ts", "./markdown": "./src/markdown.ts", "./signal": "./src/signal.ts" },
+  "exports": {
+    ".": "./src/index.ts",
+    "./icons": "./src/icons.ts",
+    "./frame-messages": "./src/frame-messages.ts",
+    "./markdown": "./src/markdown.ts",
+    "./node": "./src/loader.ts",
+    "./operations": "./src/operations.ts",
+    "./routes": "./src/routes.ts",
+    "./sections": "./src/sections.ts",
+    "./text": "./src/text.ts",
+    "./theme": "./src/theme.ts",
+    "./schemas": "./src/schemas.ts",
+    "./preferences": "./src/preferences.ts"
+  },
   "dependencies": {
+    "culori": "4.0.2",
     "mdast-util-from-markdown": "^2.1.0",
     "mdast-util-gfm": "^3.1.0",
     "micromark-extension-gfm": "^3.0.0",
     "unist-util-visit": "^5.2.0",
+    "yaml": "2.9.1",
     "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/culori": "2.1.1"
   }
 }

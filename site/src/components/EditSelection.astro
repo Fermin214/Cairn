@@ -1,0 +1,136 @@
+---
+import type { Locale } from '@cairn/shared';
+import { translated } from '../lib/i18n.ts';
+const { locale, route = '', studioCanvas } = Astro.props as { locale: Locale; route?: string; studioCanvas: boolean };
+const label = (zh: string, en: string) => translated(locale, zh, en);
+---
+<style is:inline>
+  html:has(.cairn-selection):not(.cairn-canvas) { scroll-padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
+  html:not(.cairn-canvas):has(.cairn-selection) body { padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+  .cairn-selection {
+    position: fixed;
+    z-index: 90;
+    inset: auto max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) auto;
+    max-inline-size: calc(100vw - 24px);
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    padding: 4px 6px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: 0 6px 20px rgba(34, 39, 36, 0.1);
+    font-size: var(--text-ui);
+    color: var(--ink);
+  }
+  [data-theme="dark"] .cairn-selection {
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
+  }
+  .cairn-selection button {
+    font: inherit;
+    line-height: 1.3;
+    min-block-size: 30px;
+    min-inline-size: 30px;
+    padding: 4px 10px;
+    background: transparent;
+    border: 0;
+    border-radius: var(--radius-sm);
+    color: var(--ink-muted);
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: background-color 0.16s ease, color 0.16s ease;
+  }
+  .cairn-selection button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  @media (hover: hover) {
+    .cairn-selection button:hover { color: var(--ink); background: var(--surface); }
+  }
+  .cairn-selection button[aria-pressed="true"] {
+    color: var(--accent);
+    background: var(--accent-soft);
+    font-weight: 500;
+  }
+  .cairn-selection .cairn-sep {
+    width: 1px;
+    height: 16px;
+    background: var(--ink-ghost);
+    margin-inline: 2px;
+    flex-shrink: 0;
+  }
+  .cairn-selection .cairn-picked-label {
+    max-inline-size: 160px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 0 6px;
+    color: var(--ink);
+    font-size: var(--text-ui);
+  }
+  .cairn-selection button.cairn-share-btn {
+    color: var(--bg);
+    background: var(--accent);
+    font-weight: 500;
+    padding-inline: 12px;
+  }
+  @media (hover: hover) {
+    .cairn-selection button.cairn-share-btn:hover {
+      color: var(--bg);
+      background: var(--accent);
+      opacity: 0.9;
+    }
+  }
+  .cairn-selection .cairn-share-feedback { padding-inline: 6px; color: var(--accent); }
+  .cairn-selection [hidden] { display: none; }
+  .cairn-selection-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  @media (pointer: coarse) {
+    .cairn-selection button { min-block-size: 40px; min-inline-size: 40px; }
+  }
+  @media (max-width: 560px) {
+    .cairn-selection {
+      left: 50%;
+      right: auto;
+      transform: translateX(-50%);
+      inline-size: max-content;
+      max-inline-size: calc(100vw - 24px);
+      justify-content: center;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .cairn-selection * { transition: none !important; }
+  }
+  @media (forced-colors: active) {
+    .cairn-selection,
+    .cairn-selection button { border: 1px solid ButtonText; }
+  }
+  html.cairn-picking [data-cairn-field] { cursor: crosshair; }
+  html.cairn-picking [data-cairn-field]:is(:hover, :focus-visible),
+  html.cairn-picking [data-cairn-selected] { outline: 2px solid var(--accent); outline-offset: 5px; }
+</style>
+<div class="cairn-selection" data-locale={locale} data-route={route} data-studio-canvas={studioCanvas ? '1' : undefined} role="toolbar" {...({ focusgroup: 'toolbar wrap' } as Record<string, string>)} aria-label={label('页面选区工具条', 'Page selection toolbar')}>
+  <button type="button" id="cairnPick" aria-pressed="false">{label('点选内容', 'Select content')}</button>
+  <span id="cairnPickSep" class="cairn-sep" aria-hidden="true" hidden></span>
+  <span id="cairnPickedLabel" class="cairn-picked-label" hidden></span>
+  <button type="button" id="cairnShare" class="cairn-share-btn" hidden>{label('交给助手', 'Share')}</button>
+  <span id="cairnShareFeedback" class="cairn-share-feedback" aria-hidden="true" hidden>{label('已交给助手', 'Shared')}</span>
+  <p id="cairnSelectionStatus" role="status" class="cairn-selection-sr"></p>
+</div>
+<script>
+  import { initStudioCanvas } from './studio-canvas.ts';
+  import { initEditSelection } from './edit-selection.ts';
+
+  const bar = document.querySelector<HTMLElement>('.cairn-selection');
+  if (bar) {
+    if (bar.dataset.studioCanvas === '1') initStudioCanvas();
+    initEditSelection(bar);
+  }
+</script>

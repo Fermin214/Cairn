@@ -1,18 +1,27 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Collection, Entry, Overview } from '../contracts.ts';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { SetStateAction } from 'react';
+import type { EditTarget } from '@cairn/shared/operations';
+import type { Locale } from '@cairn/shared';
+import type { Collection } from '@cairn/shared';
+import type { Entry, Overview, WorkspaceEvent } from '../contracts.ts';
 import { api } from './api.ts';
+
+export type SwitchHint = { locale?: Locale; route?: string; scrollY?: number; selection?: EditTarget };
 
 export interface StudioContext {
   overview?: Overview;
   bilingual: boolean;
   entryKey?: string;
-  mediaTab: boolean;
   revision: number;
+  switchHint?: SwitchHint;
+  clearSwitchHint(): void;
   refresh(): void;
   reloadWorkspace(id: string): Promise<void>;
   navigate(view: string): void;
+  setSavedBilingual(value: boolean): void;
   setSectionDraft(sections: Overview['sections']): void;
-  guardNavigation(guard: () => Promise<boolean>): () => void;
+  flushEdits(): Promise<boolean>;
+  guardNavigation(guard: (leaving: boolean) => Promise<boolean>): () => void;
   notify(message: string, error?: boolean): void;
   notifyUndo(message: string, undo: () => void, commit?: () => void): void;
 }
@@ -20,35 +29,90 @@ export interface StudioContext {
 export const Studio = createContext<StudioContext | null>(null);
 export const useStudio = () => useContext(Studio)!;
 
-export function useDataState<T>(load: () => Promise<T>) {
-  const { revision, notify } = useStudio();
-  const [data, setData] = useState<T>();
-  useEffect(() => {
-    let active = true;
-    load().then(result => { if (active) setData(result); }).catch(error => { if (active) notify(error.message, true); });
-    return () => { active = false; };
-  }, [revision]);
+type Resource = {
+  data?: unknown;
+  request?: Promise<void>;
+  listeners: Set<() => void>;
+};
+const resources = new Map<string, Map<string, Resource>>();
+
+function revalidate(workspaceId: string, resource: Resource, path: string, notify: StudioContext['notify']) {
+  if (resource.request) return;
+  const request = api(path, 'GET', undefined, false, workspaceId).then(data => {
+    if (resource.request !== request) return;
+    resource.data = data;
+    for (const listener of resource.listeners) listener();
+  }).catch(error => {
+    if (resource.request === request && resource.listeners.size) notify(error.message, true);
+  }).finally(() => { if (resource.request === request) resource.request = undefined; });
+  resource.request = request;
+}
+
+export function invalidateData(workspaceId: string, kind: WorkspaceEvent['kind'], notify: StudioContext['notify']) {
+  for (const [path, resource] of resources.get(workspaceId) ?? []) {
+    const [, group, entity] = path.split('/');
+    const affected = kind === 'workspace' || group === 'entities' && (entity === kind || kind === 'site' && (entity === 'articles' || entity === 'gallery')) ||
+      group === 'media' && kind !== 'theme' && kind !== 'preferences' ||
+      kind === 'preferences' && group === 'preferences' || kind === 'theme' && group === 'appearance';
+    if (!affected) continue;
+    resource.request = undefined;
+    if (resource.listeners.size) revalidate(workspaceId, resource, path, notify);
+  }
+}
+
+export function useDataState<T>(path: string) {
+  const { overview, notify } = useStudio();
+  const workspaceId = overview!.workspaceId;
+  const resource = useMemo(() => {
+    let cache = resources.get(workspaceId);
+    if (!cache) resources.set(workspaceId, cache = new Map());
+    let resource = cache.get(path);
+    if (!resource) cache.set(path, resource = { listeners: new Set() });
+    return resource;
+  }, [workspaceId, path]);
+  const subscribe = useCallback((listener: () => void) => {
+    resource.listeners.add(listener);
+    return () => { resource.listeners.delete(listener); };
+  }, [resource]);
+  const data = useSyncExternalStore(subscribe, () => resource.data) as T | undefined;
+  useEffect(() => { revalidate(workspaceId, resource, path, notify); }, [workspaceId, resource, path]);
+  function setData(next: SetStateAction<T | undefined>) {
+    resource.request = undefined;
+    resource.data = typeof next === 'function' ? (next as (current?: T) => T | undefined)(resource.data as T | undefined) : next;
+    for (const listener of resource.listeners) listener();
+  }
   return [data, setData] as const;
 }
 
-export function useData<T>(load: () => Promise<T>) {
-  return useDataState(load)[0];
+export function useData<T>(path: string) {
+  return useDataState<T>(path)[0];
 }
 
-export const useEntries = <K extends Collection>(kind: K) => useData(() => api<Entry<K>[]>(`/entities/${kind}`));
+export function useEntries<K extends Collection>(kind: K) {
+  return useData<Entry<K>[]>(`/entities/${kind}`);
+}
 
 export function useEntrySelection<K extends Collection>(entries?: Entry<K>[]) {
-  const { entryKey } = useStudio();
+  const { entryKey, switchHint } = useStudio();
   const [selection, setSelection] = useState<Entry<K> | null>();
-  const selected = selection === undefined ? entries?.find(entry => encodeURIComponent(entry.key) === entryKey) : selection;
+  const routed = entries?.find(entry => encodeURIComponent(entry.key) === entryKey);
+  const target = switchHint?.selection;
+  const picked = routed && target?.kind === routed.kind && 'id' in target && target.id === routed.key ? routed : undefined;
+  useEffect(() => { if (picked) setSelection(picked); }, [picked]);
+  const selected = picked ?? (selection === undefined ? routed : selection);
   return [selected, (entry?: Entry<K>) => setSelection(entry ?? null)] as const;
 }
 
-export function useNavigationGuard(guard: () => Promise<boolean>) {
+export function useNavigationGuard(guard: (leaving: boolean) => Promise<boolean>) {
   const { guardNavigation } = useStudio();
   const latest = useRef(guard);
   useLayoutEffect(() => { latest.current = guard; });
-  useLayoutEffect(() => guardNavigation(() => latest.current()), [guardNavigation]);
+  useLayoutEffect(() => guardNavigation(leaving => latest.current(leaving)), [guardNavigation]);
+}
+
+export async function runNavigationGuards(guards: Set<(leaving: boolean) => Promise<boolean>>, leaving: boolean) {
+  for (const guard of [...guards].reverse()) if (!await guard(leaving)) return false;
+  return true;
 }
 
 export function useEntryOrder<K extends 'games' | 'gallery'>(kind: K, entries?: Entry<K>[]) {

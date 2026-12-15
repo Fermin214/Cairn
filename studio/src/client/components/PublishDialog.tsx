@@ -1,67 +1,147 @@
-import { useState } from 'react';
-import type { PublicationPlan, PublishOptions } from '../../contracts.ts';
+import { SLUG_PATTERN } from '@cairn/shared/sections';
+import { useEffect, useState } from 'react';
+import type { CloudflareAccount, CloudflareLogin, PublicationPlan, PublishProgress, PublishTarget } from '../../contracts.ts';
 import { api, ApiError } from '../api.ts';
 import { useStudio } from '../context.ts';
-import { Button, Modal } from './ui.tsx';
+import { PublishFailureDetails, PublishProgressBar } from './PublishLog.tsx';
+import { Button, Check, Modal, Select, TextField } from './ui.tsx';
 
-function PublishDialog({ plan, git, busy, close, confirm }: {
-  plan: PublicationPlan; git: boolean; busy: boolean; close(): void; confirm(): void;
-}) {
-  const { entries, draftMedia, uploadMedia, promotion } = plan;
-  const media = entries.filter(item => item.kind === 'media').length;
-  return <Modal title={promotion ? '发布当前作品' : '发布'} showClose={false} close={() => { if (!busy) close(); }}>
-    <form onSubmit={event => { event.preventDefault(); confirm(); }}>
-      {promotion && <p>将发布「{promotion}」{git ? '，并同步工作区变更。' : '。'}</p>}
-      <ul className="rows publish-list">{entries.filter(item => item.kind !== 'media').map(({ kind, key, label, draft, deleted, mediaCount }) =>
-        <li key={`${kind}/${key}`} className="split"><span>{deleted ? `删除 ${label}` : label}</span>
-          {(draft || !!mediaCount) && <span className="meta">{draft ? '草稿' : ''}{draft && mediaCount ? ' · ' : ''}{mediaCount ? `含 ${mediaCount} 项媒体` : ''}</span>}</li>)}
-        {media > 0 && <li className="split"><span>媒体库</span><span className="meta">{media} 项变更</span></li>}</ul>
-      {draftMedia > 0 && <p className="meta">一并发布 {draftMedia} 项媒体{uploadMedia > 0 && `，其中 ${uploadMedia} 项上传至 R2`}</p>}
-      <div className="actions modal-actions"><Button autoFocus disabled={busy} onClick={close}>取消</Button>
-        <Button type="submit" primary disabled={busy}>{busy ? '正在发布…' : '确认发布'}</Button></div>
-    </form>
-  </Modal>;
-}
+const labels = { add: '新增', update: '更新', remove: '撤下' };
 
-export function usePublication(options: PublishOptions = {}, { beforePrepare, beforePublish, reload }: {
-  beforePrepare?(): Promise<boolean>; beforePublish?(): Promise<boolean>; reload?(): Promise<void>;
-} = {}) {
-  const { overview, notify, refresh } = useStudio();
-  const [plan, setPlan] = useState<PublicationPlan>();
+export function PublishDialog({ close }: { close(): void }) {
+  const { overview, refresh, notify, flushEdits } = useStudio();
+  const [plan, setPlan] = useState(overview?.publication);
+  const [editingTarget, setEditingTarget] = useState(!plan?.last);
+  const [accounts, setAccounts] = useState<CloudflareAccount[]>();
+  const [accountId, setAccountId] = useState(plan?.target?.accountId ?? '');
+  const [worker, setWorker] = useState(plan?.target?.worker ?? 'cairn');
+  const [login, setLogin] = useState<CloudflareLogin>({ state: 'idle' });
+  const [overwrite, setOverwrite] = useState(!!plan?.confirmOverwrite);
+  const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [progress, setProgress] = useState(overview?.activePublish);
+  const [publishing, setPublishing] = useState(!!progress && !['done', 'failed'].includes(progress.stage));
+  const waiting = login.state === 'waiting';
 
-  async function prepare() {
+  function connected(items: CloudflareAccount[]) {
+    setAccounts(items);
+    setAccountId(previous => items.some(item => item.id === previous) ? previous : items[0]?.id ?? '');
+  }
+
+  useEffect(() => {
+    let active = true;
+    void api<CloudflareAccount[]>('/cloudflare/accounts').then(items => { if (active) connected(items); }).catch(cause => {
+      if (!active) return;
+      if (cause instanceof ApiError && cause.status === 401) { setAccounts([]); setEditingTarget(true); }
+      else setError((cause as Error).message);
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => {
+      void api<CloudflareLogin>('/cloudflare/login').then(status => {
+        setLogin(status);
+        if (status.state === 'ready') connected(status.accounts);
+      }).catch(cause => { setLogin({ state: 'idle' }); setError((cause as Error).message); });
+    }, 750);
+    return () => clearInterval(timer);
+  }, [waiting]);
+
+  useEffect(() => {
+    if (!publishing) return;
+    const timer = setInterval(() => {
+      void api<PublishProgress | null>('/publish/status').then(status => {
+        if (status) setProgress(status);
+        if (status?.stage === 'done' && !busy) { refresh(); close(); }
+        if (status?.stage === 'failed') setPublishing(false);
+      }).catch(() => {});
+    }, 750);
+    return () => clearInterval(timer);
+  }, [publishing, busy, refresh, close]);
+
+  async function task(action: () => Promise<void>) {
     setBusy(true);
-    try {
-      if (beforePrepare && !await beforePrepare()) return;
-      const result = await api<PublicationPlan>('/publish/prepare', 'POST', options);
-      if (result.entries.length) setPlan(result);
-      else notify('暂无待发布变更');
-    } catch (error) { notify((error as Error).message, true); }
+    setError('');
+    try { await action(); }
+    catch (cause) { setError((cause as Error).message); }
     finally { setBusy(false); }
   }
 
-  async function finish() {
-    setPlan(undefined);
-    if (reload) await reload();
-    else refresh();
+  async function loadPlan(target: PublishTarget) {
+    const next = await api<PublicationPlan>('/publish/plan', 'POST', target);
+    setPlan(next);
+    setOverwrite(next.confirmOverwrite);
+    setConfirmed(false);
+    setEditingTarget(false);
   }
 
-  async function publish() {
-    setBusy(true);
-    try {
-      if (beforePublish && !await beforePublish()) return;
-      await api('/publish', 'POST', options);
-      await finish();
-      notify('已发布');
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 502) {
-        await finish();
-        requestAnimationFrame(() => notify(error.message, true));
-      } else notify((error as Error).message, true);
-    } finally { setBusy(false); }
+  function publish() {
+    const target = plan?.target;
+    if (!target) return;
+    void task(async () => {
+      if (!await flushEdits()) return;
+      setProgress(undefined);
+      setPublishing(true);
+      try {
+        await api('/publish', 'POST', { ...target, expectedDigest: plan.contentDigest, confirmOverwrite: confirmed });
+        refresh();
+        notify('已发布');
+        close();
+      } catch (cause) {
+        if (cause instanceof ApiError && cause.code === 'publish_overwrite') { setOverwrite(true); setConfirmed(false); }
+        else if (cause instanceof ApiError && cause.code === 'publish_changed') { await loadPlan(target); throw cause; }
+        else if (cause instanceof ApiError && cause.status === 401) { setAccounts([]); setEditingTarget(true); }
+        else {
+          const status = await api<PublishProgress | null>('/publish/status').catch(() => undefined);
+          if (status?.stage === 'failed') setProgress(status);
+          throw cause;
+        }
+      } finally { setPublishing(false); }
+    });
   }
 
-  return { busy, prepare, dialog: plan && <PublishDialog plan={plan} git={!!overview?.git.enabled} busy={busy}
-    close={() => setPlan(undefined)} confirm={() => { if (!busy) void publish(); }} /> };
+  return <Modal title={publishing ? '正在发布' : '发布'} wide className="publication-dialog" close={() => {
+    if (waiting) void api('/cloudflare/login', 'DELETE').catch(() => {});
+    close();
+  }}>
+    <div className="form-stack">
+      {!publishing && !!plan?.issues.length && <ul className="rows field-error">{plan.issues.map(issue => <li key={issue}>{issue}</li>)}</ul>}
+      {publishing ? <PublishProgressBar progress={progress} /> : editingTarget ? <>
+        {accounts?.length ? <>
+          <Select label="Cloudflare 账号" options={accounts.map(item => [item.id, item.name] as const)} value={accountId} onChange={setAccountId} />
+          <TextField label="Worker 名称" value={worker} onChange={setWorker} />
+          <div className="actions modal-actions">
+            {plan?.last && <Button disabled={busy} onClick={() => setEditingTarget(false)}>返回清单</Button>}
+            <Button primary disabled={busy || !accountId || !SLUG_PATTERN.test(worker)}
+              onClick={() => void task(async () => { if (await flushEdits()) await loadPlan({ accountId, worker }); })}>查看变更</Button>
+          </div>
+        </> : <>
+          {accounts && <p>连接 Cloudflare 后选择发布目标。</p>}
+          {waiting && <p className="meta" role="status">等待完成 Cloudflare 授权…</p>}
+          {waiting && login.url && login.code && <div className="actions">
+            <a className="button" href={login.url} target="_blank" rel="noreferrer">打开授权页面</a><code>{login.code}</code>
+          </div>}
+          {login.state === 'failed' && <p className="field-error" role="alert">{login.message}</p>}
+          <div className="actions">
+            {accounts && !waiting && <Button primary disabled={busy} onClick={() => void task(async () => setLogin(await api('/cloudflare/login', 'POST', { mode: 'browser' })))}>连接 Cloudflare</Button>}
+            {accounts && (!waiting || login.mode === 'browser') && <Button disabled={busy} onClick={() => void task(async () => setLogin(await api('/cloudflare/login', 'POST', { mode: 'device' })))}>使用设备码</Button>}
+            {waiting && <Button disabled={busy} onClick={() => void task(async () => setLogin(await api('/cloudflare/login', 'DELETE')))}>取消授权</Button>}
+          </div>
+        </>}
+      </> : <>
+        <div className="split"><strong>{plan?.target?.worker}</strong><Button className="text-button" disabled={busy} onClick={() => setEditingTarget(true)}>更改发布目标</Button></div>
+        {plan && <p className="meta publish-address">{plan.url ? `${plan.defaultUrl ? '默认地址 ' : ''}${plan.url}` : 'Cloudflare 默认地址'}</p>}
+        {plan?.changes.length ? <ul className="rows publish-list">{plan.changes.map(change =>
+          <li key={change.key}><span>{change.label}</span><span className="meta">{labels[change.action]}</span></li>)}</ul>
+          : !plan?.issues.length && <p className="meta">没有待发布的变更</p>}
+        {overwrite && <Check label="将覆盖已有 Worker，确认发布到此目标" value={confirmed} onChange={setConfirmed} />}
+        <div className="actions modal-actions"><Button primary disabled={busy || !plan?.contentDigest || (overwrite && !confirmed)} onClick={publish}>确认发布</Button></div>
+      </>}
+      {error && <p role="alert" className="field-error">{error}</p>}
+      {progress?.stage === 'failed' && <><p className="field-error">{progress.error}</p><PublishFailureDetails id={progress.id} /></>}
+    </div>
+  </Modal>;
 }

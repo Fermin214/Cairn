@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import type { Browser } from 'playwright';
+import { mkdir, readdir, readFile, rename } from 'node:fs/promises';
+import { join } from 'node:path';
+import { button, canvas, checkLayout, field, observe, view, withSuite } from './harness.ts';
+
+export function workspace(browser: Browser) {
+  return withSuite(browser, 'workspace', { example: true }, async ({ atomicWriteFile, capture, envFile, open, temp }) => {
+    for (const colorScheme of ['light', 'dark'] as const) {
+      const intro = await open({ viewport: { width: 1920, height: 1080 }, colorScheme });
+      await view(intro, 'overview');
+      const create = button(intro, '选择内容文件夹');
+      await create.hover();
+      await capture(intro, `1920-${colorScheme}-workspace-intro`, colorScheme === 'light');
+      await create.click();
+      await intro.getByRole('dialog', { name: '开始建你的个人站' }).waitFor();
+      await checkLayout(intro, `1920-${colorScheme}-workspace-path`);
+      await button(intro, '取消').click();
+      await button(intro, '关闭开站提示').click();
+      await create.waitFor({ state: 'hidden' });
+      await intro.context().close();
+    }
+
+    const mobile = { viewport: { width: 390, height: 844 }, colorScheme: 'light', isMobile: true, hasTouch: true, deviceScaleFactor: 1 } as const;
+    const stale = await open({ viewport: { width: 1920, height: 1080 }, colorScheme: 'dark' });
+    await view(stale, 'notes');
+    await field(stale, '动态内容').fill('旧标签页的动态');
+    const newDirectory = join(temp, '自己的 内容站');
+    const previewOwner = await open(mobile);
+    await view(previewOwner, 'overview');
+    await button(previewOwner, '打开导航').click();
+    const oldPreviewOpened = observe(previewOwner.waitForEvent('popup'));
+    await button(previewOwner, '本地预览').click();
+    const oldPreview = await oldPreviewOpened;
+    await oldPreview.getByRole('heading', { name: /欢迎来到 Cairn/ }).waitFor({ timeout: 40_000 });
+    const oldPreviewUrl = oldPreview.url();
+    await previewOwner.context().close();
+    const setup = await open(mobile);
+    await view(setup, 'overview');
+    await checkLayout(setup, '390-workspace-intro');
+    await button(setup, '选择内容文件夹').click();
+    await field(setup, '本地路径').fill(newDirectory);
+    await checkLayout(setup, '390-workspace-path');
+    await button(setup, '下一步').click();
+    await field(setup, '站点名称').fill('松间手记');
+    await field(setup, '自定义域名（选填）').fill('https://pine.example');
+    await field(setup, '启用英文版').uncheck();
+    await capture(setup, '390-workspace-details');
+    const [switched] = await Promise.all([
+      setup.waitForResponse(response => response.url().endsWith('/api/workspace/switch')),
+      button(setup, '保存并切换').click(),
+    ]);
+    assert(switched.ok(), await switched.text());
+    await setup.getByRole('dialog').waitFor({ state: 'hidden' });
+    await setup.locator('.mobile-bar').getByText('松间手记', { exact: true }).waitFor();
+    await view(setup, 'gallery');
+    await button(setup, '媒体库').click();
+    await setup.getByText('没有匹配的媒体').waitFor();
+    assert.equal(await setup.getByRole('group', { name: '筛选媒体' }).count(), 0);
+    assert.equal(await setup.getByRole('checkbox', { name: /^未使用 / }).count(), 0);
+    await assert.rejects(() => fetch(oldPreviewUrl));
+    await view(setup, 'home');
+    await canvas(setup).getByRole('textbox', { name: '首屏问候' }).waitFor({ timeout: 30_000 });
+    await capture(setup, '390-light-home-empty');
+    assert((await readFile(envFile, 'utf8')).includes(newDirectory));
+    const oldWrite = observe(stale.waitForResponse(response => response.request().method() === 'PUT' && response.status() === 412));
+    await button(stale, '保存').click();
+    await oldWrite;
+    await stale.getByRole('alert').getByText('内容目录已切换，请刷新工作台。').waitFor();
+    await capture(stale, '1920-dark-review-stale-workspace');
+    assert.equal(await field(stale, '动态内容').inputValue(), '旧标签页的动态');
+    assert.deepEqual(await readdir(join(newDirectory, 'notes')), []);
+    await stale.context().close();
+    await atomicWriteFile(join(newDirectory, 'notes', 'first-note.json'), JSON.stringify({
+      id: 'first-note', date: new Date().toISOString().slice(0, 10), text: { zh: '新站第一条动态' }, status: 'published',
+    }));
+    await view(setup, 'overview');
+    await setup.locator('.creation-rhythm > span').first().waitFor();
+    assert.equal(await setup.locator('.creation-rhythm > span').count(), 1);
+    await checkLayout(setup, '390-overview-single-month');
+    await view(setup, 'settings');
+    await setup.getByText('自己的 内容站', { exact: true }).waitFor();
+    assert.equal(await setup.getByText('自己的 内容站', { exact: true }).getAttribute('title'), newDirectory);
+    await checkLayout(setup, '390-workspace-settings');
+    const moved = join(temp, '搬走的 内容站');
+    await rename(newDirectory, moved);
+    await setup.reload();
+    await setup.getByRole('heading', { name: '这个文件夹还没有站点配置' }).waitFor();
+    await capture(setup, '390-review-workspace-missing');
+    await button(setup, '选择其他文件夹').click();
+    const switcher = setup.getByRole('dialog', { name: '选择内容文件夹' });
+    await checkLayout(setup, '390-review-workspace-switch');
+    await field(switcher, '本地路径').fill(moved);
+    await button(switcher, '下一步').click();
+    assert.equal(await field(switcher, '站点名称').inputValue(), '松间手记');
+    await button(switcher, '保存并切换').click();
+    await setup.waitForURL('**/#overview');
+    assert((await readFile(envFile, 'utf8')).includes(moved));
+    const restored = join(temp, '已恢复的 内容站');
+    await rename(moved, restored);
+    await mkdir(join(moved, '.cairn'), { recursive: true });
+    await setup.reload();
+    await setup.getByRole('heading', { name: '这个文件夹还没有站点配置' }).waitFor();
+    await button(setup, '在此目录初始化站点').click();
+    await setup.locator('.mobile-bar').getByText('我的站点', { exact: true }).waitFor();
+    await setup.getByRole('heading', { name: '概览', exact: true }).waitFor();
+    assert.equal(JSON.parse(await readFile(join(moved, 'site.json'), 'utf8')).name, '我的站点');
+    await setup.context().close();
+  });
+}

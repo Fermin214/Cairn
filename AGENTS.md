@@ -1,28 +1,17 @@
-# Cairn Engineering Guide
+# Cairn
 
-## Project Overview
+Single-author bilingual personal site system. Workspaces: `packages/shared` (types, Zod schemas, Markdown and preference rules), `site` (Astro static site), `studio` (local studio and the `cairn` CLI). `packages/dsh-plugin` is a separate package outside the workspaces; run its own `npm ci` and scripts inside it.
 
-Cairn is an open-source, single-author, bilingual (Chinese & English) personal website system built with **TypeScript** across the full stack:
+## Verify
 
-- `packages/shared/`: Shared TypeScript domain types and Zod validation schemas.
-- `site/`: Astro 7 static public website (zero VPS dependency, deployed to Cloudflare Workers Static Assets).
-- `studio/`: Windows-first local visual studio (React + Vite + Fastify) for low-friction content creation, media processing (Sharp + exifr + FFmpeg), optional Moerise manual import, optional local OpenAI-compatible translation helper, and R2/Git publishing.
-- `examples/content/`: Self-contained bilingual demo content so the open-source repository builds cleanly with zero personal data or secrets.
+- `npm run check`, `npm test`, `npm run build`, `npm exec -- cf deploy ./site/dist --profile cairn --dry-run`, `npm run build:studio` (same as CI).
+- UI changes: run `npm run test:browser` (against a running `npm run preview` or `CAIRN_PREVIEW_URL`) and `npm run test:studio-e2e` with `CAIRN_SCREENSHOTS=<dir>`, then inspect the screenshots.
 
-## Architecture & Engineering Rules
+## Constraints
 
-1. **Full-Stack TypeScript & npm Workspaces**: Keep all packages, build scripts, and tooling in TypeScript using Node 24 native `npm` workspaces (zero extra package manager requirement for Windows users).
-2. **Windows 10/11 First-Class Compatibility**:
-   - Always use `node:path` / `pathToFileURL` for filesystem paths; handle backslashes, spaces, and CJK paths cleanly.
-   - Never construct shell strings for `git` or `ffmpeg`; pass argument arrays to `execFile` / `spawn`.
-   - Enforce LF line endings via `.gitattributes` to prevent CRLF diff noise.
-3. **Strict Privacy & Content Separation**:
-   - Never commit personal photos, real private domains, secrets, or personal articles into the program repository.
-   - Public site builds read content from `CAIRN_CONTENT_DIR` (defaulting to `examples/content`).
-4. **Reuse Mature Open-Source Libraries**:
-   - Public site uses Astro 7 SSG, `astro-expressive-code`, `@astrojs/rss`, `@astrojs/sitemap`, PhotoSwipe v5 (with native `<video>` slide support), Artalk (optional, Gravatar disabled), and Umami (optional 3-mode config).
-   - Do not build full-site search (explicitly excluded).
-5. **Visual Craft & Anti-Bloat Discipline**:
-   - Authoritative design tokens, visual constraints, and layout specs live in `docs/DESIGN-SYSTEM.md`. Read it before making any UI, CSS, copy, or layout change.
-   - Preserve the single pine-green accent, 5-level warm ink scale, 4-tier semantic type scale (≤ 4 sizes per page), flat paper surfaces (no default shadows or header blur), concentric 4-tier radii (`4/6/12/18px`), zero-badge / zero-text-arrow restraint, viewport-anchored darkroom lightbox, and letter-paper comment layout (no avatars).
-   - All UI changes must be verified with Playwright screenshots across desktop (`1920x1080` / `1440x900`) and mobile (`390x844`) viewports, light and dark themes, bilingual copy, and key interactive states before completion. Clean up temporary verification screenshots and background processes before finishing.
+- Windows 10/11 is the primary platform: resolve paths with `node:path` / `pathToFileURL`, and make sure they work with spaces, backslashes and CJK names.
+- The repository ships no personal data. Builds read `CAIRN_CONTENT_DIR` (default `examples/content`). Preferences and local learning clues never reach public output, RSS, sitemap or diagnostics.
+- Every feature works without an AI assistant or Git; AI, DSH, translation and external services stay optional.
+- No full-site search. Prefer established libraries to custom implementations.
+- UI, CSS, copy and layout follow `docs/DESIGN-SYSTEM.md`.
+- `skills/cairn/SKILL.md` and `packages/dsh-plugin` are user-facing agent interfaces; update them when CLI or tool behavior changes.

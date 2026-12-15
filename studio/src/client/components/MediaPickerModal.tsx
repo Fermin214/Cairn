@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Film, Image } from 'lucide-react';
 import type { Media } from '@cairn/shared';
 import type { MediaListEntry } from '../../contracts.ts';
-import { api, importMedia, mediaImportMessage, mediaUrl } from '../api.ts';
+import { assetUrl, importMedia, mediaImportMessage, mediaUrl } from '../api.ts';
 import { useData, useStudio } from '../context.ts';
 import { Button, Files, Modal } from './ui.tsx';
 
@@ -11,15 +11,16 @@ export const mediaType = (media: Media) => media.kind === 'video' ? '视频' : m
 export const imageFiles = 'image/jpeg,image/png,image/webp,image/gif';
 export const mediaFiles = `${imageFiles},.mp4,.mov,.webm`;
 
-export function MediaThumb({ media, alt = '' }: { media?: Media; alt?: string }) {
+export function MediaThumb({ media, file, alt = '' }: { media?: Media; file?: string; alt?: string }) {
+  if (!media && file) return <span className="media-thumb"><img src={assetUrl(file)} alt={alt} loading="lazy" /></span>;
   if (!media) return <span className="media-thumb media-placeholder"><Image size={22} aria-hidden="true" /></span>;
   return <span className="media-thumb">
-    <img src={mediaUrl(media.kind === 'video' ? media.posterMediaId : media.id)} loading="lazy" alt={alt} />
+    <img src={mediaUrl(media.posterMediaId ?? media.id)} loading="lazy" alt={alt} />
     {media.kind === 'video' && <span className="clip-indicator" aria-label="视频"><Film size={16} /></span>}
   </span>;
 }
 
-export const useMedia = () => useData(() => api<MediaListEntry[]>('/entities/media'));
+export const useMedia = () => useData<MediaListEntry[]>('/entities/media');
 
 export function MediaMonthGrid({ entries, render, picker }: {
   entries: MediaListEntry[]; render(entry: MediaListEntry): ReactNode; picker?: boolean;
@@ -44,9 +45,10 @@ export function MediaPickerModal({ close, select, imagesOnly = false, multiple =
   trackUpload?(task: Promise<boolean>): void;
 }) {
   const media = useMedia();
-  const { refresh, notify } = useStudio();
+  const { refresh } = useStudio();
   const [selected, setSelected] = useState<Media[]>([]);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   const filtered = media?.filter(({ data }) => !imagesOnly || data.kind !== 'video');
   const choose = (item: Media) => {
     if (multiple) setSelected(list => list.some(media => media.id === item.id) ? list.filter(media => media.id !== item.id) : [...list, item]);
@@ -54,18 +56,20 @@ export function MediaPickerModal({ close, select, imagesOnly = false, multiple =
   };
   function importFiles(files: File[]) {
     setBusy(true);
+    setError('');
     const task = importMedia(files).then(({ imported, failed }) => {
-      if (failed.length) notify(mediaImportMessage(failed), true);
+      if (failed.length) setError(mediaImportMessage(failed));
       if (!imported.length) return false;
       refresh();
       select(imported.map(({ entry }) => entry.data));
       close();
       return true;
-    }).catch(error => { notify(error.message, true); return false; }).finally(() => setBusy(false));
+    }).catch(err => { setError((err as Error).message); return false; }).finally(() => setBusy(false));
     trackUpload?.(task);
   }
   return <Modal title="从媒体库选择" close={close} closeDisabled={busy} wide
     tools={<Files label={busy ? '正在上传…' : '上传文件'} accept={imagesOnly ? imageFiles : mediaFiles} multiple={multiple} onFiles={importFiles} disabled={busy} />}>
+    {error && <p className="field-error" role="alert">{error}</p>}
     <MediaMonthGrid entries={filtered ?? []} picker render={({ data }) => <button type="button" className="picker-tile" key={data.id} aria-label={mediaType(data)}
       disabled={busy} aria-pressed={multiple ? selected.some(item => item.id === data.id) : undefined} onClick={() => choose(data)}>
       <MediaThumb media={data} />

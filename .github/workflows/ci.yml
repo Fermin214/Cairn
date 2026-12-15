@@ -14,10 +14,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: '24.22.2'
           cache: npm
       - run: npm ci
       - run: npm run check
+      - run: npm run build:site-engine
       - run: npm test
       - run: npm run build
+      - run: npm exec -- cf deploy ./site/dist --profile cairn --dry-run
       - run: npm run build:studio

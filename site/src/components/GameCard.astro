@@ -2,34 +2,38 @@
 import { localize } from '@cairn/shared';
 import type { Game, Locale } from '@cairn/shared';
 import { articleFor, imageFor, mediaUrl } from '../lib/content.ts';
+import { editable } from '../lib/editable.ts';
 import { copy, href } from '../lib/i18n.ts';
 interface Props { game: Game; locale: Locale; home?: boolean; featured?: boolean; }
 const { game, locale, home, featured } = Astro.props;
 const t = copy(locale);
 const title = localize(game.title, locale);
+const note = localize(game.note, locale);
+const quote = game.gotyQuote ? localize(game.gotyQuote, locale) : note;
 const cover = imageFor(game.coverMediaId);
 const post = articleFor(game.postId);
 const url = home ? href(locale, 'games') : post && `${href(locale, `writing/${post.slug}`)}?from=games`;
 const Tag = url ? 'a' : 'div';
+const selection = editable({ kind: 'games', id: game.id });
 ---
 {featured ? (
-  <Tag class:list={['goty-showcase', { clickable: !!url }]} href={url}>
+  <Tag class:list={['goty-showcase', { clickable: !!url }]} href={url} {...selection}>
     <div class="goty-cover-box">
       {cover ? <img src={mediaUrl(cover)} alt="" /> : <div class="game-cover-typo">{game.typoChar ?? title[0]}</div>}
     </div>
     <div>
       <div class="goty-kicker"><span class="tabular">{game.year}</span><span>{t.gotyBadge}</span></div>
       <div class="goty-title">{title}</div>
-      <p class="goty-quote">{localize(game.gotyQuote ?? game.note, locale)}</p>
+      {quote && <p class="goty-quote">{quote}</p>}
     </div>
   </Tag>
 ) : (
-  <Tag class:list={[home ? 'home-game-card' : 'game-item', { clickable: !home && !!url }]} href={url}>
+  <Tag class:list={[home ? 'home-game-card' : 'game-item', { clickable: !home && !!url }]} href={url} {...selection}>
     <div class={home ? 'home-game-cover' : 'game-cover-box'}>
       {cover ? <img class={home ? undefined : 'game-cover-img'} src={mediaUrl(cover)} alt="" loading="lazy" />
         : <div class="game-cover-typo">{game.typoChar ?? title[0]}</div>}
     </div>
     <div class={home ? 'home-game-title' : 'game-title'}>{title}</div>
-    {!home && <p class="game-note">{localize(game.note, locale)}</p>}
+    {!home && note && <p class="game-note">{note}</p>}
   </Tag>
 )}

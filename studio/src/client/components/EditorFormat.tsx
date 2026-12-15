@@ -52,8 +52,8 @@ function apply(format: Format, ctx: Ctx, pick: () => void) {
   else pick();
 }
 
-export function EditorToolbar({ context, label, state, pick, mediaLabel }: {
-  context(): Ctx | undefined; label: string; state: string[]; pick(): void; mediaLabel: string;
+export function EditorToolbar({ context, label, state, pick, mediaLabel, chooseFromLibrary }: {
+  context(): Ctx | undefined; label: string; state: string[]; pick(): void; mediaLabel: string; chooseFromLibrary(): void;
 }) {
   const [index, setIndex] = useState(0);
   const nativeFocus = 'focusGroup' in HTMLElement.prototype;
@@ -78,6 +78,7 @@ export function EditorToolbar({ context, label, state, pick, mediaLabel }: {
           <Icon size={17} aria-hidden="true" />
         </Button>;
       })}
+      {groupNames[number] === '插入' && <Button className="text-button" onMouseDown={event => event.preventDefault()} onClick={chooseFromLibrary}>从媒体库选择</Button>}
     </div>)}
   </div>;
 }

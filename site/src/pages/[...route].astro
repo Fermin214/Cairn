@@ -1,7 +1,5 @@
 ---
 import { localize, resolveTranslation } from '@cairn/shared';
-import type { Locale } from '@cairn/shared';
-import type { PublicAlbum } from '../lib/content.ts';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Home from '../views/Home.astro';
 import Writing from '../views/Writing.astro';
@@ -11,29 +9,12 @@ import Gallery from '../views/Gallery.astro';
 import Notes from '../views/Notes.astro';
 import Projects from '../views/Projects.astro';
 import About from '../views/About.astro';
-import { content, enabledLocales, gamePageTitle, includeDrafts, sectionLabel } from '../lib/content.ts';
-import { copy, href } from '../lib/i18n.ts';
+import { gamePageTitle, sectionLabel } from '../lib/content.ts';
+import { currentRequest } from '../lib/request.ts';
+import { copy } from '../lib/i18n.ts';
 
-export function getStaticPaths() {
-  const routes = [
-    { route: '', view: 'home' }, { route: 'writing', view: 'writing' }, { route: 'games', view: 'games' },
-    { route: 'gallery', view: 'gallery' }, { route: 'gallery/all', view: 'stream' },
-    ...(['notes', 'projects', 'about'] as const).flatMap(id => content.sections[id] || (includeDrafts && id !== 'notes') ? [{ route: id, view: id }] : []),
-    ...content.articles.map(post => ({ route: `writing/${post.slug}`, view: 'reading', post })),
-    ...content.gallery.map(album => ({ route: `gallery/${album.slug}`, view: 'album', album })),
-  ];
-  return enabledLocales.flatMap(locale => routes.map(props => ({
-    params: { route: href(locale, props.route).slice(1, -1) || undefined }, props: { ...props, locale },
-  })));
-}
-interface Props {
-  locale: Locale;
-  route: string;
-  view: string;
-  post?: typeof content.articles[number];
-  album?: PublicAlbum;
-}
-const { locale, route, view, post, album } = Astro.props;
+const { content, page } = currentRequest();
+const { locale, route, view, post, album } = page!;
 const labels: Record<string, string> = {
   writing: sectionLabel('writing', locale), games: gamePageTitle(locale), gallery: sectionLabel('gallery', locale),
   stream: copy(locale).allPhotosTitle, notes: sectionLabel('notes', locale),

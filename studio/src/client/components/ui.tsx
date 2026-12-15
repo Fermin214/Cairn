@@ -1,9 +1,6 @@
 import { createContext, createElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from 'react';
-import { GripVertical, Languages, X } from 'lucide-react';
-import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors } from '@dnd-kit/core';
-import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
+import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react';
+import { Languages, X } from 'lucide-react';
 import type { Locale } from '@cairn/shared';
 import type { Bilingual } from '../../contracts.ts';
 import { api } from '../api.ts';
@@ -52,8 +49,9 @@ export function LanguageSwitch({ value, onChange, enabled, split = false }: {
   </div>;
 }
 
-export function useLanguageChoice(enabled: boolean) {
-  const [choice, setChoice] = useState<Locale>('zh');
+export function useLanguageChoice(enabled: boolean, preferred?: Locale) {
+  const [choice, setChoice] = useState<Locale>(preferred ?? 'zh');
+  useLayoutEffect(() => { if (preferred) setChoice(preferred); }, [preferred]);
   return [enabled ? choice : 'zh', <LanguageSwitch key="language" value={choice} enabled={enabled}
     onChange={value => { if (value !== 'split') setChoice(value); }} />] as const;
 }
@@ -70,7 +68,11 @@ export function Modal({ title, close, children, wide = false, className = '', to
     return () => { dialog.close(); };
   }, []);
   return <dialog className={`${wide ? 'wide' : ''} ${className}`} ref={ref} aria-labelledby={id} closedby={closeDisabled ? 'none' : undefined}
-    onCancel={event => { event.preventDefault(); if (!closeDisabled) close(); }}>
+    onCancel={event => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!closeDisabled) close();
+    }}>
     <div className="modal-head"><h1 id={id}>{title}</h1><div className="actions">
       {tools}
       {showClose && <Button className="icon-button" aria-label="关闭" disabled={closeDisabled} onClick={close}><X size={19} /></Button>}
@@ -79,12 +81,17 @@ export function Modal({ title, close, children, wide = false, className = '', to
   </dialog>;
 }
 
+export function AutoTextarea({ className = '', ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  return <textarea {...props} rows={1} className={`auto-textarea ${className}`} />;
+}
+
 export function TextField({ label, value, onChange, lines, prefix, hideLabel, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'value'> & {
   label: string; value?: string | number; onChange(value: string): void; lines?: number; prefix?: string; hideLabel?: boolean;
 }) {
   const id = useId();
-  const field = lines
-    ? <textarea id={id} name={props.name ?? label} rows={lines} placeholder={props.placeholder} value={value ?? ''} onChange={event => onChange(event.target.value)} required={props.required} />
+  const field = lines === 1
+    ? <AutoTextarea id={id} name={props.name ?? label} placeholder={props.placeholder} value={value ?? ''} onChange={event => onChange(event.target.value)} required={props.required} />
+    : lines ? <textarea id={id} name={props.name ?? label} rows={lines} placeholder={props.placeholder} value={value ?? ''} onChange={event => onChange(event.target.value)} required={props.required} />
     : <input {...props} id={id} name={props.name ?? label} value={value ?? ''} onChange={event => onChange(event.target.value)} />;
   return <div className="field"><label htmlFor={id} className={hideLabel ? 'visually-hidden' : undefined}>{label}</label>
     {prefix ? <div className="prefixed-input"><span>{prefix}</span>{field}</div> : field}</div>;
@@ -101,12 +108,12 @@ export function Select<T extends string>({ label, value, onChange, options, inli
   </select></div>;
 }
 
-export function Check({ label, value, onChange }: { label: string; value: boolean; onChange(value: boolean): void }) {
-  return <label className="check"><input type="checkbox" name={label} checked={value} onChange={event => onChange(event.target.checked)} />{label}</label>;
+export function Check({ label, value, onChange, hideLabel, disabled, title }: { label: string; value: boolean; onChange(value: boolean): void; hideLabel?: boolean; disabled?: boolean; title?: string }) {
+  return <label className="check" title={title}><input type="checkbox" name={label} checked={value} disabled={disabled} aria-label={hideLabel ? label : undefined} onChange={event => onChange(event.target.checked)} />{!hideLabel && <span>{label}</span>}</label>;
 }
 
-export function TranslateButton({ text, translation, onResult, visible = true, track }: {
-  text?: string; translation?: string; onResult(value: string): void; visible?: boolean; track?(task: Promise<void>): void;
+export function TranslateButton({ text, translation, onResult, visible = true }: {
+  text?: string; translation?: string; onResult(value: string): void | Promise<void>; visible?: boolean;
 }) {
   const { overview, bilingual, notify } = useStudio();
   const [busy, setBusy] = useState(false);
@@ -117,16 +124,13 @@ export function TranslateButton({ text, translation, onResult, visible = true, t
     setBusy(true);
     try {
       const result = await api<{ text: string }>('/translate', 'POST', text);
-      if (translation !== latest.current.translation) notify('英文已手动修改，已保留手改内容。');
-      else latest.current.onResult(result.text);
+      if (translation !== latest.current.translation) notify('英文稿已变化，已保留现有内容。');
+      else await latest.current.onResult(result.text);
     }
     catch (error) { notify((error as Error).message, true); }
     finally { setBusy(false); }
   }
-  return <Button disabled={!text?.trim() || busy} className="text-button" onClick={() => {
-    const task = translate();
-    track?.(task);
-  }}><Languages size={16} />{busy ? '正在生成…' : 'AI 译自中文'}</Button>;
+  return <Button disabled={!text?.trim() || busy} className="text-button" onClick={() => void translate()}><Languages size={16} />{busy ? '正在生成…' : 'AI 译自中文'}</Button>;
 }
 
 export function Localized({ label, value = {}, onChange, lines, translate, placeholder, hideLabel }: {
@@ -148,31 +152,6 @@ export function Files({ label, accept, multiple = true, onFiles, disabled }: {
       onChange={event => { const files = [...(event.target.files ?? [])]; event.target.value = ''; if (files.length) onFiles(files); }} /></>;
 }
 
-function SortableRow({ id, render }: { id: string; render(handle: ReactNode): ReactNode }) {
-  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id });
-  return <div className="sortable-row" ref={setNodeRef} data-dragging={isDragging || undefined}
-    style={{ transform: CSS.Transform.toString(transform), transition }}>
-    {render(<button type="button" ref={setActivatorNodeRef} {...attributes} {...listeners} className="button icon-button drag-handle" aria-label="拖动排序"><GripVertical size={19} /></button>)}
-  </div>;
-}
-
-export function SortableList<T>({ items, identify, onChange, render, grid = false }: {
-  items: T[]; identify(item: T): string; onChange(items: T[]): void; render(item: T, index: number, handle: ReactNode): ReactNode; grid?: boolean;
-}) {
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
-  const ids = items.map(identify);
-  return <DndContext sensors={sensors} collisionDetection={closestCenter} accessibility={{
-    screenReaderInstructions: { draggable: '按空格拿起，方向键移动，再按空格放下。' },
-    announcements: { onDragStart: () => '已拿起条目', onDragOver: ({ over }) => over ? `移至第 ${ids.indexOf(String(over.id)) + 1} 项` : '',
-      onDragEnd: () => '已放下条目', onDragCancel: () => '已取消排序' },
-  }} onDragEnd={({ active, over }) => {
-    if (over && active.id !== over.id) onChange(arrayMove(items, ids.indexOf(String(active.id)), ids.indexOf(String(over.id))));
-  }}><SortableContext items={ids} strategy={grid ? rectSortingStrategy : verticalListSortingStrategy}>
-    {items.map((item, index) => <SortableRow key={ids[index]} id={ids[index]} render={handle => render(item, index, handle)} />)}
-  </SortableContext></DndContext>;
-}
-
 export function SaveState({ status, retry }: { status: SaveStatus; retry(): void }) {
   const editing = status === 'saving' || status === 'pending';
   const [recent, setRecent] = useState(false);
@@ -185,4 +164,12 @@ export function SaveState({ status, retry }: { status: SaveStatus; retry(): void
   if (status === 'error') return <span className="save-state" role="alert">保存失败 <Button className="text-button" onClick={retry}>重试</Button></span>;
   if (!editing && !recent) return null;
   return <span role="status" className="save-state" data-saving={editing || undefined}>{editing ? '保存中…' : '已保存'}</span>;
+}
+
+export function SaveConflict({ conflict, reload, overwrite }: { conflict: boolean; reload(): Promise<void>; overwrite(): Promise<boolean> }) {
+  return conflict && <div className="canvas-banner" role="alert">
+    <span>文件已在外部修改</span>
+    <Button onClick={() => void reload()}>重新载入</Button>
+    <Button onClick={() => void overwrite()}>覆盖磁盘</Button>
+  </div>;
 }

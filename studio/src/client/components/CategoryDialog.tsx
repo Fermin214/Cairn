@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import type { AlbumCategory, Site } from '@cairn/shared';
 import type { Entry } from '../../contracts.ts';
 import { api } from '../api.ts';
 import { useStudio } from '../context.ts';
-import { Button, Language, Localized, Modal, newKey, optionalText, Select, SortableList, useLanguageChoice } from './ui.tsx';
+import { Button, Language, Localized, Modal, newKey, optionalText, SaveState, Select, useLanguageChoice } from './ui.tsx';
+import { SortableList } from './SortableList.tsx';
 
 import { useLeavePrompt } from './useLeavePrompt.tsx';
 
@@ -25,6 +26,13 @@ export function CategoryDialog({ initial, field, entries, close, onSaved }: {
   const [removing, setRemoving] = useState<string>();
   const [target, setTarget] = useState('');
   const [busy, setBusy] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [composing, setComposing] = useState(false);
+  const commit = useRef(initial);
+  const request = useRef<Promise<boolean>>(undefined);
+  const [failed, setFailed] = useState(false);
+  const needsConfirmation = rows.some(row => !row.saved) || Object.keys(moves).length > 0 || rows.length !== commit.current.data[field].length;
+  const dirty = JSON.stringify(rows) !== JSON.stringify(rowsFrom(commit.current.data, field));
   const articles = field === 'articleCategories';
   const references = new Map<string, number>();
   for (const { data: { category } } of entries) {
@@ -37,8 +45,15 @@ export function CategoryDialog({ initial, field, entries, close, onSaved }: {
     setRows(value => value.filter(row => row.id !== id));
     setRemoving(undefined);
   }
-  async function save() {
-    const reserved = new Set(['all', ...initial.data[field].map(row => row.id), ...rows.map(row => row.id)]);
+  function save(confirmed = true) {
+    if (request.current) return request.current;
+    const pending = write(confirmed).finally(() => { request.current = undefined; });
+    request.current = pending;
+    return pending;
+  }
+  async function write(confirmed: boolean) {
+    if (!confirmed && JSON.stringify(rows) === JSON.stringify(rowsFrom(commit.current.data, field))) return true;
+    const reserved = new Set(['all', ...commit.current.data[field].map(row => row.id), ...rows.map(row => row.id)]);
     const ids = new Map<string, string>();
     const categories = rows.map(({ id, label, saved }) => {
       const slug = label.en?.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -49,27 +64,49 @@ export function CategoryDialog({ initial, field, entries, close, onSaved }: {
     });
     if (categories.some(row => !optionalText(row.label))) { notify('请为每个分类填写名称', true); return false; }
     const migrations = Object.fromEntries(Object.entries(moves).map(([from, to]) => [from, ids.get(to) ?? to]));
-    setBusy(true);
+    setBusy(true); setFailed(false);
     try {
       const result = await api<Entry<'site'>>('/categories/reassign', 'POST', {
-        site: { data: { ...initial.data, [field]: categories } }, moves: { [field]: migrations },
+        site: {
+          data: { ...commit.current.data, [field]: categories },
+          baseRevision: commit.current.revision,
+        },
+        field,
+        moves: { [field]: migrations },
       });
-      refresh(); onSaved?.(result, migrations); close();
+      commit.current = result; refresh(); onSaved?.(result, migrations); if (confirmed) close();
       return true;
     } catch (error) {
-      notify((error as Error).message, true);
+      setFailed(true); notify((error as Error).message, true);
       return false;
     } finally { setBusy(false); }
   }
 
   const title = articles ? '管理文章分类' : '管理影集分类';
+  useEffect(() => {
+    if (!dirty || closing || composing || needsConfirmation || !!removing || rows.some(row => !optionalText(row.label))) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      if (request.current) await request.current;
+      if (active) void save(false);
+    }, 600);
+    return () => { active = false; clearTimeout(timer); };
+  }, [rows, composing, needsConfirmation, removing, closing]);
   const { confirm, prompt } = useLeavePrompt({ title: '分类尚未保存', busy, save,
-    dirty: JSON.stringify(rows) !== JSON.stringify(rowsFrom(initial.data, field)) });
-  const leave = async () => { if (await confirm()) close(); };
+    dirty: needsConfirmation && dirty });
+  const leave = async () => {
+    if (closing) return;
+    if (needsConfirmation) { if (await confirm()) close(); return; }
+    setClosing(true);
+    try {
+      if (request.current && !await request.current) return;
+      if (await save(false)) close();
+    } finally { setClosing(false); }
+  };
 
-  return <><Modal title={title} close={() => void leave()} tools={language}>
+  return <><Modal title={title} close={() => void leave()} closeDisabled={closing} tools={language}>
     <Language.Provider value={locale}>
-      <form className="category-form" onSubmit={event => { event.preventDefault(); void save(); }}>
+      <form className="category-form" inert={closing || busy && needsConfirmation} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onSubmit={event => { event.preventDefault(); void save(); }}>
         <SortableList items={rows} identify={row => row.id} onChange={setRows} render={(row, _index, handle) => <div className="category-row">
           {handle}<Localized label="名称" hideLabel value={row.label} onChange={label => update(row.id, { label })} />
           <Button className="text-button icon-button" aria-label={`删除分类 ${categoryOptions([row])[0][1]}`} title="删除分类"
@@ -85,7 +122,9 @@ export function CategoryDialog({ initial, field, entries, close, onSaved }: {
           </div>}
         </div>} />
         <div className="split modal-actions"><Button disabled={busy} onClick={() => setRows(value => [...value, { id: newKey('category'), label: {} }])}>新增分类</Button>
-          <div className="actions"><Button onClick={() => void leave()}>取消</Button><Button primary type="submit" disabled={busy || !!removing}>保存</Button></div></div>
+          <div className="actions">{needsConfirmation ? <><Button onClick={() => void leave()}>取消</Button><Button primary type="submit" disabled={busy || !!removing}>保存</Button></>
+            : <><SaveState status={failed ? 'error' : busy ? 'saving' : dirty ? 'pending' : 'saved'} retry={() => void save(false)} />
+              <Button onClick={() => void leave()} disabled={busy}>完成</Button></>}</div></div>
       </form>
     </Language.Provider>
   </Modal>{prompt}</>;

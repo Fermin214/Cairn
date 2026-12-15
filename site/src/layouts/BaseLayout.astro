@@ -6,11 +6,17 @@ import '@fontsource-variable/newsreader/opsz-italic.css';
 import '@fontsource-variable/noto-serif-sc';
 import '@fontsource/jetbrains-mono/latin-400.css';
 import '../styles/site.css';
-import { localize } from '@cairn/shared';
+import { formatCopyrightYear, localize, sectionVisibility, SECTIONS } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
-import { content, imageFor, includeDrafts, mediaUrl, sectionLabel } from '../lib/content.ts';
+import { imageFor, mediaUrl, sectionLabel } from '../lib/content.ts';
 import { href, otherLocale, translated } from '../lib/i18n.ts';
 import Icon from '../components/Icon.astro';
+import StudioCanvas from '../components/StudioCanvas.astro';
+import EditSelection from '../components/EditSelection.astro';
+import { editable } from '../lib/editable.ts';
+import { siteAuthor } from '@cairn/shared';
+
+import { currentRequest } from '../lib/request.ts';
 
 interface Props {
   locale: Locale;
@@ -21,15 +27,39 @@ interface Props {
   errorPage?: boolean;
 }
 const { locale, route, title, description, fallback, errorPage } = Astro.props;
+const { content, siteUrl, previewMode, studioCanvas, page } = currentRequest();
 const { site, sections } = content;
 const lang = locale === 'zh' ? 'zh-CN' : 'en';
 const alternate = otherLocale(locale);
 const avatar = imageFor(site.avatarMediaId);
-const primaryNav = (['writing', 'games', 'gallery', 'notes'] as const).filter(section => sections[section]);
-const footerPages = (['projects', 'about'] as const).filter(section => sections[section]);
+const hasChannelContent = {
+  writing: sections.writing && content.articles.length > 0,
+  games: sections.games && content.games.length > 0,
+  gallery: sections.gallery && content.gallery.length > 0,
+  notes: sections.notes && content.notes.length > 0,
+  projects: sections.projects,
+  about: sections.about,
+} as const;
+const primaryNav = Object.values(SECTIONS).map(section => section.key).filter(section => {
+  const vis = sectionVisibility(site, section);
+  return hasChannelContent[section] && vis.nav && vis.navPosition === 'header';
+});
+const footerPages = Object.values(SECTIONS).map(section => section.key).filter(section => {
+  const vis = sectionVisibility(site, section);
+  return hasChannelContent[section] && vis.nav && vis.navPosition === 'footer';
+});
 const activeSection = route.split('/')[0];
 const feedPath = `${href(locale)}rss.xml`;
 const analytics = site.umami;
+const authorTarget = { kind: 'site', field: 'author', locale } as const;
+const author = siteAuthor(site, locale);
+const buildYear = new Date().getUTCFullYear();
+const copyrightHidden = site.copyright?.hidden === true;
+const copyrightStartYear = site.copyright?.startYear;
+const copyrightLabel = formatCopyrightYear(site.copyright, buildYear);
+const alternatePath = href(alternate, errorPage ? '' : route);
+const draftLink = page?.post?.status === 'draft' || page?.album?.status === 'draft'
+  ? `?${new URLSearchParams({ 'cairn-draft': alternatePath })}` : '';
 ---
 <!doctype html>
 <html lang={lang} data-theme="light">
@@ -43,16 +73,18 @@ const analytics = site.umami;
       document.documentElement.dataset.theme = theme === 'light' || theme === 'dark'
         ? theme : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     </script>
+    <style id="cairn-appearance" is:inline set:html={content.appearance}></style>
     <title>{title ? `${title} · ${site.name}` : site.name}</title>
-    <meta name="description" content={description ?? localize(site.description, locale)} />
+    <meta name="description" content={description || localize(site.description, locale) || site.name} />
+    <meta name="author" content={author} />
     {avatar && <link rel="icon" href={mediaUrl(avatar)} />}
     {!errorPage && <>
-      <link rel="canonical" href={new URL(href(site.bilingual && fallback ? alternate : locale, route), site.url)} />
-      <link rel="alternate" hreflang={lang} href={new URL(href(locale, route), site.url)} />
-      {site.bilingual && <link rel="alternate" hreflang={alternate === 'zh' ? 'zh-CN' : 'en'} href={new URL(href(alternate, route), site.url)} />}
+      <link rel="canonical" href={new URL(href(site.bilingual && fallback ? alternate : locale, route), siteUrl)} />
+      <link rel="alternate" hreflang={lang} href={new URL(href(locale, route), siteUrl)} />
+      {site.bilingual && <link rel="alternate" hreflang={alternate === 'zh' ? 'zh-CN' : 'en'} href={new URL(href(alternate, route), siteUrl)} />}
     </>}
     <link rel="alternate" type="application/rss+xml" title={site.name} href={feedPath} />
-    {!includeDrafts && analytics.mode !== 'disabled' && <script is:inline async
+    {!previewMode && analytics.mode !== 'disabled' && <script is:inline async
       src={analytics.mode === 'cloud' ? 'https://cloud.umami.is/script.js' : analytics.scriptUrl}
       data-website-id={analytics.websiteId}></script>}
   </head>
@@ -64,16 +96,16 @@ const analytics = site.umami;
           <span class="brand-name">{site.name}</span>
         </a>
         <div class="nav-group">
-          <nav class="nav-links" aria-label={translated(locale, '主导航', 'Main navigation')}>
+          {primaryNav.length > 0 && <nav class="nav-links" aria-label={translated(locale, '主导航', 'Main navigation')} {...editable({ kind: 'site', field: 'sections' })}>
             {primaryNav.map(section => (
               <a class:list={['nav-link', { active: activeSection === section }]}
                 aria-current={route === section ? 'page' : route.startsWith(`${section}/`) ? 'location' : undefined}
                 href={href(locale, section)}>{sectionLabel(section, locale)}</a>
             ))}
-          </nav>
+          </nav>}
           <div class="nav-tools">
-            <span class="nav-divider" aria-hidden="true"></span>
-            {site.bilingual && <a class="tool-btn" id="langToggle" href={href(alternate, errorPage ? '' : route)} hreflang={alternate}
+            {primaryNav.length > 0 && <span class="nav-divider" aria-hidden="true"></span>}
+            {site.bilingual && <a class="tool-btn" id="langToggle" href={alternatePath + draftLink} hreflang={alternate}
               lang={alternate} aria-label={translated(locale, 'English', '中文')}>{translated(locale, 'EN', 'ZH')}</a>}
             <button type="button" class="tool-btn" id="themeToggle" aria-label={translated(locale, '切换明暗主题', 'Toggle color theme')}>
               <Icon name="sun" />
@@ -90,23 +122,29 @@ const analytics = site.umami;
     <footer class="site-footer">
       <div class="footer-row">
         <div class="footer-brand">
-          <span class="footer-brand-title">{site.name}</span>
-          <span class="footer-brand-year tabular">{new Date().getUTCFullYear()}</span>
+          <span class="footer-brand-title" data-cairn-inline={studioCanvas ? 'author' : undefined} data-cairn-raw={studioCanvas ? (site.author[locale] ?? '') : undefined} {...editable(authorTarget, site.author[locale] ? locale : site.author.zh ? 'zh' : site.author.en ? 'en' : locale)}>{author}</span>
+          {(!copyrightHidden || studioCanvas) && (
+            <span class="footer-brand-year tabular" data-cairn-copyright="1" data-start-year={copyrightStartYear ?? ''} data-build-year={buildYear} hidden={copyrightHidden} {...editable({ kind: 'site', field: 'copyright' })}>{copyrightLabel}</span>
+          )}
         </div>
-        <div class="footer-links">
+        <div class="footer-links" {...editable({ kind: 'site', field: 'footer' })}>
           {footerPages.map(section => (
             <a class:list={['footer-link', { active: activeSection === section }]}
               aria-current={route === section ? 'page' : undefined}
-              href={href(locale, section)}>{sectionLabel(section, locale)}</a>
+              href={href(locale, section)} {...editable({ kind: 'site', field: 'sections' })}>{sectionLabel(section, locale)}</a>
           ))}
           {site.footer.map(link => <a class="footer-link" href={link.url}>{link.label}</a>)}
           <a class="footer-link" href={feedPath}>RSS</a>
         </div>
       </div>
     </footer>
+    {studioCanvas && <StudioCanvas />}
+    {previewMode && <EditSelection locale={locale} route={route} studioCanvas={studioCanvas} />}
   </body>
 </html>
 <script>
+  import { formatCopyrightYear } from '@cairn/shared';
+
   const root = document.documentElement;
   const toggle = document.querySelector<HTMLButtonElement>('#themeToggle')!;
   const system = matchMedia('(prefers-color-scheme: dark)');
@@ -130,4 +168,13 @@ const analytics = site.umami;
     if (document.startViewTransition && !reduced.matches) document.startViewTransition(() => setTheme(theme));
     else setTheme(theme);
   });
+  const yearNode = document.querySelector<HTMLElement>('.footer-brand-year[data-build-year]');
+  if (yearNode && !yearNode.hidden) {
+    const nowYear = new Date().getFullYear();
+    const buildYear = Number(yearNode.dataset.buildYear);
+    const startYear = Number(yearNode.dataset.startYear);
+    if (Number.isFinite(buildYear) && nowYear > buildYear) {
+      yearNode.textContent = formatCopyrightYear({ startYear }, nowYear);
+    }
+  }
 </script>

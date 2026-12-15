@@ -1,0 +1,508 @@
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { basename, isAbsolute } from 'node:path';
+import { z } from 'zod';
+import { collections, mediaReferenceFile, operationId, siteSchema, themeSchema, themeModes } from '@cairn/shared';
+import { localMediaPath } from '@cairn/shared/node';
+import { sessionSchema } from '@cairn/shared/operations';
+import type { Entry, MediaImportResult, Overview, PublishProgress, WorkspaceEvent } from '../contracts.ts';
+import { homeFields, setHomeField } from '../home-fields.ts';
+import { assertInsideRoot, hash, StudioError, withEditLock } from './fs-utils.ts';
+import { prepareMoerise, moeriseConfigured, moeriseNotes, translate } from './external.ts';
+import { integrations, sitePulse, testIntegration } from './insights.ts';
+import { obsidianVaultRoot, readSettings, saveSettings, settingsSchema } from './local-settings.ts';
+import { MediaLibrary, mediaFile, r2Client } from './media.ts';
+import type { ImportFile } from './migration.ts';
+import { importNotePath, ObsidianMigration, portablePath, vaultFiles } from './migration.ts';
+import { readPreferences, savePreferences } from './preferences.ts';
+import { CloudflareClient } from './cloudflare.ts';
+import { appearance, colorsFromHero, saveAppearance, validateThemeFile } from './appearance.ts';
+import { linkedWorks, overview, siteStatus } from './overview.ts';
+import { readTarget, studioKeyForRoute } from './selection.ts';
+import { validationMessage } from './validation.ts';
+import { Preview } from './preview.ts';
+import { executePublish, planPublish, publishInput, validate } from './publish.ts';
+import { publishTarget } from './receipt.ts';
+import { publishLog } from './publish-log.ts';
+import { ContentStore, kinds, revisionSchema, saveSchema } from './store.ts';
+import { isExampleWorkspace } from './workspace.ts';
+
+export type CoreOptions = {
+  ffmpeg: boolean;
+  configuredDirectory?: boolean;
+  fetcher?: typeof fetch;
+  makeR2?: typeof r2Client;
+  cloudflare?: CloudflareClient;
+  build?: Parameters<typeof executePublish>[5];
+  changed?: (store: ContentStore, change: Omit<WorkspaceEvent, 'workspaceId' | 'at' | 'version'>) => void;
+};
+
+export class CairnCore {
+  readonly store: ContentStore;
+  readonly workspaceId: string;
+  readonly library: MediaLibrary;
+  readonly preview = new Preview();
+  readonly cloudflare: CloudflareClient;
+  readonly sessions = new Set<string>();
+  readonly usingExampleContent: boolean;
+  private migration?: ObsidianMigration;
+  private publication?: PublishProgress;
+  private publishing?: ReturnType<typeof executePublish>;
+  private readonly options: CoreOptions;
+  private readonly fetcher: typeof fetch;
+
+  constructor(directory: string, options: CoreOptions = { ffmpeg: false }) {
+    this.store = new ContentStore(directory);
+    this.workspaceId = hash(this.store.root);
+    this.library = new MediaLibrary(this.store, options.ffmpeg, undefined, options.makeR2);
+    this.usingExampleContent = !options.configuredDirectory && isExampleWorkspace(this.store.root);
+    this.options = options;
+    this.fetcher = options.fetcher ?? fetch;
+    this.cloudflare = options.cloudflare ?? new CloudflareClient(this.fetcher);
+  }
+
+  async close() { await this.preview.stop(); }
+
+  private async notifyChange(kind: WorkspaceEvent['kind'] = 'workspace', key?: string, revision?: string) {
+    this.store.invalidateDerived();
+    this.options.changed?.(this.store, { kind, key, revision, source: 'studio' });
+    if (kind !== 'preferences') this.preview.notifyContentChanged();
+  }
+
+  status() { return siteStatus(this.store); }
+  validate() { validate(this.store); validateThemeFile(this.store.root); return { valid: true }; }
+  settings() { return readSettings(this.store.root); }
+  get publishProgress() { return this.publication; }
+  get isPublishing() { return !!this.publishing; }
+
+  overview(): Overview {
+    const { store, workspaceId, usingExampleContent } = this;
+    return { ...overview(store, workspaceId, usingExampleContent, this.options.ffmpeg), previewUrl: this.preview.url, activePublish: this.publishProgress };
+  }
+
+  pulse() {
+    return sitePulse(this.store.site(), this.settings(), this.fetcher);
+  }
+
+  list(kindValue: string) {
+    const { store } = this;
+    const parsed = z.enum(collections).safeParse(kindValue);
+    if (!parsed.success) throw new StudioError(400, `list 支持的 kind：${collections.join('、')}`);
+    const kind = parsed.data;
+    if (kind !== 'media') return store.list(kind);
+    return store.list('media').map(entry => {
+      const metadata = store.path(store.files('media', entry.key)[0]);
+      const asset = statSync(mediaFile(store, entry.data.file), { throwIfNoEntry: false });
+      return { ...entry, updatedAt: Math.max(statSync(metadata).mtimeMs, asset?.mtimeMs ?? 0) };
+    });
+  }
+
+  get(kindValue: string, key: string) {
+    const { store } = this;
+    const parsed = kinds.safeParse(kindValue);
+    if (!parsed.success) throw new StudioError(400, `get 支持的 kind：${kinds.options.join('、')}`);
+    const result = store.get(parsed.data, key);
+    if (!result) throw new StudioError(404, '内容不存在');
+    return result;
+  }
+
+  readTarget(input: unknown) { return readTarget(this.store, input); }
+
+  async save(kindValue: string, key: string, body: unknown) {
+    const { store } = this;
+    const kind = kinds.exclude(['media']).parse(kindValue);
+    const input = saveSchema.parse(body);
+    const saved = await withEditLock(store.root, () => store.save(kind, key, input));
+    await this.notifyChange(kind, saved.key, saved.revision);
+    return saved;
+  }
+
+  async rename(kindValue: string, key: string, body: unknown) {
+    const kind = z.enum(['articles', 'gallery']).parse(kindValue);
+    const { slug, baseRevision } = z.object({ slug: z.string(), baseRevision: revisionSchema.optional() }).parse(body);
+    const saved = await withEditLock(this.store.root, () => this.store.rename(kind, key, slug, baseRevision));
+    await this.notifyChange('workspace');
+    return saved;
+  }
+
+  async saveHome(body: unknown) {
+    const { store } = this;
+    const { changes, baseRevision } = z.strictObject({
+      changes: z.array(z.strictObject({ field: z.enum(homeFields), value: z.json() })), baseRevision: revisionSchema.optional(),
+    }).parse(body);
+    const saved = await withEditLock(store.root, () => {
+      store.checkRevision('site', 'index', baseRevision);
+      const site = new ContentStore(store.root).site();
+      for (const { field, value } of changes) setHomeField(site, field, value);
+      return store.save('site', 'index', { data: site });
+    });
+    await this.notifyChange('site', 'index', saved.revision);
+    return saved;
+  }
+
+  async delete(kindValue: string, key: string) {
+    const { store } = this;
+    const kind = z.enum(['articles', 'gallery', 'games', 'notes']).parse(kindValue);
+    await withEditLock(store.root, () => {
+      const entry = store.get(kind, key);
+      if (!entry) throw new StudioError(404, '找不到内容');
+      const references = linkedWorks(store, entry);
+      if (references.length) throw new StudioError(409, `仍被这些位置引用，请先处理引用：${references.join('、')}`);
+      store.remove(kind, key);
+    });
+    await this.notifyChange(kind, key);
+    return { removed: true };
+  }
+
+  async reorder(kindValue: string, body: unknown) {
+    const { store } = this;
+    const kind = z.enum(['games', 'gallery']).parse(kindValue);
+    const result = await withEditLock(store.root, () => store.reorder(kind, z.array(z.string()).min(2).parse(body)));
+    await this.notifyChange(kind);
+    return result;
+  }
+
+  mediaFile(id: string, poster: boolean) {
+    const entry = this.store.get('media', id) ?? this.store.list('media').find(entry => entry.data.id === id);
+    if (!entry) throw new StudioError(404, '媒体不存在');
+    if (poster && entry.data.posterMediaId) return { url: `/api/media/${encodeURIComponent(entry.data.posterMediaId)}/file` };
+    const file = localMediaPath(this.store.root, entry.data);
+    if (file) return { file };
+    if (entry.data.url) return { url: entry.data.url };
+    throw new StudioError(404, '媒体文件不存在');
+  }
+
+  assetFile(file: string, poster: boolean) {
+    const byFile = new Map(this.store.list('media').map(({ data }) => [data.file, data]));
+    const name = mediaReferenceFile(`/assets/${encodeURIComponent(file)}`, undefined, byFile, process.platform === 'win32');
+    if (!name) throw new StudioError(404, '媒体文件不存在');
+    const item = byFile.get(name);
+    if (item) return this.mediaFile(item.id, poster);
+    const path = mediaFile(this.store, name);
+    if (!statSync(path, { throwIfNoEntry: false })?.isFile()) throw new StudioError(404, '媒体文件不存在');
+    return { file: path };
+  }
+
+  referencedMedia() {
+    return [...new Set([...this.library.references().values()].flatMap(ids => [...ids]))];
+  }
+
+  mediaLocations(id: string) {
+    return this.store.mediaReferenceLocations(id, this.library.references());
+  }
+
+  async removeLocalMedia(body: unknown) {
+    const { library } = this;
+    const ids = z.array(z.string()).min(1).parse(body);
+    const target = library;
+    const result = await withEditLock(target.store.root, () => target.removeBatch(ids));
+    await this.notifyChange('media', undefined);
+    return result;
+  }
+
+  remoteMedia() {
+    return this.library.remoteItems();
+  }
+
+  deleteRemoteMedia(body: unknown) {
+    const { library } = this;
+    const { objectKey } = z.object({ objectKey: z.string(), confirmed: z.literal(true) }).parse(body);
+    return library.removeRemote(objectKey, this.settings().r2);
+  }
+
+  importMediaFile(body: unknown) {
+    const { path } = z.object({ path: z.string().min(1) }).parse(body);
+    const relative = path.replaceAll('\\', '/');
+    if (!isAbsolute(path) && !portablePath(relative)) throw new StudioError(400, '请提供完整文件路径或已绑定库内的相对路径');
+    const root = isAbsolute(path) ? undefined : obsidianVaultRoot(this.settings().obsidianDirectory ?? '');
+    const file = root ? assertInsideRoot(root, relative) : path;
+    const info = statSync(file, { throwIfNoEntry: false });
+    if (!info?.isFile()) throw new StudioError(404, '找不到指定媒体文件');
+    if (info.size > 256 * 1024 * 1024) throw new StudioError(400, '文件超过 256 MB');
+    const real = root ? assertInsideRoot(root, realpathSync(file)) : file;
+    return this.importMedia([{ name: basename(file), bytes: async () => readFileSync(real) }]);
+  }
+
+  async importMedia(files: AsyncIterable<{ name: string; bytes(): Promise<Buffer> }> | Iterable<{ name: string; bytes(): Promise<Buffer> }>) {
+    const { store, library } = this;
+    const result: MediaImportResult = { imported: [], failed: [] };
+    for await (const file of files) {
+      const { name } = file;
+      try {
+        const save = await library.prepareImport(await file.bytes(), name);
+        result.imported.push({ name, entry: await withEditLock(store.root, () => {
+          store.invalidate('media');
+          return save();
+        }) });
+      } catch (error) {
+        const message = error instanceof StudioError ? error.message : validationMessage(error, store.root) ?? '无法导入文件';
+        result.failed.push({ name, message });
+      }
+    }
+    if (!result.imported.length && !result.failed.length) throw new StudioError(400, '请选择文件');
+    if (result.imported.length) await this.notifyChange('media');
+    return result;
+  }
+
+  notePaths() {
+    return [...vaultFiles(obsidianVaultRoot(this.settings().obsidianDirectory ?? '')).keys()].filter(importNotePath).sort();
+  }
+
+  scanNotes(body: unknown, files?: ImportFile[], directory?: string) {
+    const { paths } = z.object({ paths: z.array(z.string()).optional() }).parse(body ?? {});
+    const input = files ? { files, paths: paths ?? files.map(file => file.name).filter(importNotePath), directoryUpload: paths !== undefined } :
+      directory ? { directory, paths } : { paths };
+    this.migration = new ObsidianMigration(this.library, this.settings(), input);
+    return { id: this.migration.id, rows: this.migration.rows };
+  }
+
+  noteAttachments(query: unknown, files: ImportFile[]) {
+    const { id, path, reference } = z.object({ id: operationId, path: z.string().optional(), reference: z.coerce.number().int().optional() }).parse(query);
+    const batch = this.migration;
+    if (batch?.id !== id) throw new StudioError(409, '导入清单已更新，请重新扫描');
+    batch.addAttachments(files, path && reference !== undefined ? { path, reference } : undefined);
+    return { id, rows: batch.rows };
+  }
+
+  noteImage(query: unknown) {
+    const { id, path, reference } = z.object({ id: operationId, path: z.string(), reference: z.coerce.number().int() }).parse(query);
+    if (this.migration?.id !== id) throw new StudioError(404, '导入清单已过期');
+    const image = this.migration.readImage(path, reference);
+    if (!image) throw new StudioError(404, '未找到预览图片');
+    return image;
+  }
+
+  async applyNotes(body: unknown) {
+    const { store } = this;
+    const input = z.object({ id: operationId, rows: z.array(z.object({ path: z.string(), category: z.string().optional(), date: z.iso.date().optional(), slug: z.string().optional() })), acceptSuggestions: z.boolean().optional(), draft: z.boolean().optional() }).parse(body);
+    if (this.migration?.id !== input.id) throw new StudioError(409, '导入清单已更新，请重新扫描');
+    const batch = this.migration;
+    const result = await batch.apply(input.rows, write => withEditLock(store.root, () => {
+      store.invalidate('articles');
+      store.invalidate('media');
+      return write();
+    }), input.acceptSuggestions, input.draft);
+    await this.notifyChange('articles', undefined);
+    return result;
+  }
+
+  closeNotes(body?: unknown) {
+    const input = z.object({ id: operationId }).optional().parse(body);
+    if (!input || this.migration?.id === input.id) this.migration = undefined;
+    return { closed: true };
+  }
+
+  async assignArticleCategories(body: unknown) {
+    const { store } = this;
+    const { ids, category } = z.object({ ids: z.array(z.string()), category: z.string() }).parse(body);
+    if (!store.site().articleCategories.some(item => item.id === category)) throw new StudioError(400, '请选择已有分类');
+    await withEditLock(store.root, () => {
+      for (const id of ids) {
+        const article = store.get('articles', id);
+        if (article) store.save('articles', id, { data: { ...article.data, category } });
+      }
+    });
+    await this.notifyChange('articles');
+    return { count: ids.length };
+  }
+
+  moerise() {
+    const { library, fetcher } = this;
+    const config = this.settings().moerise;
+    if (!config) throw new StudioError(400, '请先在设置中启用 Moerise');
+    return moeriseNotes(config, library, fetcher);
+  }
+
+  async importMoerise(body: unknown) {
+    const { library, fetcher } = this;
+    const ids = z.array(z.string()).parse(body);
+    const save = await prepareMoerise(ids, this.settings(), library, fetcher);
+    const { store } = library;
+    const result = await withEditLock(store.root, () => {
+      store.invalidate('notes');
+      store.invalidate('media');
+      return save();
+    });
+    await this.notifyChange('notes', undefined);
+    return result;
+  }
+
+  async translate(body: unknown) {
+    const rules = this.preferences().rules.filter(rule => rule.partition === '翻译').map(rule => rule.text);
+    return { text: await translate(z.string().trim().min(1).parse(body), this.settings().translation, this.fetcher, rules) };
+  }
+
+  preferences() {
+    return readPreferences(this.store);
+  }
+
+  async savePreferences(body: unknown) {
+    const { store } = this;
+    if (this.usingExampleContent) throw new StudioError(403, '请先创建自己的站点');
+    const { raw } = z.strictObject({ raw: z.string().max(20_000) }).parse(body);
+    const result = await withEditLock(store.root, () => savePreferences(store, raw));
+    await this.notifyChange('preferences');
+    return result;
+  }
+
+  saveObsidianSetting(body: unknown) {
+    const { store } = this;
+    const { obsidianDirectory } = z.object({ obsidianDirectory: z.string().trim().optional() }).parse(body);
+    return saveSettings(store.root, { ...this.settings(), obsidianDirectory: obsidianDirectory || undefined }, { verifyObsidian: true });
+  }
+
+  async saveSiteSettings(body: unknown) {
+    const { store } = this;
+    const patch = z.object({ name: z.unknown(), url: z.unknown(), bilingual: z.unknown(),
+      showReadTime: z.unknown(), sections: z.record(z.string(), z.record(z.string(), z.unknown())).optional() }).partial().parse(body);
+    const saved = await withEditLock(store.root, () => {
+      const current = new ContentStore(store.root).site();
+      let mergedSections = current.sections;
+      if (patch.sections) {
+        const nextSections: Record<string, unknown> = { ...(current.sections ?? {}) };
+        for (const [key, value] of Object.entries(patch.sections)) {
+          const prev = (nextSections[key] && typeof nextSections[key] === 'object' ? nextSections[key] : {}) as Record<string, unknown>;
+          const merged = { ...prev, ...value };
+          if (merged.label === undefined) delete merged.label;
+          nextSections[key] = merged;
+        }
+        mergedSections = nextSections as typeof current.sections;
+      }
+      return store.save('site', 'index', { data: siteSchema.parse({ ...current, ...patch, ...(patch.sections ? { sections: mergedSections } : {}) }) });
+    });
+    await this.notifyChange();
+    return saved;
+  }
+
+  async saveServiceSettings(body: unknown) {
+    const { store } = this;
+    const input = z.object({ site: z.partialRecord(z.enum(['umami', 'artalk']), z.unknown()), local: z.record(z.string(), z.unknown()) }).parse(body);
+    const assign = (base: object, changes: Record<string, unknown>) => Object.fromEntries(Object.entries({ ...base, ...changes }).filter(([, value]) => value !== null));
+    const result = await withEditLock(store.root, () => {
+      const before = readSettings(store.root);
+      const local = settingsSchema.parse(assign(before, { ...input.local, ...(input.local.dashboards ? { dashboards: assign(before.dashboards ?? {}, z.record(z.string(), z.unknown()).parse(input.local.dashboards)) } : {}) }));
+      const site = siteSchema.parse(assign(new ContentStore(store.root).site(), input.site));
+      return { site: store.save('site', 'index', { data: site }), local: saveSettings(store.root, local) };
+    });
+    await this.notifyChange();
+    return result;
+  }
+
+  async reassignCategories(body: unknown) {
+    const { store } = this;
+    const { site, moves, field } = z.object({ site: saveSchema, field: z.enum(['articleCategories', 'albumCategories']), moves: z.record(z.string(), z.record(z.string(), z.string())) }).parse(body);
+    const saved = await withEditLock(store.root, () => {
+      store.checkRevision('site', 'index', site.baseRevision);
+      const current = new ContentStore(store.root).site();
+      return store.save('site', 'index', { data: { ...current, [field]: siteSchema.parse(site.data)[field] } }, moves);
+    });
+    await this.notifyChange();
+    return saved;
+  }
+
+  testIntegration(body: unknown) {
+    const { fetcher, options } = this;
+    const { service, config, umami } = z.object({ service: z.enum(integrations), config: settingsSchema,
+      umami: siteSchema.shape.umami.optional() }).parse(body);
+    return testIntegration(service, config, umami ?? { mode: 'disabled' }, fetcher, options.makeR2);
+  }
+
+  appearance() {
+    return appearance(this.store);
+  }
+
+  async patchAppearance(body: unknown) {
+    const { store } = this;
+    const input = z.object({
+      colors: themeSchema.shape.colors.nullable().optional(),
+      typography: themeSchema.shape.typography.nullable().optional(),
+      density: themeSchema.shape.density.nullable().optional(),
+      customCss: themeSchema.shape.customCss.nullable().optional(),
+      css: z.string().optional(),
+    }).parse(body);
+    const saved = await withEditLock(store.root, () => {
+      const current = appearance(store);
+      const theme = { ...current.theme };
+      for (const key of ['colors', 'typography', 'density', 'customCss'] as const) {
+        if (input[key] === null) delete theme[key];
+        else if (input[key] !== undefined) Object.assign(theme, { [key]: input[key] });
+      }
+      return saveAppearance(store, { theme, css: input.css ?? current.css });
+    });
+    await this.notifyChange('theme');
+    return saved;
+  }
+
+  sampleColors(body: unknown) {
+    const { store } = this;
+    const { mode } = z.object({ mode: z.enum(themeModes) }).parse(body);
+    const site = store.site();
+    const id = (site.hero?.[mode] ?? site.hero?.[mode === 'light' ? 'dark' : 'light'])?.mediaId;
+    const media = id && store.get('media', id)?.data;
+    const file = media && localMediaPath(store.root, media);
+    if (!file || !existsSync(file)) throw new StudioError(400, '请先选择一张本地主图');
+    return colorsFromHero(file, mode);
+  }
+
+  publishPlan(body?: unknown) {
+    return planPublish(this.store, publishTarget.optional().parse(body));
+  }
+
+  publishLog(id: string) {
+    return publishLog(this.store, operationId.parse(id));
+  }
+
+  publish(body: unknown, onError: (error: unknown) => void = console.error) {
+    if (this.usingExampleContent) throw new StudioError(403, '请先创建自己的站点');
+    if (this.publishing) throw new StudioError(409, '这个站点正在发布，请等操作结束后再试');
+    const input = publishInput.parse(body);
+    this.publication = undefined;
+    this.publishing = executePublish(this.library, input, this.cloudflare, progress => { this.publication = progress; },
+      this.options.makeR2, this.options.build, this.fetcher)
+      .then(result => {
+        void this.notifyChange().catch(onError);
+        return result;
+      })
+      .finally(() => { this.publishing = undefined; });
+    return this.publishing;
+  }
+
+  async openPreview(body?: unknown) {
+    const input = z.strictObject({ session: sessionSchema.optional(), route: z.string().max(400).optional(), refresh: z.boolean().optional(),
+      allowDraftRoute: z.string().max(400).optional(),
+      scrollY: z.number().optional(), entry: z.object({ kind: z.enum(['articles', 'gallery']), id: z.string() }).optional() }).parse(body ?? {});
+    if (input.refresh) this.store.invalidateDerived();
+    const base = await this.preview.start(this.store);
+    const url = new URL(input.route ? `./${input.route.replace(/^\/+/, '')}` : '', base);
+    if (input.entry) {
+      const entry = this.store.getValid(input.entry.kind, input.entry.id);
+      if (entry) url.pathname = `${url.pathname.replace(/\/+$/, '')}/${encodeURIComponent(entry.data.slug)}/`;
+    }
+    if (input.allowDraftRoute === url.pathname) url.searchParams.set('cairn-draft', url.pathname);
+    if (input.refresh) this.preview.notifyContentChanged();
+    if (!input.session) return { url: url.href };
+    const { session } = input;
+    this.sessions.add(session);
+    const params = new URLSearchParams({ 'cairn-session': session });
+    if (input.scrollY) params.set('cairn-scroll', String(Math.round(input.scrollY)));
+    url.hash = params.toString();
+    return { url: url.href, studioKey: studioKeyForRoute(this.store, url.pathname), siteId: this.workspaceId,
+      session, viewState: this.preview.viewState(session) ?? null };
+  }
+
+  async stopPreview(session?: string) {
+    if (session && [...this.sessions].some(id => id !== session)) throw new StudioError(409, '其他会话仍在使用预览');
+    await this.preview.stop();
+    return { stopped: true };
+  }
+
+  selection(session: string) {
+    const viewState = this.preview.viewState(session) ?? null;
+    return { ...this.preview.selection(session), viewState, studioKey: studioKeyForRoute(this.store, viewState?.route) };
+  }
+
+  endSession(session: string) {
+    this.sessions.delete(session);
+    this.preview.endSession(session);
+    return { closed: true };
+  }
+}

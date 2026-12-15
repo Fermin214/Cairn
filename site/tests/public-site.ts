@@ -54,15 +54,18 @@ try {
     }
 
     await visit(page, '/');
+    const portrait = page.locator('img.hero-portrait').first();
+    assert.equal(await portrait.getAttribute('alt'), '');
     assert.equal(await page.locator('.now-signal-item:first-child .signal-dot').count(), 1);
-    assert.equal(await page.locator('.now-signal-item .signal-dot').count(), 1);
+    assert.equal(await page.locator('.now-signal-item .signal-dot').count(), await page.locator('.now-signal-item').count());
+    assert.equal(await page.locator('.post-row').getByText(/约 \d+ 分钟/).count(), 0);
     assert.equal(await page.locator('.home-game-card .status-dot').count(), 0);
     const signal = page.locator('.now-signal-item').first().locator('a.signal-highlight');
     assert.equal(await signal.innerText(), '《星际拓荒》');
     assert.equal(await signal.getAttribute('href'), '/writing/outer-wilds-reflection/');
     assert.equal(await page.locator('.now-signal-item').first().innerText(), '最近在重玩《星际拓荒》');
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-    await page.locator('.hero-portrait-btn').click();
+    await page.locator('.hero-portrait-hit').click();
     await page.locator('.pine-whisper.visible').waitFor();
     await page.locator('.hero-socials [data-label="GitHub"]').hover();
     await capture(page, `1920-${colorScheme}-home-hover-whisper`);
@@ -73,6 +76,7 @@ try {
     await page.locator('#themeToggle').click();
     const nextTheme = colorScheme === 'light' ? 'dark' : 'light';
     await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, nextTheme);
+    assert.equal(await portrait.getAttribute('alt'), '');
     await page.locator('#langToggle').click();
     assert.equal(new URL(page.url()).pathname, '/en/');
     assert.equal(await page.locator('html').getAttribute('data-theme'), nextTheme);
@@ -84,12 +88,14 @@ try {
     assert.equal(new URL(page.url()).pathname, '/en/writing/outer-wilds-reflection/');
 
     await visit(page, routes.writing);
+    assert.equal(await page.locator('.post-row').getByText(/约 \d+ 分钟/).count(), 0);
     await page.locator('[data-filter="game"]').click();
     assert.equal(await page.locator('.post-row:visible').count(), 3);
     await page.locator('.post-row:visible').first().hover();
     await capture(page, `1920-${nextTheme}-writing-filter-hover`);
     await page.locator('[data-filter="all"]').first().click();
     await page.getByRole('link', { name: /为什么我重新搭了/ }).click();
+    await page.locator('.article-meta-top').getByText(/约 \d+ 分钟/).waitFor();
     await page.locator('.side-toc').hover();
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.toc-panel')!).opacity === '1');
     await capture(page, `1920-${nextTheme}-reading-toc`);
@@ -99,7 +105,7 @@ try {
     await code.waitFor();
     await code.hover();
     await code.getByRole('button').click();
-    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /defineCollection/);
+    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /resolveTranslation/);
     if (colorScheme === 'light') await capture(page, '1920-dark-code-copy');
     await page.locator('#langToggle').click();
     assert.equal(new URL(page.url()).pathname, `/en${routes.reading}`);
@@ -215,6 +221,11 @@ try {
 
     const mobile = await open({ viewport: { width: 390, height: 844 }, colorScheme, isMobile: true, hasTouch: true });
     await visit(mobile, '/');
+    const heroCopy = await mobile.locator('.hero-copy').boundingBox();
+    const heroPortrait = await mobile.locator('.hero-portrait-wrap').boundingBox();
+    assert(heroCopy && heroPortrait && heroPortrait.y >= heroCopy.y + heroCopy.height);
+    assert(heroPortrait.width >= 240 && heroPortrait.x + heroPortrait.width <= 390);
+    assert(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await capture(mobile, `390-${colorScheme}-home`, true);
     await visit(mobile, '/en/');
     const navTop = (await mobile.locator('.nav-link').first().boundingBox())?.y;
@@ -255,7 +266,7 @@ try {
     const mono = await open({ baseURL: process.env.CAIRN_MONOLINGUAL_PREVIEW_URL });
     for (const path of ['/', routes.writing, routes.games, routes.reading, routes.about, routes.album]) {
       await visit(mono, path);
-      assert.equal(await mono.locator('#langToggle, .post-read-time').count(), 0);
+      assert.equal(await mono.locator('#langToggle').count(), 0);
       assert.equal(await mono.getByText(/约 \d+ 分钟/).count(), 0);
       assert.deepEqual(await mono.locator('link[hreflang]').evaluateAll(links => links.map(link => link.getAttribute('hreflang'))), ['zh-CN']);
       const canonical = await mono.locator('link[rel=canonical]').getAttribute('href');

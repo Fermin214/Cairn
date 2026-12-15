@@ -1,33 +1,37 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { BookOpen, Camera, FileText, Folder, Gamepad2, House, LayoutDashboard, Menu, MessageSquare, Moon, Settings2, Square, Sun, Sprout, X } from 'lucide-react';
+import type { EditTarget } from '@cairn/shared/operations';
+import { SECTIONS } from '@cairn/shared/sections';
+import { mapPreviewToStudioHash, studioHashForTarget } from '@cairn/shared/routes';
+import type { DshToStudioMessage, StudioToDshMessage } from '@cairn/shared/frame-messages';
+import { targetSchema } from '@cairn/shared/operations';
 import type { Overview } from '../contracts.ts';
-import { api, bindWorkspace, mediaUrl } from './api.ts';
-import { Studio } from './context.ts';
+import { api, bindWorkspace, mediaUrl, subscribeWorkspace } from './api.ts';
+import { invalidateData, runNavigationGuards, Studio } from './context.ts';
+import type { SwitchHint } from './context.ts';
 import { Button, Modal } from './components/ui.tsx';
+import { preloadMarkdownEditor } from './components/editor-loader.ts';
 import { OverviewView } from './views/OverviewView.tsx';
-import { GamesView } from './views/GamesView.tsx';
-import { NotesView } from './views/NotesView.tsx';
-import { HomeView } from './views/HomeView.tsx';
-import { SettingsView } from './views/SettingsView.tsx';
-
+const GamesView = lazy(() => import('./views/GamesView.tsx').then(module => ({ default: module.GamesView })));
+const NotesView = lazy(() => import('./views/NotesView.tsx').then(module => ({ default: module.NotesView })));
+const HomeView = lazy(() => import('./views/HomeView.tsx').then(module => ({ default: module.HomeView })));
+const SettingsView = lazy(() => import('./views/SettingsView.tsx').then(module => ({ default: module.SettingsView })));
 const ArticlesView = lazy(() => import('./views/ArticlesView.tsx').then(module => ({ default: module.ArticlesView })));
 const GalleryView = lazy(() => import('./views/GalleryView.tsx').then(module => ({ default: module.GalleryView })));
-const ProjectsView = lazy(() => import('./views/ProjectsView.tsx').then(module => ({ default: module.ProjectsView })));
-const AboutView = lazy(() => import('./views/AboutView.tsx').then(module => ({ default: module.AboutView })));
+const WritingPageView = lazy(() => import('./views/WritingPageView.tsx').then(module => ({ default: module.WritingPageView })));
 
 const groups = [
   [{ id: 'overview', name: '概览', icon: LayoutDashboard, component: OverviewView }],
   [
-    { id: 'articles', section: 'writing', name: '文章', icon: FileText, component: ArticlesView },
-    { id: 'games', section: 'games', name: '游戏', icon: Gamepad2, component: GamesView },
-    { id: 'gallery', section: 'gallery', name: '相册', icon: Camera, component: GalleryView },
-    { id: 'notes', section: 'notes', name: '动态', icon: MessageSquare, component: NotesView },
+    { id: SECTIONS.writing.studio, section: SECTIONS.writing.key, name: SECTIONS.writing.defaultLabels.zh, icon: FileText, component: ArticlesView },
+    { id: SECTIONS.games.studio, section: SECTIONS.games.key, name: SECTIONS.games.defaultLabels.zh, icon: Gamepad2, component: GamesView },
+    { id: SECTIONS.gallery.studio, section: SECTIONS.gallery.key, name: SECTIONS.gallery.defaultLabels.zh, icon: Camera, component: GalleryView },
+    { id: SECTIONS.notes.studio, section: SECTIONS.notes.key, name: SECTIONS.notes.defaultLabels.zh, icon: MessageSquare, component: NotesView },
   ],
   [
-    { id: 'home', name: '首页', icon: House, component: HomeView },
-    { id: 'projects', section: 'projects', name: '项目', icon: Folder, component: ProjectsView },
-    { id: 'about', section: 'about', name: '关于', icon: BookOpen, component: AboutView },
+    { id: 'home', name: '网站设计', icon: House, component: HomeView },
+    { id: SECTIONS.projects.studio, section: SECTIONS.projects.key, name: SECTIONS.projects.defaultLabels.zh, icon: Folder, component: () => <WritingPageView kind="projects" /> },
+    { id: SECTIONS.about.studio, section: SECTIONS.about.key, name: SECTIONS.about.defaultLabels.zh, icon: BookOpen, component: () => <WritingPageView kind="about" /> },
   ],
   [{ id: 'settings', name: '设置', icon: Settings2, component: SettingsView }],
 ] as const;
@@ -41,22 +45,56 @@ type Notice = { message: string; error: boolean };
 type UndoAction = { undo: () => void; commit?: () => void };
 type UndoNotice = { message: string; actions: UndoAction[]; remaining: number };
 
+function parseInitialSwitch() {
+  const params = new URLSearchParams(location.search);
+  let selection: EditTarget | undefined;
+  const rawSelection = params.get('selection');
+  if (rawSelection) {
+    try {
+      selection = targetSchema.safeParse(JSON.parse(rawSelection)).data;
+    } catch {}
+  }
+  const localeParam = selection && 'locale' in selection && selection.locale || params.get('locale');
+  const siteRoute = params.get('siteRoute');
+  const rawScroll = Number(params.get('scrollY'));
+  const scrollY = Number.isFinite(rawScroll) && rawScroll > 0 ? Math.round(rawScroll) : undefined;
+  const locale = localeParam === 'en' || localeParam === 'zh' ? localeParam
+    : siteRoute && /^\/?en(?:\/|$)/.test(siteRoute) ? 'en' : undefined;
+  let mapped = '';
+  if (selection) mapped = studioHashForTarget(selection);
+  else if (location.hash.slice(1)) mapped = location.hash.slice(1);
+  else if (siteRoute !== null) mapped = mapPreviewToStudioHash(siteRoute);
+  if (params.has('siteRoute') || params.has('locale') || params.has('scrollY') || params.has('selection')) {
+    history.replaceState(null, '', mapped ? `#${mapped}` : location.pathname);
+  }
+  const hint: SwitchHint | undefined = locale || selection || siteRoute || scrollY
+    ? { locale, route: siteRoute ?? undefined, scrollY, selection } : undefined;
+  return { route: mapped, hint };
+}
+
 export function App() {
-  const [route, setRoute] = useState(() => location.hash.slice(1));
-  const [section, entryKey] = route.split('/');
-  const mediaTab = section === 'media';
-  const view = mediaTab ? 'gallery' : items.find(item => item.id === section)?.id ?? 'overview';
+  const initialSwitch = useMemo(() => parseInitialSwitch(), []);
+  const windowId = useMemo(() => Math.random().toString(36).slice(2) + Date.now().toString(36), []);
+  const [route, setRoute] = useState(initialSwitch.route);
+  const [, startTransition] = useTransition();
+  const [switchHint, setSwitchHint] = useState<SwitchHint | undefined>(initialSwitch.hint);
+  const parentOrigin = useRef<string>(undefined);
+  const clearSwitchHint = useCallback(() => setSwitchHint(undefined), []);
+  const [routePath] = route.split('?');
+  const [section, entryKey] = routePath.split('/');
+  const view = items.find(item => item.id === section)?.id ?? 'overview';
   const [overview, setOverview] = useState<Overview>();
   const [revision, setRevision] = useState(0);
   const [drawer, setDrawer] = useState(false);
   const [theme, setTheme] = useState(initialTheme);
-  const guards = useRef(new Set<() => Promise<boolean>>());
+  const guards = useRef(new Set<(leaving: boolean) => Promise<boolean>>());
   const [sectionDraft, setSectionDraft] = useState<Overview['sections']>();
-  const guardNavigation = useCallback((handler: () => Promise<boolean>) => {
+  const guardNavigation = useCallback((handler: (leaving: boolean) => Promise<boolean>) => {
     guards.current.add(handler);
     return () => { guards.current.delete(handler); };
   }, []);
-  const bilingual = overview?.bilingual === true;
+  const [savedBilingual, setSavedBilingual] = useState<boolean>();
+  const bilingual = savedBilingual ?? (overview?.bilingual === true);
   const [notice, setNotice] = useState<Notice>();
   const [undoNotice, setUndoNotice] = useState<UndoNotice>();
   const pendingUndo = useRef<UndoNotice>(undefined);
@@ -78,46 +116,104 @@ export function App() {
     pendingUndo.current = next;
     setUndoNotice(next);
   }
-  const refresh = () => setRevision(value => value + 1);
+  const refresh = useCallback(() => {
+    if (overview?.workspaceId) invalidateData(overview.workspaceId, 'workspace', notify);
+    setRevision(value => value + 1);
+  }, [overview?.workspaceId]);
 
   async function reloadWorkspace(id: string) {
     bindWorkspace(id, true);
-    const next = await api<Overview>('/overview');
+    setSavedBilingual(undefined);
+    const next = await api<Overview>(`/overview?window=${encodeURIComponent(windowId)}`);
     history.replaceState(null, '', '#overview');
     setRoute('overview');
     setOverview(next);
     window.scrollTo(0, 0);
-    refresh();
+    invalidateData(id, 'workspace', notify);
   }
 
   useEffect(() => {
+    if (!overview?.workspaceId) return;
+    return subscribeWorkspace(event => {
+      if (event.source !== 'studio') {
+        invalidateData(event.workspaceId, event.kind, notify);
+        setRevision(value => value + 1);
+      }
+    });
+  }, [overview?.workspaceId]);
+
+  useEffect(() => {
+    const load = () => { void preloadMarkdownEditor().catch(() => {}); };
+    if ('requestIdleCallback' in globalThis) {
+      const id = requestIdleCallback(load);
+      return () => cancelIdleCallback(id);
+    }
+    const timer = setTimeout(load, 150);
+    return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
     let active = true;
-    api<Overview>('/overview').then(data => {
+    api<Overview>(`/overview?window=${encodeURIComponent(windowId)}`).then(data => {
       if (active && bindWorkspace(data.workspaceId)) setOverview(data);
     })
       .catch(error => { if (active) notify(error.message, true); });
     return () => { active = false; };
-  }, [revision]);
+  }, [revision, windowId]);
   useEffect(() => {
     let moving = false;
+    let requested: { route: string; hint: SwitchHint } | undefined;
+    const sendLocation = () => {
+      if (parentOrigin.current) window.parent.postMessage({ type: 'cairn:studio-location', url: location.href } satisfies StudioToDshMessage, parentOrigin.current);
+    };
     const update = async () => {
-      if (moving || location.hash.slice(1) === route) return;
+      if (moving || (location.hash.slice(1) === route && !requested)) return;
       moving = true;
-      let allowed = true;
-      for (const guard of [...guards.current].reverse()) {
-        if (!await guard()) { allowed = false; break; }
+      if (!await runNavigationGuards(guards.current, true)) {
+        moving = false;
+        requested = undefined;
+        history.replaceState(null, '', route ? `#${route}` : `${location.pathname}${location.search}`);
+        return;
       }
-      moving = false;
-      if (!allowed) { history.replaceState(null, '', route ? `#${route}` : `${location.pathname}${location.search}`); return; }
       finishUndo();
       setNotice(undefined);
       const next = location.hash.slice(1);
-      setRoute(next); window.scrollTo(0, 0);
-      if (!next || next === 'overview') refresh();
+      const hint = requested?.route === next ? requested.hint : undefined;
+      requested = undefined;
+      moving = false;
+      startTransition(() => {
+        setSwitchHint(hint);
+        setRoute(next);
+        if (!next || next === 'overview') setRevision(value => value + 1);
+      });
+      sendLocation();
+    };
+    const onMessage = (event: MessageEvent<DshToStudioMessage>) => {
+      if (window.parent === window || event.source !== window.parent || event.origin === 'null') return;
+      const message = event.data;
+      if (message?.type === 'cairn:studio-connect') {
+        parentOrigin.current = event.origin;
+        sendLocation();
+      } else if (event.origin === parentOrigin.current && message?.type === 'cairn:studio-refresh') location.reload();
+      else if (event.origin === parentOrigin.current && message?.type === 'cairn:studio-navigate' &&
+        typeof message.hash === 'string' && message.hash.startsWith('#')) {
+        const selection = targetSchema.safeParse(message.selection).data;
+        const locale = selection && 'locale' in selection && selection.locale || message.locale;
+        const hint = { selection, locale, route: message.route, scrollY: message.scrollY };
+        const next = selection ? studioHashForTarget(selection) : message.hash.slice(1);
+        requested = { route: next, hint };
+        if (next === location.hash.slice(1)) void update();
+        else location.hash = next;
+      }
     };
     addEventListener('hashchange', update);
-    return () => removeEventListener('hashchange', update);
+    addEventListener('message', onMessage);
+    return () => {
+      removeEventListener('hashchange', update);
+      removeEventListener('message', onMessage);
+    };
   }, [route]);
+  useEffect(() => { window.scrollTo(0, 0); }, [route]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem('cairn-studio-theme', theme);
@@ -137,10 +233,15 @@ export function App() {
     };
   }, [undoNotice, paused]);
   useEffect(() => {
-    const unload = () => finishUndo();
+    const unload = () => {
+      finishUndo();
+      void api(`/studio/window?id=${encodeURIComponent(windowId)}`, 'DELETE', undefined, true).catch(() => {});
+    };
     addEventListener('pagehide', unload);
     return () => removeEventListener('pagehide', unload);
-  }, []);
+  }, [windowId]);
+
+  const flushEdits = () => runNavigationGuards(guards.current, false);
 
   async function controlPreview(stop = false) {
     const tab = stop ? null : window.open('', '_blank');
@@ -149,6 +250,7 @@ export function App() {
     try {
       if (stop) { await api('/preview', 'DELETE'); notify('已停止预览'); }
       else {
+        if (!await flushEdits()) { tab?.close(); return; }
         const { url } = await api<{ url: string }>('/preview', 'POST');
         if (tab) tab.location.href = url;
       }
@@ -158,9 +260,8 @@ export function App() {
   }
 
   const navigate = (target: string) => { location.hash = target; setDrawer(false); };
-  const component = items.find(item => item.id === view)!;
+  const component = overview?.siteMissing ? items[0] : items.find(item => item.id === view)!;
   const ActiveView = component.component;
-  const modal = notice?.error && [...document.querySelectorAll<HTMLDialogElement>('dialog[open]')].at(-1);
   const toast = notice && <div className="toast">
     <span role={notice.error ? 'alert' : 'status'}>{notice.message}</span>
     <Button className="icon-button" aria-label="关闭提示" onClick={() => setNotice(undefined)}><X size={18} /></Button></div>;
@@ -175,11 +276,11 @@ export function App() {
           const { id, name, icon: Icon } = item;
           const options = 'section' in item ? (view === 'settings' ? sectionDraft ?? overview?.sections : overview?.sections)?.[item.section] : undefined;
           return <li key={id}><a href={`#${id}`} className="nav-item" aria-current={view === id ? 'page' : undefined}
-            data-disabled={options?.enabled === false || undefined} onClick={() => navigate(id)}><Icon size={18} aria-hidden="true" />{options?.label?.zh?.trim() || name}</a></li>; })}</ul>)}
+            data-disabled={options?.nav === false || undefined} onClick={() => navigate(id)}><Icon size={18} aria-hidden="true" />{options?.label?.zh?.trim() || name}</a></li>; })}</ul>)}
       </nav>
       <div className="sidebar-footer">
         <div className="sidebar-controls">
-          <Button className="preview-button" disabled={previewBusy || !overview} onClick={() => void controlPreview()}>
+          <Button className="preview-button" disabled={previewBusy || !overview || !!overview.siteMissing} onClick={() => void controlPreview()}>
             {previewBusy ? '正在启动…' : overview?.previewUrl ? '打开预览' : '本地预览'}</Button>
           {overview?.previewUrl && <Button className="icon-button" aria-label="停止预览" onClick={() => void controlPreview(true)} disabled={previewBusy}><Square size={15} /></Button>}
           <Button className="icon-button" aria-label={theme === 'dark' ? '切换浅色主题' : '切换深色主题'}
@@ -189,18 +290,17 @@ export function App() {
     </>;
   }
 
-  return <Studio.Provider value={{ overview, bilingual, entryKey, mediaTab, revision, guardNavigation, setSectionDraft,
+  return <Studio.Provider value={{ overview, bilingual, entryKey, revision, switchHint, clearSwitchHint, guardNavigation, flushEdits, setSectionDraft, setSavedBilingual,
     refresh, reloadWorkspace, navigate, notify, notifyUndo }}>
     <aside className="sidebar">{navigation()}</aside>
     <header className="mobile-bar"><Button className="icon-button" aria-label="打开导航" aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={22} /></Button>
       <strong>{overview?.siteName ?? 'Cairn'}</strong></header>
     {drawer && <Modal title="工作台导航" className="drawer" close={() => setDrawer(false)}>{navigation()}</Modal>}
-    <main className="workspace" id="workspace"><Suspense fallback={<p className="meta">正在读取</p>}>
-      {overview ? <ActiveView key={`${overview.workspaceId}:${section === 'articles' || section === 'gallery' ? section : route}`} /> : <p className="meta">正在读取</p>}
-    </Suspense></main>
-    {modal && createPortal(toast, modal)}
-    {(undoNotice || (toast && !modal)) && <div className="toast-stack" role="region" aria-label="提示">
-      {!modal && toast}
+    <main className="workspace" id="workspace">
+      <Suspense fallback={<p className="meta">正在读取</p>}>{overview ? <ActiveView key={`${overview.workspaceId}:${section === 'articles' || section === 'gallery' || section === 'home' ? section : routePath}`} /> : <p className="meta">正在读取</p>}</Suspense>
+    </main>
+    {(undoNotice || toast) && <div className="toast-stack" role="region" aria-label="提示">
+      {toast}
       {undoNotice && <div className="toast" onPointerEnter={event => { if (event.pointerType === 'mouse') setPaused(true); }}
         onPointerLeave={() => setPaused(false)}>
         <span role="status">{undoNotice.actions.length > 1 ? `已移除 ${undoNotice.actions.length} 项` : undoNotice.message}</span>

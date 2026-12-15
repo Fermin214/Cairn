@@ -1,0 +1,478 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { contrast, missingImageUrl, parseMarkdownFile, parsePreferences, resolveHomeConfig, siteAuthor, siteSchema, themeCss, validateTheme, writeBundleFile } from '@cairn/shared';
+import { exampleContentDirectory, loadContent, repositoryRoot } from '@cairn/shared/node';
+import { createApp } from '../src/server/app.ts';
+import { CloudflareClient, startCfLogin } from '../src/server/cloudflare.ts';
+import { hash, publishLockFile, readJson } from '../src/server/fs-utils.ts';
+import { readPreferences, savePreferences } from '../src/server/preferences.ts';
+import { ContentStore } from '../src/server/store.ts';
+import { colorsFromHero } from '../src/server/appearance.ts';
+import { readSettings, saveSettings } from '../src/server/local-settings.ts';
+import { MediaLibrary } from '../src/server/media.ts';
+import { checkAssetSizes, executePublish, planPublish } from '../src/server/publish.ts';
+import { publicationReceipts } from '../src/server/receipt.ts';
+import { initializeWorkspace } from '../src/server/workspace.ts';
+import { ObsidianMigration } from '../src/server/migration.ts';
+
+vi.mock('node:child_process', { spy: true });
+
+let root: string;
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'cairn-workflows-')); });
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+const target = { accountId: 'a'.repeat(32), worker: 'cairn' };
+const version = '19cf36aa-4536-4afb-8947-84498b449a26';
+
+it('starts cairn OAuth without inheriting global API credentials', async () => {
+  vi.stubEnv('CLOUDFLARE_API_TOKEN', 'other-project');
+  vi.stubEnv('CF_API_KEY', 'other-project-key');
+  const child = vi.mocked(execFile).mockImplementationOnce((_file, _args, _options, callback) => {
+    callback?.(null, '', '');
+    return {} as ReturnType<typeof execFile>;
+  });
+  try {
+    await startCfLogin('browser', () => {}).done;
+    const [, args, options] = child.mock.lastCall!;
+    expect(args).toEqual(expect.arrayContaining(['auth', 'create', 'cairn']));
+    expect(options?.env).toBeDefined();
+    expect(options?.env).not.toHaveProperty('CLOUDFLARE_API_TOKEN');
+    expect(options?.env).not.toHaveProperty('CF_API_KEY');
+    expect(process.env.CLOUDFLARE_API_TOKEN).toBe('other-project');
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it.each(['empty', 'single', 'batch'] as const)('uploads static assets with a %s session', async mode => {
+  const uploads: string[] = [];
+  const manifest = new Map([['index.html', '<h1>Cairn</h1>'], ['404.html', '<h1>404</h1>'], ['_redirects', '/old/ / 301\n']]);
+  const files = new Map([...manifest].map(([name, text]) => {
+    const path = join(root, name);
+    writeFileSync(path, text);
+    return [name, path];
+  }));
+  const token = `header.${Buffer.from(JSON.stringify({ wrangler_single_asset_uploads: mode === 'single' })).toString('base64url')}.signature`;
+  let digests: string[] = [];
+  const cloud = new CloudflareClient(async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    const headers = new Headers(init?.headers);
+    if (path.endsWith('/assets-upload-session')) {
+      expect(headers.get('Authorization')).toBe('Bearer oauth-fixture');
+      const { manifest } = JSON.parse(String(init?.body));
+      expect(Object.keys(manifest)).toEqual(['/index.html', '/404.html']);
+      expect(manifest['/index.html'].size).toBe(14);
+      digests = Object.values<{ hash: string }>(manifest).map(entry => entry.hash);
+      return Response.json({ success: true, result: { jwt: token,
+        buckets: mode === 'empty' ? [] : mode === 'single' ? [digests] : digests.map(hash => [hash]) } });
+    }
+    if (path.includes('/assets/upload')) {
+      expect(headers.get('Authorization')).toBe(`Bearer ${token}`);
+      if (mode === 'single') {
+        const hash = path.split('/').at(-1)!;
+        expect(await (init!.body as Blob).text()).toBe([...manifest.values()][digests.indexOf(hash)]);
+        uploads.push(hash);
+      } else {
+        expect(new URL(String(input)).search).toBe('?base64=true');
+        const [[hash, file]] = [...(init!.body as FormData)] as [string, File][];
+        expect(Buffer.from(await file.text(), 'base64').toString()).toBe([...manifest.values()][digests.indexOf(hash)]);
+        uploads.push(hash);
+      }
+      return Response.json({ success: true, result: uploads.length === 2 ? { jwt: 'completed' } : {} });
+    }
+    if (path.endsWith('/subdomain')) {
+      expect(JSON.parse(String(init?.body))).toEqual({ enabled: true, previews_enabled: false });
+      return Response.json({ success: true, result: {} });
+    }
+    expect(init?.method).toBe('PUT');
+    expect(JSON.parse(String((init!.body as FormData).get('metadata'))).assets).toEqual({ jwt: mode === 'empty' ? token : 'completed',
+      config: { html_handling: 'force-trailing-slash', not_found_handling: '404-page', _redirects: '/old/ / 301\n' } });
+    return Response.json({ success: true, result: { deployment_id: version } });
+  }, async () => 'oauth-fixture');
+  await expect(cloud.deployStaticAssets(target.accountId, target.worker, files, mode === 'empty')).resolves.toBe(version.replaceAll('-', ''));
+  expect(uploads.sort()).toEqual(mode === 'empty' ? [] : digests.sort());
+});
+
+it('publishes a fixed public input, retains local R2 files, and confirms changes to the deployment target', async () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: '' } }));
+  const library = new MediaLibrary(store, false);
+  const kept = (await library.prepareImage(readFileSync(join(exampleContentDirectory, 'assets/pine.jpg'))))();
+  const unused = (await library.prepareImage(readFileSync(join(exampleContentDirectory, 'assets/outer-wilds.jpg'))))();
+  const data = { id: 'pine', slug: 'pine', category: 'essay', title: { zh: '松' }, date: '2026-12-12', status: 'published' };
+  store.save('articles', 'pine', { data, body: { zh: `原正文。\n\n![松](../../assets/${kept.data.file})` } });
+  store.save('articles', 'draft', { data: { ...data, id: 'draft', slug: 'draft', status: 'draft' }, body: { zh: `![](../../assets/${unused.data.file})` } });
+  saveSettings(root, { r2: { accountId: 'r2', bucket: 'r2', publicBaseUrl: 'https://cdn.example', accessKeyId: 'key', secretAccessKey: 'secret' } });
+  const r2 = new S3Client({ region: 'auto' });
+  const send = vi.spyOn(r2, 'send').mockResolvedValue(undefined);
+  const cloud = new CloudflareClient();
+  const latest = vi.spyOn(cloud, 'getLatestDeployment').mockResolvedValue(undefined);
+  vi.spyOn(cloud, 'getSubdomain').mockResolvedValue('fixture');
+  vi.spyOn(cloud, 'deployStaticAssets').mockResolvedValue(version.replaceAll('-', ''));
+  const plan = () => planPublish(store, target);
+  const receive = vi.fn();
+  const build: NonNullable<Parameters<typeof executePublish>[5]> = async (directory, dist, url) => {
+    const source = new ContentStore(directory);
+    expect(source.get('articles', 'pine')?.body?.zh).toContain('原正文');
+    expect(source.get('articles', 'draft')).toBeUndefined();
+    expect(source.list('media').map(item => item.key)).toEqual([kept.key]);
+    expect(existsSync(source.path(`assets/${kept.data.file}`))).toBe(false);
+    expect(url).toBe('https://cairn.fixture.workers.dev');
+    await expect(executePublish(new MediaLibrary(new ContentStore(store.root), false), {
+      ...target, expectedDigest: plan().contentDigest, confirmOverwrite: true,
+    }, cloud, receive, () => r2, build)).rejects.toMatchObject({ statusCode: 409 });
+    await expect(new MediaLibrary(new ContentStore(store.root), false).removeRemote('media/unused', readSettings(root).r2))
+      .rejects.toMatchObject({ statusCode: 409 });
+    store.save('articles', 'pine', { data, body: { zh: '发布中编辑。' } });
+    mkdirSync(dist);
+    writeFileSync(join(dist, 'index.html'), 'Cairn');
+  };
+  const run = (expectedDigest: string, confirmOverwrite = false) => executePublish(library, { ...target, expectedDigest, confirmOverwrite },
+    cloud, receive, () => r2, build, async () => new Response());
+  expect(plan()).toMatchObject({ confirmOverwrite: true, defaultUrl: true });
+  expect(plan().changes.map(item => item.key)).toContain(`media/${kept.key}`);
+  expect(plan().changes.map(item => item.key)).not.toContain(`media/${unused.key}`);
+  await expect(run('0'.repeat(64), true)).rejects.toMatchObject({ code: 'publish_changed' });
+  await expect(run(plan().contentDigest)).rejects.toMatchObject({ code: 'publish_overwrite' });
+  await run(plan().contentDigest, true);
+  expect(existsSync(store.path(publishLockFile))).toBe(false);
+  expect(send).toHaveBeenCalledExactlyOnceWith(expect.any(PutObjectCommand));
+  const recorded = store.get('media', kept.key)!.data;
+  expect(recorded).toMatchObject({ file: kept.data.file, url: expect.stringMatching(/^https:\/\/cdn.example\//) });
+  expect(existsSync(store.path(`assets/${recorded.file}`))).toBe(true);
+  expect(store.site().url).toBe('');
+  expect(receive).toHaveBeenLastCalledWith(expect.objectContaining({ stage: 'done' }));
+  expect(plan().changes.map(item => [item.key, item.action])).toEqual([['articles/pine', 'update'], [`media/${kept.key}`, 'remove']]);
+  expect(publicationReceipts(store).targets[`${target.accountId}:${target.worker}`].remoteObjectKeys).toEqual([recorded.objectKey]);
+  expect(plan()).toMatchObject({ url: 'https://cairn.fixture.workers.dev', last: { defaultUrl: true } });
+  latest.mockResolvedValue('online-changed');
+  await expect(run(plan().contentDigest)).rejects.toMatchObject({ code: 'publish_overwrite' });
+  expect(planPublish(store, { ...target, worker: 'other' }).confirmOverwrite).toBe(true);
+});
+
+it('holds the publication lock through R2 deletion and metadata cleanup', async () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: '' } }));
+  let completeDeletion!: (value: undefined) => void;
+  const deletion = new Promise<undefined>(resolve => { completeDeletion = resolve; });
+  const r2 = new S3Client({ region: 'auto' });
+  const send = vi.spyOn(r2, 'send').mockImplementation(() => deletion);
+  const library = new MediaLibrary(store, false, undefined, () => r2);
+  const entry = (await library.prepareImage(readFileSync(join(exampleContentDirectory, 'assets/pine.jpg'))))();
+  const objectKey = `media/${entry.data.file}`;
+  const settings = { accountId: 'r2', bucket: 'r2', publicBaseUrl: 'https://cdn.example', accessKeyId: 'key', secretAccessKey: 'secret' };
+  store.save('media', entry.key, { data: { ...entry.data, objectKey, url: `${settings.publicBaseUrl}/${objectKey}` } });
+
+  const operation = library.removeRemote(objectKey, settings);
+  const separate = new MediaLibrary(new ContentStore(root), false);
+  const cloud = new CloudflareClient();
+  const publish = () => executePublish(separate, { ...target, expectedDigest: '0'.repeat(64), confirmOverwrite: true }, cloud, vi.fn());
+  try {
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.any(DeleteObjectCommand));
+    await expect(publish()).rejects.toMatchObject({ statusCode: 409 });
+    await expect(separate.removeRemote(objectKey, settings)).rejects.toMatchObject({ statusCode: 409 });
+    expect(store.get('media', entry.key)?.data.objectKey).toBe(objectKey);
+  } finally {
+    completeDeletion(undefined);
+    await operation;
+  }
+  expect(store.get('media', entry.key)?.data).toEqual(entry.data);
+  expect(existsSync(store.path(publishLockFile))).toBe(false);
+  await expect(publish()).rejects.toMatchObject({ code: 'publish_changed' });
+});
+
+it('records a manually configured workers.dev address as custom even after the field is cleared', async () => {
+  const url = 'https://another-worker.fixture.workers.dev';
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url } }));
+  const cloud = new CloudflareClient();
+  vi.spyOn(cloud, 'getLatestDeployment').mockResolvedValue(undefined);
+  vi.spyOn(cloud, 'deployStaticAssets').mockResolvedValue(version);
+  const subdomain = vi.spyOn(cloud, 'getSubdomain');
+  const plan = () => planPublish(store, target);
+  await executePublish(new MediaLibrary(store, false), { ...target, expectedDigest: plan().contentDigest, confirmOverwrite: true }, cloud, vi.fn(),
+    undefined, async (_source, dist, address) => {
+      expect(address).toBe(url);
+      mkdirSync(dist);
+      writeFileSync(join(dist, 'index.html'), 'Cairn');
+    }, async () => new Response());
+  expect(subdomain).not.toHaveBeenCalled();
+  expect(plan()).toMatchObject({ url, defaultUrl: false, last: { url, defaultUrl: false } });
+  store.save('site', 'index', { data: { ...store.site(), url: '' } });
+  expect(plan()).toMatchObject({ defaultUrl: true, last: { url, defaultUrl: false } });
+  expect(plan().url).toBeUndefined();
+});
+
+it('keeps the 25 MiB static asset limit', () => {
+  const path = join(root, 'asset.webp');
+  writeFileSync(path, '');
+  truncateSync(path, 25 * 1024 * 1024);
+  expect(checkAssetSizes(root).get('asset.webp')).toBe(path);
+  truncateSync(path, 25 * 1024 * 1024 + 1);
+  expect(() => checkAssetSizes(root)).toThrow('25 MiB');
+});
+
+it('renames a page bundle, keeps author fields, and updates incoming game and now links', () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: true, url: 'https://example.test' } }));
+  const data = { id: 'pine', slug: 'pine', category: 'essay', title: { zh: '松', en: 'Pine' }, subtitle: { zh: '山间', en: 'Mountain' }, date: '2026-12-12', status: 'draft' };
+  store.save('articles', 'pine', { data, body: { zh: '正文。', en: 'Body.' } });
+  const source = store.path('articles/pine/index.md');
+  writeFileSync(source, writeBundleFile(data, 'zh', '正文。', '---\ntags: [森林]\n---\n'));
+  store.save('articles', 'pine', { data, body: { zh: '新正文。' } });
+  store.save('games', 'game', { data: { id: 'game', year: 2026, status: 'draft', title: {}, note: {}, postId: 'pine' } });
+  store.save('now', 'index', { data: [{ id: 'now', text: { zh: '此刻', en: 'Now' }, postId: 'pine' }] });
+  expect(store.rename('articles', 'pine', 'forest')).toMatchObject({ key: 'forest', data: { subtitle: data.subtitle }, body: { zh: '新正文。', en: 'Body.' } });
+  expect(existsSync(source)).toBe(false);
+  expect(parseMarkdownFile(readFileSync(store.path('articles/forest/index.md'), 'utf8')).fields.tags).toEqual(['森林']);
+  expect(store.get('games', 'game')?.data.postId).toBe('forest');
+  expect(store.get('now', 'index')?.data[0].postId).toBe('forest');
+  expect(readJson(store.path('redirects.json'))).toEqual({ '/writing/pine/': '/writing/forest/', '/en/writing/pine/': '/en/writing/forest/' });
+});
+
+it('checks images in the languages visitors can read', () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://example.test' } }));
+  store.save('articles', 'pine', { data: { id: 'pine', slug: 'pine', status: 'published', category: 'essay',
+    title: { zh: '松间', en: 'Pine' }, date: '2026-12-12' }, body: { zh: '中文完整。', en: `![Pine](${missingImageUrl('pine.png')})` } });
+  expect(planPublish(store).issues).toEqual([]);
+  store.save('site', 'index', { data: { ...store.site(), bilingual: true } });
+  expect(planPublish(store).issues[0]).toContain('pine.png');
+});
+
+it('starts with a name-only card and resolves optional bilingual author credit', () => {
+  const directory = initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: '' } });
+  const site = new ContentStore(directory).site();
+  expect(site).toMatchObject({ name: '松间', author: {}, greeting: {}, description: {}, url: '' });
+  expect(siteAuthor(site, 'zh')).toBe('松间');
+  expect(siteAuthor(siteSchema.parse({ name: '松间', author: { zh: '松 & 石' } }), 'en')).toBe('松 & 石');
+  expect(siteAuthor(siteSchema.parse({ name: '松间', author: { zh: '松', en: 'Pine' } }), 'en')).toBe('Pine');
+});
+
+it('checks both color modes and builds two accessible OKLCH palettes from images', async () => {
+  expect(validateTheme({ version: 1 }).issues).toEqual([]);
+  expect(validateTheme({ version: 1, colors: { dark: { 'ink-faint': 'rgb(255 255 255 / 10%)' } } }).issues)
+    .toEqual(expect.arrayContaining([expect.objectContaining({ mode: 'dark', use: 'ink-faint' })]));
+  expect(contrast('#767676', '#ffffff')).toBeGreaterThan(4.5);
+  expect(contrast('#777777', '#ffffff')).toBeLessThan(4.5);
+  const light = await colorsFromHero(join(exampleContentDirectory, 'assets/pine.jpg'), 'light');
+  const dark = await colorsFromHero(join(exampleContentDirectory, 'assets/outer-wilds.jpg'), 'dark');
+  expect(validateTheme({ version: 1, colors: { light, dark } }).issues).toEqual([]);
+  expect(light.bg).not.toBe(dark.bg);
+});
+
+it('imports bilingual Obsidian files into bundles with shared attachments and redirects', async () => {
+  initializeWorkspace({ directory: root, site: { name: '纸上', bilingual: true, url: 'https://example.test' } });
+  const store = new ContentStore(root);
+  const library = new MediaLibrary(store, false);
+  const image = readFileSync(join(exampleContentDirectory, 'assets', 'pine.jpg'));
+  const category = store.site().articleCategories[0].id;
+  const files = Array.from({ length: 8 }, (_, index) => ({
+    name: index === 4 ? '第三处/双链.md' : `中文 目录 ${index % 2}/${index === 2 || index === 3 ? '同名' : `篇 ${index}`}.md`,
+    bytes: Buffer.from(`---\nlang: ${index % 2 ? 'en' : 'zh'}\ntitle: ${index % 2 ? 'English' : '中文'} ${index}\ndate: ${index === 4 ? '2024-01-03' : '2024-01-02T23:40:00-08:00'}\ncategory: ${category}\nslug: old-note\nprivateProperty: {source: keep}\n${index === 0 ? 'oldPath: /archive/first/\n' : ''}---\n\n# First heading\n\n${index === 0 ? '[[篇 1]] ![[松.jpg]] ![[缺.png]]' : index === 1 ? '![Pine](松.jpg)' : index === 4 ? '[[同名]]' : '正文 ' + index}\n`),
+  }));
+  files.push({ name: '附件/松.jpg', bytes: image });
+  const migration = new ObsidianMigration(library, {}, { files });
+  expect(store.list('articles')).toHaveLength(0);
+  expect(migration.rows).toHaveLength(8);
+  expect(new Set(migration.rows.map(row => row.slug)).size).toBe(8);
+  const first = migration.rows.find(row => row.title === '中文 0')!;
+  const second = migration.rows.find(row => row.title === 'English 1')!;
+  expect(migration.rows.find(row => row.title === '中文 4')).toMatchObject({ date: '2024-01-03', state: 'review', issues: [expect.stringContaining('同名路径有歧义')] });
+  expect(first).toMatchObject({ date: '2024-01-02', previousPath: '/archive/first/', images: expect.arrayContaining([expect.objectContaining({ name: '缺.png', state: 'missing' })]) });
+  const applied = await migration.apply(migration.rows, async write => write());
+  expect(applied.filter(row => row.error)).toEqual([]);
+  expect(store.get('articles', first.slug)?.body?.zh).toContain(`/en/writing/${second.slug}/`);
+  expect(store.list('media')).toHaveLength(1);
+  expect(readFileSync(store.path(`articles/${first.slug}/index.md`), 'utf8')).toContain('privateProperty');
+  expect(readJson(store.path('redirects.json'))).toEqual({ '/archive/first/': `/writing/${first.slug}/` });
+  expect(existsSync(store.path('.cairn/obsidian'))).toBe(false);
+});
+
+it('keeps identical source paths in different imported vaults separate', async () => {
+  initializeWorkspace({ directory: root, site: { name: '纸上', bilingual: false, url: 'https://example.test' } });
+  const store = new ContentStore(root);
+  const library = new MediaLibrary(store, false);
+  const header = `---\nid: same-source-id\nslug: travel\ndate: 2026-12-12\ncategory: ${store.site().articleCategories[0].id}\n---\n\n`;
+  const path = '日记/旅行.md';
+  const [one, two] = ['旧 库', '新 库'].map(name => join(root, name));
+  for (const [vault, text] of [[one, '旧原文'], [two, '另一篇']]) {
+    mkdirSync(join(vault, '日记'), { recursive: true });
+    writeFileSync(join(vault, path), header + text);
+  }
+  saveSettings(root, { obsidianDirectory: one });
+  const first = new ObsidianMigration(library, { obsidianDirectory: one }, { paths: [path] });
+  await first.apply(first.rows, async write => write());
+  saveSettings(root, { obsidianDirectory: two });
+  const second = new ObsidianMigration(library, { obsidianDirectory: two }, { paths: [path] });
+  expect(second.rows[0].slug).not.toBe(first.rows[0].slug);
+  expect((await second.apply(second.rows, async write => write()))[0].error).toBeUndefined();
+  expect(store.get('articles', first.rows[0].slug)?.body?.zh).toContain('旧原文');
+  expect(store.get('articles', second.rows[0].slug)?.body?.zh).toContain('另一篇');
+});
+
+it('directly stores the four preference sections and reads translation rules', () => {
+  const store = new ContentStore(root);
+  expect(readPreferences(store).raw).toBe('## 视觉审美\n\n## 写作口吻\n\n## 翻译\n\n## 禁忌\n');
+  const raw = '## 翻译\n- 保留 Cairn 专名\n\n## 禁忌\n- 不加感叹号\n';
+  expect(savePreferences(store, raw)).toEqual({ raw, rules: [
+    { partition: '翻译', text: '保留 Cairn 专名' }, { partition: '禁忌', text: '不加感叹号' },
+  ] });
+});
+
+it('runs unified CLI commands cleanly with human-readable Chinese output and --json without Git or AI', async () => {
+  const { runCli } = await import('../src/server/cli.ts');
+  const legacyDir = join(root, 'legacy-no-git');
+  initializeWorkspace({ directory: legacyDir, site: { name: '旧站松风', bilingual: false, url: '' } });
+
+  const logs: string[] = [];
+  const origLog = console.log;
+  console.log = (...items: unknown[]) => { logs.push(items.map(String).join(' ')); };
+  try {
+    await runCli(['status', '--dir', legacyDir]);
+    expect(logs.at(-1)).toContain('旧站松风');
+    await runCli(['status', '--dir', legacyDir, '--json']);
+    expect(JSON.parse(logs.at(-1)!)).toMatchObject({ name: '旧站松风', bilingual: false, obsidianBound: false,
+      counts: { articles: 0, games: 0, gallery: 0, notes: 0, media: 0, now: 0, hasAbout: false, hasProjects: false } });
+
+    const raw = '## 写作口吻\n- 全站不用感叹号\n';
+    await runCli(['preferences', 'save', '--dir', legacyDir, '--input', JSON.stringify({ raw }), '--json']);
+    expect(JSON.parse(logs.at(-1)!)).toMatchObject({ raw });
+    await runCli(['preferences', '--dir', legacyDir]);
+    expect(logs.at(-1)).toContain('全站不用感叹号');
+
+    await runCli(['list', 'articles', '--dir', legacyDir, '--json']);
+    expect(JSON.parse(logs.at(-1)!)).toEqual([]);
+    await runCli(['get', 'site', '--dir', legacyDir, '--json']);
+    const site = JSON.parse(logs.at(-1)!);
+    await runCli(['save', 'site', '--dir', legacyDir, '--input', JSON.stringify({ baseRevision: site.revision, data: { ...site.data, greeting: { zh: '松间见' } } }), '--json']);
+    expect(JSON.parse(logs.at(-1)!)).toMatchObject({ data: { greeting: { zh: '松间见' } } });
+
+    const importDir = join(root, 'markdown-import');
+    mkdirSync(importDir);
+    writeFileSync(join(importDir, 'first-note.md'), '---\ntitle: 外部导入文章\ndate: 2026-12-10\n---\n正文第一段。\n');
+    await runCli(['import', '--dir', legacyDir, '--source', importDir, '--category', new ContentStore(legacyDir).site().articleCategories[0].id, '--apply', '--json']);
+    const imported = JSON.parse(logs.at(-1)!) as { results: Array<{ id: string }> };
+    expect(imported.results).toHaveLength(1);
+
+    const cliStdout = execFileSync(process.execPath, [join(repositoryRoot, 'studio/start.ts'), 'status', '--dir', legacyDir, '--json'], { encoding: 'utf8' });
+    expect(JSON.parse(cliStdout)).toMatchObject({ name: '旧站松风' });
+  } finally {
+    console.log = origLog;
+  }
+});
+
+it('同批双语稿重试沿用共享分类', async () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: true, url: 'https://example.test' } }));
+  const [first, second] = store.site().articleCategories;
+  const note = (name: string, locale: string, body = name) => ({ name, bytes: Buffer.from(`---\nid: pine\nlocale: ${locale}\ndate: 2026-12-12\n---\n${body}`) });
+  const migration = new ObsidianMigration(new MediaLibrary(store, false), {}, { files: [note('a.md', 'zh'), note('b.md', 'en', 'b.md\n\n![[missing.png]]')] });
+  const chinese = { path: 'a.md', category: first.id };
+  const english = { path: 'b.md', category: second.id };
+  const [saved, failed] = await migration.apply([chinese, english], async write => write());
+  expect(saved.error).toBeUndefined();
+  expect(failed.error).toContain('中英文稿件共用分类');
+  expect((await migration.apply([english], async write => write()))[0].error).toBe(failed.error);
+  expect(store.get('articles', saved.id)?.data.category).toBe(first.id);
+  expect((await migration.apply([{ ...english, category: first.id }], async write => write()))[0].error).toBeUndefined();
+  expect(store.get('articles', saved.id)?.body?.en).toContain('b.md');
+  expect(planPublish(store).issues.join('\n')).toContain('英文正文缺少图片：missing.png');
+});
+
+it('导入图片先分离 URL 片段，指定附件目录可以解决同名歧义', async () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://example.test' } }));
+  const image = readFileSync(join(exampleContentDirectory, 'assets/pine.jpg'));
+  const migration = new ObsidianMigration(new MediaLibrary(store, false), {}, { files: [
+    { name: 'a.md', bytes: Buffer.from('![松](./附件/图.jpg#片段)\n\n![[附件/图%23一.jpg]]\n\n![[重名.jpg]]\n\n![[%2e%2e/附件/图.jpg]]') },
+    { name: '附件/图.jpg', bytes: image }, { name: '附件/图#一.jpg', bytes: image },
+    { name: '甲/重名.jpg', bytes: image }, { name: '乙/重名.jpg', bytes: image },
+  ] });
+  const states = () => Object.fromEntries(migration.rows[0].images!.map(item => [item.name, [item.state, item.source]]));
+  expect(states()).toMatchObject({ '附件/图.jpg': ['matched', 'batch'], '附件/图#一.jpg': ['matched', 'batch'],
+    '重名.jpg': ['ambiguous', 'batch'], '../附件/图.jpg': ['outside', undefined] });
+  migration.addAttachments([{ name: '补选/重名.jpg', bytes: image }, { name: '补选/附件/图.jpg', bytes: image }]);
+  expect(states()).toMatchObject({ '重名.jpg': ['matched', 'attachments'], '附件/图.jpg': ['matched', 'batch'] });
+});
+
+it('CLI 在工作台开关两种情况下遵循同一套 Obsidian 默认选择', async () => {
+  const { runCli } = await import('../src/server/cli.ts');
+  initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://example.test' } });
+  const source = join(root, 'source');
+  const rootNote = '案头.md', nested = '文章/随记.md', diary = '日记/今天.md';
+  for (const path of [rootNote, nested, diary]) {
+    mkdirSync(dirname(join(source, path)), { recursive: true });
+    writeFileSync(join(source, path), path);
+  }
+  saveSettings(root, { obsidianDirectory: source });
+  const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const app = await createApp({ directory: root, localOwner: 'studio', ffmpeg: false });
+  const scan = async (...args: string[]) => {
+    await runCli(['import', '--dir', root, '--json', ...args]);
+    return (JSON.parse(output.mock.lastCall?.[0]).rows as { path: string }[]).map(row => row.path).sort();
+  };
+  try {
+    expect(await scan()).toEqual([rootNote]);
+    const local = await scan('--source', source);
+    expect(local).toEqual([rootNote, nested].sort());
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    expect(await scan()).toEqual([rootNote]);
+    expect(await scan('--source', source)).toEqual(local);
+    expect(await scan('--source', source, '--select', JSON.stringify([diary]))).toEqual([diary]);
+  } finally { await app.close(); output.mockRestore(); }
+});
+
+it('CLI import-notes --draft 预填缺失日期、跳过冲突日期并保存草稿', async () => {
+  const { runCli } = await import('../src/server/cli.ts');
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://example.test' } }));
+  const source = join(root, 'source');
+  mkdirSync(source);
+  writeFileSync(join(source, '无日期.md'), '没有日期。');
+  writeFileSync(join(source, '冲突.md'), '---\ndate: 2026-12-12\ncreated: 2026-12-11\n---\n日期冲突。');
+  writeFileSync(join(source, '待分类.md'), '---\ndate: 2026-12-12\n---\n没有分类。');
+  const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const args = ['import-notes', '--dir', root, '--source', source, '--apply', '--draft'];
+  try {
+    await runCli(args);
+    expect(output.mock.lastCall?.[0]).toMatch(/待分类\.md：请选择迁入分类/);
+    expect(store.list('articles')).toHaveLength(0);
+    await runCli([...args, '--category', store.site().articleCategories[0].id, '--json']);
+    const parsed = JSON.parse(output.mock.lastCall?.[0]);
+    expect(parsed.results).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: '冲突.md', error: '日期字段不一致，已默认取首个日期' }),
+    ]));
+    expect(store.list('articles').map(entry => entry.data.status)).toEqual(['draft', 'draft']);
+  } finally { output.mockRestore(); }
+});
+
+it('Obsidian 导入自动生成日期短别名，支持手填改名并统一重解析互链', async () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://example.test' } }));
+  const category = store.site().articleCategories[0].id;
+  const migration = new ObsidianMigration(new MediaLibrary(store, false), {}, { files: [
+    { name: '2026-12-13-第一篇.md', bytes: Buffer.from('---\ncategory: essay\n---\n见 [[第二篇#小结]]。') },
+    { name: '第二篇.md', bytes: Buffer.from('---\ndate: 2026-12-13\ncategory: essay\n---\n## 小结\n正文。') },
+  ] });
+  expect(migration.rows.map(row => row.slug)).toEqual(['2026-12-13', '2026-12-13-2']);
+  const results = await migration.apply([
+    { path: '2026-12-13-第一篇.md', category, slug: 'first-note' },
+    { path: '第二篇.md', category, slug: 'second-note' },
+  ], async write => write());
+  expect(results.every(item => !item.error)).toBe(true);
+  const first = store.list('articles').find(item => item.data.slug === 'first-note');
+  expect(first?.body?.zh).toContain('/writing/second-note/#');
+});
+
+it('合并重复前景对比度告警并应用首页布局配置', () => {
+  const merged = validateTheme({ version: 1, colors: { light: { accent: '#c9a96e' } } }).issues;
+  const accentIssues = merged.filter(issue => issue.mode === 'light' && issue.use === 'accent');
+  expect(accentIssues).toHaveLength(1);
+  expect(accentIssues[0].backgrounds).toEqual(['背景', '卡片底色']);
+  const css = themeCss({ version: 1, density: 'compact' });
+  expect(css).toContain('.home-hero:not(.home-name-card)');
+  expect(css).toContain('.home-shelf-section');
+  expect(css).not.toContain('.main-wrap');
+  const manual = siteSchema.parse({ name: '松间', home: { mode: 'manual', showNow: false, blocks: [{ key: 'gallery', limit: 3 }] } });
+  expect(resolveHomeConfig(manual)).toEqual({ cardOnly: false, showNow: false, blocks: [{ key: 'gallery', limit: 3 }] });
+  const defaultSite = siteSchema.parse({ name: '松间' });
+  expect(resolveHomeConfig(defaultSite)).toEqual({
+    cardOnly: false,
+    showNow: true,
+    blocks: [{ key: 'writing', limit: 5 }, { key: 'games', limit: 4 }, { key: 'gallery', limit: 2 }],
+  });
+});

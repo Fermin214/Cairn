@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import { HOME_COPY_FIELDS, homeContentBlocks, SECTIONS, SLUG_PATTERN } from './sections.ts';
+import type { Section } from './sections.ts';
+
+export const operationId = z.uuid();
 import { socialIcons } from './icons.ts';
 
 export const locales = ['zh', 'en'] as const;
@@ -7,7 +11,7 @@ export type Locale = typeof locales[number];
 const text = z.string().trim().min(1);
 const translations = z.object({ zh: text.optional(), en: text.optional() });
 const localized = translations.refine(value => value.zh || value.en, 'At least one translation is required');
-const id = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+const id = z.string().regex(SLUG_PATTERN);
 const date = z.iso.date();
 const url = z.url({ protocol: /^https?$/ });
 const asset = z.string().regex(/^[^./\\:?#][^/\\:?#]*$/, 'Use a filename in assets/');
@@ -15,9 +19,41 @@ const publication = z.enum(['draft', 'published']).default('published');
 const categoryId = id.refine(value => value !== 'all', 'all is reserved for the category filter');
 const albumCategory = z.object({ id: categoryId, label: localized });
 const uniqueCategories = (values: { id: string }[]) => new Set(values.map(category => category.id)).size === values.length;
-export const sectionKeys = ['writing', 'games', 'gallery', 'notes', 'projects', 'about'] as const;
-export type Section = typeof sectionKeys[number];
-const sectionOptions = z.object({ enabled: z.boolean().optional(), label: localized.optional() });
+const navPositions = ['header', 'footer'] as const;
+export type NavPosition = typeof navPositions[number];
+const sectionOptions = z.object({ public: z.boolean().optional(), nav: z.boolean().optional(), label: localized.optional() });
+const movableSectionOptions = sectionOptions.extend({ navPosition: z.enum(navPositions).optional() });
+const sectionShape = Object.fromEntries(Object.values(SECTIONS).map(({ key, movable }) => [
+  key, (movable ? movableSectionOptions : sectionOptions).optional(),
+])) as { [Key in Section]: z.ZodOptional<typeof SECTIONS[Key]['movable'] extends true ? typeof movableSectionOptions : typeof sectionOptions> };
+const homeBlock = z.object({ key: z.enum(homeContentBlocks), limit: z.number().int().min(1).max(20).optional() });
+const heroSizes = ['compact', 'standard', 'large'] as const;
+export type HeroSize = typeof heroSizes[number];
+const heroImage = z.object({ mediaId: id, x: z.number().min(0).max(100).default(50), y: z.number().min(0).max(100).default(50) });
+
+export function resolveHomeConfig(site: Pick<Site, 'home' | 'sections'>) {
+  const defaults = homeContentBlocks.map(key => ({ key, limit: SECTIONS[key].defaultHomeLimit }));
+  const home = site.home;
+  const cardOnly = home?.mode === 'card';
+  const showNow = home?.showNow ?? true;
+  const blocks = home?.mode === 'manual'
+    ? home.blocks.map(block => ({ key: block.key, limit: block.limit ?? SECTIONS[block.key].defaultHomeLimit }))
+    : defaults.filter(block => sectionVisibility(site, block.key).public);
+  return { cardOnly, showNow, blocks };
+}
+
+export function sectionVisibility(site: Pick<Site, 'sections'>, key: Section) {
+  const section = site.sections?.[key];
+  const movable = SECTIONS[key].movable;
+  const navPosition: NavPosition = movable
+    ? ((section && 'navPosition' in section && section.navPosition) || 'footer')
+    : 'header';
+  return {
+    public: section?.public ?? true,
+    nav: section?.nav ?? true,
+    navPosition,
+  };
+}
 
 export function localize(value: z.infer<typeof localized>, locale: Locale): string {
   return value[locale] ?? value.zh ?? value.en ?? '';
@@ -25,15 +61,22 @@ export function localize(value: z.infer<typeof localized>, locale: Locale): stri
 
 export const siteSchema = z.object({
   name: text,
-  url,
+  url: z.union([url, z.literal('')]).default(''),
   bilingual: z.boolean().default(true),
   showReadTime: z.boolean().default(true),
-  greeting: localized,
-  description: localized,
+  author: translations.default({}),
+  greeting: translations.default({}),
+  description: translations.default({}),
   email: z.email().optional(),
   avatarMediaId: id.optional(),
-  heroMediaId: id.optional(),
-  heroAlt: localized.optional(),
+  hero: z.object({ light: heroImage.optional(), dark: heroImage.optional(), size: z.enum(heroSizes).optional() }).optional(),
+  copyright: z.object({ hidden: z.boolean().optional(), startYear: z.number().int().min(1970).max(9999).optional() }).optional(),
+  home: z.object({
+    mode: z.enum(['card', 'manual']),
+    blocks: z.array(homeBlock).default([])
+      .refine(blocks => new Set(blocks.map(block => block.key)).size === blocks.length, '首页区块不能重复'),
+    showNow: z.boolean().optional(),
+  }).optional(),
   whispers: z.array(localized).default([]),
   articleCategories: z.array(albumCategory).min(1).refine(uniqueCategories, 'Category identifiers must be unique').prefault([
     { id: 'essay', label: { zh: '随笔', en: 'Essay' } },
@@ -44,9 +87,9 @@ export const siteSchema = z.object({
     { id: 'game', label: { zh: '游戏截图', en: 'Screenshots' } },
     { id: 'photo', label: { zh: '摄影', en: 'Photography' } },
   ]),
-  sections: z.partialRecord(z.enum(sectionKeys), sectionOptions).optional(),
+  sections: z.object(sectionShape).optional(),
   copy: z.object({
-    homeRecentWriting: localized.optional(), homeRecentGames: localized.optional(), homeFeaturedAlbums: localized.optional(),
+    ...Object.fromEntries(HOME_COPY_FIELDS.map(key => [key, localized.optional()])) as Record<typeof HOME_COPY_FIELDS[number], z.ZodOptional<typeof localized>>,
     gamesTitle: localized.optional(),
   }).optional(),
   social: z.array(z.object({
@@ -65,56 +108,34 @@ export const siteSchema = z.object({
 
 const nowItem = z.object({
   id,
-  active: z.boolean().default(false),
   text: localized,
   gameId: id.optional(),
   postId: id.optional(),
   status: publication,
 });
 
-export const nowSchema = z.array(z.preprocess(value => {
-  if (!value || typeof value !== 'object') return value;
-  const legacy = value as { active?: boolean; kind?: string; text?: unknown; prefix?: unknown; title?: unknown; suffix?: unknown };
-  const active = legacy.active ?? (legacy.kind === 'game');
-  if (legacy.text !== undefined) return { ...value, active };
-  const parts = [legacy.prefix, legacy.title, legacy.suffix].map(part => localized.optional().safeParse(part));
-  if (!parts[1].success || !parts[1].data || parts.some(part => !part.success)) return value;
-  const [prefix, title, suffix] = parts.map(part => part.data);
-  return { ...value, active, text: Object.fromEntries(locales.filter(locale => title?.[locale] || prefix?.[locale] || suffix?.[locale]).map(locale => {
-    const name = localize(title!, locale);
-    const emphasis = /^《.+》$|^\*\*.+\*\*$/.test(name) ? name : `**${name}**`;
-    const ending = suffix ? localize(suffix, locale) : '';
-    const gap = locale === 'en' ? ' ' : '';
-    return [locale, [prefix && localize(prefix, locale), emphasis, ending && (locale === 'zh' && ending.startsWith('·') ? ` ${ending}` : ending)]
-      .filter(Boolean).join(gap)];
-  })) };
-}, nowItem));
+export const nowSchema = z.array(nowItem);
 
-export const publishedArticleSchema = z.object({
+export const articleSchema = z.object({
   id,
   slug: id,
   category: categoryId,
   date,
-  status: z.literal('published').default('published'),
-  title: localized,
+  status: publication,
+  title: translations,
   description: translations.default({}),
   subtitle: localized.optional(),
-  coverMediaId: id.optional(),
+  cover: text.optional(),
 });
-
-export const articleSchema = z.union([
-  publishedArticleSchema,
-  publishedArticleSchema.extend({ status: z.literal('draft'), title: translations }),
-]);
 
 export const gameSchema = z.object({
   id,
-  title: localized,
+  title: translations,
   year: z.number().int().min(1970).max(9999),
   status: publication,
   goty: z.boolean().default(false),
   gotyQuote: localized.optional(),
-  note: localized,
+  note: translations,
   coverMediaId: id.optional(),
   postId: id.optional(),
   typoChar: text.optional(),
@@ -129,48 +150,43 @@ const frame = z.object({
   meta: localized.optional(),
 });
 
-export const publishedAlbumSchema = z.object({
+export const albumSchema = z.object({
   id,
   slug: id.refine(value => value !== 'all', 'all is reserved for the photostream'),
-  status: z.literal('published').default('published'),
+  status: publication,
   category: categoryId,
-  title: localized,
+  title: translations,
   subtitle: localized.optional(),
-  coverMediaId: id.optional(),
+  description: translations.default({}),
+  date: date.optional(),
+  cover: text.optional(),
   featured: z.boolean().default(false),
   order: z.number().int().default(0),
 });
-
-export const albumSchema = z.union([
-  publishedAlbumSchema,
-  publishedAlbumSchema.extend({ status: z.literal('draft'), title: translations }),
-]);
 
 export const noteSchema = z.object({
   id,
   date,
   status: publication,
-  text: localized,
+  text: translations,
   image: frame.optional(),
   sourceId: text.optional(),
 });
 
-const mediaFields = {
+export const mediaSchema = z.object({
   id,
-  status: publication,
+  file: asset,
+  url: url.optional(),
   width: z.number().int().positive(),
   height: z.number().int().positive(),
   hash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   objectKey: text.optional(),
   exif: text.optional(),
-};
-const mediaSource = z.union([z.object({ file: asset }), z.object({ url })]);
-export const mediaSchema = z.intersection(mediaSource, z.discriminatedUnion('kind', [
-  z.object({ ...mediaFields, kind: z.enum(['image', 'gif']) }),
-  z.object({ ...mediaFields, kind: z.literal('video'), posterMediaId: id, duration: z.number().positive() }),
-]));
+  kind: z.enum(['image', 'gif', 'video']),
+  posterMediaId: id.optional(),
+  duration: z.number().positive().optional(),
+}).refine(item => item.kind !== 'video' || !!item.posterMediaId && !!item.duration, '视频需要封面与时长');
 
-export const aboutSchema = localized;
 export type Site = z.infer<typeof siteSchema>;
 export type AlbumCategory = z.infer<typeof albumCategory>;
 export type Article = z.infer<typeof articleSchema>;
@@ -180,3 +196,7 @@ export type Media = z.infer<typeof mediaSchema>;
 export type Frame = z.infer<typeof frame>;
 export type NowItem = z.infer<typeof nowSchema>[number];
 export type Note = z.infer<typeof noteSchema>;
+
+export function siteAuthor(site: Site, locale: Locale): string {
+  return localize(site.author ?? {}, locale) || site.name;
+}

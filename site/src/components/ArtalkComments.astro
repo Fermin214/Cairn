@@ -1,12 +1,12 @@
 ---
 import { artalkBaseUrl } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
-import { content, includeDrafts } from '../lib/content.ts';
+import { currentRequest } from '../lib/request.ts';
 import { copy, translated } from '../lib/i18n.ts';
 interface Props { locale: Locale; pageKey: string; title: string; guestbook?: boolean; }
 const { locale, pageKey, title, guestbook } = Astro.props;
-const { site } = content;
-const server = !includeDrafts && site.artalk?.server && artalkBaseUrl(site.artalk.server);
+const { content: { site }, previewMode } = currentRequest();
+const server = !previewMode && site.artalk?.server && artalkBaseUrl(site.artalk.server);
 const t = copy(locale);
 const config = {
   server, site: site.artalk?.site ?? site.name, pageKey, pageTitle: title,

@@ -1,0 +1,101 @@
+export type Connection = { port: number; token: string; pid: number; owner: string };
+export type ApiRequest = { method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: string; body?: unknown };
+type Call = (connection: Connection, request: ApiRequest) => Promise<unknown>;
+type Options = { find(): Promise<Connection | undefined>; start(): Promise<Connection>; call: Call };
+type Binding = { connection: Connection; owned: boolean };
+
+export class ConnectionRejected extends Error {}
+export const disconnected = (error: unknown) => error instanceof ConnectionRejected || error instanceof TypeError;
+export const isReadOnlyRequest = ({ method, path, body }: ApiRequest) => method === 'GET' || path === '/publish/plan' ||
+  method === 'POST' && path === '/preview' && !(body as { refresh?: boolean } | undefined)?.refresh;
+
+export class LocalStudio {
+  private binding?: Promise<Binding>;
+  private sessions = new Set<string>();
+  private opening = new Map<string, Promise<unknown>>();
+  private generation = 0;
+  private draining?: Promise<void>;
+  private readonly options: Options;
+  constructor(options: Options) { this.options = options; }
+
+  private async connect(): Promise<Binding> {
+    const connection = await this.options.find();
+    return connection ? { connection, owned: false } : { connection: await this.options.start(), owned: true };
+  }
+
+  private async drain(binding: Promise<Binding> | undefined, sessions: string[]) {
+    const active = await binding?.catch(() => undefined);
+    if (!active) return;
+    for (const session of sessions) await this.cleanup(active.connection, { method: 'POST', path: '/end-session', body: { session } });
+    if (active.owned) await this.cleanup(active.connection, { method: 'POST', path: '/shutdown' });
+  }
+
+  private async cleanup(connection: Connection, request: ApiRequest) {
+    return this.options.call(connection, request).catch(error => { if (!disconnected(error)) throw error; });
+  }
+
+  reset() {
+    this.generation++;
+    const binding = this.binding;
+    const sessions = [...this.sessions];
+    this.binding = undefined;
+    this.sessions.clear();
+    const draining = (this.draining ?? Promise.resolve()).then(() => this.drain(binding, sessions));
+    this.draining = draining;
+    const clear = () => { if (this.draining === draining) this.draining = undefined; };
+    void draining.then(clear, clear);
+    return draining;
+  }
+
+  call(session: string, request: ApiRequest) {
+    const pending = this.invoke(session, request);
+    if (!this.sessions.has(session) && !this.opening.has(session)) {
+      this.opening.set(session, pending);
+      const clear = () => { if (this.opening.get(session) === pending) this.opening.delete(session); };
+      void pending.then(clear, clear);
+    }
+    return pending;
+  }
+
+  private async invoke(session: string, request: ApiRequest) {
+    const generation = this.generation;
+    await this.draining;
+    const check = () => { if (this.generation !== generation) throw new Error('站点配置已改变，请重新打开 Cairn 预览。'); };
+    async function invoke(this: LocalStudio, retry: boolean): Promise<unknown> {
+      check();
+      const pending = this.binding ??= this.connect();
+      let binding: Binding | undefined;
+      try {
+        binding = await pending;
+        check();
+        this.sessions.add(session);
+        const result = await this.options.call(binding.connection, request);
+        check();
+        return result;
+      } catch (error) {
+        if (!binding || disconnected(error)) {
+          if (this.binding === pending) this.binding = undefined;
+          if (binding && retry && isReadOnlyRequest(request)) return invoke.call(this, false);
+          if (binding && !isReadOnlyRequest(request)) throw new Error('Cairn 连接中断，操作结果未知。请先查看工作稿。');
+        }
+        throw error;
+      }
+    }
+    return invoke.call(this, true);
+  }
+
+  async end(session: string) {
+    await this.opening.get(session)?.catch(() => {});
+    if (!this.sessions.delete(session)) return;
+    const binding = this.binding;
+    const active = await binding;
+    if (!active) return;
+    await this.cleanup(active.connection, { method: 'POST', path: '/end-session', body: { session } });
+    if (active.owned && !this.sessions.size && this.binding === binding) {
+      const reply = await this.cleanup(active.connection, { method: 'POST', path: '/shutdown' }) as { shutdown?: boolean } | undefined;
+      if (reply?.shutdown !== false && this.binding === binding) this.binding = undefined;
+    }
+  }
+
+  dispose() { return this.reset(); }
+}

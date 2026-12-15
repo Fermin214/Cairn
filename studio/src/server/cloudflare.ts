@@ -1,0 +1,216 @@
+import { SLUG_PATTERN } from '@cairn/shared';
+import { execFile } from 'node:child_process';
+import { openAsBlob, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, extname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { repositoryRoot } from '@cairn/shared/node';
+import { z } from 'zod';
+import { createBLAKE3 } from 'hash-wasm';
+import { lookup } from 'mrmime';
+import type { CloudflareAccount, CloudflareLogin } from '../contracts.ts';
+import { StudioError } from './fs-utils.ts';
+
+const require = createRequire(import.meta.url);
+const cfRoot = dirname(require.resolve('cf/package.json'));
+export const cfEntrypoint = join(cfRoot, 'bin', 'cf');
+export const cfOAuthModule = pathToFileURL(join(cfRoot, 'dist', 'oauth-C_B_KG1W.mjs')).href;
+const cfProfile = 'cairn';
+const cfScopes = ['account:read', 'workers_scripts:write'];
+export const accountIdSchema = z.string().regex(/^[a-f\d]{32}$/i);
+export const workerSchema = z.string().regex(SLUG_PATTERN).max(63);
+const subdomainHelp = '这个 Cloudflare 账号还没有开通 workers.dev。到 Cloudflare 控制台的「Compute → Workers & Pages」设置子域名，再回来重试。';
+
+export function cfError(error: unknown) {
+  const failure = error as { stderr?: string; stdout?: string; message?: string };
+  const text = [failure.stderr, failure.stdout, failure.message].filter(Boolean).join('\n');
+  const httpStatus = text.match(/\b(?:HTTP|status(?: code)?)\s*[:=]?\s*([45]\d{2})\b/i)?.[1];
+  const code = text.match(/\b(?:ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|UND_ERR_[A-Z_]+)\b/)?.[0]
+    ?? (/fetch failed|network (?:error|request failed)/i.test(text) ? 'CF_NETWORK' : undefined);
+  const mapped = (status: number, message: string) =>
+    Object.assign(new StudioError(status, message), { httpStatus: httpStatus ? Number(httpStatus) : undefined, code });
+  if (/register.{0,70}(workers\.dev|subdomain)|workers\.dev.{0,60}subdomain is not/i.test(text)) return mapped(400, subdomainHelp);
+  if (/auth profile .+ not found|no authentication token found|not logged in|no credentials/i.test(text)) return mapped(401, '尚未连接 Cloudflare');
+  if (/consent denied|access.denied|user cancelled/i.test(text)) return mapped(403, 'Cloudflare 授权已取消或被拒绝。');
+  if (/re-authenticate|unauthorized|login was rejected/i.test(text)) return mapped(401, 'Cloudflare 登录已失效，请重新连接。');
+  if (/forbidden|insufficient|permission|10000|10001/i.test(text)) return mapped(403, 'Cloudflare 账号权限不足，请核对授权范围。');
+  if (/unknown argument|unknown command|invalid cf oauth scope|cannot find module/i.test(text)) return mapped(500, 'Cloudflare 工具版本不兼容，请重新运行 npm ci。');
+  return mapped(502, 'Cloudflare 操作失败，请检查网络后重试。');
+}
+
+export type LoginMode = 'browser' | 'device';
+type DeviceCode = { url: string; code: string };
+export const cfLoginArgs = (mode: LoginMode) => ['auth', 'create', cfProfile, mode === 'browser' ? '--no-device' : '--device', '--scopes', ...cfScopes];
+export function startCfLogin(mode: LoginMode, device: (info: DeviceCode) => void) {
+  let output = '';
+  const controller = new AbortController();
+  const env: NodeJS.ProcessEnv = { ...process.env, NO_COLOR: '1' };
+  for (const key of ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_KEY', 'CLOUDFLARE_EMAIL', 'CF_API_TOKEN', 'CF_API_KEY', 'CF_EMAIL']) delete env[key];
+  delete env.DEBUG;
+  const done = new Promise<void>((resolve, reject) => {
+    const child = execFile(process.execPath, [cfEntrypoint, ...cfLoginArgs(mode)], {
+      cwd: repositoryRoot, env, signal: controller.signal, timeout: 300_000, windowsHide: true,
+    }, (error, stdout, stderr) => {
+      if (controller.signal.aborted) reject(new StudioError(400, '已取消 Cloudflare 授权'));
+      else if (!error) resolve();
+      else if (error.killed) reject(new StudioError(408, 'Cloudflare 授权超时，请重试或改用设备码。'));
+      else reject(cfError({ stdout, stderr, message: 'Cloudflare 授权失败' }));
+    });
+    child.stdin?.end();
+    if (mode === 'device') child.stderr?.on('data', (chunk: string) => {
+      output = (output + chunk).slice(-4096);
+      const match = output.match(/(https:\/\/[^\s]+)\s+and enter the code:\s+([A-Z0-9-]+)/);
+      if (match && new URL(match[1]).hostname === 'dash.cloudflare.com') device({ url: match[1], code: match[2] });
+    });
+  });
+  return { done, stop: () => controller.abort() };
+}
+
+export class CloudflareAuthorization {
+  status: CloudflareLogin = { state: 'idle' };
+  private current?: ReturnType<typeof startCfLogin>;
+  private readonly accounts: () => Promise<CloudflareAccount[]>;
+  private readonly launch: typeof startCfLogin;
+  constructor(accounts: () => Promise<CloudflareAccount[]>, launch = startCfLogin) {
+    this.accounts = accounts;
+    this.launch = launch;
+  }
+
+  async start(mode: LoginMode) {
+    await this.stop();
+    this.status = { state: 'waiting', mode };
+    const current = this.current = this.launch(mode, info => { this.status = { state: 'waiting', mode, ...info }; });
+    void current.done.then(async () => {
+      const accounts = await this.accounts();
+      if (this.current === current) this.status = { state: 'ready', accounts };
+    }).catch(error => {
+      if (this.current === current) this.status = { state: 'failed', mode, message: (error as Error).message };
+    });
+    return this.status;
+  }
+
+  async stop() {
+    const current = this.current;
+    this.current = undefined;
+    this.status = { state: 'idle' };
+    if (current) { current.stop(); await current.done.catch(() => {}); }
+    return this.status;
+  }
+}
+
+async function oauthToken() {
+  const oauth = await import(cfOAuthModule) as {
+    _: (profile: string) => void;
+    p: () => { oauth_token?: string } | undefined;
+    c: () => Promise<string | undefined>;
+  };
+  oauth._(cfProfile);
+  if (!oauth.p()?.oauth_token) throw new StudioError(401, '尚未连接 Cloudflare');
+  const token = await oauth.c();
+  if (!token) throw new StudioError(401, 'Cloudflare 登录已失效，请重新连接。');
+  return token;
+}
+
+type ApiResult<T> = { success: boolean; result: T; errors?: { code: number; message: string }[] };
+const apiRoot = 'https://api.cloudflare.com/client/v4';
+const scriptPath = (accountId: string, worker: string) => `/accounts/${accountId}/workers/scripts/${worker}`;
+const versionId = (value: string) => value.replaceAll('-', '').toLowerCase();
+
+function singleAssetUploads(jwt: string) {
+  try { return JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString()).wrangler_single_asset_uploads === true; }
+  catch { return false; }
+}
+
+export class CloudflareClient {
+  private readonly fetcher: typeof fetch;
+  private readonly token: () => Promise<string>;
+
+  constructor(fetcher = fetch, token = oauthToken) { this.fetcher = fetcher; this.token = token; }
+
+  private async request<T>(path: string, { init, jwt, optional, retry = true, timeout = 15_000 }: {
+    init?: RequestInit; jwt?: string; optional?: boolean; retry?: boolean; timeout?: number;
+  } = {}): Promise<T> {
+    const authorization = jwt ?? await this.token();
+    const send = () => this.fetcher(`${apiRoot}${path}`, { ...init,
+      headers: { ...init?.headers, Authorization: `Bearer ${authorization}` }, signal: AbortSignal.timeout(timeout) });
+    let response = await send().catch(error => { if (!retry) throw error; });
+    if (!response || retry && (response.status === 429 || response.status >= 500)) {
+      await response?.body?.cancel();
+      response = await send();
+    }
+    if (response.status === 401) throw new StudioError(401, 'Cloudflare 登录已失效，请重新连接。');
+    if (response.status === 403) throw new StudioError(403, 'Cloudflare 账号权限不足，请核对授权范围。');
+    const body: ApiResult<T> | undefined = await response.json().catch(() => undefined);
+    if (optional && (response.status === 404 || body?.errors?.some(error => error.code === 10007))) return undefined as T;
+    if (!response.ok || !body?.success) throw Object.assign(new StudioError(502, body?.errors?.[0]?.message ?? 'Cloudflare 操作失败'), { httpStatus: response.status });
+    return body.result;
+  }
+
+  listAccounts() { return this.request<CloudflareAccount[]>('/accounts?per_page=50'); }
+
+  async getSubdomain(accountId: string) {
+    const result = await this.request<{ subdomain?: string } | undefined>(`/accounts/${accountId}/workers/subdomain`, { optional: true });
+    if (!result?.subdomain) throw new StudioError(400, subdomainHelp);
+    return result.subdomain;
+  }
+
+  async getLatestDeployment(accountId: string, worker: string) {
+    type Deployment = { versions: { version_id: string; percentage: number }[] };
+    const result = await this.request<{ deployments: Deployment[] } | Deployment[] | undefined>(`${scriptPath(accountId, worker)}/deployments`, { optional: true });
+    const versions = (Array.isArray(result) ? result : result?.deployments)?.[0]?.versions;
+    if (!versions?.length) return undefined;
+    return versions.length === 1 && versions[0].percentage === 100 ? versionId(versions[0].version_id) : 'split';
+  }
+
+  async deployStaticAssets(accountId: string, worker: string, files: ReadonlyMap<string, string>, first: boolean) {
+    const script = scriptPath(accountId, worker);
+    const hasher = await createBLAKE3();
+    const manifest: Record<string, { hash: string; size: number }> = {};
+    const paths = new Map<string, string>();
+    for (const [name, path] of files) {
+      if (name === '_redirects') continue;
+      const bytes = readFileSync(path);
+      const hash = hasher.init().update(bytes.toString('base64')).update(extname(name).slice(1)).digest('hex').slice(0, 32);
+      manifest[`/${name}`] = { hash, size: bytes.length };
+      paths.set(hash, path);
+    }
+    const session = await this.request<{ jwt: string; buckets: string[][] }>(`${script}/assets-upload-session`, {
+      init: { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ manifest }) },
+    });
+    const single = singleAssetUploads(session.jwt);
+    const buckets = single ? session.buckets.flat().map(hash => [hash]) : session.buckets.filter(bucket => bucket.length);
+    let jwt = buckets.length ? '' : session.jwt;
+    const upload = `/accounts/${accountId}/workers/assets/upload`;
+    for (let index = 0; index < buckets.length; index += 3) {
+      const uploads = await Promise.allSettled(buckets.slice(index, index + 3).map(async bucket => {
+        const parts = bucket.map(hash => {
+          const path = paths.get(hash);
+          if (!path) throw new StudioError(502, 'Cloudflare 请求了清单以外的文件');
+          return { hash, path, type: lookup(path) ?? 'application/octet-stream' };
+        });
+        if (single) {
+          const [{ hash, path, type }] = parts;
+          return this.request<{ jwt?: string }>(`${upload}/${hash}`, { jwt: session.jwt, timeout: 120_000,
+            init: { method: 'POST', headers: { 'Content-Type': type }, body: await openAsBlob(path, { type }) } });
+        }
+        const body = new FormData();
+        for (const { hash, path, type } of parts) body.append(hash, new File([readFileSync(path).toString('base64')], hash, { type }));
+        return this.request<{ jwt?: string }>(`${upload}?base64=true`, { jwt: session.jwt, timeout: 120_000, init: { method: 'POST', body } });
+      }));
+      for (const result of uploads) {
+        if (result.status === 'rejected') throw result.reason;
+        jwt = result.value?.jwt || jwt;
+      }
+    }
+    if (!jwt) throw new StudioError(502, 'Cloudflare 未返回静态资产上传回执');
+    const redirects = files.get('_redirects');
+    const metadata = new FormData();
+    metadata.set('metadata', JSON.stringify({ compatibility_date: '2026-12-10', assets: { jwt, config: {
+      html_handling: 'force-trailing-slash', not_found_handling: '404-page', _redirects: redirects && readFileSync(redirects, 'utf8'),
+    } } }));
+    const deployed = await this.request<{ deployment_id: string }>(script, { init: { method: 'PUT', body: metadata }, retry: false });
+    if (first) await this.request(`${script}/subdomain`, { init: { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true, previews_enabled: false }) } });
+    return versionId(deployed.deployment_id);
+  }
+}

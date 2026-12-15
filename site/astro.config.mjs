@@ -1,85 +1,20 @@
-import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
-import { unified } from '@astrojs/markdown-remark';
-import sitemap from '@astrojs/sitemap';
-import expressiveCode from 'astro-expressive-code';
-import { contentDirectory, loadContent } from '@cairn/shared';
-import { mediaFigures } from './src/lib/media-figures.ts';
-
-const envFile = fileURLToPath(new URL('../.env', import.meta.url));
-const previewDrafts = process.env.CAIRN_PREVIEW_DRAFTS === '1';
-if (existsSync(envFile)) process.loadEnvFile(envFile);
-const directory = contentDirectory();
 
 export default defineConfig({
-  output: 'static',
+  output: 'server',
+  outDir: './dist-ssr',
   trailingSlash: 'ignore',
-  integrations: [
-    {
-      name: 'cairn-content',
-      hooks: {
-        'astro:config:setup': ({ command, updateConfig }) => {
-          const includeDrafts = command === 'dev' && previewDrafts;
-          const { site, media, draftMediaIds } = loadContent(directory, { includeDrafts });
-          updateConfig({
-            site: site.url,
-            devToolbar: { enabled: !includeDrafts },
-            markdown: { processor: unified({ rehypePlugins: [[mediaFigures, { media, draftMediaIds, includeDrafts }]] }) },
-            vite: {
-              define: {
-                __CAIRN_CONTENT_DIR__: JSON.stringify(directory),
-                __CAIRN_INCLUDE_DRAFTS__: JSON.stringify(includeDrafts),
-              },
-            },
-          });
-        },
-      },
+  devToolbar: { enabled: false },
+  adapter: {
+    name: 'cairn-engine',
+    hooks: {
+      'astro:config:done': ({ setAdapter }) => setAdapter({
+        name: 'cairn-engine',
+        entrypointResolution: 'auto',
+        serverEntrypoint: fileURLToPath(new URL('./src/entry.ts', import.meta.url)),
+        supportedAstroFeatures: { serverOutput: 'stable', sharpImageService: 'stable' },
+      }),
     },
-    expressiveCode({
-      themes: ['github-light', 'github-dark'],
-      customizeTheme(theme) {
-        const dark = theme.type === 'dark';
-        const foreground = dark ? '#E7E4DC' : '#222724';
-        theme.colors['editor.foreground'] = foreground;
-        theme.colors['editor.background'] = dark ? '#1B221E' : '#F2F0E9';
-        theme.fg = foreground;
-        theme.bg = theme.colors['editor.background'];
-        theme.settings = [
-          { settings: { foreground } },
-          { scope: ['keyword', 'storage'], settings: { foreground: dark ? '#7EB09B' : '#2F5E4E' } },
-          { scope: ['string', 'constant'], settings: { foreground: dark ? '#C9856D' : '#A65E46' } },
-          { scope: ['comment'], settings: { foreground: dark ? '#96A099' : '#69706B', fontStyle: 'italic' } },
-        ];
-      },
-      useDarkModeMediaQuery: false,
-      themeCssSelector: theme => `[data-theme='${theme.type}']`,
-      styleOverrides: {
-        borderRadius: 'var(--radius-sm)',
-        borderColor: 'var(--ink-ghost)',
-        codeBackground: 'color-mix(in srgb, var(--surface) 35%, var(--bg))',
-        codeFontFamily: 'var(--font-mono)',
-        codeFontSize: '13px',
-        codeLineHeight: '1.72',
-        codePaddingBlock: '18px',
-        codePaddingInline: '20px',
-        uiFontFamily: 'var(--font-mono)',
-        uiFontSize: '12px',
-        uiPaddingBlock: '10px',
-        uiPaddingInline: '16px',
-        frames: {
-          editorBackground: 'color-mix(in srgb, var(--surface) 35%, var(--bg))',
-          editorTabBarBackground: 'color-mix(in srgb, var(--surface) 74%, var(--bg))',
-          editorActiveTabBackground: 'transparent',
-          editorTabBarBorderBottomColor: 'var(--ink-ghost)',
-          editorActiveTabForeground: 'var(--ink-muted)',
-          editorActiveTabIndicatorBottomColor: 'transparent',
-          editorActiveTabIndicatorTopColor: 'transparent',
-          editorTabBorderRadius: '0',
-          shadowColor: 'transparent',
-        },
-      },
-    }),
-    sitemap({ i18n: { defaultLocale: 'zh', locales: { zh: 'zh-CN', en: 'en' } } }),
-  ],
+  },
 });

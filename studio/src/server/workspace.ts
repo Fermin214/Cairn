@@ -1,17 +1,21 @@
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { relative } from 'node:path';
-import { contentDirectory, exampleContentDirectory, siteSchema } from '@cairn/shared';
+import { contentDirectory, exampleContentDirectory } from '@cairn/shared/node';
+import { siteSchema } from '@cairn/shared';
 import { z } from 'zod';
-import { collections, writingPages } from '../contracts.ts';
-import { readText, StudioError, writeJson, writeText } from './fs-utils.ts';
+import { collections } from '@cairn/shared';
+import type { WorkspaceSwitchInput } from '../contracts.ts';
+import { readText, StudioError, writeJson } from './fs-utils.ts';
 import { ContentStore } from './store.ts';
 import { runFile } from './media.ts';
 
 const directoryInput = z.string().trim().min(1, '请填写内容目录');
 export const workspaceInput = z.object({ directory: directoryInput });
-export const switchInput = workspaceInput.extend({ site: siteSchema.pick({ name: true, url: true, bilingual: true }) });
+export const switchInput = workspaceInput.extend({
+  site: siteSchema.pick({ name: true, url: true, bilingual: true }),
+}) satisfies z.ZodType<WorkspaceSwitchInput, WorkspaceSwitchInput>;
 const ignorableWorkspaceEntries = new Set([
-  '.git', '.gitignore', '.gitattributes', '.ds_store', 'thumbs.db', 'desktop.ini', 'readme.md', 'license', 'license.md',
+  '.cairn', '.git', '.gitignore', '.gitattributes', '.ds_store', 'thumbs.db', 'desktop.ini', 'readme.md', 'license', 'license.md',
 ]);
 
 export function inspectWorkspace(directory: string) {
@@ -34,9 +38,7 @@ export function initializeWorkspace(input: z.infer<typeof switchInput>) {
   const store = new ContentStore(workspace.directory);
   const { site } = input;
   for (const folder of [...collections, 'assets']) mkdirSync(store.path(folder), { recursive: true });
-  for (const page of writingPages) writeText(store.path(`pages/${page}/zh.md`), '');
-  writeJson(store.path('now.json'), []);
-  writeJson(store.path('site.json'), siteSchema.parse({ ...site, greeting: { zh: site.name }, description: { zh: site.name } }));
+  writeJson(store.path('site.json'), siteSchema.parse(site));
   return store.root;
 }
 
