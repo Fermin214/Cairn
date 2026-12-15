@@ -41,8 +41,8 @@ function WorkspacePaths({ open, obsidian, onObsidian }: { open(): void; obsidian
 }
 
 function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Entry<'site'>; initialLocal: LocalSettings; openWorkspace(): void }) {
-  const lastUrl = useStudio().overview?.publication?.last?.url;
-  const workersDevUrl = lastUrl && URL.parse(lastUrl)?.hostname.endsWith('.workers.dev') ? lastUrl : undefined;
+  const last = useStudio().overview?.publication?.last;
+  const workersDevUrl = last?.defaultUrl ? last.url : undefined;
   const [base, setBase] = useState({ site: initial, local: initialLocal });
   const [data, setData] = useState(initial.data);
   const [config, setConfig] = useState(initialLocal);

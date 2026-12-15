@@ -14,6 +14,14 @@ export type HomeRows = {
 
 export type HomeConfigPatch = Partial<ReturnType<typeof resolveHomeConfig>>;
 
+export function scrollInspectorAnchor(container: HTMLElement, target: HTMLElement) {
+  if (target.closest('[hidden]')) return false;
+  const headHeight = container.querySelector<HTMLElement>('.home-inspector-head')?.offsetHeight ?? 0;
+  const top = target.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop - headHeight - 12;
+  container.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
+  return true;
+}
+
 export const homeCopy: readonly [HomeCopyKey, string, string][] = [
   ['homeRecentWriting', '最近文章', 'Recent Writing'],
   ['homeRecentGames', '近期游戏', 'Recent Games'],

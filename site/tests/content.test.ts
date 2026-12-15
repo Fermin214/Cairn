@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { articleSchema, contentDirectory, loadContent, nowSchema, resolveTranslation, signalParts, siteSchema, socialIcons, writeBundleFile } from '@cairn/shared';
 import { draftEntryFor, matchRoute, publicRedirects, publicRoutes } from '../src/lib/routes.ts';
 import { readTime } from '../src/lib/content.ts';
+import { editableText } from '../src/lib/editable.ts';
 import { renderMarkdown } from '../src/lib/markdown.ts';
 import { siteRequest } from '../src/lib/request.ts';
 
@@ -41,6 +42,18 @@ afterEach(() => {
 });
 
 describe('public content', () => {
+  it('labels article titles and summaries independently using the language of each field', () => {
+    const content = loadContent(demo);
+    const target = { kind: 'articles', id: 'pine' } as const;
+    siteRequest.run({ content, siteUrl: content.site.url, previewMode: true, studioCanvas: false }, () => {
+      const title = editableText({ ...target, field: 'title' }, { zh: '松' }, 'zh');
+      const description = editableText({ ...target, field: 'description' }, { en: 'A pine in the woods.' }, 'zh');
+      expect(JSON.parse(title['data-cairn-field']!).target).toEqual({ ...target, field: 'title', locale: 'zh' });
+      expect(JSON.parse(description['data-cairn-field']!).target).toEqual({ ...target, field: 'description', locale: 'en' });
+      expect(editableText({ ...target, field: 'description' }, {}, 'zh')).toEqual({});
+    });
+  });
+
   it('renders Markdown headings, code and local images with the request content', async () => {
     const content = loadContent(demo);
     const result = await siteRequest.run({ content, siteUrl: content.site.url, previewMode: false, studioCanvas: false }, () =>

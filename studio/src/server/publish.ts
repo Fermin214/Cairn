@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
@@ -12,7 +12,7 @@ import { collections, writingPages } from '../contracts.ts';
 import type { Entry, Kind, PendingChange, PublicationPlan, PublicationReceipt, PublishProgress, PublishTarget } from '../contracts.ts';
 import { canonicalJson } from '../home-fields.ts';
 import { accountIdSchema, type CloudflareClient, workerSchema } from './cloudflare.ts';
-import { hash, readText, StudioError, withEditLock, writeJson } from './fs-utils.ts';
+import { hash, readText, StudioError, withEditLock, withPublishLock, writeJson } from './fs-utils.ts';
 import { readSettings } from './local-settings.ts';
 import { mediaFile, mediaKey, r2Client, type MediaLibrary } from './media.ts';
 import { publishError, recordPublish } from './publish-log.ts';
@@ -21,16 +21,18 @@ import { validateThemeFile } from './theme-colors.ts';
 import { validationMessage } from './validation.ts';
 
 const receiptPath = '.cairn/publication.json';
-export const publishLockFile = '.cairn/publish.lock';
 const pageLabels = { about: '关于页', projects: '项目页', now: '首页近况', site: '站点配置' } as const;
 const fileLabels: Record<string, string> = { 'theme.json': '站点外观', 'theme.css': '自定义样式', 'redirects.json': '网址重定向' };
 const targetKey = ({ accountId, worker }: PublishTarget) => `${accountId}:${worker}`;
 export const publishTarget = z.object({ accountId: accountIdSchema.toLowerCase(), worker: workerSchema });
 export const publishInput = publishTarget.extend({ expectedDigest: revisionSchema, confirmOverwrite: z.boolean().default(false) });
+const receiptSchema = publishTarget.extend({ url: z.url({ protocol: /^https?$/ }), defaultUrl: z.boolean(), versionId: z.string(),
+  publishedAt: z.string(), items: z.record(z.string(), z.string()), remoteObjectKeys: z.array(z.string()) });
+const receiptsSchema = z.object({ lastTarget: z.string().optional(), targets: z.record(z.string(), receiptSchema) });
 
 export function publicationReceipts(store: ContentStore): { lastTarget?: string; targets: Record<string, PublicationReceipt> } {
   const text = readText(store.path(receiptPath));
-  return text ? JSON.parse(text) : { targets: {} };
+  return text ? receiptsSchema.parse(JSON.parse(text)) : { targets: {} };
 }
 
 export function publishedMediaUsage(store: ContentStore, key: string) {
@@ -128,9 +130,10 @@ export function planPublish(store: ContentStore, requested?: PublishTarget): Pub
   const target = requested ?? (previous && { accountId: previous.accountId, worker: previous.worker });
   const key = target && targetKey(target);
   const receipt = key ? targets[key] : undefined;
-  const last = receipt && { accountId: receipt.accountId, worker: receipt.worker, url: receipt.url, publishedAt: receipt.publishedAt };
+  const last = receipt && { accountId: receipt.accountId, worker: receipt.worker, url: receipt.url,
+    defaultUrl: receipt.defaultUrl, publishedAt: receipt.publishedAt };
   const url = store.site().url;
-  const defaultUrl = last && URL.parse(last.url)?.hostname.endsWith('.workers.dev') ? last.url : undefined;
+  const defaultUrl = last?.defaultUrl ? last.url : undefined;
   const base = { target, last, url: url || defaultUrl, defaultUrl: !url, confirmOverwrite: !!target && key !== lastTarget };
   try {
     const { items, labels, contentDigest } = publicInput(store);
@@ -158,16 +161,7 @@ export function checkAssetSizes(dist: string) {
 
 export async function executePublish(library: MediaLibrary, input: z.infer<typeof publishInput>, cloud: CloudflareClient,
   onProgress: (progress: PublishProgress) => void, makeR2 = r2Client, build = exportSite, fetcher = fetch) {
-  const lock = library.store.path(publishLockFile);
-  mkdirSync(dirname(lock), { recursive: true });
-  let descriptor: number;
-  try { descriptor = openSync(lock, 'wx'); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new StudioError(409, '这个站点正在发布，请等操作结束后再试');
-    throw error;
-  }
-  try { return await deployPublication(library, input, cloud, onProgress, makeR2, build, fetcher); }
-  finally { closeSync(descriptor); rmSync(lock, { force: true }); }
+  return withPublishLock(library.store.root, () => deployPublication(library, input, cloud, onProgress, makeR2, build, fetcher));
 }
 
 async function deployPublication(library: MediaLibrary, input: z.infer<typeof publishInput>, cloud: CloudflareClient,
@@ -228,7 +222,8 @@ async function deployPublication(library: MediaLibrary, input: z.infer<typeof pu
     const versionId = await cloud.deployStaticAssets(accountId, worker, files, !latest);
     progress('finalizing', '正在保存发布回执');
     const remoteObjectKeys = [...new Set([...batch.media.values()].flatMap(({ item }) => item.objectKey ? [item.objectKey] : []))];
-    const receipt: PublicationReceipt = { accountId, worker, url, versionId, publishedAt: new Date().toISOString(), items: batch.items, remoteObjectKeys };
+    const receipt: PublicationReceipt = { accountId, worker, url, defaultUrl: !batch.site.url, versionId,
+      publishedAt: new Date().toISOString(), items: batch.items, remoteObjectKeys };
     await withEditLock(store.root, () => writeJson(store.path(receiptPath), { lastTarget: key, targets: { ...receipts.targets, [key]: receipt } }));
     store.invalidateDerived();
     progress('done', '发布完成', { url });

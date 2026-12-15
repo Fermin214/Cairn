@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { artalkBaseUrl, homeCopyFields, localMediaPath, mediaReferenceFile, operationId, parseMarkdown, sessionSchema, siteSchema, targetLabel, targetSchema, themeSchema, themeModes } from '@cairn/shared';
 import { collections } from '../contracts.ts';
 import type { Collection, Entry, MediaImportResult, Overview, PendingChange, PublishProgress, WorkspaceEvent } from '../contracts.ts';
-import { homeFieldNames, setHomeField } from '../home-fields.ts';
+import { homeFields, setHomeField } from '../home-fields.ts';
 import { assertInsideRoot, hash, StudioError, withEditLock } from './fs-utils.ts';
 import { prepareMoerise, moeriseConfigured, moeriseNotes, translate } from './external.ts';
 import { integrations, overviewStats, sitePulse, testIntegration } from './insights.ts';
@@ -19,7 +19,7 @@ import { appearance, saveAppearance } from './appearance.ts';
 import { colorsFromHero, validateThemeFile } from './theme-colors.ts';
 import { validationMessage } from './validation.ts';
 import { Preview } from './preview.ts';
-import { describeChange, executePublish, planPublish, publishInput, publishLockFile, publishTarget, validate } from './publish.ts';
+import { describeChange, executePublish, planPublish, publishInput, publishTarget, validate } from './publish.ts';
 import { publishLog } from './publish-log.ts';
 import { ContentStore, kinds, markdownBody, revisionSchema, saveSchema } from './store.ts';
 import { isExampleWorkspace } from './workspace.ts';
@@ -335,7 +335,7 @@ export class CairnCore {
   async saveHome(body: unknown) {
     const { store } = this;
     const { changes, baseRevision } = z.strictObject({
-      changes: z.array(z.strictObject({ field: z.enum(homeFieldNames), value: z.json() })), baseRevision: revisionSchema.optional(),
+      changes: z.array(z.strictObject({ field: z.enum(homeFields), value: z.json() })), baseRevision: revisionSchema.optional(),
     }).parse(body);
     const saved = await withEditLock(store.root, () => {
       store.checkRevision('site', 'index', baseRevision);
@@ -414,7 +414,6 @@ export class CairnCore {
   deleteRemoteMedia(body: unknown) {
     const { library } = this;
     const { objectKey } = z.object({ objectKey: z.string(), confirmed: z.literal(true) }).parse(body);
-    if (existsSync(library.store.path(publishLockFile))) throw new StudioError(409, '请在发布完成后清理 R2');
     return library.removeRemote(objectKey, this.settings().r2);
   }
 

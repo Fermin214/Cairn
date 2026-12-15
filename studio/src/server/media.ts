@@ -10,7 +10,7 @@ import type { Media } from '@cairn/shared';
 import exifr from 'exifr';
 import sharp from 'sharp';
 import type { LocalSettings, RemoteMedia } from '../contracts.ts';
-import { hash, readJson, StudioError, writeJson } from './fs-utils.ts';
+import { hash, readJson, StudioError, withEditLock, withPublishLock, writeJson } from './fs-utils.ts';
 import { publishedMediaUsage } from './publish.ts';
 import type { ContentStore } from './store.ts';
 
@@ -130,7 +130,11 @@ export class MediaLibrary {
       (currentKeys.has(item.objectKey) ? this.store.mediaReferenceLocations(item.id, references).map(item => item.label).join('、') : undefined) || undefined }));
   }
 
-  async removeRemote(objectKey: string, r2: LocalSettings['r2']) {
+  removeRemote(objectKey: string, r2: LocalSettings['r2']) {
+    return withPublishLock(this.store.root, () => this.deleteRemote(objectKey, r2));
+  }
+
+  private async deleteRemote(objectKey: string, r2: LocalSettings['r2']) {
     const item = this.remoteItems().find(item => item.objectKey === objectKey);
     if (!item) throw new StudioError(404, '找不到 R2 对象');
     if (item.protectedBy) throw new StudioError(409, `${item.protectedBy}仍在使用这项媒体`);
@@ -139,13 +143,15 @@ export class MediaLibrary {
     const client = this.makeR2(r2);
     try { await client.send(new DeleteObjectCommand({ Bucket: r2.bucket, Key: objectKey })); }
     finally { client.destroy(); }
-    const entry = this.store.list('media').find(({ data }) => data.objectKey === objectKey);
-    if (entry) {
-      if (existsSync(mediaFile(this.store, entry.data.file))) {
-        this.store.save('media', entry.key, { data: { ...entry.data, url: undefined, objectKey: undefined } });
-      } else this.store.remove('media', entry.key);
-    }
-    rmSync(this.remotePath(objectKey), { force: true });
+    await withEditLock(this.store.root, () => {
+      const entry = this.store.list('media').find(({ data }) => data.objectKey === objectKey);
+      if (entry) {
+        if (existsSync(mediaFile(this.store, entry.data.file))) {
+          this.store.save('media', entry.key, { data: { ...entry.data, url: undefined, objectKey: undefined } });
+        } else this.store.remove('media', entry.key);
+      }
+      rmSync(this.remotePath(objectKey), { force: true });
+    });
     return { removed: true };
   }
 

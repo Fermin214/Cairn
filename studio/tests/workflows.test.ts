@@ -5,20 +5,20 @@ import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import {
   contrast, exampleContentDirectory, loadContent, missingImageUrl, parseMarkdownFile, parsePreferences,
   repositoryRoot, resolveHomeConfig, siteAuthor, siteSchema, themeCss, validateTheme, writeBundleFile,
 } from '@cairn/shared';
 import { createApp } from '../src/server/app.ts';
 import { CloudflareClient, startCfLogin } from '../src/server/cloudflare.ts';
-import { hash, readJson, writeJson } from '../src/server/fs-utils.ts';
+import { hash, publishLockFile, readJson } from '../src/server/fs-utils.ts';
 import { readPreferences, savePreferences } from '../src/server/preferences.ts';
 import { ContentStore } from '../src/server/store.ts';
 import { colorsFromHero } from '../src/server/theme-colors.ts';
-import { saveSettings } from '../src/server/local-settings.ts';
+import { readSettings, saveSettings } from '../src/server/local-settings.ts';
 import { MediaLibrary } from '../src/server/media.ts';
-import { checkAssetSizes, executePublish, planPublish, publicationReceipts, publishLockFile } from '../src/server/publish.ts';
+import { checkAssetSizes, executePublish, planPublish, publicationReceipts } from '../src/server/publish.ts';
 import { initializeWorkspace } from '../src/server/workspace.ts';
 import { ObsidianMigration } from '../src/server/migration.ts';
 
@@ -133,6 +133,8 @@ it('publishes a fixed public input, retains local R2 files, and confirms changes
     await expect(executePublish(new MediaLibrary(new ContentStore(store.root), false), {
       ...target, expectedDigest: plan().contentDigest, confirmOverwrite: true,
     }, cloud, receive, () => r2, build)).rejects.toMatchObject({ statusCode: 409 });
+    await expect(new MediaLibrary(new ContentStore(store.root), false).removeRemote('media/unused', readSettings(root).r2))
+      .rejects.toMatchObject({ statusCode: 409 });
     store.save('articles', 'pine', { data, body: { zh: '发布中编辑。' } });
     mkdirSync(dist);
     writeFileSync(join(dist, 'index.html'), 'Cairn');
@@ -154,14 +156,60 @@ it('publishes a fixed public input, retains local R2 files, and confirms changes
   expect(receive).toHaveBeenLastCalledWith(expect.objectContaining({ stage: 'done' }));
   expect(plan().changes.map(item => [item.key, item.action])).toEqual([['articles/pine', 'update'], [`media/${kept.key}`, 'remove']]);
   expect(publicationReceipts(store).targets[`${target.accountId}:${target.worker}`].remoteObjectKeys).toEqual([recorded.objectKey]);
-  expect(plan().url).toBe('https://cairn.fixture.workers.dev');
+  expect(plan()).toMatchObject({ url: 'https://cairn.fixture.workers.dev', last: { defaultUrl: true } });
   latest.mockResolvedValue('online-changed');
   await expect(run(plan().contentDigest)).rejects.toMatchObject({ code: 'publish_overwrite' });
   expect(planPublish(store, { ...target, worker: 'other' }).confirmOverwrite).toBe(true);
-  const receipts = publicationReceipts(store);
-  receipts.targets[receipts.lastTarget!].url = 'https://example.test';
-  writeJson(store.path('.cairn/publication.json'), receipts);
-  expect(plan()).toMatchObject({ defaultUrl: true, last: { url: 'https://example.test' } });
+});
+
+it('holds the publication lock through R2 deletion and metadata cleanup', async () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: '' } }));
+  let completeDeletion!: (value: undefined) => void;
+  const deletion = new Promise<undefined>(resolve => { completeDeletion = resolve; });
+  const r2 = new S3Client({ region: 'auto' });
+  const send = vi.spyOn(r2, 'send').mockImplementation(() => deletion);
+  const library = new MediaLibrary(store, false, undefined, () => r2);
+  const entry = (await library.prepareImage(readFileSync(join(exampleContentDirectory, 'assets/pine.jpg'))))();
+  const objectKey = `media/${entry.data.file}`;
+  const settings = { accountId: 'r2', bucket: 'r2', publicBaseUrl: 'https://cdn.example', accessKeyId: 'key', secretAccessKey: 'secret' };
+  store.save('media', entry.key, { data: { ...entry.data, objectKey, url: `${settings.publicBaseUrl}/${objectKey}` } });
+
+  const operation = library.removeRemote(objectKey, settings);
+  const separate = new MediaLibrary(new ContentStore(root), false);
+  const cloud = new CloudflareClient();
+  const publish = () => executePublish(separate, { ...target, expectedDigest: '0'.repeat(64), confirmOverwrite: true }, cloud, vi.fn());
+  try {
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.any(DeleteObjectCommand));
+    await expect(publish()).rejects.toMatchObject({ statusCode: 409 });
+    await expect(separate.removeRemote(objectKey, settings)).rejects.toMatchObject({ statusCode: 409 });
+    expect(store.get('media', entry.key)?.data.objectKey).toBe(objectKey);
+  } finally {
+    completeDeletion(undefined);
+    await operation;
+  }
+  expect(store.get('media', entry.key)?.data).toEqual(entry.data);
+  expect(existsSync(store.path(publishLockFile))).toBe(false);
+  await expect(publish()).rejects.toMatchObject({ code: 'publish_changed' });
+});
+
+it('records a manually configured workers.dev address as custom even after the field is cleared', async () => {
+  const url = 'https://another-worker.fixture.workers.dev';
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url } }));
+  const cloud = new CloudflareClient();
+  vi.spyOn(cloud, 'getLatestDeployment').mockResolvedValue(undefined);
+  vi.spyOn(cloud, 'deployStaticAssets').mockResolvedValue(version);
+  const subdomain = vi.spyOn(cloud, 'getSubdomain');
+  const plan = () => planPublish(store, target);
+  await executePublish(new MediaLibrary(store, false), { ...target, expectedDigest: plan().contentDigest, confirmOverwrite: true }, cloud, vi.fn(),
+    undefined, async (_source, dist, address) => {
+      expect(address).toBe(url);
+      mkdirSync(dist);
+      writeFileSync(join(dist, 'index.html'), 'Cairn');
+    }, async () => new Response());
+  expect(subdomain).not.toHaveBeenCalled();
+  expect(plan()).toMatchObject({ url, defaultUrl: false, last: { url, defaultUrl: false } });
+  store.save('site', 'index', { data: { ...store.site(), url: '' } });
+  expect(plan()).toMatchObject({ defaultUrl: true, last: { url, defaultUrl: false } });
   expect(plan().url).toBeUndefined();
 });
 

@@ -160,7 +160,7 @@ try {
   const baseline = planPublish(store, target);
   await mkdir(store.path('.cairn'), { recursive: true });
   await writeFile(store.path('.cairn/publication.json'), JSON.stringify({ lastTarget: targetKey, targets: {
-    [targetKey]: { ...target, versionId: deployment.replaceAll('-', ''), url: store.site().url, publishedAt: '2026-12-12T00:00:00Z',
+    [targetKey]: { ...target, versionId: deployment.replaceAll('-', ''), url: store.site().url, defaultUrl: false, publishedAt: '2026-12-12T00:00:00Z',
       items: Object.fromEntries(baseline.changes.map(change => [change.key, 'previous'])), remoteObjectKeys: [] },
   } }));
   const picture = await readFile(join(examples, 'assets', 'pine.jpg'));
@@ -1721,6 +1721,7 @@ try {
           ['', '.hero-portrait-wrap', 'site', 'hero'], ['', '.nav-links', 'site', 'sections'],
           ['games/', '.game-item[data-cairn-field]', 'games'], ['gallery/', '.album-cover-card', 'gallery'],
           ['gallery/outer-wilds/', '.page-heading h1', 'gallery'], ['notes/', '.note-entry', 'notes'],
+          ['', '.post-row .post-title', 'articles', 'title'], ['writing/', '.post-row .post-excerpt[data-cairn-field]', 'articles', 'description'],
           ['writing/rebuilding-cairn-site/', '.prose', 'articles', 'body'],
           ['about/', '.about-prose', 'about'], ['projects/', '.projects-prose', 'projects'],
         ] as const) {
@@ -1771,6 +1772,7 @@ try {
   for (const [selection, heading, anchor] of [
     [{ kind: 'site', field: 'sections' }, '结构与导航', 'nav'],
     [{ kind: 'now', id: 'game' }, '个人名片', 'now-game'],
+    [{ kind: 'site', field: 'sections' }, '结构与导航', 'nav'],
     [{ kind: 'site', field: 'footer' }, '个人名片', 'footer'],
   ] as const) {
     await embedded.evaluate(target => document.querySelector('iframe')!.contentWindow!.postMessage({
@@ -1786,6 +1788,20 @@ try {
       return section && inspector && section.top >= inspector.top && section.top < inspector.bottom;
     }, `[data-anchor="${anchor}"]`);
   }
+  const firstNote = store.list('notes').find(note => note.data.text.zh === '把今天的星光收好。')!;
+  const secondNote = store.list('notes').find(note => note.key !== firstNote.key && note.data.text.zh)!;
+  const pickNote = () => embedded.evaluate(id => document.querySelector('iframe')!.contentWindow!.postMessage({
+    type: 'cairn:studio-navigate', hash: `#notes/${id}`, route: '/notes/', locale: 'zh', selection: { kind: 'notes', id, locale: 'zh' },
+  }, location.origin), firstNote.key);
+  await pickNote();
+  const editor = studioFrame.locator('.composer-inline').getByRole('textbox', { name: '动态内容' });
+  await editor.waitFor();
+  await studioFrame.getByRole('button', { name: secondNote.data.text.zh }).click();
+  await editor.fill('切回工作台前的最后一笔。');
+  await pickNote();
+  const studio = await (await embedded.locator('iframe').elementHandle())!.contentFrame();
+  await studio!.waitForFunction(text => document.querySelector<HTMLTextAreaElement>('.composer-inline textarea')?.value === text, firstNote.data.text.zh);
+  assert.equal(store.get('notes', secondNote.key)?.data.text.zh, '切回工作台前的最后一笔。');
   await embedded.context().close();
 
   await app.close();

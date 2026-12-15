@@ -2,23 +2,22 @@
 import { localize } from '@cairn/shared';
 import type { Locale, SiteContent } from '@cairn/shared';
 import { articleCategory, coverFor, mediaUrl } from '../lib/content.ts';
-import { editable } from '../lib/editable.ts';
+import { editableText } from '../lib/editable.ts';
 import { href } from '../lib/i18n.ts';
 interface Props { post: SiteContent['articles'][number]; locale: Locale; }
 const { post, locale } = Astro.props;
 const category = articleCategory(post.category);
 const thumbnail = coverFor(post.coverMediaId);
-const target = { kind: 'articles', id: post.slug, field: 'title', locale } as const;
-const title = localize(post.title, locale);
+const target = { kind: 'articles', id: post.slug } as const;
 ---
-<a class="post-row" href={href(locale, `writing/${post.slug}`)} data-category={post.category} {...editable(target, post.title[locale] ? locale : post.title.zh ? 'zh' : 'en')}>
+<a class="post-row" href={href(locale, `writing/${post.slug}`)} data-category={post.category}>
   <div class="post-meta-col">
     <time class="post-date tabular" datetime={post.date}>{post.date.replaceAll('-', '.')}</time>
     <span class="post-tag">{localize(category.label, locale)}</span>
   </div>
   <div class="post-main">
-    <div class="post-title-line"><span class="post-title">{title}</span></div>
-    <p class="post-excerpt">{localize(post.description, locale)}</p>
+    <div class="post-title-line"><span class="post-title" {...editableText({ ...target, field: 'title' }, post.title, locale)}>{localize(post.title, locale)}</span></div>
+    <p class="post-excerpt" {...editableText({ ...target, field: 'description' }, post.description, locale)}>{localize(post.description, locale)}</p>
   </div>
   {thumbnail ? <div class="post-thumb-wrap"><img class="post-thumb" src={mediaUrl(thumbnail)} alt="" loading="lazy" /></div>
     : <div class="post-thumb-spacer" aria-hidden="true"></div>}

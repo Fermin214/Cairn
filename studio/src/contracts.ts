@@ -109,7 +109,7 @@ export interface Overview {
 
 export interface PublicationPlan {
   target?: PublishTarget;
-  last?: Pick<PublicationReceipt, 'accountId' | 'worker' | 'url' | 'publishedAt'>;
+  last?: Pick<PublicationReceipt, 'accountId' | 'worker' | 'url' | 'defaultUrl' | 'publishedAt'>;
   url?: string;
   defaultUrl: boolean;
   confirmOverwrite: boolean;
@@ -147,6 +147,7 @@ export interface PublishChange {
 }
 export interface PublishTarget { accountId: string; worker: string }
 export interface PublicationReceipt extends PublishTarget {
+  defaultUrl: boolean;
   url: string;
   versionId: string;
   publishedAt: string;

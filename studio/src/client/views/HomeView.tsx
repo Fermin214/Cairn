@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Monitor, PanelRightClose, PanelRightOpen, Smartphone, X } from 'lucide-react';
 import { resolveHomeConfig } from '@cairn/shared/schemas';
 import type { EditTarget, Locale, Site } from '@cairn/shared';
 import type { ColorMode } from '@cairn/shared/theme';
 import type { CanvasToStudioMessage, DesignPanel, StudioToCanvasMessage } from '@cairn/shared/frame-messages';
 import type { Entry } from '../../contracts.ts';
-import { canonicalJson, homeFieldNames, homeFieldValue } from '../../home-fields.ts';
+import { canonicalJson, homeFields, homeFieldValue } from '../../home-fields.ts';
 import { entryPath, api } from '../api.ts';
 import { useData, useEntries, useNavigationGuard, useStudio } from '../context.ts';
 import { useWritingUploads } from '../components/useWritingUploads.ts';
@@ -16,7 +16,7 @@ import type { SaveStatus } from '../components/useAutosave.ts';
 import { HomeCardPanel } from './HomeCardPanel.tsx';
 import { HomeStructurePanel } from './HomeStructurePanel.tsx';
 import { HomeAppearancePanel } from './HomeAppearancePanel.tsx';
-import { invalidHome, isNowRowIncomplete, prepareHome, prepareNow } from './home-helpers.ts';
+import { invalidHome, isNowRowIncomplete, prepareHome, prepareNow, scrollInspectorAnchor } from './home-helpers.ts';
 import type { HomeConfigPatch, HomeRows } from './home-helpers.ts';
 type DeviceMode = 'desktop' | 'mobile';
 type DesktopPref = { open: boolean; panel: DesignPanel };
@@ -73,7 +73,7 @@ function isHomePathname(pathname: string) {
 }
 
 async function saveHome(entry: Entry<'site'>, previous: Entry<'site'>, baseRevision?: string) {
-  const changes = homeFieldNames.flatMap(field => {
+  const changes = homeFields.flatMap(field => {
     const before = homeFieldValue(previous.data, field);
     const value = homeFieldValue(entry.data, field);
     return canonicalJson(before) === canonicalJson(value) ? [] : [{ field, value }];
@@ -141,7 +141,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const workbenchRef = useRef<HTMLDivElement>(null);
   const inspectorRef = useRef<HTMLElement>(null);
   const pendingFocusField = useRef<string | undefined>(boot.focusField);
-  const pendingAnchor = useRef<string | undefined>(boot.anchor);
+  const [pendingAnchor, scrollInspectorTo] = useState(boot.anchor);
   const packet = useRef<(event: MessageEvent<CanvasToStudioMessage>) => void>(() => {});
 
   const buildIframeUrl = (base: string, routePath: string, lang: Locale, emptyFlag: boolean, scrollY?: number) => {
@@ -162,17 +162,12 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     frame.current.contentWindow.postMessage(payload, new URL(previewBase).origin);
   }
 
-  function scrollInspectorTo(anchor?: string) {
-    if (!anchor || !inspectorRef.current) return;
-    requestAnimationFrame(() => {
-      const container = inspectorRef.current;
-      const target = container?.querySelector<HTMLElement>(`[data-anchor="${anchor}"]`);
-      if (!container || !target) return;
-      const headHeight = container.querySelector<HTMLElement>('.home-inspector-head')?.offsetHeight ?? 0;
-      const top = target.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop - headHeight - 12;
-      container.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
-    });
-  }
+  useLayoutEffect(() => {
+    if (!pendingAnchor || !inspectorOpen) return;
+    const container = inspectorRef.current;
+    const target = container?.querySelector<HTMLElement>(`[data-anchor="${CSS.escape(pendingAnchor)}"]`);
+    if (container && target && scrollInspectorAnchor(container, target)) scrollInspectorTo(undefined);
+  }, [panel, inspectorOpen, pendingAnchor]);
 
   function startPreview() {
     setPreviewError('');
@@ -410,11 +405,6 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
         const field = pendingFocusField.current;
         pendingFocusField.current = undefined;
         postToCanvas({ type: 'cairn:focus-field', field });
-      }
-      if (pendingAnchor.current) {
-        const anchor = pendingAnchor.current;
-        pendingAnchor.current = undefined;
-        scrollInspectorTo(anchor);
       }
       return;
     }

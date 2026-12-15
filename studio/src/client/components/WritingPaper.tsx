@@ -38,15 +38,21 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
 }) {
   const { bilingual, notify, refresh, switchHint } = useStudio();
   const [MarkdownEditor] = useState(() => editor?.MarkdownEditor ?? LazyEditor);
-  const [language, setLanguage] = useState<Locale | 'split'>(bilingual ? initialLanguage : 'zh');
-  const [active, setActive] = useState<Locale>(bilingual ? initialLanguage : 'zh');
+  const chinese = splitMarkdown(body.zh ?? '');
+  const english = splitMarkdown(body.en ?? '');
+  const selection = switchHint?.selection;
+  const pickedBody = selection?.kind === 'about' || selection?.kind === 'projects'
+    || (selection?.kind === 'articles' && selection.field === 'body');
+  const pickedLanguage = bilingual || (pickedBody && (switchHint?.locale === 'zh' || english.markdownText.trim()))
+    ? switchHint?.locale : undefined;
+  const openingLanguage = pickedLanguage ?? (bilingual ? initialLanguage : 'zh');
+  const [language, setLanguage] = useState<Locale | 'split'>(openingLanguage);
+  const [active, setActive] = useState<Locale>(openingLanguage);
   const [picker, setPicker] = useState<MediaInsert>();
   const [previewing, setPreviewing] = useState(false);
   const busy = previewing;
-  const mode = bilingual ? language : 'zh';
+  const mode = !bilingual && language === 'split' ? active : language;
   const chosen = mode === 'split' ? active : mode;
-  const chinese = splitMarkdown(body.zh ?? '');
-  const english = splitMarkdown(body.en ?? '');
   const editors = useRef<Partial<Record<Locale, EditorHandle>>>({});
   const titleLabel = album ? '影集标题' : '文章标题';
   const video = title !== undefined;
@@ -55,8 +61,8 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
     setActive(selected); setLanguage(locale); onLanguage?.(selected);
   };
   useLayoutEffect(() => {
-    if (bilingual && switchHint?.locale) choose(switchHint.locale);
-  }, [switchHint, bilingual]);
+    if (pickedLanguage) choose(pickedLanguage);
+  }, [switchHint, pickedLanguage]);
   useImperativeHandle(ref, () => ({
     addMedia: () => editors.current[chosen]?.pick(),
     locateMedia(id, locale) {
@@ -74,7 +80,7 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
       if (!await save()) { tab.close(); return; }
       const target = previewPath();
       if (!target) throw new Error('先写一点内容再预览');
-      const route = `/${chosen === 'en' ? 'en/' : ''}${target.path}`;
+      const route = `/${bilingual && chosen === 'en' ? 'en/' : ''}${target.path}`;
       const { url } = await api<{ url: string }>('/preview', 'POST', { route, allowDraftRoute: target.draft ? route : undefined });
       tab.location.href = url;
       refresh();
@@ -101,7 +107,7 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
     <div className="writing-layout" inert={busy}>
       <div className={`writing-desk ${mode === 'split' ? 'writing-compare' : ''}`}>
         <div className="writing-book">
-        {(bilingual ? ['zh', 'en'] as const : ['zh'] as const).map(locale => <div className="writing-paper" key={locale} hidden={mode !== 'split' && locale !== mode}
+        {(bilingual ? ['zh', 'en'] as const : [chosen]).map(locale => <div className="writing-paper" key={locale} hidden={mode !== 'split' && locale !== mode}
           lang={locale} onFocus={() => { setActive(locale); onLanguage?.(locale); }}>
           <div className="paper-head">
           {mode === 'split' && <div className="compare-caption">{locale === 'zh' ? '中文' : 'English'}</div>}

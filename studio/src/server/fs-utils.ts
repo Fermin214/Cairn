@@ -36,6 +36,21 @@ export function writeJson(path: string, value: unknown) {
   writeText(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
+export const publishLockFile = '.cairn/publish.lock';
+
+export async function withPublishLock<T>(root: string, run: () => Promise<T>) {
+  const lock = join(root, publishLockFile);
+  mkdirSync(dirname(lock), { recursive: true });
+  let descriptor: number;
+  try { descriptor = openSync(lock, 'wx'); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new StudioError(409, '此站点正在发布或清理 R2，请等操作结束后再试');
+    throw error;
+  }
+  try { return await run(); }
+  finally { closeSync(descriptor); rmSync(lock, { force: true }); }
+}
+
 const editQueues = new Map<string, Promise<void>>();
 
 export async function withEditLock<T>(root: string, write: () => T): Promise<Awaited<T>> {

@@ -6,7 +6,7 @@ import type { DshToStudioMessage, StudioToDshMessage } from '@cairn/shared/frame
 import { targetSchema } from '../../../packages/shared/src/operations.ts';
 import type { Overview } from '../contracts.ts';
 import { api, bindWorkspace, mediaUrl, subscribeWorkspace } from './api.ts';
-import { invalidateData, Studio } from './context.ts';
+import { invalidateData, runNavigationGuards, Studio } from './context.ts';
 import type { SwitchHint } from './context.ts';
 import { Button, Modal } from './components/ui.tsx';
 import { preloadMarkdownEditor } from './components/editor-loader.ts';
@@ -178,13 +178,9 @@ export function App() {
       if (parentOrigin.current) window.parent.postMessage({ type: 'cairn:studio-location', url: location.href } satisfies StudioToDshMessage, parentOrigin.current);
     };
     const update = async () => {
-      if (moving || location.hash.slice(1) === route) return;
+      if (moving || (location.hash.slice(1) === route && !requested)) return;
       moving = true;
-      let allowed = true;
-      for (const guard of [...guards.current].reverse()) {
-        if (!await guard(true)) { allowed = false; break; }
-      }
-      if (!allowed) {
+      if (!await runNavigationGuards(guards.current, true)) {
         moving = false;
         requested = undefined;
         history.replaceState(null, '', route ? `#${route}` : `${location.pathname}${location.search}`);
@@ -216,11 +212,9 @@ export function App() {
         const locale = selection && 'locale' in selection && selection.locale || message.locale;
         const hint = { selection, locale, route: message.route, scrollY: message.scrollY };
         const next = selection ? studioHashForTarget(selection) : message.hash.slice(1);
-        if (next === route) setSwitchHint(hint);
-        else {
-          requested = { route: next, hint };
-          location.hash = next;
-        }
+        requested = { route: next, hint };
+        if (next === location.hash.slice(1)) void update();
+        else location.hash = next;
       }
     };
     addEventListener('hashchange', update);
@@ -258,10 +252,7 @@ export function App() {
     return () => removeEventListener('pagehide', unload);
   }, [windowId]);
 
-  async function flushEdits() {
-    for (const guard of [...guards.current].reverse()) if (!await guard(false)) return false;
-    return true;
-  }
+  const flushEdits = () => runNavigationGuards(guards.current, false);
 
   async function controlPreview(stop = false) {
     const tab = stop ? null : window.open('', '_blank');

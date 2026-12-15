@@ -912,6 +912,8 @@ describe('发布与内容仓边界', () => {
       expect(store.site().name).toBe('新站名');
       expect(store.site().sections?.projects?.navPosition).toBe('header');
       expect(store.site().sections?.about?.navPosition).toBe('footer');
+      expect((await patch([{ field: '站点名称', value: '另一站名' }])).statusCode).toBe(400);
+      expect(store.site().name).toBe('新站名');
     } finally { await app.close(); }
   });
 

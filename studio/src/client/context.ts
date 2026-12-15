@@ -108,6 +108,11 @@ export function useNavigationGuard(guard: (leaving: boolean) => Promise<boolean>
   useLayoutEffect(() => guardNavigation(leaving => latest.current(leaving)), [guardNavigation]);
 }
 
+export async function runNavigationGuards(guards: Set<(leaving: boolean) => Promise<boolean>>, leaving: boolean) {
+  for (const guard of [...guards].reverse()) if (!await guard(leaving)) return false;
+  return true;
+}
+
 export function useEntryOrder<K extends 'games' | 'gallery'>(kind: K, entries?: Entry<K>[]) {
   const { refresh, notify } = useStudio();
   const [change, setChange] = useState<{ source: Entry<K>[]; result: Entry<K>[] }>();
