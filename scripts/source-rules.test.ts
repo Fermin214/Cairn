@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createSourceFile, isImportDeclaration, isStringLiteral, ScriptTarget } from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 const root = join(import.meta.dirname, '..');
@@ -68,6 +69,18 @@ describe('Cairn editing', () => {
 
   it('keeps site source independent of Studio', () => {
     expect(matches(files('site/src', ['.astro', '.ts', '.mjs']), /(?:\bfrom\s*|\bimport\s*\(?\s*)['"][^'"]*(?:[/\\]studio(?:[/\\]|['"])|@cairn\/studio\b)/)).toEqual([]);
+  });
+
+  it('only allows type imports from the shared root in the Studio client', () => {
+    const violations = files('studio/src/client', ['.ts', '.tsx']).flatMap(path => {
+      const file = createSourceFile(path, readFileSync(join(root, path), 'utf8'), ScriptTarget.Latest);
+      return file.statements.flatMap(statement => {
+        if (!isImportDeclaration(statement) || statement.importClause?.isTypeOnly) return [];
+        const module = statement.moduleSpecifier;
+        return isStringLiteral(module) && module.text === '@cairn/shared' ? [`${path}: ${statement.getText(file)}`] : [];
+      });
+    });
+    expect(violations).toEqual([]);
   });
 
   it('keeps removed modules and media paths out of business code', () => {

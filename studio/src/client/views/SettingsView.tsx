@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Camera, FileText, Folder, Gamepad2, MessageSquare } from 'lucide-react';
 import { sectionVisibility } from '@cairn/shared/schemas';
-import { parsePreferences } from '@cairn/shared';
+import { parsePreferences } from '@cairn/shared/preferences';
 import type { Section, Site } from '@cairn/shared';
 import type { Entry, LocalSettings } from '../../contracts.ts';
 import { entryPath, api } from '../api.ts';
