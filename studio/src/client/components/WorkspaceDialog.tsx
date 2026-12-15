@@ -47,13 +47,13 @@ export function WorkspaceDialog({ title, close }: { title: string; close(): void
       </div>}
       {step === 1 && (choice?.site ? <div className="form-stack">
         <TextField label="站点名称" readOnly value={site.name} onChange={() => {}} />
-        <TextField label="公开主站域名" readOnly value={site.url} onChange={() => {}} />
+        <TextField label="自定义域名（选填）" readOnly value={site.url} placeholder="使用 Cloudflare 默认地址" onChange={() => {}} />
         <p className="meta">{site.bilingual ? '中英双语' : '仅中文'}</p>
       </div> : <div className="form-stack">
         <TextField label="站点名称" required value={site.name} onChange={name => setSite({ ...site, name })}
           enterKeyHint="next" />
-        <TextField label="公开主站域名" type="url" value={site.url} onChange={url => setSite({ ...site, url })}
-          placeholder="https://example.com" enterKeyHint="next" />
+        <TextField label="自定义域名（选填）" type="url" value={site.url} onChange={url => setSite({ ...site, url })}
+          placeholder="留空则使用 Cloudflare 默认地址" enterKeyHint="next" />
         <Check label="启用英文版" value={site.bilingual} onChange={bilingual => setSite({ ...site, bilingual })} />
       </div>)}
       {error && <p className="workspace-error" role="alert">{error}</p>}
