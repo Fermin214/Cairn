@@ -133,38 +133,32 @@ const nowItem = z.object({
 
 export const nowSchema = z.array(nowItem);
 
-export const publishedArticleSchema = z.object({
+export const articleSchema = z.object({
   id,
   slug: id,
   category: categoryId,
   date,
-  status: z.literal('published'),
-  title: localized,
+  status: publication,
+  title: translations,
   description: translations.default({}),
   subtitle: localized.optional(),
   cover: text.optional(),
 });
 
-export const articleSchema = z.union([
-  publishedArticleSchema,
-  publishedArticleSchema.extend({ status: z.literal('draft').default('draft'), title: translations }),
-]);
-
-const publishedGameSchema = z.object({
+export const gameSchema = z.object({
   id,
-  title: localized,
+  title: translations,
   year: z.number().int().min(1970).max(9999),
-  status: z.literal('published').default('published'),
+  status: publication,
   goty: z.boolean().default(false),
   gotyQuote: localized.optional(),
-  note: localized,
+  note: translations,
   coverMediaId: id.optional(),
   postId: id.optional(),
   typoChar: text.optional(),
   featured: z.boolean().default(false),
   order: z.number().int().default(0),
 });
-export const gameSchema = z.union([publishedGameSchema, publishedGameSchema.extend({ status: z.literal('draft'), title: translations, note: translations })]);
 
 const frame = z.object({
   mediaId: id,
@@ -173,12 +167,12 @@ const frame = z.object({
   meta: localized.optional(),
 });
 
-export const publishedAlbumSchema = z.object({
+export const albumSchema = z.object({
   id,
   slug: id.refine(value => value !== 'all', 'all is reserved for the photostream'),
-  status: z.literal('published'),
+  status: publication,
   category: categoryId,
-  title: localized,
+  title: translations,
   subtitle: localized.optional(),
   description: translations.default({}),
   date: date.optional(),
@@ -187,20 +181,14 @@ export const publishedAlbumSchema = z.object({
   order: z.number().int().default(0),
 });
 
-export const albumSchema = z.union([
-  publishedAlbumSchema,
-  publishedAlbumSchema.extend({ status: z.literal('draft').default('draft'), title: translations }),
-]);
-
-const publishedNoteSchema = z.object({
+export const noteSchema = z.object({
   id,
   date,
-  status: z.literal('published').default('published'),
-  text: localized,
+  status: publication,
+  text: translations,
   image: frame.optional(),
   sourceId: text.optional(),
 });
-export const noteSchema = z.union([publishedNoteSchema, publishedNoteSchema.extend({ status: z.literal('draft'), text: translations })]);
 
 export const mediaSchema = z.object({
   id,

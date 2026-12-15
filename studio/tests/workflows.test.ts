@@ -305,8 +305,8 @@ it('runs unified CLI commands cleanly with human-readable Chinese output and --j
 it('同批双语稿重试沿用共享分类', async () => {
   const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: true, url: 'https://example.test' } }));
   const [first, second] = store.site().articleCategories;
-  const note = (name: string, locale: string) => ({ name, bytes: Buffer.from(`---\nid: pine\nlocale: ${locale}\ndate: 2026-12-12\n---\n${name}`) });
-  const migration = new ObsidianMigration(new MediaLibrary(store, false), {}, { files: [note('a.md', 'zh'), note('b.md', 'en')] });
+  const note = (name: string, locale: string, body = name) => ({ name, bytes: Buffer.from(`---\nid: pine\nlocale: ${locale}\ndate: 2026-12-12\n---\n${body}`) });
+  const migration = new ObsidianMigration(new MediaLibrary(store, false), {}, { files: [note('a.md', 'zh'), note('b.md', 'en', 'b.md\n\n![[missing.png]]')] });
   const chinese = { path: 'a.md', category: first.id };
   const english = { path: 'b.md', category: second.id };
   const [saved, failed] = await migration.apply([chinese, english]);
@@ -316,6 +316,7 @@ it('同批双语稿重试沿用共享分类', async () => {
   expect(store.get('articles', saved.id)?.data.category).toBe(first.id);
   expect((await migration.apply([{ ...english, category: first.id }]))[0].error).toBeUndefined();
   expect(store.get('articles', saved.id)?.body?.en).toContain('b.md');
+  expect(planPublish(store).issues.join('\n')).toContain('英文正文缺少图片：missing.png');
 });
 
 it('导入图片先分离 URL 片段，指定附件目录可以解决同名歧义', async () => {

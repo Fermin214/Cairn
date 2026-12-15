@@ -107,6 +107,7 @@ export function PublishDialog({ close }: { close(): void }) {
     close();
   }}>
     <div className="form-stack">
+      {!publishing && !!plan?.issues.length && <ul className="rows field-error">{plan.issues.map(issue => <li key={issue}>{issue}</li>)}</ul>}
       {publishing ? <PublishProgressBar progress={progress} /> : editingTarget ? <>
         {accounts?.length ? <>
           <Select label="Cloudflare 账号" options={accounts.map(item => [item.id, item.name] as const)} value={accountId} onChange={setAccountId} />
@@ -132,7 +133,6 @@ export function PublishDialog({ close }: { close(): void }) {
       </> : <>
         <div className="split"><strong>{plan?.target?.worker}</strong><Button className="text-button" disabled={busy} onClick={() => setEditingTarget(true)}>更改发布目标</Button></div>
         {plan?.url && <p className="meta publish-address">{plan.defaultUrl ? '默认地址 ' : ''}{plan.url}</p>}
-        {!!plan?.issues.length && <ul className="rows field-error">{plan.issues.map(issue => <li key={issue}>{issue}</li>)}</ul>}
         {plan?.changes.length ? <ul className="rows publish-list">{plan.changes.map(change =>
           <li key={change.key}><span>{change.label}</span><span className="meta">{labels[change.action]}</span></li>)}</ul>
           : !plan?.issues.length && <p className="meta">没有待发布的变更</p>}

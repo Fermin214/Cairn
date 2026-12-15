@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { posix, relative, resolve, sep } from 'node:path';
 import { parseDocument } from 'yaml';
-import { articleImageIssue, articleSchema, bundleMediaPath, decodeImagePath, imageFilePath, imageReferencePath, localImageReferencePath, markdownReferences, missingImageName, missingImageUrl, missingMarkdownImages, markdownPlainText, parseMarkdown, splitMarkdown } from '@cairn/shared';
+import { articleSchema, bundleMediaPath, decodeImagePath, imageFilePath, imageReferencePath, localImageReferencePath, markdownReferences, missingImageName, missingImageUrl, missingMarkdownImages, markdownPlainText, parseMarkdown, splitMarkdown, videoFilePath } from '@cairn/shared';
 import type { Locale, Media, Reference } from '@cairn/shared';
 import type { LocalSettings, ObsidianImageMatch, ObsidianScanRow } from '../contracts.ts';
 import { assertInsideRoot, hash, identifier, lf, StudioError } from './fs-utils.ts';
@@ -45,7 +45,7 @@ function noteSource(original: string) {
 }
 const privateNote = (metadata: Record<string, unknown>) => metadata.private === true || metadata.publish === false;
 
-type Asset = { path: string; bytes(): Buffer };
+type Asset = { path: string; bytes(): Buffer; size(): number };
 function fileIndex(values: Map<string, Buffer | string>, root?: string, prefix = '') {
   const exact = new Map<string, Asset[]>();
   const names = new Map<string, Asset[]>();
@@ -57,7 +57,8 @@ function fileIndex(values: Map<string, Buffer | string>, root?: string, prefix =
   }
   for (const [path, value] of values) {
     if (!scopedPath(path)) continue;
-    const asset: Asset = { path, bytes: () => Buffer.isBuffer(value) ? value : readFileSync(assertInsideRoot(root!, realpathSync(value))) };
+    const asset: Asset = { path, bytes: () => Buffer.isBuffer(value) ? value : readFileSync(assertInsideRoot(root!, realpathSync(value))),
+      size: () => Buffer.isBuffer(value) ? value.length : statSync(value, { throwIfNoEntry: false })?.size ?? 0 };
     add(exact, path, asset);
     if (prefix && path.startsWith(prefix)) add(exact, path.slice(prefix.length), asset);
     add(names, posix.basename(path), asset);
@@ -127,13 +128,15 @@ export class ObsidianMigration {
   private vaultIndex?: ReturnType<typeof fileIndex>;
   private readonly shelf = new Map<string, Buffer>();
   private readonly attachmentChoices = new Map<string, Map<number, Asset>>();
-  private readonly importedImages = new Map<string, Media>();
+  private readonly importedMedia = new Map<string, Media>();
+  private readonly r2Enabled: boolean;
   private readonly appliedCategories = new Map<string, string>();
 
   private readonly library: MediaLibrary;
 
   constructor(library: MediaLibrary, settings: LocalSettings, input: MigrationInput) {
     this.library = library;
+    this.r2Enabled = !!settings.r2;
     const store = library.store;
     const articles = store.list('articles');
     const slugs = new Map(articles.map(({ data }) => [data.slug, data.id]));
@@ -233,6 +236,7 @@ export class ObsidianMigration {
         if (ref.kind !== 'image') continue;
         const raw = localImageReferencePath(ref.target);
         const image: ObsidianImageMatch = { id: ref.start, line: ref.line, name: raw ?? imageReferencePath(ref.target), alt: ref.label, state: 'missing' };
+        if (videoFilePath(image.name)) image.video = true;
         match.image = image;
         match.asset = undefined;
         images.push(image);
@@ -261,8 +265,13 @@ export class ObsidianMigration {
         if (found.length > 1) image.state = 'ambiguous';
         if (found.length === 1) {
           match.asset = found[0];
-          image.preview = true;
+          image.preview = !image.video;
           if (image.state !== 'suggested') image.state = 'matched';
+          if (image.video) {
+            const warnings = [!this.library.ffmpeg && '需要安装 FFmpeg 才能导入视频',
+              !this.r2Enabled && found[0].size() > 25 * 1024 * 1024 && '原视频超过 25 MiB，发布前请留意转码后的大小或启用 R2'];
+            image.warning = warnings.filter(Boolean).join('。') || undefined;
+          }
         }
       }
       row.images = images;
@@ -274,12 +283,13 @@ export class ObsidianMigration {
     if (choice) {
       const match = this.notes.get(choice.path)?.references.find(({ ref }) => ref.kind === 'image' && ref.start === choice.reference);
       if (!match || files.length !== 1) throw new StudioError(400, '请选择要替换的图片');
-      const name = localImageReferencePath(match.ref.target);
-      if (!name) throw new StudioError(400, '此图片引用超出可导入范围，请在正文中替换');
+      if (!localImageReferencePath(match.ref.target)) throw new StudioError(400, '此媒体引用超出可导入范围，请在正文中替换');
+      const file = files[0];
+      if (videoFilePath(match.ref.target) !== videoFilePath(file.name)) throw new StudioError(400, '请选择与引用类型相同的文件');
       const selections = this.attachmentChoices.get(choice.path) ?? new Map<number, Asset>();
-      selections.set(choice.reference, { path: name, bytes: () => files[0].bytes });
+      selections.set(choice.reference, { path: file.name, bytes: () => file.bytes, size: () => file.bytes.length });
       this.attachmentChoices.set(choice.path, selections);
-    } else for (const [path, bytes] of uploadedFiles(files)) if (imageFilePath(path)) this.shelf.set(path, bytes);
+    } else for (const [path, bytes] of uploadedFiles(files)) if (imageFilePath(path) || videoFilePath(path)) this.shelf.set(path, bytes);
     this.matchImages();
   }
 
@@ -289,7 +299,7 @@ export class ObsidianMigration {
     return { name: match.asset.path, bytes: match.asset.bytes() };
   }
 
-  async apply(items: { path: string; category?: string; date?: string; slug?: string }[], acceptSuggestions = false) {
+  async apply(items: { path: string; category?: string; date?: string; slug?: string }[], acceptSuggestions = false, draft = false) {
     if (this.busy) throw new StudioError(409, '正在写入这批稿件');
     this.busy = true;
     const store = this.library.store;
@@ -360,24 +370,22 @@ export class ObsidianMigration {
             }
             if (asset && (image?.state === 'matched' || acceptSuggestions && image?.state === 'suggested')) {
               const bytes = asset.bytes();
-              const digest = hash(bytes);
+              const digest = `${image.video ? 'video' : 'image'}:${hash(bytes)}`;
               try {
-                const media = this.importedImages.get(digest) ?? (await this.library.image(bytes)).data;
-                this.importedImages.set(digest, media);
+                const media = this.importedMedia.get(digest) ?? (await this.library.import(bytes, asset.path)).data;
+                this.importedMedia.set(digest, media);
                 target = bundleMediaPath(media.file);
               } catch (error) {
-                if (!(error instanceof StudioError) || error.statusCode !== 400) throw error;
+                if (image.video || !(error instanceof StudioError) || error.statusCode !== 400) throw error;
               }
             }
+            if (image?.video && !target) throw new StudioError(400, `未匹配到视频「${image.name}」，请选择视频文件`);
             if (ref.kind !== 'embed') body = replaceReference(body, ref, target);
-          }
-          if (entry?.data.status === 'published' && articleImageIssue(body, row.locale)) {
-            throw new StudioError(400, '补齐原稿的图片后再更新已发布文章');
           }
           const subtitle = localized(note.metadata.subtitle, row.locale);
           const description = localized(note.metadata.description ?? note.metadata.summary, row.locale);
           const data = { slug: resolvedSlug, date: item.date ?? row.date, ...entry?.data, category,
-            status: entry?.data.status ?? 'draft', title: { ...entry?.data.title, [row.locale]: row.title },
+            status: entry?.data.status ?? (draft ? 'draft' : 'published'), title: { ...entry?.data.title, [row.locale]: row.title },
             subtitle: subtitle ? { ...entry?.data.subtitle, [row.locale]: subtitle } : entry?.data.subtitle,
             description: { ...entry?.data.description, [row.locale]: description || undefined } };
           store.save('articles', resolvedSlug, { data, body: { [row.locale]: body } }, undefined, { [row.locale]: note.frontmatter });

@@ -2,7 +2,7 @@ import { existsSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import {
-  aboutSchema, albumSchema, articleImageIssue, articleSchema, bundleFiles, ContentValidationError, gameSchema, locales, localize,
+  albumSchema, articleSchema, bundleFiles, ContentValidationError, gameSchema, locales, localize,
   loadContent, mediaReferences, mediaSchema, noteSchema, nowSchema, parseBundle, parseContent, siteSchema, splitMarkdown, writeBundleFile,
 } from '@cairn/shared';
 import type { Site } from '@cairn/shared';
@@ -45,7 +45,7 @@ export class ContentStore {
 
   path(path: string) { return assertInsideRoot(this.root, path); }
 
-  publicContent() { return this.remember('public-content', () => loadContent(this.root)); }
+  previewContent() { return this.remember('preview-content', () => loadContent(this.root, { preview: true })); }
 
   remember<T>(key: string, read: () => T): T {
     if (!this.cached) return read();
@@ -210,14 +210,6 @@ export class ContentStore {
       if (!categories.some(category => category.id === data.category)) throw new StudioError(400, '所选分类已不存在，请重新选择');
       if (existsSync(this.path(file)) && data.slug !== key) throw new StudioError(400, '请使用重命名修改自定义链接');
       if (data.slug !== key && existsSync(this.path(contentPath(kind, data.slug)))) throw new StudioError(400, '自定义链接已被使用，请换一个');
-    }
-    if (isWritingCollection(kind) && data && 'status' in data && data.status === 'published') {
-      const existing = this.get(kind, key)?.body;
-      const body = aboutSchema.parse(Object.fromEntries(locales.map(locale => [locale, markdownBody(input.body?.[locale] ?? existing?.[locale] ?? '').trim() || undefined])));
-      if (kind === 'articles') for (const locale of this.site().bilingual ? locales : [body.zh ? 'zh' : 'en'] as const) {
-        const issue = articleImageIssue(body[locale] ?? '', locale);
-        if (issue) throw new StudioError(400, `${key}：${issue}`);
-      }
     }
     if (isWritingCollection(kind) || isWritingPage(kind)) {
       const destination = isWritingCollection(kind) && data && 'slug' in data ? data.slug as string : key;

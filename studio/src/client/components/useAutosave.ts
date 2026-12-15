@@ -9,7 +9,8 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
   enqueue: (write: () => Promise<boolean>) => Promise<boolean> = write => write(),
   save?: (entry: Entry<K>, previous: Entry<K>, baseRevision?: string) => Promise<Entry<K>>,
   incomplete?: (entry: Entry<K>) => boolean,
-  onReload?: (entry: Entry<K>) => void) {
+  onReload?: (entry: Entry<K>) => void,
+  hasPendingRow?: (entry: Entry<K>, stored: Entry<K>) => boolean) {
   const { notify, refresh } = useStudio();
   const [entry, render] = useState(initial);
   const [status, setStatus] = useState<SaveStatus>('saved');
@@ -79,7 +80,7 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
           blocked.current = false;
           setConflict(false);
           const edited = changed();
-          if (!edited && !incomplete?.(current.current)) replace(stored);
+          if (!edited && !incomplete?.(current.current) && !hasPendingRow?.(current.current, stored)) replace(stored);
           else setStatus(edited ? 'pending' : 'saved');
           refresh();
           return true;

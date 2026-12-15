@@ -139,7 +139,7 @@ export class Preview {
       const requestedDraft = url.searchParams.get('cairn-draft');
       const path = url.pathname.endsWith('/') ? url.pathname : `${url.pathname}/`;
       const draft = requestedDraft && (requestedDraft === path || path.startsWith('/assets/')) ? draftEntryFor(requestedDraft) : undefined;
-      const content = draft ? loadContent(store.root, { draft }) : store.publicContent();
+      const content = draft ? loadContent(store.root, { draft, preview: true }) : store.previewContent();
       const allowDraftRoute = draft && requestedDraft && (!requestedDraft.startsWith('/en/') || content.site.bilingual)
         ? requestedDraft : undefined;
       const studioCanvas = /^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/.test(url.searchParams.get('cairn-studio') ?? '');

@@ -203,7 +203,7 @@ input[type="checkbox"] { inline-size: 16px; block-size: 16px; flex: none; accent
 .form-stack, .settings-stack { display: grid; gap: 17px; }
 .settings-stack { gap: 34px; }
 .field { display: grid; gap: 5px; align-content: start; min-width: 0; color: var(--ink-muted); }
-:is(.field > :is(input, select, textarea), .prefixed-input, .article-search input, .inline-copy-edit > input, .nav-setting > input:not([type="checkbox"])) {
+:is(.field > :is(input, select), .prefixed-input, .article-search input, .inline-copy-edit > input, .nav-setting > input:not([type="checkbox"])) {
   width: 100%;
   min-width: 0;
   min-height: 38px;
@@ -217,15 +217,16 @@ input[type="checkbox"] { inline-size: 16px; block-size: 16px; flex: none; accent
 :is(.nav-setting > input:not([type="checkbox"]), .now-edit-row .field > :is(input, select), .whisper-row .field > input, .link-edit-row .field > :is(input, select)) {
   border-block-end-color: transparent;
 }
-:is(.field > :is(input, select, textarea), .prefixed-input, .article-search input, .inline-copy-edit > input, .nav-setting > input:not([type="checkbox"])):hover {
+:is(.field > :is(input, select), .prefixed-input, .article-search input, .inline-copy-edit > input, .nav-setting > input:not([type="checkbox"])):hover {
   border-block-end-color: var(--ink-faint);
 }
-:is(.field > :is(input, select, textarea), .article-search input, .inline-copy-edit > input, .nav-setting > input:not([type="checkbox"])):focus, .prefixed-input:focus-within {
+:is(.field > :is(input, select), .article-search input, .inline-copy-edit > input, .nav-setting > input:not([type="checkbox"])):focus, .prefixed-input:focus-within {
   outline: none;
   border-block-end-color: var(--accent);
 }
 .article-search input { appearance: none; padding-inline-end: 38px; }
-.field textarea { resize: vertical; background: var(--sidebar); padding: 8px 9px; border-radius: var(--radius-xs) var(--radius-xs) 0 0; }
+.field > textarea { width: 100%; min-width: 0; resize: vertical; color: var(--ink); border: 1px solid var(--border); background: var(--bg); padding: 6px 9px; line-height: 1.5; border-radius: var(--radius-xs); }
+.field > textarea:focus { outline: none; border-color: var(--accent); }
 .visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .prefixed-input { display: flex; align-items: baseline; gap: 2px; }
 .prefixed-input span { flex: none; color: var(--ink-faint); }
@@ -746,7 +747,9 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .import-row > .meta { padding-inline-start: 24px; }
 .import-row > .field { margin: 8px 0 0 24px; max-width: 230px; }
 .import-counts { gap: 10px 20px; }
-.batch-articles { margin-block-end: 12px; }
+.batch-articles { margin-block-end: 12px; flex-wrap: wrap; }
+.row-actions { flex-wrap: nowrap; gap: 4px; }
+.row-draft { white-space: nowrap; color: var(--ink-muted); }
 
 :root { --form-label-gap: 5px; --form-field-gap: 17px; --form-section-gap: 34px; }
 .field { gap: var(--form-label-gap); }
@@ -793,8 +796,11 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .import-slug-input:focus-within { border-bottom-color: var(--accent); }
 .import-slug-input span { color: var(--ink-faint); user-select: none; }
 .import-slug-input input { border: 0; background: transparent; padding: 2px 3px; min-inline-size: 110px; max-inline-size: 220px; font: inherit; color: var(--ink); outline: 0; }
-.import-inline-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; margin: 8px 0 0 24px; }
-.import-inline-fields > .field { margin: 0; min-inline-size: 140px; flex: 0 1 190px; }
+.import-row-main { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.import-row-main > .check { flex: 1 1 11rem; min-width: 0; }
+.import-row > details { margin-block-start: 5px; }
+.import-row summary { cursor: pointer; color: var(--ink-muted); }
+.import-row details :is(.import-slug-row, .import-thumb-strip, .import-image-issues) { margin-inline-start: 0; }
 .import-thumb-strip { display: flex; align-items: center; gap: 8px; overflow-x: auto; padding: 6px 0 4px; margin-inline-start: 24px; scrollbar-width: thin; }
 .import-thumb-item { position: relative; flex: none; inline-size: 56px; block-size: 42px; border: 1px solid var(--border); border-radius: var(--radius-xs); overflow: hidden; background: var(--surface); padding: 0; cursor: pointer; }
 .import-thumb-item img { inline-size: 100%; block-size: 100%; object-fit: cover; }

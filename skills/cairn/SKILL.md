@@ -20,7 +20,7 @@ description: 用户要用 Cairn 建个人网站、编辑站点内容与外观、
   - 站点文案：`{"kind":"site","field":"author"|"greeting"|"description"|"homeRecentWriting"|"homeRecentGames"|"homeFeaturedAlbums","locale":"zh"|"en"}`
   - 文章文字：`{"kind":"articles","id":"文章ID","field":"title"|"subtitle"|"description","locale":"zh"|"en"}`
   - 全站外观：`{"kind":"theme","field":"appearance"}`
-- 导入旧稿用 `import --source <目录>`，先扫描核对清单，加 `--apply` 才写入。已绑定 Obsidian 库时可用 `import-notes` 列出笔记。
+- 导入旧稿用 `import --source <目录>`，先扫描核对清单，加 `--apply` 才写入。导入的稿件默认纳入下次发布。已绑定 Obsidian 库时可用 `import-notes` 列出笔记，DSH 的 `import-notes` 支持 `draft: true` 导入为草稿。
 - 文章、影集修改网址时用 `rename <类别> <旧slug> --input` 传入包含新 `slug` 的 JSON。Cairn 会同步引用并保留旧网址跳转。
 
 ## 个人偏好
@@ -29,6 +29,6 @@ description: 用户要用 Cairn 建个人网站、编辑站点内容与外观、
 
 ## 发布
 
-助手用 `publish plan` 或 DSH 的 `publish-plan` 查看全站变更。作者在概览页发布，或在交互终端运行 `publish login` 连接 Cloudflare，再用 `publish run` 核对变更并输入 Worker 名称确认。首次可用 `--worker` 和 `--account` 指定目标。稿件的「草稿 / 公开」状态决定发布范围。
+助手用 `publish plan` 或 DSH 的 `publish-plan` 查看全站变更。作者在概览页发布，或在交互终端运行 `publish login` 连接 Cloudflare，再用 `publish run` 核对变更并输入 Worker 名称确认。首次可用 `--worker` 和 `--account` 指定目标。`status: "draft"` 暂缓发布，非草稿稿件缺少必填内容时预检会列出缺项。
 
 结束时用 `preview --stop` 关闭 CLI 启动的预览。

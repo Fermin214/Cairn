@@ -1,8 +1,10 @@
 import { Trash2 } from 'lucide-react';
 import type { Entry } from '../../contracts.ts';
 import { useEntryAction } from './useEntryAction.ts';
+import { api, entryPath } from '../api.ts';
+import { useStudio } from '../context.ts';
 import { useState } from 'react';
-import { Button, Modal, Tabs } from './ui.tsx';
+import { Button, Check, Modal } from './ui.tsx';
 
 export function DeleteButton({ title, remove, disabled, published, r2, icon = false }: {
   title: string; remove(): void; disabled?: boolean; published?: boolean; r2?: boolean; icon?: boolean;
@@ -22,8 +24,22 @@ export function Publication({ status }: { status: 'draft' | 'local' | 'published
   return status === 'draft' ? <span className="meta">草稿</span> : null;
 }
 
-export function PublicationSwitch({ value, onChange }: { value: 'draft' | 'published'; onChange(value: 'draft' | 'published'): void }) {
-  return <Tabs label="公开状态" items={[[ 'draft', '草稿'], ['published', '公开']]} value={value} onChange={onChange} />;
+export function DraftCheck({ value, onChange }: { value: 'draft' | 'published'; onChange(value: 'draft' | 'published'): void }) {
+  return <Check label="草稿" value={value === 'draft'} onChange={checked => onChange(checked ? 'draft' : 'published')} />;
+}
+
+export function RowDraft({ entry, disabled }: { entry: Entry<'articles' | 'gallery' | 'games' | 'notes'>; disabled?: boolean }) {
+  const { notify, refresh } = useStudio();
+  const [busy, setBusy] = useState(false);
+  const draft = entry.data.status === 'draft';
+  return <Button className="text-button row-draft" disabled={busy || disabled} onClick={async () => {
+    setBusy(true);
+    try {
+      await api(entryPath(entry.kind, entry.key), 'PUT', { data: { ...entry.data, status: draft ? 'published' : 'draft' }, baseRevision: entry.revision });
+      refresh();
+    } catch (error) { notify((error as Error).message, true); }
+    finally { setBusy(false); }
+  }}>{draft ? '移出草稿' : '设为草稿'}</Button>;
 }
 
 export function RowDelete({ entry, title, after }: { entry: Entry; title: string; after?(): void }) {

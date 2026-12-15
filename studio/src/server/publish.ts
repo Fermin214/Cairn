@@ -16,7 +16,7 @@ import { hash, readText, StudioError, writeJson } from './fs-utils.ts';
 import { readSettings } from './local-settings.ts';
 import { mediaFile, mediaKey, r2Client, type MediaLibrary } from './media.ts';
 import { publishError, recordPublish } from './publish-log.ts';
-import { ContentStore, revisionSchema } from './store.ts';
+import { ContentStore, markdownBody, revisionSchema } from './store.ts';
 import { validateThemeFile } from './theme-colors.ts';
 import { validationMessage } from './validation.ts';
 
@@ -40,12 +40,13 @@ export function describeChange(entry: Entry): PendingChange & { kind: Kind } {
   const { kind, key, data } = entry;
   if (kind === 'now' || kind === 'site' || kind === 'about' || kind === 'projects') return { kind, key, label: pageLabels[kind], draft: false };
   const label = 'title' in data ? localize(data.title, 'zh') : 'text' in data ? localize(data.text, 'zh') : data.file;
-  return { kind, key, label: label || (kind === 'gallery' ? '未命名影集' : '未命名文章'), draft: 'status' in data && data.status === 'draft' };
+  const names = { articles: '未命名文章', gallery: '未命名影集', games: '未命名游戏', notes: '无内容动态', media: key };
+  return { kind, key, label: label || names[kind], draft: 'status' in data && data.status === 'draft' };
 }
 
 export function validate(store: ContentStore) {
   return store.remember('validate', () => {
-    const content = store.publicContent();
+    const content = loadContent(store.root);
     const entries = [store.get('site', 'index')!, store.get('now', 'index')!, ...writingPages.map(kind => store.get(kind, 'index')!),
       ...collections.flatMap(kind => store.list(kind))];
     const publicEntries = new Set(['site/index', ...(content.now.length ? ['now/index'] : []),
@@ -56,6 +57,17 @@ export function validate(store: ContentStore) {
 }
 
 function publicInput(store: ContentStore, freeze = false) {
+  const issues = (['articles', 'gallery', 'games', 'notes'] as const).flatMap(kind => store.list(kind)).flatMap(entry => {
+    if (entry.data.status === 'draft') return [];
+    const missing = entry.kind === 'articles' || entry.kind === 'gallery' ? [
+      !localize(entry.data.title, 'zh') && '标题',
+      !Object.values(entry.body ?? {}).some(text => markdownBody(text).trim()) && '正文',
+    ] : entry.kind === 'games' ? [!localize(entry.data.title, 'zh') && '名称', !localize(entry.data.note, 'zh') && '短评']
+      : [!localize(entry.data.text, 'zh') && '内容'];
+    const fields = missing.filter(Boolean).join('、');
+    return fields ? [`${describeChange(entry).label}（${entry.key}）缺少${fields}，请补全或勾为草稿`] : [];
+  });
+  if (issues.length) throw new StudioError(400, issues.join('\n'));
   const content = loadContent(store.root);
   validateThemeFile(store.root);
   const items: Record<string, string> = {};
@@ -137,7 +149,7 @@ export function planPublish(store: ContentStore, requested?: PublishTarget): Pub
         action: items[key] === undefined ? 'remove' as const : before[key] === undefined ? 'add' as const : 'update' as const }));
     return { ...base, contentDigest, changes, issues: [] };
   } catch (error) {
-    return { ...base, contentDigest: '', changes: [], issues: [validationMessage(error, store.root) ?? (error as Error).message] };
+    return { ...base, contentDigest: '', changes: [], issues: (validationMessage(error, store.root) ?? (error as Error).message).split('\n') };
   }
 }
 

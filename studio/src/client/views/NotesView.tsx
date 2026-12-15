@@ -1,12 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ImagePlus, Trash2, X } from 'lucide-react';
 import type { Note } from '@cairn/shared';
 import type { Entry, MoeriseNote } from '../../contracts.ts';
 import { api, entryPath, importSingleMedia } from '../api.ts';
 import { useData, useDataState, useEntries, useEntrySelection, useStudio } from '../context.ts';
 import { DateField } from '../components/DateField.tsx';
-import { Publication, PublicationSwitch } from '../components/EntryControls.tsx';
-import { MediaPickerModal, MediaThumb } from '../components/MediaPickerModal.tsx';
+import { DraftCheck, Publication, RowDraft } from '../components/EntryControls.tsx';
+import { imageFiles, MediaPickerModal, MediaThumb } from '../components/MediaPickerModal.tsx';
 import { Button, Check, Header, Language, Localized, newKey, optionalText, SaveConflict, SaveState, showText, today, TranslateButton, useLanguageChoice } from '../components/ui.tsx';
 import { useAutosave } from '../components/useAutosave.ts';
 import { useNavigationGuard } from '../context.ts';
@@ -29,28 +29,36 @@ function NoteEditor({ initial, close, quick = false }: { initial: Entry<'notes'>
   const { notify, bilingual, refresh } = useStudio();
   const [locale, language] = useLanguageChoice(bilingual);
   const [picker, setPicker] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [preview, setPreview] = useState<string>();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const uploading = !!preview;
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
   const action = useEntryAction();
   const { data } = entry;
   const update = (value: Partial<Note>) => setEntry(previous => ({ ...previous, data: { ...previous.data, ...value } }));
+  const empty = data.status === 'published' && !optionalText(data.text) && !data.image;
   const save = async () => {
     if (!quick) { if (!uploading && await pending.flush()) close(); return; }
-    if ((data.status === 'published' && !optionalText(data.text)) || action.busy || uploading) return;
+    if (empty || action.busy || uploading) return;
     void action.save<'notes'>(prepare(entry), () => setEntry(() => newNote()));
   };
   useNavigationGuard(leaving => quick ? Promise.resolve(true) : pending.flush(leaving));
   const image = data.image && media?.find(({ data: item }) => item.id === data.image?.mediaId)?.data;
-  const setImage = (mediaId: string) => update({ image: { mediaId, title: data.image?.title ?? {} } });
+  const setImage = (mediaId: string) => setEntry(previous => ({ ...previous, data: { ...previous.data,
+    image: { mediaId, title: previous.data.image?.title ?? {} } } }));
+  async function uploadImage(file: File) {
+    if (uploading) return;
+    setPreview(URL.createObjectURL(file));
+    try { const item = await importSingleMedia(file); setImage(item.id); refresh(); }
+    catch (error) { notify((error as Error).message, true); }
+    finally { setPreview(undefined); }
+  }
   return <section className={`quick-composer${quick ? '' : ' composer-inline'}`}
-    onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={async event => {
+    onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={event => {
       const file = [...event.dataTransfer.files].find(file => file.type.startsWith('image/'));
       if (!file) return;
       event.preventDefault();
-      if (uploading) return;
-      setUploading(true);
-      try { const item = await importSingleMedia(file); setImage(item.id); refresh(); }
-      catch (error) { notify((error as Error).message, true); }
-      finally { setUploading(false); }
+      void uploadImage(file);
     }}>
     <Language.Provider value={locale}>
       <form className="form-stack" {...pending.composition} onSubmit={event => { event.preventDefault(); void save(); }} onKeyDown={event => {
@@ -59,19 +67,22 @@ function NoteEditor({ initial, close, quick = false }: { initial: Entry<'notes'>
         <textarea className="composer-text" aria-label="动态内容" rows={2} placeholder={quick ? '写点此刻的想法……' : undefined}
           value={data.text[locale] ?? ''} onChange={event => update({ text: { ...data.text, [locale]: event.target.value } })} />
         <TranslateButton visible={locale === 'en'} text={data.text.zh} translation={data.text.en} onResult={en => update({ text: { ...data.text, en } })} />
-        {data.image && <div className="composer-image"><MediaThumb media={image} />
+        {preview ? <div className="composer-image"><img className="media-thumb" src={preview} alt="" /><span className="meta" role="status">正在上传…</span></div>
+        : data.image && <div className="composer-image"><MediaThumb media={image} />
           <Localized label="配图说明" hideLabel placeholder="配图说明" value={data.image.title} onChange={title => update({ image: { ...data.image!, title } })} />
           <Button className="text-button icon-button" title="移除配图" aria-label="移除配图" onClick={() => update({ image: undefined })}><X size={17} /></Button>
         </div>}
         <div className="composer-bar">
-          <Button className="text-button icon-button" title="配图" aria-label="配图" onClick={() => setPicker(true)} disabled={uploading}><ImagePlus size={19} aria-hidden="true" /></Button>
+          <input ref={fileInput} type="file" accept={imageFiles} hidden onChange={event => {
+            const file = event.currentTarget.files?.[0]; event.currentTarget.value = '';
+            if (file) void uploadImage(file);
+          }} />
+          <Button className="text-button icon-button" title="配图" aria-label="配图" onClick={() => fileInput.current?.click()} disabled={uploading}><ImagePlus size={19} aria-hidden="true" /></Button>
+          <Button className="text-button" onClick={() => setPicker(true)} disabled={uploading}>从媒体库选择</Button>
           <DateField label="日期" value={data.date} onChange={date => update({ date })} />
           <div className="composer-actions">{language}
-            <PublicationSwitch value={data.status} onChange={status => {
-              if (status === 'published' && !optionalText(data.text)) { notify('公开前请填写动态内容', true); return; }
-              update({ status });
-            }} />
-            {quick ? <Button type="submit" primary disabled={(data.status === 'published' && !optionalText(data.text)) || action.busy || uploading}>保存</Button> : <>
+            <DraftCheck value={data.status} onChange={status => update({ status })} />
+            {quick ? <Button type="submit" primary disabled={empty || action.busy || uploading}>保存</Button> : <>
               <SaveConflict {...pending} /><SaveState status={uploading ? 'saving' : pending.status} retry={() => void pending.flush()} />
               <Button type="submit" disabled={uploading}>完成</Button></>}
           </div>
@@ -141,9 +152,9 @@ export function NotesView() {
     }}><span className="row-with-image note-row">
         {item.data.image && <MediaThumb media={media?.find(entry => entry.data.id === item.data.image?.mediaId)?.data} />}
         <span>{showText(item.data.text)}</span></span><span className="row-meta"><span>{item.data.date}</span><Publication status={item.data.status} /></span>
-      </button><Button className="icon-button text-button row-delete" aria-label={`删除${showText(item.data.text)}`} title="删除" onClick={() => remove(item)}>
+      </button><div className="actions row-actions"><RowDraft entry={item} /><Button className="icon-button text-button row-delete" aria-label={`删除${showText(item.data.text)}`} title="删除" onClick={() => remove(item)}>
         <Trash2 size={17} aria-hidden="true" />
-      </Button></div>}</li>)}</ul>
+      </Button></div></div>}</li>)}</ul>
     {shown?.length === 0 && <p className="empty">没有匹配的动态</p>}
   </>;
 }

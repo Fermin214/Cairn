@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Input, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client';
+import cairnSvg from '../icon.svg';
 import { buildStudioSwitchUrl, mapStudioHashToPreviewRoute } from './client-helpers.ts';
 import type { CairnViewState, DshSidebarRight, StudioPreviewEntry } from './client-helpers.ts';
 
@@ -9,6 +10,8 @@ export const CAIRN_ROW_CONFIG_KEY = 'cairn-dsh-plugin#cairn';
 export const CAIRN_TAB_ID = 'cairn-dsh-plugin/preview';
 export const CAIRN_TAB_KIND = 'cairn';
 const workbenchTitle = 'Cairn 工作台';
+const workbenchPanel = 'cairn-workbench';
+const cairnPaths = [...cairnSvg.matchAll(/<path d="([^"]+)"/g)].map(([, path]) => path);
 
 type QuoteSummary = {
   label: string;
@@ -104,11 +107,11 @@ type ActivationProps = {
 };
 
 type SidebarPaneProps = {
-  sessionId: string;
+  sessionId?: string;
   callApi: (action: string, payload?: Record<string, unknown>) => Promise<Record<string, unknown>>;
   getStatus: ConfigPageProps['getStatus'];
   shareToComposer: (sessionId: string | undefined, selection: CairnSelection) => boolean;
-  useTabInfo: () => { tab: { visible: boolean } };
+  visible?: boolean;
 };
 
 const apiRoute = () => new URL('api/cairn', typeof document !== 'undefined' ? document.baseURI : 'http://127.0.0.1/').href;
@@ -251,12 +254,17 @@ function CairnActivationDialog(props: ActivationProps) {
 const toolbar = { display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' } as const;
 const embedded = { flex: 1, width: '100%', minHeight: 0, border: '1px solid var(--dsw-alias-border-default)', borderRadius: 6 } as const;
 
-function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useTabInfo }: SidebarPaneProps) {
+function CairnConversationPane({ useTabInfo, ...props }: SidebarPaneProps & { useTabInfo(): { tab: { visible: boolean } } }) {
   const { tab } = useTabInfo();
-  const visible = useRef(tab.visible);
-  visible.current = tab.visible;
+  return <CairnSidebarPane {...props} visible={tab.visible} />;
+}
+
+function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visible = true }: SidebarPaneProps) {
+  const isVisible = useRef(visible);
+  isVisible.current = visible;
+  const defaultMode = sessionId ? 'preview' : 'studio';
   const composing = useRef(false);
-  const [mode, setMode] = useState<'preview' | 'studio'>('preview');
+  const [mode, setMode] = useState<'preview' | 'studio'>(defaultMode);
   const [studioFrame, setStudioFrame] = useState<string>();
   const studio = useRef<HTMLIFrameElement>(null);
   const studioLocation = useRef<string>(undefined);
@@ -273,7 +281,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
   const attemptedQuote = useRef<number>(undefined);
   const scope = useRef(0);
   const view = useRef<CairnViewState>(null);
-  const canQuote = () => visible.current && !document.hidden && document.hasFocus() && !composing.current;
+  const canQuote = () => !!sessionId && isVisible.current && !document.hidden && document.hasFocus() && !composing.current;
 
   function syncSelection(next: CairnSelection | null) {
     const previous = shared.current;
@@ -308,7 +316,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
 
   function forget() {
     syncSelection(null);
-    setMode('preview'); setStudioFrame(undefined); studioLocation.current = undefined;
+    setMode(defaultMode); setStudioFrame(undefined); studioLocation.current = undefined;
     studioKey.current = undefined;
     lastPreviewDestination.current = undefined;
     studioEntryHash.current = undefined;
@@ -434,7 +442,9 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
         const lost = previous?.studioUrl && previous.studioUrl !== status.studioUrl;
         if (!previous || changed || !previous.ready || lost && !attempted) {
           attempted = true;
-          await task(() => showPreview());
+          await task(async () => {
+            if (await showPreview() && !sessionId && connection.current?.studioUrl) setStudioFrame(connection.current.studioUrl);
+          });
         } else if (status.running) attempted = false;
       } catch (error) { if (mounted) setError((error as Error).message); }
       finally { if (mounted) timer = setTimeout(poll, 1400); }
@@ -484,13 +494,16 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, useT
   </div>;
 }
 
+function CairnIcon({ size = 16 }: { size?: number }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.15}
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {cairnPaths.map(path => <path key={path} d={path} vectorEffect="non-scaling-stroke" />)}
+  </svg>;
+}
+
 function CairnHeaderButton({ open }: { open: () => void }) {
   return <Button size="sm" variant="ghost" title="打开 Cairn 工作台" aria-label="打开 Cairn 工作台" style={{ flexShrink: 0 }} onClick={open}>
-    <svg width="18" height="18" viewBox="9 6 18 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <rect x="11" y="23" width="14" height="5" rx="2.5" />
-      <rect x="13" y="16" width="10" height="4.5" rx="2.25" />
-      <circle cx="18" cy="10.5" r="2.75" />
-    </svg>
+    <CairnIcon size={16} />
   </Button>;
 }
 
@@ -542,7 +555,7 @@ export function apply(ctx: ClientContext) {
         commandId: 'cairn.open',
         order: 25,
         title: () => '打开 Cairn 站点预览',
-        description: () => '侧栏预览与完整工作台切换、多提案对比及页面点选',
+        description: () => '在会话旁切换站点预览和工作台，点选内容交给助手',
       }],
     }), 'cairn: sidebar tab definition');
 
@@ -561,7 +574,7 @@ export function apply(ctx: ClientContext) {
         getStatus,
         shareToComposer,
       }),
-    }, CairnSidebarPane)), 'cairn: sidebar tab pane');
+    }, CairnConversationPane)), 'cairn: sidebar tab pane');
 
     scope.effect(() => scope.slots!.inject('sidebar.right.pane.tab.title', () => scope.slots!.register({
       name: 'sidebar.right.pane.tab.title',
@@ -570,6 +583,15 @@ export function apply(ctx: ClientContext) {
   });
 
   ctx.inject(['slots'], scope => {
+    scope.effect(() => scope.slots!.inject('sidebar.panellist', () => scope.slots!.register({
+      name: 'sidebar.panellist', id: workbenchPanel, order: 20, label: () => workbenchTitle,
+    }, CairnIcon)), 'cairn: global sidebar entry');
+
+    scope.effect(() => scope.slots!.inject('main', () => scope.slots!.register({
+      name: 'main', key: workbenchPanel,
+      inject: () => ({ callApi: callCairnApi, getStatus, shareToComposer }),
+    }, CairnSidebarPane)), 'cairn: main workbench');
+
     const configProps = () => ({
       getStatus,
       openCairnPreview,

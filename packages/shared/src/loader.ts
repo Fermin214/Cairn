@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
-  aboutSchema, albumSchema, articleSchema, gameSchema, locales, mediaSchema,
+  albumSchema, articleSchema, gameSchema, locales, mediaSchema,
   noteSchema, nowSchema, siteSchema,
 } from './schemas.ts';
 import type { Locale, Media } from './schemas.ts';
@@ -122,7 +122,6 @@ export function loadAllContent(directory = contentDirectory()) {
       if (files.zh === undefined) return [];
       const bundle = parseBundle(entry.name, files);
       const data = parseContent(schema, bundle.data, join(folder, bundleFiles.zh));
-      if (data.status === 'published') parseContent(aboutSchema, { zh: bundle.body.zh.trim() || undefined, en: bundle.body.en.trim() || undefined }, folder);
       return [{ ...data, body: bundle.body, files }];
     });
   const articles = writing('articles', articleSchema);
@@ -146,7 +145,7 @@ export function loadAllContent(directory = contentDirectory()) {
 
 export type DraftEntry = { kind: 'articles' | 'gallery'; slug: string };
 
-export function loadContent(directory = contentDirectory(), { draft }: { draft?: DraftEntry } = {}) {
+export function loadContent(directory = contentDirectory(), { draft, preview = false }: { draft?: DraftEntry; preview?: boolean } = {}) {
   const { site, now, articles, games, gallery, notes, projects, media, about } = loadAllContent(directory);
   const articleIds = unique(articles, entry => entry.id, 'articles');
   const gameIds = unique(games, entry => entry.id, 'games');
@@ -253,7 +252,7 @@ export function loadContent(directory = contentDirectory(), { draft }: { draft?:
       const text = body[locale];
       const tree = markdown[locale];
       if (!text || !tree) continue;
-      if (article.status === 'draft') {
+      if (preview || article.status === 'draft') {
         body[locale] = missingMarkdownImages(tree).reverse().reduce((result, { name, start, end }) =>
           `${result.slice(0, start)}${locale === 'en' ? 'Missing image' : '缺少图片'} · ${name.replace(/[\\`*_[\]<>]/g, '\\$&')}${result.slice(end)}`, text);
       } else {
@@ -269,7 +268,9 @@ export function loadContent(directory = contentDirectory(), { draft }: { draft?:
     if (site.showReadTime) for (const locale of locales) {
       if (documents[locale]) readMinutes[locale] = readingMinutes(documents[locale], locale);
     }
-    return { ...article, body, coverMediaId: coverId(article.cover, `articles/${article.slug}`), title: article.title.zh || article.title.en ? article.title : { zh: '未命名草稿', en: 'Untitled Draft' },
+    const title = article.title.zh || article.title.en ? article.title : article.status === 'draft'
+      ? { zh: '未命名草稿', en: 'Untitled Draft' } : { zh: '未命名文章', en: 'Untitled Article' };
+    return { ...article, body, coverMediaId: coverId(article.cover, `articles/${article.slug}`), title,
       description: articleDescriptions(article.description, documents), readMinutes };
   };
   return {

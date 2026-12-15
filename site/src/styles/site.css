@@ -1899,23 +1899,27 @@ p.missing-media { padding: 12px; text-align: center; }
   }
   .hero-portrait-col,
   .home-hero-grid[data-hero-size="large"] .hero-portrait-col {
-    order: -1;
     justify-self: start;
     align-items: flex-start;
-    width: auto;
+    width: 100%;
+    min-width: 0;
   }
   .hero-portrait-wrap {
-    width: 116px;
-    height: 116px;
+    width: 100%;
+    max-width: 320px;
+    height: auto;
+    aspect-ratio: 1;
     border-radius: var(--radius-lg);
   }
   .home-hero-grid[data-hero-size="compact"] .hero-portrait-wrap {
-    width: 96px;
-    height: 96px;
+    width: 100%;
+    max-width: 240px;
+    height: auto;
   }
   .home-hero-grid[data-hero-size="large"] .hero-portrait-wrap {
-    width: 148px;
-    height: 148px;
+    width: 100%;
+    max-width: none;
+    height: auto;
   }
   .pine-whisper {
     text-align: left;

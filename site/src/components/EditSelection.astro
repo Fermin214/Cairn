@@ -82,27 +82,7 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
       opacity: 0.9;
     }
   }
-  .cairn-selection .cairn-shared-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    min-block-size: 30px;
-    padding: 2px 2px 2px 8px;
-    color: var(--accent);
-    font-weight: 500;
-  }
-  .cairn-selection #cairnSharedLabel {
-    max-inline-size: 180px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .cairn-selection .cairn-clear-btn {
-    min-block-size: 24px;
-    min-inline-size: 24px;
-    padding: 0 6px;
-    color: var(--ink-muted);
-  }
+  .cairn-selection .cairn-share-feedback { padding-inline: 6px; color: var(--accent); }
   .cairn-selection [hidden] { display: none; }
   .cairn-selection-sr {
     position: absolute;
@@ -141,11 +121,7 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
   <span id="cairnPickSep" class="cairn-sep" aria-hidden="true" hidden></span>
   <span id="cairnPickedLabel" class="cairn-picked-label" hidden></span>
   <button type="button" id="cairnShare" class="cairn-share-btn" hidden>{label('交给助手', 'Share')}</button>
-  <span id="cairnSharedChip" class="cairn-shared-chip" hidden>
-    <span class="cairn-sep" aria-hidden="true"></span>
-    <span id="cairnSharedLabel"></span>
-    <button type="button" id="cairnClearShare" class="cairn-clear-btn" aria-label={label('清除已分享选区', 'Clear shared selection')} title={label('清除', 'Clear')}>×</button>
-  </span>
+  <span id="cairnShareFeedback" class="cairn-share-feedback" aria-hidden="true" hidden>{label('已交给助手', 'Shared')}</span>
   <p id="cairnSelectionStatus" role="status" class="cairn-selection-sr"></p>
 </div>
 <script is:inline type="module">
@@ -193,9 +169,7 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
   const pickSep = document.querySelector('#cairnPickSep');
   const pickedLabel = document.querySelector('#cairnPickedLabel');
   const share = document.querySelector('#cairnShare');
-  const sharedChip = document.querySelector('#cairnSharedChip');
-  const sharedLabel = document.querySelector('#cairnSharedLabel');
-  const clearShare = document.querySelector('#cairnClearShare');
+  const feedback = document.querySelector('#cairnShareFeedback');
   const status = document.querySelector('#cairnSelectionStatus');
   const fields = [...document.querySelectorAll('[data-cairn-field]')];
   let composing = false;
@@ -228,25 +202,16 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
     if (pendingScroll) history.replaceState(null, '', location.pathname + location.search);
   }
 
-  const sharedStorageKey = `cairn-shared:${key}`;
-
   function labelForLocale(entry, fallback) {
     if (!entry) return '';
     if (typeof entry === 'string') return entry;
     return entry.labels?.[pageMeta.locale] || entry.label || fallback || '';
   }
 
-  function showSharedChip(label = '') {
-    sharedChip.hidden = !label;
-    sharedLabel.textContent = label;
-    sharedLabel.title = label;
-    if (label) sessionStorage.setItem(sharedStorageKey, label);
-    else sessionStorage.removeItem(sharedStorageKey);
-  }
-  showSharedChip(sessionStorage.getItem(sharedStorageKey) || '');
+  let feedbackTimer;
   const handleExternalClear = detail => {
     if (!detail?.session || detail.session === key) {
-      showSharedChip();
+      feedback.hidden = true;
       status.textContent = messages.cleared;
     }
   };
@@ -272,10 +237,10 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
   }
 
   let selected;
-  let pending = Promise.resolve();
   function toggle(active) {
     pick.setAttribute('aria-pressed', String(active));
     document.documentElement.classList.toggle('cairn-picking', active);
+    if (active) feedback.hidden = true;
     for (const field of fields) if (field.tagName !== 'A') {
       if (active) field.tabIndex = 0;
       else field.removeAttribute('tabindex');
@@ -321,13 +286,14 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
     const field = selected;
     if (!field) return;
     try {
-      await pending;
       if (selected !== field) return;
       const payload = JSON.parse(field.dataset.cairnField);
       const response = await send({ target: payload.target, excerpt: field.textContent?.trim().slice(0, 300) || '' });
       if (response.ok) {
         const label = labelForLocale(payload, field.textContent?.trim().slice(0, 24) || '');
-        showSharedChip(label);
+        feedback.hidden = false;
+        clearTimeout(feedbackTimer);
+        feedbackTimer = setTimeout(() => { feedback.hidden = true; }, 1200);
         status.textContent = `${messages.shared}${messages.sep}${label}`;
         toggle(false);
         pick.focus({ preventScroll: true });
@@ -335,11 +301,5 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
         status.textContent = messages.failed;
       }
     } catch { status.textContent = messages.failed; }
-  });
-  clearShare.addEventListener('click', async () => {
-    pending = pending.then(() => send({ clear: true })).catch(() => {});
-    showSharedChip();
-    status.textContent = messages.cleared;
-    pick.focus();
   });
 </script>

@@ -215,6 +215,11 @@ try {
 
     const mobile = await open({ viewport: { width: 390, height: 844 }, colorScheme, isMobile: true, hasTouch: true });
     await visit(mobile, '/');
+    const heroCopy = await mobile.locator('.hero-copy').boundingBox();
+    const heroPortrait = await mobile.locator('.hero-portrait-wrap').boundingBox();
+    assert(heroCopy && heroPortrait && heroPortrait.y >= heroCopy.y + heroCopy.height);
+    assert(heroPortrait.width >= 240 && heroPortrait.x + heroPortrait.width <= 390);
+    assert(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await capture(mobile, `390-${colorScheme}-home`, true);
     await visit(mobile, '/en/');
     const navTop = (await mobile.locator('.nav-link').first().boundingBox())?.y;

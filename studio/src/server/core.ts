@@ -22,7 +22,7 @@ import { validationMessage } from './validation.ts';
 import { Preview } from './preview.ts';
 import { describeChange, executePublish, planPublish, publishInput, publishTarget, validate } from './publish.ts';
 import { publishLog } from './publish-log.ts';
-import { ContentStore, kinds, revisionSchema, saveSchema } from './store.ts';
+import { ContentStore, kinds, markdownBody, revisionSchema, saveSchema } from './store.ts';
 import { isExampleWorkspace } from './workspace.ts';
 
 export function contentCounts(entries: Entry[]) {
@@ -174,6 +174,7 @@ export class CairnCore {
       const entries = publication?.entries.filter((entry): entry is Entry<Collection> => collections.some(kind => kind === entry.kind))
         ?? collections.flatMap(kind => read(() => store.list(kind), []));
       const plan = read(() => planPublish(store), undefined);
+      for (const issue of plan?.issues ?? []) if (!issues.includes(issue)) issues.push(issue);
       const changes = plan?.changes ?? [];
       const changeKeys = new Set(changes.map(change => change.key));
       const pending: PendingChange[] = plan?.last ? changes.map(change => {
@@ -201,12 +202,13 @@ export class CairnCore {
       const albumDates = new Map<string, string>();
       const recent: Overview['recent'] = [];
       for (const entry of [...entries, aboutEntry, projectsEntry, nowEntry]) {
-        if (!entry || entry.kind === 'media' || (!entry.saved || (entry.kind === 'now' && !entry.data.length) || ((entry.kind === 'about' || entry.kind === 'projects') && !Object.values(entry.body ?? {}).some(body => body.trim())))) continue;
+        if (!entry || entry.kind === 'media' || !entry.saved || (entry.kind === 'now' && !entry.data.length) ||
+          ((entry.kind === 'about' || entry.kind === 'projects') && !Object.values(entry.body ?? {}).some(body => markdownBody(body).trim()))) continue;
         const { kind, key, label, draft } = describeChange(entry);
         const files = store.files(kind, key);
         if (kind === 'now') files.push('site.json');
         const updatedAt = Math.max(...files.map(file => statSync(store.path(file), { throwIfNoEntry: false })?.mtimeMs ?? 0));
-        if (kind === 'gallery') albumDates.set(key, new Date(updatedAt).toISOString());
+        if (entry.kind === 'gallery') albumDates.set(key, entry.data.date ?? new Date(updatedAt).toISOString());
         const isOnline = !!plan?.last && publication?.publicEntries.has(`${kind}/${key}`) && !changeKeys.has(`${kind}/${key}`);
         const status: 'draft' | 'local' | 'published' = draft ? 'draft' : isOnline ? 'published' : 'local';
         recent.push({ kind, key, label: kind === 'now' ? '首页近况' : label, status, updatedAt });
@@ -250,7 +252,7 @@ export class CairnCore {
       };
       return { contentDirectory: store.root, workspaceId: id, usingExampleContent: example, siteName: site?.name, siteUrl: site?.url, avatarMediaId: site?.avatarMediaId,
         profileReady, hasContent,
-        bilingual: site?.bilingual ?? true, mediaSummary, recent: recent.slice(0, 5), services,
+        bilingual: site?.bilingual ?? true, mediaSummary, recent: recent.slice(0, 8), services,
         counts, ...overviewStats(entries, albumDates), issues, sections: site?.sections, pending,
         publication: plan,
         ffmpeg, r2: !!config.r2, moerise: moeriseConfigured(config.moerise), translation: !!config.translation };
@@ -263,7 +265,9 @@ export class CairnCore {
 
   list(kindValue: string) {
     const { store } = this;
-    const kind = z.enum(collections).parse(kindValue);
+    const parsed = z.enum(collections).safeParse(kindValue);
+    if (!parsed.success) throw new StudioError(400, `list 支持的 kind：${collections.join('、')}`);
+    const kind = parsed.data;
     if (kind !== 'media') return store.list(kind);
     return store.list('media').map(entry => {
       const metadata = store.path(store.files('media', entry.key)[0]);
@@ -274,7 +278,9 @@ export class CairnCore {
 
   get(kindValue: string, key: string) {
     const { store } = this;
-    const result = store.get(kinds.parse(kindValue), key);
+    const parsed = kinds.safeParse(kindValue);
+    if (!parsed.success) throw new StudioError(400, `get 支持的 kind：${kinds.options.join('、')}`);
+    const result = store.get(parsed.data, key);
     if (!result) throw new StudioError(404, '内容不存在');
     return result;
   }
@@ -475,11 +481,11 @@ export class CairnCore {
 
   async applyNotes(body: unknown) {
     const { store } = this;
-    const input = z.object({ id: operationId, rows: z.array(z.object({ path: z.string(), category: z.string().optional(), date: z.iso.date().optional(), slug: z.string().optional() })), acceptSuggestions: z.boolean().optional() }).parse(body);
+    const input = z.object({ id: operationId, rows: z.array(z.object({ path: z.string(), category: z.string().optional(), date: z.iso.date().optional(), slug: z.string().optional() })), acceptSuggestions: z.boolean().optional(), draft: z.boolean().optional() }).parse(body);
     if (this.migration?.id !== input.id) throw new StudioError(409, '导入清单已更新，请重新扫描');
     const batch = this.migration;
     const target = store;
-    const result = await withEditLock(target.root, () => batch.apply(input.rows, input.acceptSuggestions));
+    const result = await withEditLock(target.root, () => batch.apply(input.rows, input.acceptSuggestions, input.draft));
     await this.notifyChange('articles', undefined);
     return result;
   }

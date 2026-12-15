@@ -9,6 +9,7 @@ import { workspaceHeader } from '../src/contracts.ts';
 import type { MediaImportResult } from '../src/contracts.ts';
 import { createApp } from '../src/server/app.ts';
 import { hash } from '../src/server/fs-utils.ts';
+import { hasFfmpeg } from '../src/server/media.ts';
 import { CloudflareClient } from '../src/server/cloudflare.ts';
 import { planPublish } from '../src/server/publish.ts';
 import { ContentStore } from '../src/server/store.ts';
@@ -186,7 +187,8 @@ try {
     await writeFile(join(directory, 'assets', `${id}.jpg`), picture);
     await writeFile(join(directory, 'media', `${id}.json`), JSON.stringify({ id, file: `${id}.jpg`, kind: 'image', width: 1200, height: 1200 }));
   }
-  app = await createApp({ directory, clientDirectory: join(repositoryRoot, 'studio/dist/client'), ffmpeg: false,
+  const ffmpeg = await hasFfmpeg();
+  app = await createApp({ directory, clientDirectory: join(repositoryRoot, 'studio/dist/client'), ffmpeg,
     accounts: async () => [account], cloudflare: new CloudflareClient(async input => {
       const endpoint = String(input);
       const result = endpoint.endsWith('/deployments') ? { deployments: [{ versions: [{ version_id: deployment, percentage: 100 }] }] }
@@ -256,6 +258,10 @@ try {
 
   for (const colorScheme of ['light', 'dark'] as const) {
     const page = await open({ viewport: { width: 1920, height: 1080 }, colorScheme });
+    await page.route('**/api/overview?*', async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), siteUrl: '' } });
+    }, { times: 1 });
     await view(page, 'overview');
     const nav = page.getByRole('navigation', { name: '工作台导航' });
     await nav.getByRole('link', { name: '概览' }).waitFor();
@@ -263,6 +269,9 @@ try {
     assert.equal(await nav.getByRole('list').count(), 4);
     assert.equal(await page.getByRole('checkbox').count(), 0);
     assert.equal(await page.locator('.recent-link[href^="#media/"]').count(), 0);
+    assert.equal(await page.locator('.recent-link').count(), 8);
+    await page.getByRole('link', { name: '访问线上站' }).waitFor();
+    assert.equal(await page.getByText(/^默认地址/).count(), 0);
     await page.locator('.creation-rhythm > span').last().hover();
     await capture(page, `1920-${colorScheme}-overview`);
     if (colorScheme === 'dark') {
@@ -396,6 +405,11 @@ try {
   await capture(page, '1440-article-blank');
   assert.equal(await button(page, '随笔').getAttribute('aria-pressed'), 'true');
   await button(page, '选择文章封面').waitFor();
+  assert.equal(await field(page, '草稿').isChecked(), false);
+  const coverFiles = page.waitForEvent('filechooser');
+  await button(page, '选择文章封面').click();
+  await (await coverFiles).setFiles([]);
+  assert.equal(await page.getByRole('dialog', { name: '从媒体库选择' }).count(), 0);
   await page.getByText(/预计阅读 1 分钟/).waitFor();
   await button(page, '玩后感').click();
   assert.equal(await button(page, '玩后感').getAttribute('aria-pressed'), 'true');
@@ -434,10 +448,16 @@ try {
   await body.press('Enter');
   await page.keyboard.type('/');
   const menu = page.locator('.milkdown-slash-menu[data-show="true"]');
-  const chooseImage = menu.getByText('插图', { exact: true });
+  const chooseImage = menu.getByText('插入图片或视频', { exact: true });
   await chooseImage.waitFor();
   await capture(page, '1440-editor-slash-menu');
+  const articleFiles = page.waitForEvent('filechooser');
   await chooseImage.click();
+  const articleChooser = await articleFiles;
+  assert.equal(articleChooser.isMultiple(), true);
+  await articleChooser.setFiles([]);
+  await page.keyboard.press('Escape');
+  await button(page.getByRole('toolbar', { name: '正文格式' }), '从媒体库选择').click();
   const picker = page.getByRole('dialog', { name: '从媒体库选择' });
   await picker.waitFor();
   await capture(page, '1440-media-picker');
@@ -546,6 +566,9 @@ try {
   }
   page.off('request', recordWritingAction);
   assert.deepEqual(blockedActions, []);
+  const draftedArticle = put(page);
+  await field(page, '草稿').check();
+  await draftedArticle;
 
   const siteFile = join(directory, 'site.json');
   const originalSite = await readFile(siteFile, 'utf8');
@@ -636,13 +659,31 @@ try {
   await englishPreview.close();
   await button(page, '中文').click();
   const publishedDraft = put(page);
-  await button(page, '公开').click();
+  await field(page, '草稿').uncheck();
   await publishedDraft;
   assert.equal(store.get('articles', englishSlug)?.data.status, 'published');
   await button(page, '停止预览').click();
   await page.getByText('已停止预览', { exact: true }).waitFor();
   await button(page, '文章').click();
   await button(page, '写新文章').waitFor();
+
+  const articleRow = page.locator('.content-rows > li').filter({ hasText: '单篇发布测试' });
+  const singleDraft = put(page);
+  await button(articleRow, '设为草稿').click();
+  await singleDraft;
+  await button(articleRow, '移出草稿').waitFor();
+  assert.equal(new URL(page.url()).hash, '#articles');
+  await field(articleRow, '选择 单篇发布测试').check();
+  const batchPublish = put(page);
+  await button(page.locator('.batch-articles'), '移出草稿').click();
+  await batchPublish;
+  await button(articleRow, '设为草稿').waitFor();
+  await field(articleRow, '选择 单篇发布测试').check();
+  const changeCategory = page.waitForResponse(response => response.url().endsWith('/api/articles/categories') && response.ok());
+  await field(page, '批量分类').selectOption('essay');
+  await button(page, '应用分类').click();
+  await changeCategory;
+  assert.equal(store.get('articles', englishSlug)?.data.category, 'essay');
 
   await page.locator('.content-row').filter({ hasText: '在安静的网页里慢慢阅读' }).click();
   await body.press('Control+Home');
@@ -741,7 +782,9 @@ try {
   const importDir = join(temp, 'Obsidian', 'Attachments');
   await mkdir(importDir, { recursive: true });
   await writeFile(join(temp, 'Obsidian', '散步.md'), `# 散步手记\n\n${table}\n\n![[Attachments/松枝.jpg]]\n\n![[缺失.png]]`);
+  await writeFile(join(temp, 'Obsidian', '篝火.md'), `---\ncategory: ${store.site().articleCategories[0].id}\n---\n\n# 篝火片段\n\n![[Attachments/campfire.mp4]]`);
   await writeFile(join(importDir, '松枝.jpg'), picture);
+  await cp(join(examples, 'assets', 'campfire.mp4'), join(importDir, 'campfire.mp4'));
   const imported = await page.request.put(`${address}/api/settings/obsidian`, { headers: sameOrigin, data: { obsidianDirectory: join(temp, 'Obsidian') } });
   assert(imported.ok(), await imported.text());
   await page.reload();
@@ -749,14 +792,30 @@ try {
   await button(page, '导入').click();
   const vault = page.getByRole('dialog', { name: '导入文章' });
   await vault.getByRole('checkbox', { name: '散步.md', exact: true }).check();
+  await vault.getByRole('checkbox', { name: '篝火.md', exact: true }).check();
   await button(vault, '下一步').click();
   const importing = page.getByRole('dialog', { name: '导入清单' });
   await importing.getByText(/缺失.png · 缺少图片/).waitFor();
+  const walkRow = importing.locator('.import-row').filter({ has: page.getByRole('checkbox', { name: '散步手记', exact: true }) });
+  const clipRow = importing.locator('.import-row').filter({ has: page.getByRole('checkbox', { name: '篝火片段', exact: true }) });
   assert.equal(await field(importing, '为未分类稿件指定分类').count(), 0);
-  assert.equal(await field(importing, '分类').inputValue(), store.site().articleCategories[0].id);
+  assert.equal(await field(walkRow, '分类').inputValue(), store.site().articleCategories[0].id);
+  assert.equal(await field(importing, '导入为草稿').isChecked(), false);
+  if (ffmpeg) {
+    await clipRow.getByText('含 1 段视频').waitFor();
+    assert.equal(await clipRow.locator('details').getAttribute('open'), null);
+  } else {
+    await clipRow.getByText(/需要安装 FFmpeg/).waitFor();
+    await field(clipRow, '篝火片段').uncheck();
+  }
   await capture(page, '1440-import-dialog');
   await importing.getByRole('checkbox', { name: '散步手记', exact: true }).check();
-  await button(importing, '导入 1 篇').click();
+  const importedCount = ffmpeg ? 2 : 1;
+  await button(importing, `导入 ${importedCount} 篇`).click();
+  await page.getByText(`已导入 ${importedCount} 篇`, { exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: '本次导入' }).count(), 0);
+  if (ffmpeg) assert.match(store.list('articles').find(item => item.data.title.zh === '篝火片段')!.body!.zh!, /\.\.\/\.\.\/assets\/[^ )]+\.mp4/);
+  await page.locator('.content-row').filter({ hasText: '散步手记' }).click();
   await field(page, '正文').locator('.milkdown-table-block table.children').waitFor();
   await field(page, '正文').locator('img[src^="/api/assets/media-"][alt=""]').waitFor();
   assert.equal(await field(page, '摘要').inputValue(), '');
@@ -851,6 +910,7 @@ try {
   await button(page, '新增影集').click();
   const albumTitle = field(page, '影集标题');
   await albumTitle.waitFor();
+  assert.equal(await field(page, '草稿').isChecked(), false);
   await assertBook(page, false);
   await capture(page, '1440-album-blank');
   await button(page, '相册').click();
@@ -881,7 +941,13 @@ try {
   assert.equal(await albumBody.locator('img[src^="/api/assets/"]').count(), 11);
   await page.locator('.paper-media-link').getByText('照片 1', { exact: true }).waitFor();
   await albumBody.press('Control+End');
+  const albumFiles = page.waitForEvent('filechooser');
   await button(page, '批量添加照片').click();
+  const albumChooser = await albumFiles;
+  assert.equal(albumChooser.isMultiple(), true);
+  await albumChooser.setFiles({ name: '松林补图.jpg', mimeType: 'image/jpeg', buffer: picture });
+  await albumBody.locator('img[src^="/api/assets/"][alt=""]').nth(11).waitFor();
+  await button(page.getByRole('toolbar', { name: '正文格式' }), '从媒体库选择').click();
   await button(picker, '视频').click();
   await button(picker, '图片').first().click();
   await capture(page, '1440-album-picker');
@@ -916,9 +982,6 @@ try {
   assert.equal(await albumPreview.locator('.pswp__button--arrow--prev').isVisible(), false);
   await capture(albumPreview, '1440-darkroom-uncaptioned');
   await albumPreview.close();
-  const publishedAlbum = put(page);
-  await button(page, '公开').click();
-  await publishedAlbum;
   const album = parseMarkdownFile(await readFile(join(albumDirectory, 'pine-road', 'index.md'), 'utf8'));
   assert.equal(album.fields.status, 'published');
   assert.equal(album.fields.cover, '../../assets/campfire.mp4');
@@ -956,11 +1019,33 @@ try {
   assert.equal(await readFile(nowPath, 'utf8'), nowBefore);
   await button(page, '新增一条').click();
   const newNow = field(page, '近况').last();
+  await page.waitForTimeout(850);
   await newNow.fill('新增近况测试');
   save = put(page);
   await newNow.press('Control+s');
   await save;
   assert.equal(store.get('now', 'index')?.data.find(item => item.text.zh === '新增近况测试')?.status, 'published');
+  await homePanel(page, '联系与外链');
+  await button(page, '新增外链').click();
+  await page.waitForTimeout(850);
+  await field(page, '外链名称').last().fill('新外链');
+  save = saveHome(page);
+  await field(page, '外链地址').last().fill('https://example.test/new-link');
+  await save;
+  assert.equal(store.site().social.at(-1)?.url, 'https://example.test/new-link');
+  await button(page, '新增页脚链接').click();
+  await page.waitForTimeout(850);
+  await field(page, '页脚名称').last().fill('新页脚');
+  save = saveHome(page);
+  await field(page, '页脚链接').last().fill('https://example.test/new-footer');
+  await save;
+  assert.equal(store.site().footer.at(-1)?.url, 'https://example.test/new-footer');
+  await button(page, '新增耳语').click();
+  await page.waitForTimeout(850);
+  save = saveHome(page);
+  await field(page, '耳语').last().fill('新耳语');
+  await save;
+  assert.equal(store.site().whispers.at(-1)?.zh, '新耳语');
   const previousHero = store.get('site', 'index')!;
   store.save('site', 'index', { data: { ...previousHero.data, hero: { ...previousHero.data.hero, light: { ...previousHero.data.hero!.light!, alt: { zh: '旧图描述', en: 'Previous image' }, x: 20, y: 80 } } } });
   await view(page, 'home');
@@ -1091,6 +1176,11 @@ try {
   await deleteImported;
   await importNote();
   await field(page, '动态内容').fill('把今天的星光收好。');
+  const noteFiles = page.waitForEvent('filechooser');
+  await button(page, '配图').click();
+  await (await noteFiles).setFiles({ name: '星光.jpg', mimeType: 'image/jpeg', buffer: picture });
+  await field(page, '配图说明').waitFor();
+  assert.equal(await page.getByRole('dialog', { name: '从媒体库选择' }).count(), 0);
   await button(page, 'EN').click();
   await button(page, 'AI 译自中文').click();
   await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="动态内容"]')?.value.startsWith('English draft'));
@@ -1322,9 +1412,9 @@ try {
   const mobileBody = field(mobile, '正文');
   await mobileBody.focus();
   await capture(mobile, '390-article-blank');
-  await button(mobile, '公开').click();
-  await mobile.getByRole('alert').getByText('请先填写标题和正文').waitFor();
-  await button(mobile, '关闭提示').click();
+  await button(mobile, '属性').click();
+  assert.equal(await field(mobile.getByRole('dialog', { name: '文章属性' }), '草稿').isChecked(), false);
+  await mobile.keyboard.press('Escape');
   await mobileBody.focus();
   await mobile.keyboard.type('/');
   await mobile.locator('.milkdown-slash-menu[data-show="true"]').waitFor();
@@ -1527,8 +1617,16 @@ try {
   ] as const) {
     const prefPage = await open({ viewport, colorScheme });
     await view(prefPage, 'settings');
+    const preferenceSection = prefPage.locator('[data-preferences-section]');
+    await button(preferenceSection, '展开').waitFor();
     const preferences = prefPage.getByRole('textbox', { name: '偏好原文 (.cairn/preferences.md)' });
+    await preferences.waitFor({ state: 'hidden' });
+    await button(preferenceSection, '展开').click();
     await preferences.waitFor();
+    assert.deepEqual(await preferences.evaluate(element => {
+      const style = getComputedStyle(element);
+      return [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth];
+    }), ['1px', '1px', '1px', '1px']);
     await preferences.scrollIntoViewIfNeeded();
     await capture(prefPage, `stage-e-${label}-settings-preferences`);
     await prefPage.context().close();
@@ -1557,9 +1655,14 @@ try {
       await capture(pv, `stage-e-${label}-preview-picking`);
       await pv.locator('#cairnShare').click();
       await pv.locator('#cairnShare').waitFor({ state: 'hidden' });
-      await pv.locator('#cairnSharedChip').waitFor();
+      const shareFeedback = pv.locator('#cairnShareFeedback');
+      await shareFeedback.waitFor();
       assert.equal(await pv.locator('#cairnPick').getAttribute('aria-pressed'), 'false');
       await capture(pv, `stage-e-${label}-preview-shared`);
+      await shareFeedback.waitFor({ state: 'hidden' });
+      await pv.reload();
+      await pv.locator('#cairnPick').waitFor();
+      await shareFeedback.waitFor({ state: 'hidden' });
       if (label === '1440-light') {
         await pv.locator('#langToggle').click();
         await pv.getByRole('button', { name: 'Select content' }).waitFor();
@@ -1649,6 +1752,13 @@ try {
   assert.equal(await field(stale, '动态内容').inputValue(), '旧标签页的动态');
   assert.deepEqual(await readdir(join(newDirectory, 'notes')), []);
   await stale.context().close();
+  new ContentStore(newDirectory).save('notes', 'first-note', { data: {
+    id: 'first-note', date: new Date().toISOString().slice(0, 10), text: { zh: '新站第一条动态' }, status: 'published',
+  } });
+  await view(setup, 'overview');
+  await setup.locator('.creation-rhythm > span').first().waitFor();
+  assert.equal(await setup.locator('.creation-rhythm > span').count(), 1);
+  await capture(setup, '390-overview-single-month');
   await view(setup, 'settings');
   await setup.getByText('自己的 内容站', { exact: true }).waitFor();
   assert.equal(await setup.getByText('自己的 内容站', { exact: true }).getAttribute('title'), newDirectory);

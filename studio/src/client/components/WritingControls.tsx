@@ -58,17 +58,7 @@ export function useWritingEntry<K extends 'articles' | 'gallery' | 'projects' | 
       navigate(`${entry.kind}/${encodeURIComponent(entry.key)}`);
     } catch (error) { notify((error as Error).message, true); }
   }
-  async function changePublication(status: 'draft' | 'published') {
-    const entry = state.entry as Entry<'articles' | 'gallery'>;
-    if (entry.data.status === status) return;
-    if (status === 'published' && (!optionalText(entry.data.title) || !hasBody(entry.body))) {
-      notify('请先填写标题和正文', true);
-      return;
-    }
-    state.setEntry(current => ({ ...current, data: { ...current.data, status } } as Entry<K>));
-    if (!await save()) state.setEntry(current => ({ ...current, data: { ...current.data, status: entry.data.status } } as Entry<K>));
-  }
-  return { ...state, uploads, save, rename, changePublication, updateBody: (locale: Locale, text: string) => state.setEntry(previous => ({ ...previous, body: { ...previous.body, [locale]: text } })) };
+  return { ...state, uploads, save, rename, updateBody: (locale: Locale, text: string) => state.setEntry(previous => ({ ...previous, body: { ...previous.body, [locale]: text } })) };
 }
 
 const normalizeSlug = (text: string) => text.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/-{2,}/g, '-');

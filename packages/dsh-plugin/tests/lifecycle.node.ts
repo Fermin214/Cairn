@@ -163,9 +163,10 @@ test('built dist/client.js registers through __ModuleLoader__, uses only DSH see
   vm.runInNewContext(clientJs, sandbox);
   assert.equal(registered?.id, 'cairn-dsh-plugin');
 
+  const jsx = (type: unknown, props: unknown) => ({ type, props });
   const seed = {
     react: { useCallback: (fn: unknown) => fn, useEffect: () => {}, useRef: (v: unknown) => ({ current: v }), useState: (v: unknown) => [v, () => {}] },
-    'react/jsx-runtime': { jsx: () => null, jsxs: () => null, Fragment: Symbol('Fragment') },
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: Symbol('Fragment') },
     '@deepseek-ai/dsh-client-ui-primitives': { Button: () => null, Input: () => null, Modal: () => null, Tag: () => null },
   };
   const exportsObj = registered!.factory(name => {
@@ -183,9 +184,23 @@ test('built dist/client.js registers through __ModuleLoader__, uses only DSH see
     get: () => undefined,
     slots: {
       inject: (_name: string, fn: () => () => void) => fn(),
-      register: (opts: { name: string; inject?: (sessionId: string) => { sessionId?: string } }) => {
+      register: (opts: { name: string; id?: string; key?: string; label?: () => string; inject?: (sessionId: string) => { sessionId?: string } },
+        component: (props: { size: number }) => { type: string; props: { strokeWidth: number; children: { type: string; props: { vectorEffect: string } }[] } }) => {
         registeredSlots.push(opts.name);
         if (opts.name === 'sidebar.right.pane.tab') assert.equal(opts.inject?.('chat-session').sessionId, 'chat-session');
+        if (opts.name === 'sidebar.panellist') {
+          assert.equal(opts.id, 'cairn-workbench');
+          assert.equal(opts.label?.(), 'Cairn 工作台');
+          const icon = component({ size: 16 });
+          assert.equal(icon.type, 'svg');
+          assert.equal(icon.props.strokeWidth, 1.15);
+          assert(icon.props.children.length > 0);
+          for (const path of icon.props.children) {
+            assert.equal(path.type, 'path');
+            assert.equal(path.props.vectorEffect, 'non-scaling-stroke');
+          }
+        }
+        if (opts.name === 'main') assert.equal(opts.key, 'cairn-workbench');
         return () => {};
       },
     },
@@ -201,6 +216,8 @@ test('built dist/client.js registers through __ModuleLoader__, uses only DSH see
   (exportsObj.apply as (ctx: unknown) => void)(mockCtx);
   assert(registeredSlots.includes('conversation.session.header.utilities'));
   assert(registeredSlots.includes('sidebar.right.pane.tab'));
+  assert(registeredSlots.includes('sidebar.panellist'));
+  assert(registeredSlots.includes('main'));
   assert(registeredSlots.includes('plugins.bundle.config'));
   assert(registeredSlots.includes('plugins.row.config'));
   assert(registeredSlots.includes('plugins.bundle.activation'));
@@ -285,6 +302,9 @@ test('built host registers the workbench actions with examples and required argu
   await assert.rejects(tool.execute({ action: 'preferences', args: { subaction: 'save' } }, { agent: { session: { id: 'fixture' } } }), /args\.raw/);
   await assert.rejects(tool.execute({ action: 'preferences', args: { subaction: 'unknown' } },
     { agent: { session: { id: 'fixture' } } }), /args\.subaction/);
+  const context = { agent: { session: { id: 'fixture' } } };
+  await assert.rejects(tool.execute({ action: 'list', args: { kind: 'unknown' } }, context), /articles、gallery、games、notes、media/);
+  await assert.rejects(tool.execute({ action: 'get', args: { kind: 'unknown', id: 'index' } }, context), /media、now、site、about、projects、appearance/);
 });
 
 test('an interrupted write is not replayed and a response from the old configuration is discarded', async () => {

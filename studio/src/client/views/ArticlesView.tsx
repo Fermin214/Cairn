@@ -3,11 +3,11 @@ import { X } from 'lucide-react';
 import type { Article, Locale } from '@cairn/shared';
 import { bundleMediaPath, mediaReferenceFile, readingMinutes, splitMarkdown } from '@cairn/shared/markdown';
 import type { Entry } from '../../contracts.ts';
-import { entryPath, api } from '../api.ts';
+import { entryPath, api, saveEntry } from '../api.ts';
 import { useData, useEntries, useStudio } from '../context.ts';
 import { CategoryDialog, categoryOptions } from '../components/CategoryDialog.tsx';
 import { DateField } from '../components/DateField.tsx';
-import { DeleteButton, Publication, PublicationSwitch, RowDelete } from '../components/EntryControls.tsx';
+import { DeleteButton, DraftCheck, Publication, RowDelete, RowDraft } from '../components/EntryControls.tsx';
 import { WritingPaper } from '../components/WritingPaper.tsx';
 import { draftWritingFields, hasBody, savedSlug, SlugField, useWritingEntry, useWritingProperties, WritingCategories } from '../components/WritingControls.tsx';
 import { droppedNotes, useObsidianImport } from '../components/ObsidianImport.tsx';
@@ -17,12 +17,12 @@ import { useEntryAction } from '../components/useEntryAction.ts';
 
 function newArticle(category: string, key = newKey('article')): Entry<'articles'> {
   return { kind: 'articles', key, saved: false, body: {},
-    data: { id: key, slug: '', title: {}, description: {}, date: today(), category, status: 'draft' } };
+    data: { id: key, slug: '', title: {}, description: {}, date: today(), category, status: 'published' } };
 }
 
 function prepareArticle(entry: Entry<'articles'>, previous: Entry<'articles'>): Entry<'articles'> | undefined {
   const { data, body } = entry;
-  if (!entry.saved && !optionalText(data.title) && !optionalText(data.subtitle) && !optionalText(data.description)
+  if (!entry.saved && data.status === 'published' && !optionalText(data.title) && !optionalText(data.subtitle) && !optionalText(data.description)
     && !hasBody(body) && !data.cover && !data.slug.trim()) return;
   const name = (data.title.en || data.title.zh || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 54).replace(/-$/, '');
   const slug = previous.saved ? previous.key : savedSlug(data.slug, '', `${name || `article-${data.date}`}-${entry.key.split('-').at(-1)}`);
@@ -35,7 +35,7 @@ function ArticleEditor({ initial, site, articles }: {
   const { navigate, overview, switchHint, clearSwitchHint } = useStudio();
   const media = useEntries('media');
   const action = useEntryAction();
-  const { entry, setEntry, updateBody, save, rename, changePublication, uploads, status, reload, saved, lastSaved, composition, conflict, overwrite } = useWritingEntry<'articles'>(initial, prepareArticle);
+  const { entry, setEntry, updateBody, save, rename, uploads, status, reload, saved, lastSaved, composition, conflict, overwrite } = useWritingEntry<'articles'>(initial, prepareArticle);
   const properties = useWritingProperties('文章属性');
   const [manage, setManage] = useState(false);
   const [initialLanguage] = useState<Locale>(() => (switchHint?.selection?.locale === 'en' || switchHint?.locale === 'en') ? 'en' : 'zh');
@@ -63,6 +63,7 @@ function ArticleEditor({ initial, site, articles }: {
   const minutes = markdown.trim() ? readingMinutes(markdown, locale) : readingMinutes(splitMarkdown(entry.body?.[otherLocale] ?? '').markdownText, otherLocale);
 
   const inspector = <Language.Provider value={locale}>
+    <DraftCheck value={data.status} onChange={status => update({ status })} />
     <Localized label="摘要" value={data.description} onChange={description => update({ description })} lines={1} />
     <CoverFrame label="文章封面" byFile media={media} value={data.cover ? mediaReferenceFile(data.cover, 'articles/article') : undefined}
       onChange={file => update({ cover: file ? bundleMediaPath(file) : undefined })} trackUpload={uploads.track} />
@@ -75,7 +76,6 @@ function ArticleEditor({ initial, site, articles }: {
 
   return <>
     <WritingPaper composition={composition} label={label} back={back} uploads={uploads} save={save} reload={reload} conflict={conflict} overwrite={overwrite}
-      visibility={<PublicationSwitch value={data.status} onChange={changePublication} />}
       initialLanguage={initialLanguage} previewPath={() => { const saved = lastSaved(); return saved && { path: `writing/${saved.data.slug}/`, draft: saved.data.status === 'draft' }; }} title={data.title} subtitle={data.subtitle} body={entry.body ?? {}}
       updateTitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, title: { ...previous.data.title, [locale]: text } } }))}
       updateSubtitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, subtitle: { ...previous.data.subtitle, [locale]: text } } }))}
@@ -106,14 +106,14 @@ export function ArticlesView() {
   const entry = allArticles.find(item => encodeURIComponent(item.key) === entryKey || (decodedKey && item.data.slug === decodedKey))
     ?? (newDraft?.key === entryKey ? newDraft : undefined);
   useEffect(() => { if (entryKey === ':missing') setFilter(':missing'); }, [entryKey]);
-  const [imported, setImported] = useState<string[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [batchCategory, setBatchCategory] = useState('');
+  const [batchBusy, setBatchBusy] = useState(false);
   const open = (value: Entry<'articles'>) => navigate(`articles/${encodeURIComponent(value.key)}`);
   const categories = site?.data.articleCategories ?? [];
-  const migration = useObsidianImport(categories, ids => { setImported(ids); setSelected(ids); setFilter(':imported'); }, id => navigate(`articles/${encodeURIComponent(id)}`));
+  const migration = useObsidianImport(categories, () => { setFilter('all'); setQuery(''); setSelected([]); }, id => navigate(`articles/${encodeURIComponent(id)}`));
   const options = categoryOptions(categories);
-  const filters = [['all', '全部'], ...options, ...(imported.length ? [[':imported', '本次导入']] as const : []), ...(bilingual && !!overview?.missingEnglish ? [[':missing', '待补英文']] as const : [])] as const;
+  const filters = [['all', '全部'], ...options, ...(bilingual && !!overview?.missingEnglish ? [[':missing', '待补英文']] as const : [])] as const;
   const activeFilter = filters.some(([id]) => id === filter) ? filter : 'all';
   const labels = new Map(options);
   if (entry && site && overview) {
@@ -122,9 +122,22 @@ export function ArticlesView() {
   }
   const term = query.trim().toLowerCase();
   const shown = allArticles.filter(({ data, body }) => (activeFilter === 'all' ||
-    (activeFilter === ':imported' ? imported.includes(data.id) : activeFilter === ':missing' ? !data.title.en || !body?.en?.trim() : data.category === activeFilter)) &&
+    (activeFilter === ':missing' ? !data.title.en || !body?.en?.trim() : data.category === activeFilter)) &&
     (!term || [data.title, data.subtitle, data.description].some(value =>
       Object.values(value ?? {}).some(text => text.toLowerCase().includes(term))))).sort((a, b) => b.data.date.localeCompare(a.data.date));
+  const checked = shown.filter(item => selected.includes(item.key));
+  async function applyBatch(status?: Article['status']) {
+    setBatchBusy(true);
+    try {
+      if (status) {
+        for (const item of checked) if (item.data.status !== status) {
+          await saveEntry<'articles'>({ ...item, data: { ...item.data, status }, baseRevision: item.revision });
+        }
+      } else await api('/articles/categories', 'POST', { ids: checked.map(item => item.key), category: batchCategory });
+      setSelected([]);
+    } catch (error) { notify((error as Error).message, true); }
+    finally { refresh(); setBatchBusy(false); }
+  }
   return <section onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={event => {
     if (!event.dataTransfer.files.length) return;
     event.preventDefault();
@@ -140,19 +153,21 @@ export function ArticlesView() {
         <input ref={search} type="search" name="q" aria-label="搜索文章" placeholder="搜索文章" value={query} onChange={event => setQuery(event.target.value)} />
         {query && <Button className="icon-button text-button" aria-label="清空搜索" title="清空搜索" onClick={() => { setQuery(''); search.current?.focus(); }}><X size={16} /></Button>}
       </search>{articles && <span className="meta">{shown.length} 篇</span>}</div></div>
-    {activeFilter === ':imported' && <div className="actions batch-articles">
-      <Check label="全选" value={shown.length > 0 && shown.every(item => selected.includes(item.key))} onChange={checked => setSelected(checked ? shown.map(item => item.key) : [])} />
-      <Select label="批量分类" hideLabel options={[[ '', '迁入分类'], ...options]} value={batchCategory} onChange={setBatchCategory} />
-      <Button disabled={!selected.length || !batchCategory} onClick={async () => {
-        try { await api('/articles/categories', 'POST', { ids: selected, category: batchCategory }); refresh(); } catch (error) { notify((error as Error).message, true); }
-      }}>应用分类</Button>
+    {shown.length > 0 && <div className="actions batch-articles">
+      <Check label="全选" disabled={batchBusy} value={shown.length === checked.length} onChange={all => setSelected(all ? shown.map(item => item.key) : [])} />
+      {checked.length > 0 && <>
+        <Button disabled={batchBusy} onClick={() => void applyBatch('draft')}>设为草稿</Button>
+        <Button disabled={batchBusy} onClick={() => void applyBatch('published')}>移出草稿</Button>
+        <Select label="批量分类" hideLabel options={[[ '', '修改分类'], ...options]} value={batchCategory} onChange={setBatchCategory} />
+        <Button disabled={batchBusy || !batchCategory} onClick={() => void applyBatch()}>应用分类</Button>
+      </>}
     </div>}
     <ul className="rows content-rows">{shown.map(item => <li key={item.key} className="row-with-delete">
-      {activeFilter === ':imported' && <Check hideLabel label={`选择 ${showText(item.data.title)}`} value={selected.includes(item.key)} onChange={checked => setSelected(current => checked ? [...current, item.key] : current.filter(key => key !== item.key))} />}
+      <Check hideLabel label={`选择 ${showText(item.data.title) || '未命名文章'}`} disabled={batchBusy} value={selected.includes(item.key)} onChange={checked => setSelected(current => checked ? [...current, item.key] : current.filter(key => key !== item.key))} />
       <button className="content-row split" type="button" onClick={() => open(item)}>
         <span><strong>{showText(item.data.title) || '未命名文章'}</strong><span className="meta row-summary">{showText(item.data.description)}</span></span>
         <span className="row-meta"><span className="row-category">{labels.get(item.data.category)}</span><span>{item.data.date}</span><Publication status={item.data.status} /></span>
-      </button><RowDelete entry={item} title={showText(item.data.title) || '未命名文章'} /></li>)}</ul>
+      </button><div className="actions row-actions"><RowDraft entry={item} disabled={batchBusy} /><RowDelete entry={item} title={showText(item.data.title) || '未命名文章'} /></div></li>)}</ul>
     {articles && !shown.length && <p className="empty">没有匹配的文章</p>}
     {migration.dialogs}
     {manage && site && articles && <CategoryDialog initial={site} field="articleCategories" entries={articles} close={() => setManage(false)} />}

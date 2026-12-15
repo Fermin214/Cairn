@@ -6,16 +6,18 @@ import { editorViewCtx, editorViewOptionsCtx } from '@milkdown/kit/core';
 import type { Ctx } from '@milkdown/kit/ctx';
 import { listenerConfigCtx } from '@milkdown/kit/plugin/listener';
 import { uploadConfig } from '@milkdown/kit/plugin/upload';
+import { Slice } from '@milkdown/kit/prose/model';
 import { NodeSelection, Plugin } from '@milkdown/kit/prose/state';
 import type { EditorState } from '@milkdown/kit/prose/state';
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view';
 import { $prose } from '@milkdown/kit/utils';
-import { bundleMediaPath, mediaReferenceFile, missingImageName, splitMarkdown } from '@cairn/shared/markdown';
+import { bundleMediaPath, mediaReferenceFile, missingImageName, splitMarkdown, videoFilePath } from '@cairn/shared/markdown';
 import type { Media } from '@cairn/shared';
 import type { MediaImportResult } from '../../contracts.ts';
 import { assetUrl, importMedia, importSingleMedia, mediaImportMessage } from '../api.ts';
 import { useStudio } from '../context.ts';
 import { EditorToolbar, slashMenu } from './EditorFormat.tsx';
+import { imageFiles, mediaFiles } from './MediaPickerModal.tsx';
 
 export type MediaInsert = (items: Media[]) => void;
 export type EditorHandle = { pick(): void; locate(file: string): void };
@@ -23,6 +25,7 @@ type TrackUpload = (task: Promise<boolean>) => void;
 const feature = Crepe.Feature;
 const external = 'cairn-content';
 const mediaAttrs = (item: Media) => ({ src: bundleMediaPath(item.file), alt: '' });
+const isVideo = (file: File) => file.type.startsWith('video/') || videoFilePath(file.name);
 
 export function MarkdownEditor({ value, onChange, english, video, pickMedia, trackUpload, ref }: {
   value: string; onChange(value: string): void; english: boolean; video: boolean; pickMedia(insert: MediaInsert): void;
@@ -30,6 +33,7 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
 }) {
   const id = useId();
   const host = useRef<HTMLDivElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const replacement = useRef<HTMLInputElement>(null);
   const replaceImage = useRef<(file: File) => void>(undefined);
   const instance = useRef<Crepe>(null);
@@ -39,9 +43,13 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
   const { frontmatter, markdownText } = splitMarkdown(value);
   const latest = useRef({ onChange, notify, refresh, frontmatter, pickMedia, trackUpload });
   const source = useRef(markdownText);
-  const mediaLabel = video ? '插入照片或视频' : '插图';
+  const mediaLabel = video ? '插入图片或视频' : '插图';
 
   function pick() {
+    fileInput.current?.click();
+  }
+
+  function chooseFromLibrary() {
     const ctx = context.current;
     if (!ctx) return;
     latest.current.pickMedia(items => {
@@ -104,8 +112,8 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
       } }));
       ctx.update(uploadConfig.key, previous => ({ ...previous, enableHtmlFileUploader: true,
         getInsertPos(event, ctx, pos) {
-          pendingPreviews = event instanceof DragEvent
-            ? [...event.dataTransfer?.files ?? []].filter(file => file.type.startsWith('image/')) : [];
+          const files = event instanceof DragEvent ? event.dataTransfer?.files : event.clipboardData?.files;
+          pendingPreviews = [...files ?? []].filter(file => file.type.startsWith('image/') || video && isVideo(file));
           if (!pendingPreviews.length) return pos;
           const drop = ctx.get(editorViewCtx).state.doc.resolve(pos);
           return drop.depth === 1 && drop.parent.isTextblock && !drop.parent.content.size ? drop.after(1) : pos;
@@ -114,7 +122,7 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
           const accepted: File[] = [];
           const unsupported: MediaImportResult['failed'] = [];
           for (const file of files) {
-            if (file.type.startsWith('image/') || (video && (file.type.startsWith('video/') || /\.(mp4|mov|webm)$/i.test(file.name)))) accepted.push(file);
+            if (file.type.startsWith('image/') || video && isVideo(file)) accepted.push(file);
             else unsupported.push({ name: file.name, message: video ? '请选择图片或视频' : '请选择图片' });
           }
           if (!accepted.length) {
@@ -131,21 +139,22 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
         },
         uploadWidgetFactory(pos, spec) {
           const preview = document.createElement('span');
-          const urls = pendingPreviews.map(file => URL.createObjectURL(file));
+          const previews = pendingPreviews.map(file => ({ url: URL.createObjectURL(file), video: isVideo(file) }));
           pendingPreviews = [];
-          if (urls.length) {
+          if (previews.length) {
             preview.className = 'upload-preview';
-            for (const url of urls) {
-              const image = document.createElement('img');
-              image.alt = '';
-              image.src = url;
-              preview.append(image);
+            for (const item of previews) {
+              const element = item.video ? document.createElement('video') : document.createElement('img');
+              if (element instanceof HTMLVideoElement) element.preload = 'metadata';
+              else element.alt = '';
+              element.src = item.url;
+              preview.append(element);
             }
           } else {
             preview.className = 'meta';
             preview.textContent = '正在上传…';
           }
-          return Decoration.widget(pos, preview, { ...spec, destroy: () => urls.forEach(url => URL.revokeObjectURL(url)) });
+          return Decoration.widget(pos, preview, { ...spec, destroy: () => previews.forEach(({ url }) => URL.revokeObjectURL(url)) });
         },
       }));
     });
@@ -240,7 +249,17 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
   }, [markdownText]);
 
   return <div className="markdown-editor">
-    <EditorToolbar context={() => context.current ?? undefined} label={english ? '英文格式' : '正文格式'} state={format} pick={pick} mediaLabel={mediaLabel} />
+    <EditorToolbar context={() => context.current ?? undefined} label={english ? '英文格式' : '正文格式'} state={format} pick={pick} mediaLabel={mediaLabel} chooseFromLibrary={chooseFromLibrary} />
+    <input ref={fileInput} type="file" multiple hidden accept={video ? mediaFiles : imageFiles} onChange={event => {
+      const view = context.current?.get(editorViewCtx);
+      const transfer = new DataTransfer();
+      for (const file of event.currentTarget.files ?? []) transfer.items.add(file);
+      event.currentTarget.value = '';
+      if (!view || !transfer.files.length) return;
+      view.focus();
+      const paste = new ClipboardEvent('paste', { clipboardData: transfer });
+      view.someProp('handlePaste', handler => handler(view, paste, Slice.empty));
+    }} />
     <input ref={replacement} type="file" accept="image/*" aria-label={english ? 'Replace missing image' : '替换缺失图片'} hidden onChange={event => {
       const file = event.currentTarget.files?.[0];
       event.currentTarget.value = '';

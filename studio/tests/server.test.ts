@@ -16,6 +16,7 @@ import { assertInsideRoot, hash, withEditLock, writeJson } from '../src/server/f
 import { readSettings, saveSettings } from '../src/server/local-settings.ts';
 import { callApi, connectionFor } from '../src/server/connection.ts';
 import { hasFfmpeg, MediaLibrary, mediaFile, runFile } from '../src/server/media.ts';
+import { ObsidianMigration } from '../src/server/migration.ts';
 import { importObsidian } from '../src/server/obsidian.ts';
 import { overviewStats } from '../src/server/insights.ts';
 import { validate } from '../src/server/publish.ts';
@@ -63,11 +64,11 @@ describe('本机 API 与内容文件', () => {
     store.cached = true;
     store.writeText('assets/preview-only.jpg', 'image fixture');
     const article = draftArticle('preview-article', '![照片](../../assets/preview-only.jpg)');
-    expect(store.publicContent().assetPaths.has('preview-only.jpg')).toBe(false);
+    expect(store.previewContent().assetPaths.has('preview-only.jpg')).toBe(false);
     store.save('articles', article.key, { ...article, data: { ...article.data, status: 'published' } });
-    expect(store.publicContent().assetPaths.has('preview-only.jpg')).toBe(true);
+    expect(store.previewContent().assetPaths.has('preview-only.jpg')).toBe(true);
     store.save('articles', article.key, article);
-    expect(store.publicContent().assetPaths.has('preview-only.jpg')).toBe(false);
+    expect(store.previewContent().assetPaths.has('preview-only.jpg')).toBe(false);
   });
 
   it('外部修改站点文件后刷新概览缓存并推送 SSE', async () => {
@@ -280,6 +281,8 @@ describe('本机 API 与内容文件', () => {
     const article = draftArticle('recent-draft', '正文');
     const newest = new Date('2035-01-01T00:00:00Z');
     utimesSync(join(directory, 'articles', article.key, 'index.md'), newest, newest);
+    store.save('about', 'index', { data: null, body: { zh: '---\ntitle: 关于\n---\n', en: '' } });
+    utimesSync(store.path('pages/about/index.md'), newest, newest);
     const total = store.list('media').length;
     store.save('media', 'hosted', { data: {
       id: 'hosted', kind: 'image', file: 'hosted.webp', width: 32, height: 20, url: 'https://media.example/media/image.webp', objectKey: 'media/image.webp',
@@ -297,9 +300,10 @@ describe('本机 API 与内容文件', () => {
         services: { artalkUrl: 'https://comments.example', artalkSite: site.data.name,
           umamiUrl: 'https://stats.example', umamiMode: 'self-hosted', r2Bucket: r2.bucket, r2DashboardUrl: 'https://dash.cloudflare.com/' },
       });
-      expect(summary.recent).toHaveLength(5);
+      expect(summary.recent).toHaveLength(8);
       expect(summary.recent[0]).toEqual({ kind: 'articles', key: article.key, label: '草稿文章', status: 'draft', updatedAt: newest.getTime() });
       expect(summary.recent.map(({ kind }: { kind: string }) => kind)).not.toContain('media');
+      expect(summary.recent.map(({ kind }: { kind: string }) => kind)).not.toContain('about');
       expect(summary.pending).toEqual([]);
       saveSettings(directory, { r2, dashboards: { artalk: 'https://comments.example/admin', r2: 'https://dash.example/bucket' } });
       store.save('site', 'index', { data: { ...data, umami: { mode: 'cloud', websiteId } } });
@@ -329,17 +333,23 @@ describe('本机 API 与内容文件', () => {
       expect(invalidEmail.json().message).toBe('请输入有效的邮箱地址');
       const invalidSource = await app.inject({ url: '/api/settings/obsidian', method: 'PUT', headers, payload: { obsidianDirectory: 123 } });
       expect(invalidSource.json().message).toBe('请填写Obsidian 仓库目录');
+      for (const [url, action, supported] of [['/api/entities/unknown', 'list', 'articles、gallery、games、notes、media'],
+        ['/api/entities/unknown/index', 'get', 'articles、gallery、games、notes、media、now、site、about、projects']]) {
+        const invalidKind = await app.inject({ url, headers });
+        expect(invalidKind.statusCode).toBe(400);
+        expect(invalidKind.json().message).toBe(`${action} 支持的 kind：${supported}`);
+      }
     } finally { await app.close(); }
   });
 
-  it('概览和发布校验翻译错误时保留出错的内容文件', async () => {
+  it('概览和发布预检都显示影集缺少的字段', async () => {
     const album = store.get('gallery', 'kyoto')!;
     writeFileSync(store.path('gallery/kyoto/index.md'), writeBundleFile({ ...album.data, title: {} }, 'zh', album.body!.zh!));
     rmSync(store.path('gallery/kyoto/index.en.md'));
     const app = await createApp({ directory, ffmpeg: false });
     const headers = workspaceHeaders();
     try {
-      const message = 'gallery/kyoto/index.md：请填写标题';
+      const message = '未命名影集（kyoto）缺少标题，请补全或勾为草稿';
       const overview = await app.inject({ url: '/api/overview', headers });
       expect(overview.json().issues).toContain(message);
       const response = await app.inject({ url: '/api/publish/plan', method: 'POST', headers, payload: { worker: 'test-site', accountId: 'a'.repeat(32) } });
@@ -483,26 +493,46 @@ describe('本机 API 与内容文件', () => {
     } finally { await app.close(); }
   });
 
-  it('允许只有正文的草稿落盘，转正时检查标题和缺图', async () => {
-    const entry = store.save('articles', 'raw-draft', { body: { zh: '山水，a quiet day。\n\n![图](cairn-missing:missing.png)' },
-      data: { id: 'raw-draft', slug: 'raw-draft', category: 'essay', status: 'draft', date: '2026-12-10', title: {}, description: {} } });
+  it('公开稿可先存正文，概览和发布预检阻止发布未完成内容', async () => {
+    const data = { slug: 'raw-draft', category: 'essay', status: 'published', date: '2026-12-10', title: {}, description: {} };
+    const app = await createApp({ directory, ffmpeg: false });
+    const headers = workspaceHeaders();
+    const save = (next: typeof data, body?: { zh: string }) => app.inject({ method: 'PUT', url: '/api/entities/articles/raw-draft', headers,
+      payload: { data: next, body } });
+    const plan = async () => (await app.inject({ url: '/api/publish/plan', method: 'POST', headers,
+      payload: { worker: 'test-site', accountId: 'a'.repeat(32) } })).json();
+    try {
+      expect((await save(data, { zh: '山水，a quiet day。\n\n![图](cairn-missing:missing.png)' })).statusCode).toBe(200);
+      const message = '未命名文章（raw-draft）缺少标题，请补全或勾为草稿';
+      expect((await plan()).issues).toContain(message);
+      expect((await app.inject({ url: '/api/overview', headers })).json().issues).toContain(message);
+      expect(store.previewContent().articles.find(item => item.slug === 'raw-draft')).toMatchObject({
+        title: { zh: '未命名文章' }, body: { zh: expect.stringContaining('缺少图片 · missing.png') },
+      });
+      expect((await save({ ...data, title: { zh: '山水' } })).statusCode).toBe(200);
+      expect((await plan()).issues.join('\n')).toContain('缺少图片：missing.png');
+      expect((await save({ ...data, status: 'draft' })).statusCode).toBe(200);
+      expect((await plan()).issues).toEqual([]);
+      store.save('games', 'partial-game', { data: { id: 'partial-game', title: {}, note: {}, year: 2026, status: 'published' } });
+      store.save('notes', 'partial-note', { data: { id: 'partial-note', text: {}, date: '2026-12-10', status: 'published' } });
+      const blocked = await plan();
+      expect(blocked.contentDigest).toBe('');
+      expect(blocked.issues).toEqual(['未命名游戏（partial-game）缺少名称、短评，请补全或勾为草稿',
+        '无内容动态（partial-note）缺少内容，请补全或勾为草稿']);
+    } finally { await app.close(); }
+  });
+
+  it('创作节奏从首篇所在月起算，单月即有数据且最多显示 36 个月', () => {
+    const entry = draftArticle('raw-draft', '山水，a quiet day。');
     const album = store.list('gallery')[0];
-    const stats = overviewStats([entry, album], new Map([[album.key, '2026-01-05']]), new Date('2026-12-10T12:00:00Z'));
+    const now = new Date('2026-12-10T12:00:00Z');
+    expect(overviewStats([entry], new Map(), now).months).toEqual([{ month: '2026-12', count: 1 }]);
+    const stats = overviewStats([entry, album], new Map([[album.key, '2026-01-05']]), now);
     expect(stats).toMatchObject({ words: 5, missingEnglish: 1 });
     expect(stats.months).toHaveLength(12);
     expect(stats.months[0]).toEqual({ month: '2026-01', count: 1 });
     expect(stats.months.at(-1)).toEqual({ month: '2026-12', count: 1 });
-    const app = await createApp({ directory, ffmpeg: false });
-    try {
-      const headers = workspaceHeaders();
-      const overview = await app.inject({ url: '/api/overview', headers });
-      expect(overview.json().issues).toEqual([]);
-      const expose = (title: Record<string, string>) => app.inject({ method: 'PUT', url: `/api/entities/articles/${entry.key}`, headers,
-        payload: { data: { ...entry.data, title, status: 'published' } } });
-      expect((await expose({})).json().message).toContain('请填写标题');
-      expect((await expose({ zh: '山水' })).json().message).toContain('缺少图片：missing.png');
-      expect(store.get('articles', entry.key)?.data.status).toBe('draft');
-    } finally { await app.close(); }
+    expect(overviewStats([entry, album], new Map([[album.key, '2020-01-05']]), now).months).toHaveLength(36);
   });
 
   it('本机集成写入失败时恢复原站点文件，修复目录后可直接重试', async () => {
@@ -636,7 +666,7 @@ describe('本地媒体与 Obsidian', () => {
       .toMatchObject({ format: 'webp', pages: 2, pageHeight: 2, delay: [120, 170] });
   });
 
-  it('无 FFmpeg 时图片可用，有 FFmpeg 时以参数数组转码并抽首帧', async () => {
+  it('Obsidian 视频扫描提示异常，导入经 FFmpeg 转码并抽首帧', async () => {
     const missing = vi.fn(async () => { throw new Error('ENOENT'); });
     expect(await hasFfmpeg(missing as unknown as typeof runFile)).toBe(false);
     expect(missing).toHaveBeenCalledWith('ffmpeg', ['-version']);
@@ -648,10 +678,25 @@ describe('本地媒体与 Obsidian', () => {
       writeFileSync(output, output.endsWith('.webp') ? image : Buffer.from('transcoded'));
       return { stdout: '', stderr: '' };
     });
-    const video = await new MediaLibrary(store, true, run as unknown as typeof runFile).import(Buffer.from('fake'), '短 录屏.mov');
+    const note = (name: string, body: string) => ({ name, bytes: Buffer.from(`---\ncategory: essay\n---\n\n${body}`) });
+    const files = [note('录像.md', '![[短 录屏.mov]]\n\n[回放](<短 录屏.mov>)'),
+      note('遗失.md', '![[缺失.webm]]'), { name: '短 录屏.mov', bytes: Buffer.alloc(26 * 1024 * 1024) }];
+    const withoutFfmpeg = new ObsidianMigration(library, {}, { files });
+    expect(withoutFfmpeg.rows.find(row => row.path === '录像.md')?.images?.[0]?.warning).toMatch(/FFmpeg.*25 MiB/);
+    const migration = new ObsidianMigration(new MediaLibrary(store, true, run as unknown as typeof runFile), {}, { files });
+    const [imported, missingVideo] = await migration.apply([{ path: '录像.md' }, { path: '遗失.md' }]);
+    expect(missingVideo.error).toContain('未匹配到视频「缺失.webm」');
+    expect(imported.error).toBeUndefined();
+    const video = store.list('media').find(item => item.data.kind === 'video' && item.data.duration === 4.1)!;
     expect(run.mock.calls[0][1]).toEqual(expect.arrayContaining(['libx264', '+faststart', expect.stringContaining('min(1080,ih)')]));
     expect(run.mock.calls[2][1]).toEqual(expect.arrayContaining(['-frames:v', '1']));
     expect(video.data).toMatchObject({ kind: 'video', duration: 4.1, posterMediaId: expect.stringMatching(/^media-/) });
+    const article = store.get('articles', imported.id)!;
+    expect(article.data.status).toBe('published');
+    expect(article.body?.zh?.match(/\.\.\/\.\.\/assets\/[^ )]+\.mp4/g)).toEqual(Array(2).fill(bundleMediaPath(video.data.file)));
+    const drafts = new ObsidianMigration(library, {}, { files: [note('备忘.md', '正文。')] });
+    const [draft] = await drafts.apply([{ path: '备忘.md' }], false, true);
+    expect(store.get('articles', draft.id)?.data.status).toBe('draft');
   });
 
   it('目录导入改写本地图，保留 YAML 并列出缺图；删除扫描草稿和关于页', async () => {

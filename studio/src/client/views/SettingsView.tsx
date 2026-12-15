@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Camera, FileText, Folder, Gamepad2, MessageSquare, Trash2 } from 'lucide-react';
 import { sectionVisibility } from '@cairn/shared/schemas';
+import { parsePreferences } from '@cairn/shared';
 import type { Section, Site } from '@cairn/shared';
 import type { Entry, LocalSettings } from '../../contracts.ts';
 import { entryPath, api } from '../api.ts';
@@ -304,20 +305,22 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
 
 function PreferencesSettings() {
   const { overview, notify, refresh } = useStudio();
-  const state = useData<{ raw: string }>('/preferences');
+  const state = useData<ReturnType<typeof parsePreferences>>('/preferences');
   const [draft, setDraft] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
   useNavigationGuard(async leaving => draft === undefined || leaving && window.confirm('偏好尚未保存。放弃并离开？'));
   if (!state) return null;
   return <section className="paper-section form-stack" data-preferences-section>
-    <h2>个人偏好</h2>
-    <TextField label="偏好原文 (.cairn/preferences.md)" lines={10} value={draft ?? state.raw} onChange={setDraft} />
+    <div className="split"><div className="actions"><h2>个人偏好</h2><span className="meta">{state.rules.length ? `已记录 ${state.rules.length} 条` : '尚未填写'}</span></div>
+      <Button className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起' : '展开'}</Button></div>
+    {open && <><TextField label="偏好原文 (.cairn/preferences.md)" lines={1} value={draft ?? state.raw} onChange={setDraft} />
     <div className="actions"><Button primary disabled={busy || draft === undefined || overview?.usingExampleContent} onClick={async () => {
       setBusy(true);
       try { await api('/preferences', 'PUT', { raw: draft }); setDraft(undefined); refresh(); }
       catch (error) { notify((error as Error).message, true); }
       finally { setBusy(false); }
-    }}>保存</Button></div>
+    }}>保存</Button></div></>}
   </section>;
 }
 

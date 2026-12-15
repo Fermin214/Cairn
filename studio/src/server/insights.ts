@@ -12,10 +12,8 @@ const timeout = () => AbortSignal.timeout(3000);
 const base = (url: string) => url.replace(/\/+$/, '');
 
 export function overviewStats(entries: Entry[], albumDates: Map<string, string>, now = new Date()) {
-  const months = Array.from({ length: 12 }, (_, i) => ({
-    month: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 11 + i, 1)).toISOString().slice(0, 7), count: 0,
-  }));
-  const byMonth = new Map(months.map(row => [row.month, row]));
+  const counts = new Map<string, number>();
+  const currentMonth = now.toISOString().slice(0, 7);
   let words = 0;
   let missingEnglish = 0;
   for (const entry of entries) {
@@ -29,9 +27,14 @@ export function overviewStats(entries: Entry[], albumDates: Map<string, string>,
     }
     const date = entry.kind === 'articles' || entry.kind === 'notes' ? entry.data.date
       : entry.kind === 'gallery' ? albumDates.get(entry.key) : undefined;
-    const month = date && byMonth.get(date.slice(0, 7));
-    if (month) month.count++;
+    const month = date?.slice(0, 7);
+    if (month && month <= currentMonth) counts.set(month, (counts.get(month) ?? 0) + 1);
   }
+  const firstMonth = [...counts.keys()].sort()[0];
+  const months = firstMonth ? Array.from({ length: 36 }, (_, index) => {
+    const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 35 + index, 1)).toISOString().slice(0, 7);
+    return { month, count: counts.get(month) ?? 0 };
+  }).filter(({ month }) => month >= firstMonth) : [];
   return { words, missingEnglish, months };
 }
 

@@ -58,9 +58,6 @@ export function OverviewView() {
   const isProfileOnlyNew = !overview?.usingExampleContent && !live && profileReady && !hasContent;
   const showMetrics = !!overview && (hasContent || live || overview.usingExampleContent);
   const months = overview?.months ?? [];
-  const activeMonthCount = months.filter(item => item.count > 0).length;
-  const firstActiveMonth = months.findIndex(item => item.count > 0);
-  const visibleMonths = activeMonthCount >= 2 && firstActiveMonth >= 0 ? months.slice(firstActiveMonth) : [];
   const [pulse, setPulse] = useState<Pulse>();
   useEffect(() => {
     if (!services?.artalkUrl && !services?.umamiUrl) return;
@@ -112,7 +109,6 @@ export function OverviewView() {
       {!overview?.usingExampleContent && <Button primary disabled={!overview} onClick={() => setPublicationOpen(true)}>发布</Button>}
     </>} />
     <div className="overview">
-      {live?.url && !overview?.siteUrl && <p className="meta">默认地址 {live.url}</p>}
       {overview?.usingExampleContent && showSetup && <section className="workspace-intro split">
         <h2>开始建你的个人站</h2>
         <div className="actions"><Button primary onClick={() => setSetup(true)}>选择内容文件夹</Button>
@@ -151,8 +147,8 @@ export function OverviewView() {
             {kind === 'articles' && overview.words > 0 && <span className="meta">{overview.words.toLocaleString('zh-CN')} 字</span>}</a>)}
           {overview.bilingual && overview.missingEnglish > 0 && <a href="#articles/:missing">待补英文 <strong>{overview.missingEnglish}</strong> 篇</a>}
         </nav>
-        {visibleMonths.length >= 2 && <div className="creation-rhythm" role="group" aria-label="创作节奏">
-          {visibleMonths.map(({ month, count }) => <span key={month} tabIndex={0} aria-label={`${month} ${count} 篇`}
+        {months.length > 0 && <div className="creation-rhythm" role="group" aria-label="创作节奏">
+          {months.map(({ month, count }) => <span key={month} tabIndex={0} aria-label={`${month} ${count} 篇`}
             data-level={count >= 4 ? 3 : count >= 2 ? 2 : count}>
             <span className="month-tooltip" aria-hidden="true">{month} · {count} 篇</span>
           </span>)}

@@ -409,8 +409,9 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     socialMeta.current = data.social.map(item => ({ id: newKey('soc'), saved: item }));
     footerMeta.current = data.footer.map(item => ({ id: newKey('ftr'), saved: item }));
     whisperMeta.current = data.whispers.map(item => ({ id: newKey('wsp'), saved: item }));
-  });
-  const now = useAutosave(initialNow, prepareNow, enqueue, undefined, entry => entry.data.some(item => isNowRowIncomplete(item, savedNowIds)));
+  }, ({ data }, { data: stored }) => data.social.length > stored.social.length || data.footer.length > stored.footer.length || data.whispers.length > stored.whispers.length);
+  const now = useAutosave(initialNow, prepareNow, enqueue, undefined, entry => entry.data.some(item => isNowRowIncomplete(item, savedNowIds)),
+    undefined, ({ data }, stored) => data.length > stored.data.length);
   const media = useEntries('media');
   const articles = useEntries('articles');
   const games = useEntries('games');
@@ -757,7 +758,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
 
               <div className="inspector-divider form-stack" data-anchor="hero">
                 <h3>头像与主图</h3>
-                <CoverFrame ratio="square" label="头像" directUpload trackUpload={uploads.track} media={media}
+                <CoverFrame ratio="square" label="头像" trackUpload={uploads.track} media={media}
                   value={data.avatarMediaId} onChange={avatarMediaId => update({ avatarMediaId })} />
 
                 {resolvedHome.cardOnly ? (
@@ -766,7 +767,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
                     {hasAnyHero ? (
                       <Button type="button" className="align-start" onClick={() => updateHomeConfig({ cardOnly: false })}>关闭仅名片以显示主图</Button>
                     ) : (
-                      <CoverFrame ratio="square" label="主图" directUpload primaryText="显示完整首页并添加主图"
+                      <CoverFrame ratio="square" label="主图" primaryText="显示完整首页并添加主图"
                         trackUpload={uploads.track} media={media} value={undefined}
                         onChange={id => {
                           if (!id) return;
@@ -796,7 +797,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
                       const label = mode === 'light' ? '浅色主图' : '深色主图';
                       const focal = focalDraft[mode] ?? { x: own?.x ?? 50, y: own?.y ?? 50 };
                       return <div key={mode} className="hero-fields form-stack">
-                        <CoverFrame ratio="square" label={label} directUpload
+                        <CoverFrame ratio="square" label={label}
                           trackUpload={uploads.track} media={media}
                           value={own?.mediaId}
                           fallback={!own?.mediaId ? other?.mediaId : undefined}

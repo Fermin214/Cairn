@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { imageFilePath, localImageReferencePath, markdownReferences, splitMarkdown } from '@cairn/shared/markdown';
+import { imageFilePath, localImageReferencePath, markdownReferences, splitMarkdown, videoFilePath } from '@cairn/shared/markdown';
 import type { AlbumCategory } from '@cairn/shared';
 import type { LocalSettings, ObsidianImageMatch, ObsidianScan, ObsidianScanRow } from '../../contracts.ts';
 import { api } from '../api.ts';
 import { useData, useStudio } from '../context.ts';
 import { categoryOptions } from './CategoryDialog.tsx';
 import { Button, Check, Modal, Select, TextField } from './ui.tsx';
+import { mediaFiles } from './MediaPickerModal.tsx';
 
 type Result = { path: string; id: string; error?: string };
 
@@ -61,7 +62,7 @@ async function selectedFiles(files: LocalFile[], selected: string[]) {
   }
   return files.filter(({ path }) => {
     if (wanted.has(path)) return true;
-    if (!imageFilePath(path)) return false;
+    if (!imageFilePath(path) && !videoFilePath(path)) return false;
     const lower = path.toLowerCase();
     return exact.has(lower) || exact.has(lower.slice(common)) || names.has(lower.split('/').at(-1)!);
   });
@@ -152,7 +153,7 @@ export function useObsidianImport(categories: AlbumCategory[], imported: (ids: s
     const notes = incoming.filter(({ path }) => notePath(path));
     if (!notes.length) { setError('请选择 Markdown 文件'); return; }
     if (incoming.some(({ path }) => path.includes('/'))) { setFiles(incoming); return; }
-    await scanFiles(upload(incoming.filter(({ path }) => notePath(path) || imageFilePath(path))));
+    await scanFiles(upload(incoming.filter(({ path }) => notePath(path) || imageFilePath(path) || videoFilePath(path))));
   }
   const sources = <div className="actions">
     <Button disabled={busy} onClick={() => input.current?.click()}>选择本机文件</Button>
@@ -191,16 +192,15 @@ export function useObsidianImport(categories: AlbumCategory[], imported: (ids: s
       attach={(attachFiles, choice) => void task(async () => {
         const query = new URLSearchParams({ id: scan.id, ...(choice ? { path: choice.path, reference: String(choice.reference) } : {}) });
         setScan(await api<ObsidianScan>(`/obsidian/attachments?${query}`, 'POST', upload(attachFiles)));
-      })} apply={(rows, acceptSuggestions) => void task(async () => {
-        const next = await api<Result[]>('/obsidian/apply', 'POST', { id: scan.id, rows, acceptSuggestions });
+      })} apply={(rows, acceptSuggestions, draft) => void task(async () => {
+        const next = await api<Result[]>('/obsidian/apply', 'POST', { id: scan.id, rows, acceptSuggestions, draft });
         const merged = [...results.filter(item => !next.some(result => result.path === item.path)), ...next];
         refresh();
         const failed = next.filter(item => item.error);
         if (!failed.length) {
           const allSucceededIds = [...new Set(merged.filter(item => !item.error).map(item => item.id))];
-          notify(allSucceededIds.length === 1 ? '已导入 1 篇草稿' : `已导入 ${allSucceededIds.length} 篇草稿`);
-          if (allSucceededIds.length === 1) close(allSucceededIds[0], allSucceededIds);
-          else close(undefined, allSucceededIds);
+          notify(`已导入 ${allSucceededIds.length} 篇`);
+          close(undefined, allSucceededIds);
           return;
         }
         setResults(merged);
@@ -284,7 +284,7 @@ const imageStatus: Record<ObsidianImageMatch['state'], string> = {
 
 function ScanDialog({ scan, categories, bilingual, results, busy, error, close, apply, attach }: {
   scan: ObsidianScan; categories: AlbumCategory[]; bilingual: boolean; results: Result[]; busy: boolean; error: string; close(id?: string): void;
-  apply(rows: Item[], acceptSuggestions: boolean): void;
+  apply(rows: Item[], acceptSuggestions: boolean, draft: boolean): void;
   attach(files: LocalFile[], choice?: { path: string; reference: number }): void;
 }) {
   const [included, setIncluded] = useState(() => new Set(scan.rows.filter(row => !row.blocked && row.state !== 'existing').map(row => row.path)));
@@ -295,6 +295,7 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
     Object.fromEntries(scan.rows.map(row => [row.id, row.slug])));
   const [manualSlugIds, setManualSlugIds] = useState<Set<string>>(() => new Set());
   const [acceptSuggestions, setAcceptSuggestions] = useState(false);
+  const [draft, setDraft] = useState(false);
   const [previewThumb, setPreviewThumb] = useState<{ src: string; name: string; path: string; reference: number; editable: boolean }>();
   const attachmentDirectory = useRef<HTMLInputElement>(null);
   const attachmentFile = useRef<HTMLInputElement>(null);
@@ -353,15 +354,27 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
     const prefix = `${bilingual && item.locale === 'en' ? '/en' : ''}/writing/`;
     const matchedImages = (item.images ?? []).filter(image => image.preview && (image.state === 'matched' || image.state === 'suggested'));
     const issues = item.issues;
-    const issueImages = (item.images ?? []).filter(image => image.state !== 'matched' && !(image.state === 'suggested' && image.preview));
+    const issueImages = (item.images ?? []).filter(image => image.state !== 'matched' || image.warning);
+    const videoCount = item.images?.filter(image => image.video && image.state === 'matched').length ?? 0;
+    const issueCount = issues.length + issueImages.length + Number(!!slugErr) + Number(!!result?.error);
 
     return <li key={item.path} className="import-row">
-      <Check label={item.title} disabled={busy || !editable} value={!!saved || item.state === 'existing' || included.has(item.path)} onChange={checked => {
-        setIncluded(current => { const next = new Set(current); if (checked) next.add(item.path); else next.delete(item.path); return next; });
-      }} />
-      <p className="meta">{item.path} · {item.locale === 'en' ? '英文' : '中文'}</p>
-      {saved && <Button className="text-button" onClick={() => close(result.id)}>打开文章</Button>}
-      {!saved && <>
+      <div className="import-row-main">
+        <Check label={item.title} disabled={busy || !editable} value={!!saved || item.state === 'existing' || included.has(item.path)} onChange={checked => {
+          setIncluded(current => { const next = new Set(current); if (checked) next.add(item.path); else next.delete(item.path); return next; });
+        }} />
+        {editable && <>
+          <Select label="分类" hideLabel options={options} value={category(item)} onChange={value => setMapping(current => ({ ...current, [item.id]: value }))} />
+          <TextField label="发布日期" hideLabel type="date" value={dates[item.path] ?? item.date} onChange={date => updateRowDate(item, date)} />
+        </>}
+        {issueCount > 0 ? <span className="meta">{issueCount} 项需注意</span> : (matchedImages.length > 0 || videoCount > 0) && <span className="meta">
+          {matchedImages.length > 0 && `${matchedImages.length} 图就绪`}{matchedImages.length > 0 && videoCount > 0 && '，'}{videoCount > 0 && `含 ${videoCount} 段视频`}
+        </span>}
+        {saved && <Button className="text-button" onClick={() => close(result.id)}>打开文章</Button>}
+      </div>
+      {!saved && <details open={issueCount > 0 || undefined}>
+        <summary>详情</summary>
+        <p className="meta">{item.path} · {item.locale === 'en' ? '英文' : '中文'}</p>
         <div className="import-slug-row">
           {item.previousPath && <span className="meta">原网址 {item.previousPath}</span>}
           {editable ? <label className="import-slug-input" aria-label={`「${item.title}」的网址别名`}>
@@ -376,10 +389,6 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
         </div>
         {slugErr && <p className="field-error" role="alert" style={{ paddingInlineStart: 24 }}>{slugErr}</p>}
         {!!issues.length && <ul>{issues.map(issue => <li key={issue}>{issue}</li>)}</ul>}
-        {editable && <div className="import-inline-fields">
-          <Select label="分类" options={options} value={category(item)} onChange={value => setMapping(current => ({ ...current, [item.id]: value }))} />
-          <TextField label="发布日期" type="date" value={dates[item.path] ?? item.date} onChange={date => updateRowDate(item, date)} />
-        </div>}
         {matchedImages.length > 0 && <div className="import-thumb-strip" role="list" aria-label="已匹配配图">
           {matchedImages.map(image => {
             const src = thumbUrl(item.path, image.id);
@@ -391,15 +400,15 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
         </div>}
         {issueImages.length > 0 && <ul className="import-image-issues">
           {issueImages.map(image => <li key={image.id}>
-            <span>第 {image.line} 行 · {image.name} · {imageStatus[image.state]}</span>
+            <span>第 {image.line} 行 · {image.name} · {image.warning || imageStatus[image.state].replace('图片', image.video ? '视频' : '图片')}</span>
             {editable && image.state !== 'outside' && <Button disabled={busy} className="text-button" onClick={() => {
               choice.current = { path: item.path, reference: image.id }; attachmentFile.current?.click();
-            }}>选择图片</Button>}
+            }}>{image.video ? '选择视频' : '选择图片'}</Button>}
           </li>)}
         </ul>}
-      </>}
-      {result?.error && <div className="actions"><p role="alert" className="field-error">{result.error}</p>
-        <Button disabled={busy || !category(item) || !!slugError(item)} onClick={() => apply([candidate(item)], acceptSuggestions)}>重试这一篇</Button></div>}
+        {result?.error && <div className="actions"><p role="alert" className="field-error">{result.error}</p>
+          <Button disabled={busy || !category(item) || !!slugError(item)} onClick={() => apply([candidate(item)], acceptSuggestions, draft)}>重试这一篇</Button></div>}
+      </details>}
     </li>;
   };
 
@@ -411,19 +420,20 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
   return <>
       <div className="form-stack">
         <input ref={attachmentDirectory} type="file" webkitdirectory="" multiple aria-label="附件目录" hidden onChange={event => onAttachment(event)} />
-        <input ref={attachmentFile} type="file" accept="image/*" aria-label="匹配图片文件" hidden onChange={event => onAttachment(event, true)} />
+        <input ref={attachmentFile} type="file" accept={`image/*,${mediaFiles}`} aria-label="匹配附件文件" hidden onChange={event => onAttachment(event, true)} />
         <div className="actions import-counts">
           <span>已选 {selected.length} 个文件{selectedWorkCount !== selected.length ? `（合并为 ${selectedWorkCount} 篇作品）` : ''}</span>
           {!!loaded && <span>已写入 {loaded} 篇</span>}
           {pending.some(item => item.images?.some(image => image.state !== 'matched')) && <Button disabled={busy} onClick={() => attachmentDirectory.current?.click()}>选择附件目录</Button>}
         </div>
-        {unmatched.length >= 2 && <Select label="为未分类稿件指定分类" options={options} value={batch} onChange={setBatch} />}
         {suggestions && <Check label="采用已绑定 Obsidian 库中的明确路径匹配" value={acceptSuggestions} onChange={setAcceptSuggestions} />}
         <ul className="rows import-rows">{scan.rows.map(row)}</ul>
         {error && <p role="alert" className="field-error">{error}</p>}
+        {unmatched.length >= 2 && <Select label="为未分类稿件指定分类" options={options} value={batch} onChange={setBatch} />}
         <div className="actions modal-actions">
+          <Check label="导入为草稿" disabled={busy} value={draft} onChange={setDraft} />
           <Button onClick={() => close()} disabled={busy}>{loaded ? '关闭' : '取消'}</Button>
-          <Button primary disabled={busy || !ready.length} onClick={() => apply(ready.map(candidate), acceptSuggestions)}>
+          <Button primary disabled={busy || !ready.length} onClick={() => apply(ready.map(candidate), acceptSuggestions, draft)}>
             {busy ? '正在导入…' : `导入 ${ready.length} 篇`}
           </Button>
         </div>

@@ -7,7 +7,7 @@ import { entryPath, api, importSingleMedia, mediaUrl } from '../api.ts';
 import { useData, useEntries, useEntryOrder, useEntrySelection, useStudio } from '../context.ts';
 import { CategoryDialog, categoryOptions } from '../components/CategoryDialog.tsx';
 import { CoverFrame } from '../components/CoverFrame.tsx';
-import { DeleteButton, Publication, PublicationSwitch } from '../components/EntryControls.tsx';
+import { DeleteButton, DraftCheck, Publication, RowDraft } from '../components/EntryControls.tsx';
 import { mediaFiles, MediaMonthGrid, mediaType, MediaThumb, useMedia } from '../components/MediaPickerModal.tsx';
 import { Button, Check, Files, Header, Modal, newKey, optionalText, showText, Tabs } from '../components/ui.tsx';
 import { SortableList } from '../components/SortableList.tsx';
@@ -19,12 +19,12 @@ import type { PaperHandle } from '../components/WritingPaper.tsx';
 const mediaFilters = [['all', '全部'], ['image', '图片'], ['video', '视频']] as const;
 
 function newAlbum(category: string, order: number, key = newKey('album')): Entry<'gallery'> {
-  return { kind: 'gallery', key, saved: false, body: {}, data: { id: key, slug: '', status: 'draft', category, title: {}, description: {}, order, featured: false } };
+  return { kind: 'gallery', key, saved: false, body: {}, data: { id: key, slug: '', status: 'published', category, title: {}, description: {}, order, featured: false } };
 }
 
 function prepareAlbum(entry: Entry<'gallery'>, previous: Entry<'gallery'>): Entry<'gallery'> | undefined {
   const { data, body } = entry;
-  if (!entry.saved && !optionalText(data.title) && !optionalText(data.subtitle) && !hasBody(body) && !data.cover && !data.slug.trim()) return;
+  if (!entry.saved && data.status === 'published' && !optionalText(data.title) && !optionalText(data.subtitle) && !hasBody(body) && !data.cover && !data.slug.trim()) return;
   return { ...entry, data: { ...data, ...draftWritingFields(entry), slug: previous.saved ? previous.key : savedSlug(data.slug, '', entry.key, 'all') } };
 }
 
@@ -32,7 +32,7 @@ function AlbumWriting({ initial, site, albums, media }: { initial: Entry<'galler
   const { navigate, overview, bilingual, switchHint, clearSwitchHint } = useStudio();
   const paper = useRef<PaperHandle>(null);
   const action = useEntryAction();
-  const { entry, setEntry, updateBody, save, rename, changePublication, uploads, status, reload, saved, lastSaved, composition, conflict, overwrite } = useWritingEntry<'gallery'>(initial, prepareAlbum);
+  const { entry, setEntry, updateBody, save, rename, uploads, status, reload, saved, lastSaved, composition, conflict, overwrite } = useWritingEntry<'gallery'>(initial, prepareAlbum);
   const [initialLanguage] = useState<Locale>(() => (switchHint?.selection?.locale === 'en' || switchHint?.locale === 'en') ? 'en' : 'zh');
   const [locale, setLocale] = useState<Locale>(initialLanguage);
   useEffect(() => { if (switchHint) clearSwitchHint(); }, [switchHint, clearSwitchHint]);
@@ -53,6 +53,7 @@ function AlbumWriting({ initial, site, albums, media }: { initial: Entry<'galler
   const update = (value: Partial<Album>) => setEntry(previous => ({ ...previous, data: { ...previous.data, ...value } }));
   const back = () => navigate('gallery');
   const actions = <>
+    <DraftCheck value={data.status} onChange={status => update({ status })} />
     <SlugField collection="gallery" value={data.slug} previous={lastSaved()?.data.slug} onChange={slug => update({ slug })} rename={rename} />
     <Check label="首页精选" value={data.featured} onChange={featured => update({ featured })} />
     <CoverFrame label="影集封面" byFile value={coverFile} fallback={firstFile} media={media}
@@ -81,7 +82,6 @@ function AlbumWriting({ initial, site, albums, media }: { initial: Entry<'galler
   </>;
   return <>
     <WritingPaper composition={composition} ref={paper} album summary label={label} back={back} uploads={uploads} save={save} reload={reload} conflict={conflict} overwrite={overwrite}
-      visibility={<PublicationSwitch value={data.status} onChange={changePublication} />}
       initialLanguage={initialLanguage} previewPath={() => { const saved = lastSaved(); return saved && { path: `gallery/${saved.data.slug}/`, draft: saved.data.status === 'draft' }; }} title={data.title} subtitle={data.subtitle} body={body}
       updateTitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, title: { ...previous.data.title, [locale]: text } } }))}
       updateSubtitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, subtitle: { ...previous.data.subtitle, [locale]: text } } }))}
@@ -257,7 +257,7 @@ export function GalleryView() {
           <span className="split album-caption"><span><strong>{showText(data.title) || '未命名影集'}</strong>
             {data.subtitle && <span className="meta row-summary">{showText(data.subtitle)}</span>}</span>
             <span className="row-meta"><span className="row-category">{labels.get(data.category)}</span><Publication status={data.status} /></span></span>
-        </button></div>;
+        </button><RowDraft entry={entry} /></div>;
       }} /></div>
       {filtered?.length === 0 && <p className="empty">没有匹配的影集</p>}
     </>}

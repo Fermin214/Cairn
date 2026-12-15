@@ -173,6 +173,7 @@ export type CloudflareLogin = { state: 'idle' } | { state: 'waiting'; mode: 'bro
   | { state: 'ready'; accounts: CloudflareAccount[] } | { state: 'failed'; mode: 'browser' | 'device'; message: string };
 
 export type ObsidianImageMatch = { id: number; line: number; name: string; alt: string;
+  video?: boolean; warning?: string;
   state: 'matched' | 'suggested' | 'missing' | 'ambiguous' | 'outside'; source?: 'batch' | 'attachments' | 'vault'; preview?: boolean };
 export type ObsidianScanRow = {
   path: string; id: string; title: string; slug: string; autoSlug?: string; previousPath?: string; date: string; dateIssue?: string; category?: string;

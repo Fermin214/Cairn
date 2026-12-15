@@ -19,8 +19,8 @@ const LazyEditor = lazy(preloadMarkdownEditor);
 
 export type PaperHandle = { addMedia(): void; locateMedia(id: string, locale: Locale): void };
 
-export function WritingPaper({ label, back, save, visibility, previewPath, reload, status, body, updateBody, title, updateTitle, subtitle, updateSubtitle, meta, properties, onLanguage, initialLanguage = 'zh', uploads, composition, album = false, summary = false, conflict, overwrite, ref }: {
-  label: string; back?: () => void; save(): Promise<boolean>; visibility?: ReactNode; previewPath(): { path: string; draft?: boolean } | undefined;
+export function WritingPaper({ label, back, save, previewPath, reload, status, body, updateBody, title, updateTitle, subtitle, updateSubtitle, meta, properties, onLanguage, initialLanguage = 'zh', uploads, composition, album = false, summary = false, conflict, overwrite, ref }: {
+  label: string; back?: () => void; save(): Promise<boolean>; previewPath(): { path: string; draft?: boolean } | undefined;
   reload(): Promise<void>; status: SaveStatus;
   uploads: ReturnType<typeof useWritingUploads>;
   body: Bilingual; updateBody(locale: Locale, text: string): void;
@@ -50,6 +50,7 @@ export function WritingPaper({ label, back, save, visibility, previewPath, reloa
   const english = splitMarkdown(body.en ?? '');
   const editors = useRef<Partial<Record<Locale, EditorHandle>>>({});
   const titleLabel = album ? '影集标题' : '文章标题';
+  const video = title !== undefined;
   const choose = (locale: Locale | 'split') => {
     const selected = locale === 'split' ? chosen : locale;
     setActive(selected); setLanguage(locale); onLanguage?.(selected);
@@ -91,7 +92,6 @@ export function WritingPaper({ label, back, save, visibility, previewPath, reloa
           {properties && <Button className={properties.open ? '' : 'text-button'} aria-expanded={properties.open} onClick={properties.toggle}>
             <PanelRight size={17} aria-hidden="true" />属性</Button>}
           <Button className="text-button" disabled={busy} onClick={() => void preview()}>预览</Button>
-          {visibility}
         </div>
       </div>
       <SaveConflict conflict={conflict} reload={reload} overwrite={overwrite} />
@@ -112,7 +112,7 @@ export function WritingPaper({ label, back, save, visibility, previewPath, reloa
             track={task => { translation.current = task; }}
             onResult={text => updateBody('en', (english.frontmatter || chinese.frontmatter) + text)} />}
           </div>
-          {<Suspense fallback={<div className="markdown-paper" />}><MarkdownEditor ref={editor => { if (editor) editors.current[locale] = editor; }} value={body[locale] ?? ''} english={locale === 'en'} video={album}
+          {<Suspense fallback={<div className="markdown-paper" />}><MarkdownEditor ref={editor => { if (editor) editors.current[locale] = editor; }} value={body[locale] ?? ''} english={locale === 'en'} video={video}
             pickMedia={insert => setPicker(() => insert)}
             onChange={text => updateBody(locale, text)} trackUpload={uploads.track} /></Suspense>}
         </div>)}
@@ -120,6 +120,6 @@ export function WritingPaper({ label, back, save, visibility, previewPath, reloa
       </div>
       {properties?.content}
     </div>
-    {picker && <MediaPickerModal close={() => setPicker(undefined)} imagesOnly={!album} multiple trackUpload={uploads.track} select={picker} />}
+    {picker && <MediaPickerModal close={() => setPicker(undefined)} imagesOnly={!video} multiple trackUpload={uploads.track} select={picker} />}
   </section>;
 }

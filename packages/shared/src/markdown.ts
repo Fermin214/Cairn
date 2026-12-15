@@ -151,6 +151,7 @@ export function readingMinutes(body: Markdown, locale: Locale) {
 
 const imageExtension = /\.(avif|gif|heic|heif|jpe?g|png|svg|tiff?|webp)$/i;
 export const imageFilePath = (path: string) => imageExtension.test(path);
+export const videoFilePath = (path: string) => /\.(mp4|mov|webm)$/i.test(path);
 
 export function decodeImagePath(path: string) {
   try { return decodeURIComponent(path).replaceAll('\\', '/'); }
@@ -248,9 +249,10 @@ export function markdownReferences(markdown: string): Reference[] {
     if (node.type === 'image' || node.type === 'link' || node.type === 'imageReference' || node.type === 'linkReference') {
       const destination = 'url' in node ? node : definitions.get(node.identifier);
       if (!destination || /^(?:[a-z][\w+.-]*:|\/\/|#)/i.test(destination.url)) return;
-      if ((node.type === 'link' || node.type === 'linkReference') && !/\.md(?:#|$)/i.test(destination.url)) return;
+      const media = 'alt' in node || videoFilePath(imageReferencePath(destination.url));
+      if (!media && !/\.md(?:#|$)/i.test(destination.url)) return;
       matches.push({ start: start.offset, end: end.offset, line: start.line, target: destination.url,
-        label: 'alt' in node ? node.alt ?? '' : markdownPlainText(source), title: destination.title, kind: 'alt' in node ? 'image' : 'link' });
+        label: 'alt' in node ? node.alt ?? '' : markdownPlainText(source), title: destination.title, kind: media ? 'image' : 'link' });
     } else if (node.type === 'text') {
       for (const match of source.matchAll(/(?<![\\\[])!?\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/g)) {
         const [whole, target, alias] = match;
@@ -258,7 +260,7 @@ export function markdownReferences(markdown: string): Reference[] {
         const size = alias && /^\d+(?:x\d+)?$/i.test(alias.trim());
         matches.push({ start: start.offset + match.index, end: start.offset + match.index + whole.length,
           line: start.line + source.slice(0, match.index).split('\n').length - 1, target, label: alias && !(embed && size) ? alias : (embed ? '' : target.split('#')[0].replaceAll('\\', '/').split('/').at(-1)!.replace(/\.md$/i, '')),
-          kind: embed ? (obsidianImage(target) ? 'image' : 'embed') : 'link' });
+          kind: embed ? (obsidianImage(target) || videoFilePath(imageReferencePath(target)) ? 'image' : 'embed') : 'link' });
       }
     }
   });
