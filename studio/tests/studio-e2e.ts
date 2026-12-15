@@ -1807,15 +1807,16 @@ try {
     }, `[data-anchor="${anchor}"]`);
   }
   const pickNote = () => embedded.evaluate(id => document.querySelector('iframe')!.contentWindow!.postMessage({
-    type: 'cairn:studio-navigate', hash: `#notes/${id}`, route: '/notes/', locale: 'zh', selection: { kind: 'notes', id, locale: 'zh' },
+    type: 'cairn:studio-navigate', hash: `#notes/${id}`, route: '/notes/', locale: 'zh', selection: { kind: 'notes', id },
   }, location.origin), firstNote.key);
   await pickNote();
   const editor = studioFrame.locator('.composer-inline').getByRole('textbox', { name: '动态内容' });
   await editor.waitFor();
   await studioFrame.locator('.content-rows .content-row').filter({ hasText: secondNote.data.text.zh }).click();
+  const studio = await (await embedded.locator('iframe').elementHandle())!.contentFrame();
+  await studio!.waitForFunction(text => document.querySelector<HTMLTextAreaElement>('.composer-inline textarea')?.value === text, secondNote.data.text.zh);
   await editor.fill('切回工作台前的最后一笔。');
   await pickNote();
-  const studio = await (await embedded.locator('iframe').elementHandle())!.contentFrame();
   await studio!.waitForFunction(text => document.querySelector<HTMLTextAreaElement>('.composer-inline textarea')?.value === text, firstNote.data.text.zh);
   assert.equal(store.get('notes', secondNote.key)?.data.text.zh, '切回工作台前的最后一笔。');
   await embedded.context().close();
