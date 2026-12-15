@@ -6,8 +6,9 @@ import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { inspect, parseArgs } from 'node:util';
 import { z } from 'zod';
-import { contentDirectory, repositoryRoot, sessionSchema } from '@cairn/shared';
-import { collections } from '../contracts.ts';
+import { contentDirectory, repositoryRoot } from '@cairn/shared/node';
+import { sessionSchema } from '@cairn/shared/operations';
+import { collections } from '@cairn/shared';
 import { startCfLogin } from './cloudflare.ts';
 import { callApi, connectionFile, connectionFor } from './connection.ts';
 import type { Connection } from './connection.ts';
@@ -24,7 +25,7 @@ const help = `Cairn Studio
   serve | doctor [--video] | init --name 名称 [--url 网址] [--bilingual] | validate | status
   list [类别] | get 类别 [ID] | read --target JSON
   save 类别 [ID] --input JSON | rename 类别 ID --input JSON | delete 类别 ID | reorder 类别 --input JSON
-  import-media 文件 | import-notes --input JSON | import [--source 目录] [--apply] [--select JSON] [--category 分类]
+  import-media 文件 | import-notes --input JSON [--draft] | import [--source 目录] [--apply] [--select JSON] [--category 分类] [--draft]
   preview [--route 路径] [--refresh|--stop] | selection [--clear]
   preferences [get] | preferences save --input JSON
   publish login [--device] | publish plan [--input JSON] | publish run [--worker 名称] [--account 名称]
@@ -67,7 +68,7 @@ export async function runCli(args: string[]) {
       url: { type: 'string' }, bilingual: { type: 'boolean' }, video: { type: 'boolean' }, device: { type: 'boolean' },
       stop: { type: 'boolean' }, refresh: { type: 'boolean' }, session: { type: 'string' }, target: { type: 'string' },
       input: { type: 'string' }, route: { type: 'string' }, clear: { type: 'boolean' }, path: { type: 'string' },
-      apply: { type: 'boolean' }, category: { type: 'string' }, source: { type: 'string' },
+      apply: { type: 'boolean' }, draft: { type: 'boolean' }, category: { type: 'string' }, source: { type: 'string' },
       worker: { type: 'string' }, account: { type: 'string' }, select: { type: 'string' },
     } });
     const [command, operand, id, ...extra] = positionals;
@@ -181,7 +182,7 @@ export async function runCli(args: string[]) {
         }
         if (!values.apply && !typed.rows) { output(scan); break; }
         const rows = typed.rows ?? scan.rows.filter(row => row.state !== 'existing' && (!row.dateIssue || row.blocked)).map(row => ({ path: row.path, category: values.category }));
-        const body = { id: scan.id, rows, acceptSuggestions: typed.acceptSuggestions };
+        const body = { id: scan.id, rows, acceptSuggestions: typed.acceptSuggestions, draft: values.draft };
         const results = await run('POST', '/obsidian/apply', () => core.applyNotes(body), body);
         const pending = typed.rows ? [] : scan.rows.filter(row => row.dateIssue && !row.blocked && row.state !== 'existing').map(row => ({ path: row.path, id: row.id, error: row.dateIssue }));
         const report = [...results, ...pending];

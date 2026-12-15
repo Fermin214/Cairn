@@ -1,16 +1,38 @@
+import { useRef } from 'react';
+import { HOME_COPY_FIELDS } from '@cairn/shared/sections';
 import { siteSchema } from '@cairn/shared/schemas';
 import type { resolveHomeConfig } from '@cairn/shared/schemas';
 import type { NowItem, Site } from '@cairn/shared';
 import type { HomeCopyKey } from '@cairn/shared/frame-messages';
 import type { Entry } from '../../contracts.ts';
-import { optionalText } from '../components/ui.tsx';
+import { newKey, optionalText } from '../components/ui.tsx';
 
-type RowMeta<T> = { id: string; saved?: T };
-export type HomeRows = {
-  socialMeta: { current: RowMeta<Site['social'][number]>[] };
-  footerMeta: { current: RowMeta<Site['footer'][number]>[] };
-  whisperMeta: { current: RowMeta<Site['whispers'][number]>[] };
-};
+type RowKind = 'social' | 'footer' | 'whispers';
+const rowPrefixes = { social: 'soc', footer: 'ftr', whispers: 'wsp' };
+type RowMeta = { [Key in RowKind]: { id: string; saved?: Site[Key][number] }[] };
+
+function homeRowMeta(data: Site): RowMeta {
+  return {
+    social: data.social.map(saved => ({ id: newKey(rowPrefixes.social), saved })),
+    footer: data.footer.map(saved => ({ id: newKey(rowPrefixes.footer), saved })),
+    whispers: data.whispers.map(saved => ({ id: newKey(rowPrefixes.whispers), saved })),
+  };
+}
+
+export function useHomeRows(initial: Site) {
+  const meta = useRef<RowMeta>(undefined);
+  meta.current ??= homeRowMeta(initial);
+  return {
+    edit: {
+      id: (kind: RowKind, index: number) => meta.current![kind][index]?.id ?? `${rowPrefixes[kind]}-${index}`,
+      add: (kind: RowKind) => { meta.current![kind].push({ id: newKey(rowPrefixes[kind]) }); },
+      remove: (kind: RowKind, index: number) => { meta.current![kind].splice(index, 1); },
+    },
+    reset: (data: Site) => { meta.current = homeRowMeta(data); },
+    prepare: (entry: Entry<'site'>, previous: Entry<'site'>) => prepareHome(entry, previous, meta.current!),
+    invalid: (entry: Entry<'site'>) => invalidHome(entry, meta.current!),
+  };
+}
 
 export type HomeConfigPatch = Partial<ReturnType<typeof resolveHomeConfig>>;
 
@@ -22,11 +44,12 @@ export function scrollInspectorAnchor(container: HTMLElement, target: HTMLElemen
   return true;
 }
 
-export const homeCopy: readonly [HomeCopyKey, string, string][] = [
-  ['homeRecentWriting', '最近文章', 'Recent Writing'],
-  ['homeRecentGames', '近期游戏', 'Recent Games'],
-  ['homeFeaturedAlbums', '精选影集', 'Featured Albums'],
-];
+const homeCopyLabels: Record<HomeCopyKey, readonly [string, string]> = {
+  homeRecentWriting: ['最近文章', 'Recent Writing'],
+  homeRecentGames: ['近期游戏', 'Recent Games'],
+  homeFeaturedAlbums: ['精选影集', 'Featured Albums'],
+};
+export const homeCopy = HOME_COPY_FIELDS.map(key => [key, ...homeCopyLabels[key]] as const);
 
 export function isSocialRowEmpty(link: Site['social'][number]) {
   return !link.url.trim() && !optionalText(link.label);
@@ -63,17 +86,17 @@ export function prepareNow(entry: Entry<'now'>, previous: Entry<'now'>): Entry<'
   };
 }
 
-export function prepareHome(entry: Entry<'site'>, previous: Entry<'site'>, { socialMeta, footerMeta, whisperMeta }: HomeRows): Entry<'site'> {
+function prepareHome(entry: Entry<'site'>, previous: Entry<'site'>, { social: socialMeta, footer: footerMeta, whispers: whisperMeta }: RowMeta): Entry<'site'> {
   const { data } = entry;
   const copy = { ...data.copy };
-  for (const [key] of homeCopy) copy[key] = optionalText(copy[key]);
+  for (const key of HOME_COPY_FIELDS) copy[key] = optionalText(copy[key]);
   const name = data.name.trim() ? data.name.trim() : previous.data.name;
   const rawEmail = data.email?.trim() || undefined;
   const emailValid = rawEmail === undefined || siteSchema.shape.email.safeParse(rawEmail).success;
 
   const social: Site['social'] = [];
   data.social.forEach((link, index) => {
-    const meta = socialMeta.current[index];
+    const meta = socialMeta[index];
     const valid = normalizeSocialRow(link);
     if (valid) {
       if (meta) meta.saved = valid;
@@ -85,7 +108,7 @@ export function prepareHome(entry: Entry<'site'>, previous: Entry<'site'>, { soc
 
   const footer: Site['footer'] = [];
   data.footer.forEach((link, index) => {
-    const meta = footerMeta.current[index];
+    const meta = footerMeta[index];
     const valid = normalizeFooterRow(link);
     if (valid) {
       if (meta) meta.saved = valid;
@@ -97,7 +120,7 @@ export function prepareHome(entry: Entry<'site'>, previous: Entry<'site'>, { soc
 
   const whispers: Site['whispers'] = [];
   data.whispers.forEach((item, index) => {
-    const meta = whisperMeta.current[index];
+    const meta = whisperMeta[index];
     const valid = optionalText(item);
     if (valid) {
       if (meta) meta.saved = valid;
@@ -132,24 +155,24 @@ export function prepareHome(entry: Entry<'site'>, previous: Entry<'site'>, { soc
   };
 }
 
-export function invalidHome(entry: Entry<'site'>, { socialMeta, footerMeta, whisperMeta }: HomeRows) {
+function invalidHome(entry: Entry<'site'>, { social: socialMeta, footer: footerMeta, whispers: whisperMeta }: RowMeta) {
   const fields = new Set<string>();
   const { data } = entry;
   if (!data.name.trim()) fields.add('name');
   const email = data.email?.trim();
   if (email && !siteSchema.shape.email.safeParse(email).success) fields.add('email');
   if (data.social.some((link, index) => {
-    const meta = socialMeta.current[index];
+    const meta = socialMeta[index];
     if (!meta?.saved && isSocialRowEmpty(link)) return false;
     return !normalizeSocialRow(link);
   })) fields.add('social');
   if (data.footer.some((link, index) => {
-    const meta = footerMeta.current[index];
+    const meta = footerMeta[index];
     if (!meta?.saved && isFooterRowEmpty(link)) return false;
     return !normalizeFooterRow(link);
   })) fields.add('footer');
   if (data.whispers.some((item, index) => {
-    const meta = whisperMeta.current[index];
+    const meta = whisperMeta[index];
     return !!meta?.saved && !optionalText(item);
   })) fields.add('whispers');
   return fields;

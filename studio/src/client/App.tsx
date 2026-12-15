@@ -1,9 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { BookOpen, Camera, FileText, Folder, Gamepad2, House, LayoutDashboard, Menu, MessageSquare, Moon, Settings2, Square, Sun, Sprout, X } from 'lucide-react';
-import type { EditTarget } from '@cairn/shared';
-import { studioHashForTarget } from '@cairn/shared/frame-messages';
+import type { EditTarget } from '@cairn/shared/operations';
+import { SECTIONS } from '@cairn/shared/sections';
+import { mapPreviewToStudioHash, studioHashForTarget } from '@cairn/shared/routes';
 import type { DshToStudioMessage, StudioToDshMessage } from '@cairn/shared/frame-messages';
-import { targetSchema } from '../../../packages/shared/src/operations.ts';
+import { targetSchema } from '@cairn/shared/operations';
 import type { Overview } from '../contracts.ts';
 import { api, bindWorkspace, mediaUrl, subscribeWorkspace } from './api.ts';
 import { invalidateData, runNavigationGuards, Studio } from './context.ts';
@@ -17,21 +18,20 @@ const HomeView = lazy(() => import('./views/HomeView.tsx').then(module => ({ def
 const SettingsView = lazy(() => import('./views/SettingsView.tsx').then(module => ({ default: module.SettingsView })));
 const ArticlesView = lazy(() => import('./views/ArticlesView.tsx').then(module => ({ default: module.ArticlesView })));
 const GalleryView = lazy(() => import('./views/GalleryView.tsx').then(module => ({ default: module.GalleryView })));
-const ProjectsView = lazy(() => import('./views/ProjectsView.tsx').then(module => ({ default: module.ProjectsView })));
-const AboutView = lazy(() => import('./views/AboutView.tsx').then(module => ({ default: module.AboutView })));
+const WritingPageView = lazy(() => import('./views/WritingPageView.tsx').then(module => ({ default: module.WritingPageView })));
 
 const groups = [
   [{ id: 'overview', name: '概览', icon: LayoutDashboard, component: OverviewView }],
   [
-    { id: 'articles', section: 'writing', name: '文章', icon: FileText, component: ArticlesView },
-    { id: 'games', section: 'games', name: '游戏', icon: Gamepad2, component: GamesView },
-    { id: 'gallery', section: 'gallery', name: '相册', icon: Camera, component: GalleryView },
-    { id: 'notes', section: 'notes', name: '动态', icon: MessageSquare, component: NotesView },
+    { id: SECTIONS.writing.studio, section: SECTIONS.writing.key, name: SECTIONS.writing.defaultLabels.zh, icon: FileText, component: ArticlesView },
+    { id: SECTIONS.games.studio, section: SECTIONS.games.key, name: SECTIONS.games.defaultLabels.zh, icon: Gamepad2, component: GamesView },
+    { id: SECTIONS.gallery.studio, section: SECTIONS.gallery.key, name: SECTIONS.gallery.defaultLabels.zh, icon: Camera, component: GalleryView },
+    { id: SECTIONS.notes.studio, section: SECTIONS.notes.key, name: SECTIONS.notes.defaultLabels.zh, icon: MessageSquare, component: NotesView },
   ],
   [
     { id: 'home', name: '网站设计', icon: House, component: HomeView },
-    { id: 'projects', section: 'projects', name: '项目', icon: Folder, component: ProjectsView },
-    { id: 'about', section: 'about', name: '关于', icon: BookOpen, component: AboutView },
+    { id: SECTIONS.projects.studio, section: SECTIONS.projects.key, name: SECTIONS.projects.defaultLabels.zh, icon: Folder, component: () => <WritingPageView kind="projects" /> },
+    { id: SECTIONS.about.studio, section: SECTIONS.about.key, name: SECTIONS.about.defaultLabels.zh, icon: BookOpen, component: () => <WritingPageView kind="about" /> },
   ],
   [{ id: 'settings', name: '设置', icon: Settings2, component: SettingsView }],
 ] as const;
@@ -44,17 +44,6 @@ const initialTheme = () => localStorage.getItem('cairn-studio-theme') === 'dark'
 type Notice = { message: string; error: boolean };
 type UndoAction = { undo: () => void; commit?: () => void };
 type UndoNotice = { message: string; actions: UndoAction[]; remaining: number };
-
-function mapSiteRouteToHash(siteRoute: string) {
-  const clean = siteRoute.replace(/^\/+|\/+$/g, '').replace(/^en(?:\/|$)/, '');
-  if (!clean) return 'home';
-  if (clean === 'writing') return 'articles';
-  if (clean.startsWith('writing/')) return `articles/${clean.slice('writing/'.length)}`;
-  if (clean === 'gallery/all') return 'gallery';
-  if (clean.startsWith('gallery/')) return `gallery/${clean.slice('gallery/'.length)}`;
-  const section = clean.split('/')[0];
-  return items.some(item => item.id === section) ? section : 'overview';
-}
 
 function parseInitialSwitch() {
   const params = new URLSearchParams(location.search);
@@ -74,7 +63,7 @@ function parseInitialSwitch() {
   let mapped = '';
   if (selection) mapped = studioHashForTarget(selection);
   else if (location.hash.slice(1)) mapped = location.hash.slice(1);
-  else if (siteRoute !== null) mapped = mapSiteRouteToHash(siteRoute);
+  else if (siteRoute !== null) mapped = mapPreviewToStudioHash(siteRoute);
   if (params.has('siteRoute') || params.has('locale') || params.has('scrollY') || params.has('selection')) {
     history.replaceState(null, '', mapped ? `#${mapped}` : location.pathname);
   }

@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DraftEntry, Locale, SiteContent } from '@cairn/shared';
+import { SECTIONS, SLUG_PATTERN } from '@cairn/shared';
+import { parsePublicRoute } from '@cairn/shared/routes';
 import { href } from './i18n.ts';
 
 export type Page = { route: string; view: string; locale: Locale; path: string;
@@ -8,7 +10,7 @@ export type Page = { route: string; view: string; locale: Locale; path: string;
 
 function* pageRoutes(content: SiteContent): Generator<Omit<Page, 'locale' | 'path'>> {
   yield { route: '', view: 'home' };
-  for (const id of ['writing', 'games', 'gallery', 'notes', 'projects', 'about'] as const) {
+  for (const { key: id } of Object.values(SECTIONS)) {
     if (content.sections[id]) yield { route: id, view: id };
   }
   if (content.sections.gallery) yield { route: 'gallery/all', view: 'stream' };
@@ -46,8 +48,8 @@ export function publicRedirects(content: SiteContent, pages?: Page[]): [string, 
 }
 
 export function draftEntryFor(path: string): DraftEntry | undefined {
-  const match = /^\/(?:en\/)?(writing|gallery)\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/.exec(path);
-  if (match) return { kind: match[1] === 'writing' ? 'articles' : 'gallery', slug: match[2] };
+  const { entry } = parsePublicRoute(path);
+  if (path.startsWith('/') && entry && SLUG_PATTERN.test(entry.slug)) return entry;
 }
 
 export function matchRoute(path: string, content: SiteContent, allowDraftRoute?: string) {

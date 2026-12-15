@@ -1,4 +1,7 @@
-import type { Entry, WritingPage } from '../../contracts.ts';
+import { useEffect } from 'react';
+import { SECTIONS } from '@cairn/shared/sections';
+import type { Entry } from '../../contracts.ts';
+import type { WritingPage } from '@cairn/shared';
 import { entryPath } from '../api.ts';
 import { useData, useStudio } from '../context.ts';
 import { WritingPaper } from '../components/WritingPaper.tsx';
@@ -15,14 +18,9 @@ function PageEditor({ initial, label }: { initial: Entry<WritingPage>; label: st
     status={status} />;
 }
 
-export function WritingPageView({ kind, title }: { kind: WritingPage; title: string }) {
+export function WritingPageView({ kind }: { kind: WritingPage }) {
   const { overview } = useStudio();
   const entry = useData<Entry<typeof kind>>(entryPath(kind));
-  const label = overview?.sections?.[kind]?.label?.zh ?? title;
+  const label = overview?.sections?.[kind]?.label?.zh ?? SECTIONS[kind].defaultLabels.zh;
   return overview && entry ? <PageEditor initial={entry} label={label} /> : <Header title={label} />;
 }
-
-export function AboutView() {
-  return <WritingPageView kind="about" title="关于" />;
-}
-import { useEffect } from 'react';

@@ -1,4 +1,4 @@
-import { localize, publicMediaUrl, resolveTranslation } from '@cairn/shared';
+import { localize, publicMediaUrl, resolveTranslation, SECTIONS } from '@cairn/shared';
 import type { Frame, Locale, Media, Section, SiteContent } from '@cairn/shared';
 import { copy, translated } from './i18n.ts';
 import { currentRequest } from './request.ts';
@@ -12,13 +12,8 @@ export function readTime(post: SiteContent['articles'][number], locale: Locale) 
   return translated(locale, `约 ${minutes} 分钟`, `${minutes} min read`);
 }
 
-const sectionLabels = {
-  writing: 'navWriting', games: 'navGames', gallery: 'navGallery',
-  notes: 'navNotes', projects: 'navProjects', about: 'navAbout',
-} as const;
-
 export function sectionLabel(section: Section, locale: Locale) {
-  return currentRequest().content.site.sections?.[section]?.label?.[locale] ?? copy(locale)[sectionLabels[section]];
+  return currentRequest().content.site.sections?.[section]?.label?.[locale] ?? SECTIONS[section].defaultLabels[locale];
 }
 
 export function gamePageTitle(locale: Locale) {

@@ -68,7 +68,7 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
   useImperativeHandle(ref, () => ({ pick, locate(file) {
     const view = context.current?.get(editorViewCtx);
     view?.state.doc.descendants((node, position) => {
-      if (typeof node.attrs.src !== 'string' || mediaReferenceFile(node.attrs.src, 'pages/about') !== file) return;
+      if (typeof node.attrs.src !== 'string' || mediaReferenceFile(node.attrs.src) !== file) return;
       const element = view.nodeDOM(position);
       if (element instanceof HTMLElement) element.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
       return false;
@@ -96,7 +96,7 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
           },
           proxyDomURL(url) {
             if (missingImageName(url)) return 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-            const file = mediaReferenceFile(url, 'pages/about');
+            const file = mediaReferenceFile(url);
             return file ? assetUrl(file) : url;
           },
           blockUploadButton: '上传图片', inlineUploadButton: '上传图片', blockConfirmButton: '插入',

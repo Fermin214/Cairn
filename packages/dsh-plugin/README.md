@@ -24,6 +24,8 @@ npm pack
     contentDirectory: 'D:\Sites\松间'
 ```
 
+宿主通过 Cairn 本地 API 访问站点。浏览器入口只使用自身的浏览器模块、DSH 界面组件和 Cairn 的共享路由与栏目定义，`npm run check` 校验打包边界。
+
 ## 启用、配置与入口
 
 1. **自动发现与图形配置**：插件会自动扫描 `CAIRN_PROGRAM_DIR` / `CAIRN_CONTENT_DIR`、仓库 `.env`、`~/Cairn Site` 与活动中的 `.cairn/studio-session.json`。在 DSH 插件详情页可填写程序目录、站点目录和 Node 命令，也可从发现列表选站。宿主明确填写的字段优先，并显示为只读；其他字段保存后立即切换连接。

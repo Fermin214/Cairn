@@ -3,42 +3,29 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
-import { loadContent, localize, resolveHomeConfig } from '@cairn/shared';
+import { loadContent } from '@cairn/shared/node';
+import { localize, resolveHomeConfig } from '@cairn/shared';
 import type { Media } from '@cairn/shared';
 import { exportSite } from '@cairn/site/engine';
 import { lookup } from 'mrmime';
 import { z } from 'zod';
-import { collections, writingPages } from '../contracts.ts';
+import { collections, writingPages } from '@cairn/shared';
 import type { Entry, Kind, PendingChange, PublicationPlan, PublicationReceipt, PublishProgress, PublishTarget } from '../contracts.ts';
 import { canonicalJson } from '../home-fields.ts';
-import { accountIdSchema, type CloudflareClient, workerSchema } from './cloudflare.ts';
-import { hash, readText, StudioError, withEditLock, withPublishLock, writeJson } from './fs-utils.ts';
+import type { CloudflareClient } from './cloudflare.ts';
+import { hash, readText, StudioError, withEditLock, withPublishLock } from './fs-utils.ts';
 import { readSettings } from './local-settings.ts';
 import { mediaFile, mediaKey, r2Client, type MediaLibrary } from './media.ts';
 import { publishError, recordPublish } from './publish-log.ts';
 import { ContentStore, revisionSchema } from './store.ts';
-import { validateThemeFile } from './theme-colors.ts';
+import { validateThemeFile } from './appearance.ts';
+import { publicationReceipts, publishTarget, writePublicationReceipts } from './receipt.ts';
 import { validationMessage } from './validation.ts';
 
-const receiptPath = '.cairn/publication.json';
 const pageLabels = { about: '关于页', projects: '项目页', now: '首页近况', site: '站点配置' } as const;
 const fileLabels: Record<string, string> = { 'theme.json': '站点外观', 'theme.css': '自定义样式', 'redirects.json': '网址重定向' };
 const targetKey = ({ accountId, worker }: PublishTarget) => `${accountId}:${worker}`;
-export const publishTarget = z.object({ accountId: accountIdSchema.toLowerCase(), worker: workerSchema });
 export const publishInput = publishTarget.extend({ expectedDigest: revisionSchema, confirmOverwrite: z.boolean().default(false) });
-const receiptSchema = publishTarget.extend({ url: z.url({ protocol: /^https?$/ }), defaultUrl: z.boolean(), versionId: z.string(),
-  publishedAt: z.string(), items: z.record(z.string(), z.string()), remoteObjectKeys: z.array(z.string()) });
-const receiptsSchema = z.object({ lastTarget: z.string().optional(), targets: z.record(z.string(), receiptSchema) });
-
-export function publicationReceipts(store: ContentStore): { lastTarget?: string; targets: Record<string, PublicationReceipt> } {
-  const text = readText(store.path(receiptPath));
-  return text ? receiptsSchema.parse(JSON.parse(text)) : { targets: {} };
-}
-
-export function publishedMediaUsage(store: ContentStore, key: string) {
-  return Object.values(publicationReceipts(store).targets).some(receipt => receipt.remoteObjectKeys.includes(key)) ? '已上线版本' : undefined;
-}
-
 export function describeChange(entry: Entry): PendingChange & { kind: Kind } {
   const { kind, key, data } = entry;
   if (kind === 'now' || kind === 'site' || kind === 'about' || kind === 'projects') return { kind, key, label: pageLabels[kind] };
@@ -224,7 +211,7 @@ async function deployPublication(library: MediaLibrary, input: z.infer<typeof pu
     const remoteObjectKeys = [...new Set([...batch.media.values()].flatMap(({ item }) => item.objectKey ? [item.objectKey] : []))];
     const receipt: PublicationReceipt = { accountId, worker, url, defaultUrl: !batch.site.url, versionId,
       publishedAt: new Date().toISOString(), items: batch.items, remoteObjectKeys };
-    await withEditLock(store.root, () => writeJson(store.path(receiptPath), { lastTarget: key, targets: { ...receipts.targets, [key]: receipt } }));
+    await withEditLock(store.root, () => writePublicationReceipts(store, { lastTarget: key, targets: { ...receipts.targets, [key]: receipt } }));
     store.invalidateDerived();
     progress('done', '发布完成', { url });
     const probeStarted = Date.now();

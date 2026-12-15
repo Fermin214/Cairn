@@ -1,5 +1,6 @@
-import { targetLabel } from '@cairn/shared';
-import type { EditTarget, Locale } from '@cairn/shared';
+import { targetLabel } from '@cairn/shared/operations';
+import type { EditTarget } from '@cairn/shared/operations';
+import type { Locale } from '@cairn/shared';
 import { currentRequest } from './request.ts';
 
 export function editable(target: EditTarget, displayedLocale?: Locale) {

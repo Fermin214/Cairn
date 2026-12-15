@@ -2,7 +2,8 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { articleSchema, contentDirectory, loadContent, nowSchema, resolveTranslation, signalParts, siteSchema, socialIcons, writeBundleFile } from '@cairn/shared';
+import { articleSchema, nowSchema, resolveTranslation, signalParts, siteSchema, socialIcons, writeBundleFile } from '@cairn/shared';
+import { contentDirectory, loadContent } from '@cairn/shared/node';
 import { draftEntryFor, matchRoute, publicRedirects, publicRoutes } from '../src/lib/routes.ts';
 import { readTime } from '../src/lib/content.ts';
 import { editableText } from '../src/lib/editable.ts';

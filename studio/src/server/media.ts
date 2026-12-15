@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { DeleteObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { contentAssetPath }  from '@cairn/shared';
+import { contentAssetPath } from '@cairn/shared/node';
 import type { Media } from '@cairn/shared';
 import exifr from 'exifr';
 import sharp from 'sharp';
 import type { LocalSettings, RemoteMedia } from '../contracts.ts';
 import { hash, readJson, StudioError, withEditLock, withPublishLock, writeJson } from './fs-utils.ts';
-import { publishedMediaUsage } from './publish.ts';
+import { publishedMediaUsage } from './receipt.ts';
 import type { ContentStore } from './store.ts';
 
 export const runFile = promisify(execFile);

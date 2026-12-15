@@ -1,11 +1,5 @@
 export const strings = {
   "zh": {
-    "navWriting": "文章",
-    "navGames": "游戏",
-    "navGallery": "相册",
-    "navNotes": "动态",
-    "navProjects": "项目",
-    "navAbout": "关于",
     "recentWritingHeading": "最近文章",
     "homeRecentGames": "近期游戏",
     "homeFeaturedAlbums": "精选影集",
@@ -33,12 +27,6 @@ export const strings = {
     "clipFullscreen": "全屏"
   },
   "en": {
-    "navWriting": "Writing",
-    "navGames": "Games",
-    "navGallery": "Gallery",
-    "navNotes": "Notes",
-    "navProjects": "Projects",
-    "navAbout": "About",
     "recentWritingHeading": "Recent Writing",
     "homeRecentGames": "Recent Games",
     "homeFeaturedAlbums": "Featured Albums",

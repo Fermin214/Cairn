@@ -1,4 +1,4 @@
-import { studioHashForTarget } from '../../shared/src/frame-messages.ts';
+import { mapPreviewToStudioHash, studioHashForTarget } from '../../shared/src/routes.ts';
 import type { EditTarget } from '../../shared/src/operations.ts';
 
 export type DshSidebarRight = {
@@ -12,38 +12,55 @@ export type CairnSelectionRef = { target: EditTarget; route: string } | null;
 
 export type CairnToolEvent = { sessionId: string; action: string; seq: number };
 
-export function mapPreviewToStudioHash(route = '') {
-  const clean = route.replace(/^\/+|\/+$/g, '').replace(/^en(?:\/|$)/, '');
-  if (!clean) return 'home';
-  if (clean === 'writing') return 'articles';
-  if (clean.startsWith('writing/')) return `articles/${clean.slice('writing/'.length)}`;
-  if (clean === 'gallery/all') return 'gallery';
-  if (clean.startsWith('gallery/')) return `gallery/${clean.slice('gallery/'.length)}`;
-  const section = clean.split('/')[0];
-  return ['overview', 'articles', 'games', 'gallery', 'notes', 'home', 'projects', 'about', 'settings'].includes(section)
-    ? section : 'overview';
-}
+type DiscoveredSite = { directory: string; name: string; active: boolean };
+export type CairnSelection = {
+  target: EditTarget;
+  session: string;
+  shareId: number;
+  route: string;
+  excerpt: string;
+  consumed?: boolean;
+};
 
-export type StudioPreviewEntry = { kind: 'articles' | 'gallery'; id: string };
+export type CairnStatusReply = {
+  generation: number;
+  sources: Record<'programDirectory' | 'contentDirectory' | 'node', 'host' | 'saved' | 'discovery'>;
+  ready: boolean;
+  programDirectory: string;
+  contentDirectory: string;
+  node: string;
+  running?: boolean;
+  studioUrl?: string;
+  site?: { id: string; name: string };
+  selection?: CairnSelection | null;
+  consumed?: boolean;
+  viewState?: CairnViewState;
+  studioKey?: string;
+  discovered: { programDirectory?: string; contentDirectory?: string; sites: DiscoveredSite[] };
+  message?: string;
+};
 
-export function mapStudioHashToPreviewRoute(hash: string): { route: string; entry?: StudioPreviewEntry } | undefined {
-  const [section, key] = hash.replace(/^#/, '').split('/');
-  if (section === 'articles' || section === 'gallery') {
-    const route = section === 'articles' ? 'writing' : 'gallery';
-    if (!key) return { route };
-    try { return { route, entry: { kind: section, id: decodeURIComponent(key) } }; }
-    catch { return { route }; }
-  }
-  if (['games', 'notes', 'projects', 'about'].includes(section)) return { route: section };
+export type GetStatus = (discover?: boolean) => Promise<CairnStatusReply>;
+
+export const apiRoute = () => new URL('api/cairn', typeof document !== 'undefined' ? document.baseURI : 'http://127.0.0.1/').href;
+
+export async function callCairnApi<T = Record<string, unknown>>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
+  const response = await fetch(apiRoute(), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, ...payload }),
+  });
+  const data = await response.json().catch(() => ({})) as T & { message?: string };
+  if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
+  return data;
 }
 
 export function buildStudioSwitchUrl(studioUrl: string, viewState?: CairnViewState, selection?: CairnSelectionRef, studioKey?: string) {
   const url = new URL(studioUrl);
   const route = viewState?.route ?? '';
-  const mapped = viewState ? mapPreviewToStudioHash(route) : '';
   const target = selection?.route === route ? selection?.target : undefined;
   const destination = target ? studioHashForTarget(target)
-    : studioKey ? `${mapped.startsWith('gallery/') ? 'gallery' : 'articles'}/${encodeURIComponent(studioKey)}` : mapped;
+    : viewState ? mapPreviewToStudioHash(route, studioKey) : '';
   if (viewState) {
     url.searchParams.set('siteRoute', route);
     if (viewState.locale) url.searchParams.set('locale', viewState.locale);

@@ -47,8 +47,8 @@ function AlbumWriting({ initial, site, albums, media, onFirstSave }: {
   const markdown = useMemo(() => markdownBodies({ zh, en }), [zh, en]);
   const mediaByFile = useMemo(() => new Map(media?.map(({ data }) => [data.file, data])), [media]);
   const items = useMemo(() => albumFramesFromMarkdown(markdown, bilingual, mediaByFile), [markdown, bilingual, mediaByFile]);
-  const currentFiles = new Set(markdownMedia(markdown[locale]).map(({ src }) => mediaReferenceFile(src, 'gallery/album')));
-  const coverFile = data.cover ? mediaReferenceFile(data.cover, 'gallery/album') : undefined;
+  const currentFiles = new Set(markdownMedia(markdown[locale]).map(({ src }) => mediaReferenceFile(src)));
+  const coverFile = data.cover ? mediaReferenceFile(data.cover) : undefined;
   const firstFile = items[0] && (media?.find(({ data }) => data.id === items[0].mediaId)?.data.file ?? items[0].mediaId);
   const cover = coverFile ?? firstFile;
   const label = overview?.sections?.gallery?.label?.zh ?? '相册';
@@ -255,7 +255,7 @@ export function GalleryView() {
         {filtered && <span className="meta">{filtered.length} 组影集</span>}</div>
       <div className="album-grid"><SortableList items={filtered ?? []} identify={item => item.key} onChange={items => void reorder(items.filter(item => item.saved))} grid render={(entry, _index, handle) => {
         const { data } = entry;
-        const cover = data.cover ? mediaReferenceFile(data.cover, 'gallery/album')
+        const cover = data.cover ? mediaReferenceFile(data.cover)
           : albumFramesFromMarkdown(markdownBodies(entry.body), bilingual, new Map())[0]?.mediaId;
         return <div className="sortable-album">{handle}<button className="album-card" type="button" onClick={() => open(entry)}>
           <MediaThumb media={media?.find(item => item.data.file === cover)?.data} file={cover} />

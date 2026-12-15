@@ -66,7 +66,7 @@ function ArticleEditor({ initial, site, articles, onFirstSave }: {
   const inspector = <Language.Provider value={locale}>
     <DraftCheck value={data.status} onChange={status => update({ status })} />
     <Localized label="摘要" value={data.description} onChange={description => update({ description })} lines={1} />
-    <CoverFrame label="文章封面" byFile media={media} value={data.cover ? mediaReferenceFile(data.cover, 'articles/article') : undefined}
+    <CoverFrame label="文章封面" byFile media={media} value={data.cover ? mediaReferenceFile(data.cover) : undefined}
       onChange={file => update({ cover: file ? bundleMediaPath(file) : undefined })} trackUpload={uploads.track} />
     <SlugField collection="writing" value={data.slug} previous={lastSaved()?.data.slug} onChange={slug => update({ slug })} rename={rename} />
     {site.data.showReadTime && <small className="meta read-estimate">预计阅读 {minutes} 分钟（按字数自动估算）</small>}

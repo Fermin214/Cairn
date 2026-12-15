@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { HOME_COPY_FIELDS, homeContentBlocks, SECTIONS, SLUG_PATTERN } from './sections.ts';
+import type { Section } from './sections.ts';
 
 export const operationId = z.uuid();
 import { socialIcons } from './icons.ts';
@@ -9,7 +11,7 @@ export type Locale = typeof locales[number];
 const text = z.string().trim().min(1);
 const translations = z.object({ zh: text.optional(), en: text.optional() });
 const localized = translations.refine(value => value.zh || value.en, 'At least one translation is required');
-const id = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+const id = z.string().regex(SLUG_PATTERN);
 const date = z.iso.date();
 const url = z.url({ protocol: /^https?$/ });
 const asset = z.string().regex(/^[^./\\:?#][^/\\:?#]*$/, 'Use a filename in assets/');
@@ -17,37 +19,32 @@ const publication = z.enum(['draft', 'published']).default('published');
 const categoryId = id.refine(value => value !== 'all', 'all is reserved for the category filter');
 const albumCategory = z.object({ id: categoryId, label: localized });
 const uniqueCategories = (values: { id: string }[]) => new Set(values.map(category => category.id)).size === values.length;
-const sectionKeys = ['writing', 'games', 'gallery', 'notes', 'projects', 'about'] as const;
-export type Section = typeof sectionKeys[number];
 const navPositions = ['header', 'footer'] as const;
 export type NavPosition = typeof navPositions[number];
 const sectionOptions = z.object({ public: z.boolean().optional(), nav: z.boolean().optional(), label: localized.optional() });
 const movableSectionOptions = sectionOptions.extend({ navPosition: z.enum(navPositions).optional() });
-export const homeContentBlocks = ['writing', 'games', 'gallery'] as const;
-export type HomeContentBlock = typeof homeContentBlocks[number];
+const sectionShape = Object.fromEntries(Object.values(SECTIONS).map(({ key, movable }) => [
+  key, (movable ? movableSectionOptions : sectionOptions).optional(),
+])) as { [Key in Section]: z.ZodOptional<typeof SECTIONS[Key]['movable'] extends true ? typeof movableSectionOptions : typeof sectionOptions> };
 const homeBlock = z.object({ key: z.enum(homeContentBlocks), limit: z.number().int().min(1).max(20).optional() });
 const heroSizes = ['compact', 'standard', 'large'] as const;
 export type HeroSize = typeof heroSizes[number];
 const heroImage = z.object({ mediaId: id, alt: localized.optional(), x: z.number().min(0).max(100).default(50), y: z.number().min(0).max(100).default(50) });
 
 export function resolveHomeConfig(site: Pick<Site, 'home' | 'sections'>) {
-  const defaults: { key: HomeContentBlock; limit: number }[] = [
-    { key: 'writing', limit: 5 },
-    { key: 'games', limit: 4 },
-    { key: 'gallery', limit: 2 },
-  ];
+  const defaults = homeContentBlocks.map(key => ({ key, limit: SECTIONS[key].defaultHomeLimit }));
   const home = site.home;
   const cardOnly = home?.mode === 'card';
   const showNow = home?.showNow ?? true;
   const blocks = home?.mode === 'manual'
-    ? home.blocks.map(block => ({ key: block.key, limit: block.limit ?? defaults.find(item => item.key === block.key)!.limit }))
+    ? home.blocks.map(block => ({ key: block.key, limit: block.limit ?? SECTIONS[block.key].defaultHomeLimit }))
     : defaults.filter(block => sectionVisibility(site, block.key).public);
   return { cardOnly, showNow, blocks };
 }
 
 export function sectionVisibility(site: Pick<Site, 'sections'>, key: Section) {
   const section = site.sections?.[key];
-  const movable = key === 'projects' || key === 'about';
+  const movable = SECTIONS[key].movable;
   const navPosition: NavPosition = movable
     ? ((section && 'navPosition' in section && section.navPosition) || 'footer')
     : 'header';
@@ -90,16 +87,9 @@ export const siteSchema = z.object({
     { id: 'game', label: { zh: '游戏截图', en: 'Screenshots' } },
     { id: 'photo', label: { zh: '摄影', en: 'Photography' } },
   ]),
-  sections: z.object({
-    writing: sectionOptions.optional(),
-    games: sectionOptions.optional(),
-    gallery: sectionOptions.optional(),
-    notes: sectionOptions.optional(),
-    projects: movableSectionOptions.optional(),
-    about: movableSectionOptions.optional(),
-  }).optional(),
+  sections: z.object(sectionShape).optional(),
   copy: z.object({
-    homeRecentWriting: localized.optional(), homeRecentGames: localized.optional(), homeFeaturedAlbums: localized.optional(),
+    ...Object.fromEntries(HOME_COPY_FIELDS.map(key => [key, localized.optional()])) as Record<typeof HOME_COPY_FIELDS[number], z.ZodOptional<typeof localized>>,
     gamesTitle: localized.optional(),
   }).optional(),
   social: z.array(z.object({

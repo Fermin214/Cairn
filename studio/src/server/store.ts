@@ -1,13 +1,12 @@
 import { existsSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { z } from 'zod';
-import {
-  albumSchema, articleSchema, bundleFiles, ContentValidationError, gameSchema, locales, localize,
-  loadContent, mediaReferences, mediaSchema, noteSchema, nowSchema, parseBundle, parseContent, siteSchema, splitMarkdown, writeBundleFile,
-} from '@cairn/shared';
+import { albumSchema, articleSchema, bundleFiles, ContentValidationError, gameSchema, locales, localize, mediaReferences, mediaSchema, noteSchema, nowSchema, parseBundle, parseContent, siteSchema, splitMarkdown, writeBundleFile } from '@cairn/shared';
+import { loadContent } from '@cairn/shared/node';
 import type { Site } from '@cairn/shared';
-import { collections, isWritingCollection, isWritingPage, writingPages } from '../contracts.ts';
-import type { Bilingual, Collection, Entry, Kind, MediaReference, WorkspaceEvent } from '../contracts.ts';
+import { collections, isWritingCollection, isWritingPage, writingPages } from '@cairn/shared';
+import type { Bilingual, Entry, Kind, MediaReference, WorkspaceEvent } from '../contracts.ts';
+import type { Collection } from '@cairn/shared';
 import { canonicalJson } from '../home-fields.ts';
 import { assertInsideRoot, hash, identifier, readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
 
@@ -325,7 +324,7 @@ export class ContentStore {
         if (!file.isFile() || !/\.(json|md)$/i.test(file.name)) continue;
         const dir = relative(this.root, directory).split(sep).join('/');
         const markdown = /\.md$/i.test(file.name);
-        const { ids } = mediaReferences(markdown ? null : readJson(path), markdown ? [readText(path)!] : [], dir, byId, byFile);
+        const { ids } = mediaReferences(markdown ? null : readJson(path), markdown ? [readText(path)!] : [], dir, byId, byFile, process.platform === 'win32');
         if (ids.size) sources.set(relative(this.root, path).split(sep).join('/'), ids);
       }
     };

@@ -50,7 +50,7 @@ npm exec -- cf deploy ./site/dist --profile cairn --dry-run
 
 ## 内容目录与无 AI 运行
 
-- `site.json` 保存站点设置，`now.json` 保存首页近况，`games/` 和 `notes/` 分别保存游戏与动态条目。
+- `site.json` 保存站点设置，`now.json` 保存首页近况条目及其关联文章或游戏，`games/` 和 `notes/` 分别保存游戏与动态。
 - 文章、影集和单页分别保存在 `articles/`、`gallery/` 和 `pages/` 下。每篇以 `index.md` 保存主稿及 YAML 元数据，英文译稿为同目录下的 `index.en.md`。媒体文件在 `assets/`，元数据在 `media/`。正文通过 `../../assets/<文件名>` 引用站内媒体。稿件省略 `status` 时按已发布处理，显式设置 `status: draft` 可暂缓发布。
 - 工作台可独立完成写作、外观调整、个人偏好编辑和发布。翻译密钥、DSH 插件与助手 Skill 均为选配。
 

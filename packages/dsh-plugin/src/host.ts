@@ -4,7 +4,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { defineTool } from '@deepseek-ai/dsh-tools';
-import { collections, writingPages } from '../../../studio/src/contracts.ts';
+import { collections, writingPages } from '../../shared/src/sections.ts';
 import Schema from '@deepseek-ai/schemastery';
 import { discoverCairnSetup, readPluginOverride, siteIdOf, writePluginOverride } from './discover.ts';
 import { ConnectionRejected, disconnected, isReadOnlyRequest, LocalStudio } from './lifecycle.ts';

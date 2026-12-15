@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { relative } from 'node:path';
-import { contentDirectory, exampleContentDirectory, siteSchema } from '@cairn/shared';
+import { contentDirectory, exampleContentDirectory } from '@cairn/shared/node';
+import { siteSchema } from '@cairn/shared';
 import { z } from 'zod';
-import { collections } from '../contracts.ts';
+import { collections } from '@cairn/shared';
 import type { WorkspaceSwitchInput } from '../contracts.ts';
 import { readText, StudioError, writeJson } from './fs-utils.ts';
 import { ContentStore } from './store.ts';

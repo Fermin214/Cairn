@@ -5,6 +5,7 @@ import type { ColorMode, Theme } from '@cairn/shared/theme';
 import { api, subscribeWorkspace } from '../api.ts';
 import { useData, useNavigationGuard, useStudio } from '../context.ts';
 import { Button, Check, TextField } from '../components/ui.tsx';
+import { useAutosaveTask } from '../components/useAutosave.ts';
 import type { SaveStatus } from '../components/useAutosave.ts';
 
 type ColorKey = typeof themeKeys[number];
@@ -83,9 +84,7 @@ function Editor({
   const [error, setError] = useState('');
   const [validationError, setValidationError] = useState('');
   const [adjustHint, setAdjustHint] = useState('');
-  const composing = useRef(false);
   const saved = useRef<Appearance>({ theme: initial.theme, css: initial.css });
-  const pending = useRef<Promise<boolean>>(undefined);
   const gestureBase = useRef<Appearance | undefined>(undefined);
   const latest = useRef(value);
   latest.current = value;
@@ -94,54 +93,53 @@ function Editor({
   useEffect(() => () => { onStatusChange?.('saved'); }, [onStatusChange]);
 
   const isSameAppearance = (a: Appearance, b: Appearance) => JSON.stringify(a) === JSON.stringify(b);
-  const changed = !isSameAppearance(value, saved.current);
+  const autosave = useAutosaveTask(value, !isSameAppearance(value, saved.current), flush);
 
-  async function flush(leaving = false): Promise<boolean> {
-    if (pending.current) await pending.current;
-    if (composing.current) return leaving;
-    if (isSameAppearance(latest.current, saved.current)) return true;
-    const snapshot = latest.current;
-    const issue = syntaxError(snapshot.theme);
-    if (issue) {
-      setValidationError(issue);
-      setStatus('error');
-      return leaving;
-    }
-    const patch: Record<string, unknown> = {};
-    for (const key of ['colors', 'typography', 'density', 'customCss'] as const) {
-      if (JSON.stringify(snapshot.theme[key]) !== JSON.stringify(saved.current.theme[key])) {
-        patch[key] = snapshot.theme[key] ?? null;
+  function flush(leaving = false) {
+    return autosave.run(async () => {
+      if (isSameAppearance(latest.current, saved.current)) return true;
+      const snapshot = latest.current;
+      const issue = syntaxError(snapshot.theme);
+      if (issue) {
+        setValidationError(issue);
+        setStatus('error');
+        return leaving;
       }
-    }
-    if (!Object.keys(patch).length) {
-      saved.current = snapshot;
-      setStatus('saved');
-      return true;
-    }
-    setStatus('saving');
-    pending.current = api<Appearance>('/appearance', 'PATCH', patch).then(serverSaved => {
-      saved.current = serverSaved;
-      if (isSameAppearance(latest.current, snapshot)) {
-        setValue(serverSaved);
+      const patch: Record<string, unknown> = {};
+      for (const key of ['colors', 'typography', 'density', 'customCss'] as const) {
+        if (JSON.stringify(snapshot.theme[key]) !== JSON.stringify(saved.current.theme[key])) {
+          patch[key] = snapshot.theme[key] ?? null;
+        }
       }
-      setError('');
-      setValidationError('');
-      setStatus(isSameAppearance(latest.current, snapshot) ? 'saved' : 'pending');
-      refresh();
-      return true;
-    }, err => {
-      setError((err as Error).message);
-      setStatus('error');
-      return false;
-    });
-    return pending.current.finally(() => { pending.current = undefined; });
+      if (!Object.keys(patch).length) {
+        saved.current = snapshot;
+        setStatus('saved');
+        return true;
+      }
+      setStatus('saving');
+      return api<Appearance>('/appearance', 'PATCH', patch).then(serverSaved => {
+        saved.current = serverSaved;
+        if (isSameAppearance(latest.current, snapshot)) {
+          setValue(serverSaved);
+        }
+        setError('');
+        setValidationError('');
+        setStatus(isSameAppearance(latest.current, snapshot) ? 'saved' : 'pending');
+        refresh();
+        return true;
+      }, err => {
+        setError((err as Error).message);
+        setStatus('error');
+        return false;
+      });
+    }, leaving);
   }
 
   useNavigationGuard(leaving => flush(leaving));
 
   useEffect(() => subscribeWorkspace(event => {
     if (event.kind !== 'theme' || event.source === 'studio') return;
-    if (pending.current || composing.current || !isSameAppearance(latest.current, saved.current)) return;
+    if (autosave.pending() || autosave.isComposing() || !isSameAppearance(latest.current, saved.current)) return;
     void api<Appearance>('/appearance').then(next => {
       if (!isSameAppearance(latest.current, saved.current)) return;
       const fresh = { theme: next.theme, css: next.css };
@@ -151,12 +149,6 @@ function Editor({
       if (css !== undefined) onPreview?.(css);
     }).catch(() => {});
   }), []);
-
-  useEffect(() => {
-    if (!changed) return;
-    const timer = setTimeout(() => void flush(false), 600);
-    return () => clearTimeout(timer);
-  }, [value]);
 
   function applyChange(next: Appearance, recordUndo = true) {
     if (recordUndo && !isSameAppearance(value, next)) {
@@ -297,8 +289,8 @@ function Editor({
     && (!value.theme.density || value.theme.density === 'comfortable');
 
   return <section className="paper-section form-stack appearance-panel" aria-label="外观"
-    onCompositionStart={() => { composing.current = true; }}
-    onCompositionEnd={() => { composing.current = false; void flush(false); }}>
+    onCompositionStart={autosave.composition.onCompositionStart}
+    onCompositionEnd={() => { autosave.composition.onCompositionEnd(); void flush(); }}>
 
     <div className="appearance-group">
       <div className="split">

@@ -30,7 +30,7 @@ export function renderMarkdown(body: string, locale: Locale) {
   const { content, previewMode, allowDraftRoute } = currentRequest();
   const mediaById = new Map(content.media.map(item => [item.id, item]));
   const mediaByFile = new Map(content.media.map(item => [item.file, item]));
-  const refs = mediaReferences(null, [body], 'pages/about', mediaById, mediaByFile);
+  const refs = mediaReferences(null, [body], undefined, mediaById, mediaByFile, process.platform === 'win32');
   const mediaSig = [allowDraftRoute, [...refs.ids].map(id => mediaById.get(id)), [...refs.files].map(file =>
     [file, content.assetPaths.has(file), content.draftAssetPaths.has(file)])];
   const key = createHash('sha256').update(JSON.stringify({ body, locale, mediaSig, previewMode })).digest('hex');

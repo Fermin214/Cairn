@@ -1,104 +1,30 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
-import { visit } from 'unist-util-visit';
 import { z } from 'zod';
-import { artalkBaseUrl, homeCopyFields, localMediaPath, mediaReferenceFile, operationId, parseMarkdown, sessionSchema, siteSchema, targetLabel, targetSchema, themeSchema, themeModes } from '@cairn/shared';
-import { collections } from '../contracts.ts';
-import type { Collection, Entry, MediaImportResult, Overview, PendingChange, PublishProgress, WorkspaceEvent } from '../contracts.ts';
+import { collections, mediaReferenceFile, operationId, siteSchema, themeSchema, themeModes } from '@cairn/shared';
+import { localMediaPath } from '@cairn/shared/node';
+import { sessionSchema } from '@cairn/shared/operations';
+import type { Entry, MediaImportResult, Overview, PublishProgress, WorkspaceEvent } from '../contracts.ts';
 import { homeFields, setHomeField } from '../home-fields.ts';
 import { assertInsideRoot, hash, StudioError, withEditLock } from './fs-utils.ts';
 import { prepareMoerise, moeriseConfigured, moeriseNotes, translate } from './external.ts';
-import { integrations, overviewStats, sitePulse, testIntegration } from './insights.ts';
+import { integrations, sitePulse, testIntegration } from './insights.ts';
 import { obsidianVaultRoot, readSettings, saveSettings, settingsSchema } from './local-settings.ts';
 import { MediaLibrary, mediaFile, r2Client } from './media.ts';
 import type { ImportFile } from './migration.ts';
 import { importNotePath, ObsidianMigration, portablePath, vaultFiles } from './migration.ts';
 import { readPreferences, savePreferences } from './preferences.ts';
 import { CloudflareClient } from './cloudflare.ts';
-import { appearance, saveAppearance } from './appearance.ts';
-import { colorsFromHero, validateThemeFile } from './theme-colors.ts';
+import { appearance, colorsFromHero, saveAppearance, validateThemeFile } from './appearance.ts';
+import { linkedWorks, overview, siteStatus } from './overview.ts';
+import { readTarget, studioKeyForRoute } from './selection.ts';
 import { validationMessage } from './validation.ts';
 import { Preview } from './preview.ts';
-import { describeChange, executePublish, planPublish, publishInput, publishTarget, validate } from './publish.ts';
+import { executePublish, planPublish, publishInput, validate } from './publish.ts';
+import { publishTarget } from './receipt.ts';
 import { publishLog } from './publish-log.ts';
-import { ContentStore, kinds, markdownBody, revisionSchema, saveSchema } from './store.ts';
+import { ContentStore, kinds, revisionSchema, saveSchema } from './store.ts';
 import { isExampleWorkspace } from './workspace.ts';
-
-function contentCounts(entries: Entry[]) {
-  return {
-    articles: entries.filter(entry => entry.kind === 'articles').length,
-    games: entries.filter(entry => entry.kind === 'games').length,
-    gallery: entries.filter(entry => entry.kind === 'gallery').length,
-    notes: entries.filter(entry => entry.kind === 'notes').length,
-    media: entries.filter(entry => entry.kind === 'media').length,
-    now: entries.find((entry): entry is Entry<'now'> => entry.kind === 'now')?.data.length ?? 0,
-    hasAbout: entries.some(entry => entry.kind === 'about' && Object.values(entry.body ?? {}).some(body => body.trim())),
-    hasProjects: entries.some(entry => entry.kind === 'projects' && Object.values(entry.body ?? {}).some(body => body.trim())),
-  };
-}
-
-function linkedWorks(store: ContentStore, entry: Entry) {
-  const uses: string[] = [];
-  if (entry.kind === 'games' || entry.kind === 'articles') {
-    for (const item of store.get('now', 'index')?.data ?? []) {
-      if ((entry.kind === 'games' ? item.gameId : item.postId) === entry.data.id) uses.push(`首页近况 ${item.id}`);
-    }
-    if (entry.kind === 'articles') {
-      for (const { key, data } of store.list('games')) if (data.postId === entry.data.id) uses.push(`游戏 ${key}`);
-    }
-  }
-  if (entry.kind === 'articles' || entry.kind === 'gallery') {
-    const site = store.site();
-    const base = new URL(site.url || 'http://cairn.local');
-    const route = `/${entry.kind === 'articles' ? 'writing' : 'gallery'}/${entry.data.slug}`;
-    const linksTo = (target: string) => {
-      const url = URL.parse(target, base);
-      return url?.origin === base.origin && url.pathname.replace(/^\/en\//, '/').replace(/\/$/, '') === route;
-    };
-    for (const link of [...site.social, ...site.footer]) if (linksTo(link.url)) uses.push('首页外链');
-    for (const item of [...store.list('articles'), ...store.list('gallery'), store.get('about', 'index'), store.get('projects', 'index')]) {
-      if (!item || (item.kind === entry.kind && item.key === entry.key)) continue;
-      if (Object.values(item.body ?? {}).some(body => {
-        let found = false;
-        visit(parseMarkdown(body), ['link', 'definition'], node => { if ((node.type === 'link' || node.type === 'definition') && linksTo(node.url)) found = true; });
-        return found;
-      })) uses.push(`${item.kind}/${item.key}`);
-    }
-  }
-  return uses;
-}
-
-function health(store: ContentStore) {
-  const issues: string[] = [];
-  let entries: Entry[] | undefined;
-  for (const check of [() => { entries = validate(store).entries; }, () => validateThemeFile(store.root)]) {
-    try { check(); } catch (error) { issues.push(...(validationMessage(error, store.root) ?? (error as Error).message).split('\n').filter(Boolean)); }
-  }
-  return { issues, entries };
-}
-
-function siteStatus(store: ContentStore) {
-  const site = store.site();
-  const { issues, entries } = health(store);
-  const publication = planPublish(store);
-  issues.push(...publication.issues);
-  let obsidianBound = false;
-  try { obsidianBound = Boolean(readSettings(store.root).obsidianDirectory); }
-  catch (error) { issues.push(validationMessage(error, store.root) ?? (error as Error).message); }
-  const counts = contentCounts(entries ?? [...collections.flatMap(kind => store.list(kind, true)),
-    ...(['now', 'about', 'projects'] as const).flatMap(kind => {
-      try { return [store.get(kind, 'index')!]; } catch { return []; }
-    })]);
-  return { id: hash(store.root), name: site.name, bilingual: site.bilingual, url: site.url || null,
-    publication: publication.last ? 'live' : 'new', counts, pendingCount: publication.changes.length, issues: [...new Set(issues)], obsidianBound, example: isExampleWorkspace(store.root) };
-}
-
-function studioKeyForRoute(store: ContentStore, route?: string) {
-  const match = route?.match(/^\/?(?:en\/)?(writing|gallery)\/([^/]+)/);
-  if (!match || match[1] === 'gallery' && match[2] === 'all') return undefined;
-  return store.list(match[1] === 'writing' ? 'articles' : 'gallery', true).find(entry => entry.data.slug === match[2])?.key;
-}
-
 
 export type CoreOptions = {
   ffmpeg: boolean;
@@ -150,110 +76,7 @@ export class CairnCore {
 
   overview(): Overview {
     const { store, workspaceId, usingExampleContent } = this;
-    const { ffmpeg } = this.options;
-    const id = workspaceId;
-    const example = usingExampleContent;
-    if (!existsSync(store.path('site.json'))) {
-      return {
-        contentDirectory: store.root, workspaceId: id, usingExampleContent: example, siteMissing: true,
-        bilingual: true, counts: { articles: 0, gallery: 0, games: 0, notes: 0, media: 0 },
-        words: 0, missingEnglish: 0, months: [], issues: [], pending: [], recent: [],
-        mediaSummary: { total: 0, r2Published: 0, r2Pending: 0, local: 0 },
-        services: { umamiMode: 'disabled' },
-        ffmpeg, r2: false, moerise: false, translation: false,
-      };
-    }
-    return { ...store.remember('overview', overviewContent), previewUrl: this.preview.url, activePublish: this.publishProgress };
-
-    function overviewContent() {
-      const issues: string[] = [];
-      let publication: ReturnType<typeof validate> | undefined;
-      try { publication = validate(store); } catch (error) { issues.push(...(validationMessage(error, store.root) ?? (error as Error).message).split('\n').filter(Boolean)); }
-      const read = <T>(load: () => T, fallback: T) => { try { return load(); } catch (error) { if (!issues.length) throw error; return fallback; } };
-      const entries = publication?.entries.filter((entry): entry is Entry<Collection> => collections.some(kind => kind === entry.kind))
-        ?? collections.flatMap(kind => read(() => store.list(kind), []));
-      const plan = read(() => planPublish(store), undefined);
-      for (const issue of plan?.issues ?? []) if (!issues.includes(issue)) issues.push(issue);
-      const changes = plan?.changes ?? [];
-      const pending: PendingChange[] = plan?.last ? changes.map(change => {
-        const [kind, key] = change.key.split('/');
-        const parsed = kinds.safeParse(kind);
-        return { kind: parsed.data ?? 'file', key: parsed.success ? key : change.key,
-          label: change.label, deleted: change.action === 'remove' };
-      }) : [];
-      let config: ReturnType<typeof readSettings> = {};
-      try { config = readSettings(store.root); } catch (error) { issues.push(validationMessage(error, store.root) ?? (error as Error).message); }
-      const siteEntry = read(() => store.get('site', 'index'), undefined);
-      const site = siteEntry?.data;
-      const aboutEntry = read(() => store.get('about', 'index'), undefined);
-      const projectsEntry = read(() => store.get('projects', 'index'), undefined);
-      const nowEntry = read(() => store.get('now', 'index'), undefined);
-      const counts = contentCounts([...entries, ...[aboutEntry, projectsEntry, nowEntry].filter(entry => entry !== undefined)]);
-      const mediaSummary = { total: 0, r2Published: 0, r2Pending: 0, local: 0 };
-      for (const { kind, data } of entries) {
-        if (kind !== 'media') continue;
-        mediaSummary.total++;
-        if (data.objectKey) mediaSummary.r2Published++;
-        else if (config.r2 && publication?.publicMedia.has(data.id)) mediaSummary.r2Pending++;
-        else mediaSummary.local++;
-      }
-      const albumDates = new Map<string, string>();
-      const recent: Overview['recent'] = [];
-      for (const entry of [...entries, aboutEntry, projectsEntry, nowEntry]) {
-        if (!entry || entry.kind === 'media' || !entry.saved || (entry.kind === 'now' && !entry.data.length) ||
-          ((entry.kind === 'about' || entry.kind === 'projects') && !Object.values(entry.body ?? {}).some(body => markdownBody(body).trim()))) continue;
-        const { kind, key, label } = describeChange(entry);
-        const files = store.files(kind, key);
-        if (kind === 'now') files.push('site.json');
-        const updatedAt = Math.max(...files.map(file => statSync(store.path(file), { throwIfNoEntry: false })?.mtimeMs ?? 0));
-        if (entry.kind === 'gallery') albumDates.set(key, entry.data.date ?? new Date(updatedAt).toISOString());
-        const status = entry.data && 'status' in entry.data && entry.data.status === 'draft' ? 'draft' : 'published';
-        recent.push({ kind, key, label: kind === 'now' ? '首页近况' : label, status, updatedAt });
-      }
-      recent.sort((a, b) => b.updatedAt - a.updatedAt);
-
-      const hasLocalizedText = (value?: Partial<Record<'zh' | 'en', string>>) =>
-        !!(value?.zh?.trim() || value?.en?.trim());
-      const profileReady = !!(
-        site && (
-          hasLocalizedText(site.greeting)
-          || hasLocalizedText(site.description)
-          || hasLocalizedText(site.author)
-          || !!site.email?.trim()
-          || site.social.length > 0
-          || !!site.avatarMediaId
-          || !!site.hero?.light?.mediaId
-          || !!site.hero?.dark?.mediaId
-        )
-      );
-      const hasContent = (
-        counts.articles > 0
-        || counts.games > 0
-        || counts.gallery > 0
-        || counts.notes > 0
-        || (nowEntry?.data.some(item => hasLocalizedText(item.text)) ?? false)
-        || (aboutEntry ? Object.values(aboutEntry.body ?? {}).some(body => body.trim().length > 0) : false)
-        || (projectsEntry ? Object.values(projectsEntry.body ?? {}).some(body => body.trim().length > 0) : false)
-      );
-
-      const umami = site?.umami;
-      const artalk = site?.artalk?.server && artalkBaseUrl(site.artalk.server);
-      const services = {
-        artalkUrl: artalk ? config.dashboards?.artalk ?? artalk : undefined,
-        artalkSite: artalk ? site.artalk?.site ?? site.name : undefined,
-        umamiMode: umami?.mode ?? 'disabled',
-        umamiUrl: umami && umami.mode !== 'disabled' ? config.dashboards?.umami ??
-          (umami.mode === 'cloud' ? 'https://cloud.umami.is/' : new URL(umami.scriptUrl).origin) : undefined,
-        r2Bucket: config.r2?.bucket,
-        r2DashboardUrl: config.r2 ? config.dashboards?.r2 ?? 'https://dash.cloudflare.com/' : undefined,
-      };
-      return { contentDirectory: store.root, workspaceId: id, usingExampleContent: example, siteName: site?.name, siteUrl: site?.url, avatarMediaId: site?.avatarMediaId,
-        profileReady, hasContent,
-        bilingual: site?.bilingual ?? true, mediaSummary, recent: recent.slice(0, 8), services,
-        counts, ...overviewStats(entries, albumDates), issues, sections: site?.sections, pending,
-        publication: plan,
-        ffmpeg, r2: !!config.r2, moerise: moeriseConfigured(config.moerise), translation: !!config.translation };
-    }
+    return { ...overview(store, workspaceId, usingExampleContent, this.options.ffmpeg), previewUrl: this.preview.url, activePublish: this.publishProgress };
   }
 
   pulse() {
@@ -282,38 +105,7 @@ export class CairnCore {
     return result;
   }
 
-  readTarget(input: unknown) {
-    const target = targetSchema.parse(input);
-    const { store } = this;
-    const locale = 'locale' in target ? target.locale : undefined;
-    const currentText = (text?: Partial<Record<'zh' | 'en', string>>) => locale ? text?.[locale] ?? '' : text ?? {};
-    let value;
-    if (target.kind === 'theme') value = this.appearance();
-    else if (target.kind === 'site') {
-      const site = store.site();
-      const copy = homeCopyFields.find(field => field === target.field);
-      const { field } = target;
-      if (copy) value = currentText(site.copy?.[copy]);
-      else if (field === 'author' || field === 'greeting' || field === 'description') value = currentText(site[field]);
-      else if (field === 'social') value = { links: site.social, email: site.email };
-      else if (field === 'copyright' || field === 'hero' || field === 'footer' || field === 'sections') value = site[field] ?? {};
-    } else if (target.kind === 'now') {
-      const items = store.get('now', 'index')?.data ?? [];
-      value = target.id ? items.find(item => item.id === target.id) : items;
-      if (!value) throw new StudioError(404, '近况不存在');
-    } else if (target.kind === 'about' || target.kind === 'projects') {
-      value = currentText(store.get(target.kind, 'index')?.body);
-    } else if (target.kind === 'articles') {
-      const article = store.get('articles', target.id);
-      if (!article) throw new StudioError(404, '文章不存在');
-      value = target.field === 'body' ? currentText(article.body)
-        : target.field ? currentText(article.data[target.field]) : { data: article.data, body: article.body };
-    } else {
-      const entry = this.get(target.kind, target.id);
-      value = entry.kind === 'gallery' ? { data: entry.data, body: entry.body } : entry.data;
-    }
-    return { target, label: targetLabel(target), value };
-  }
+  readTarget(input: unknown) { return readTarget(this.store, input); }
 
   async save(kindValue: string, key: string, body: unknown) {
     const { store } = this;
@@ -381,7 +173,7 @@ export class CairnCore {
 
   assetFile(file: string, poster: boolean) {
     const byFile = new Map(this.store.list('media').map(({ data }) => [data.file, data]));
-    const name = mediaReferenceFile(`/assets/${encodeURIComponent(file)}`, '', byFile);
+    const name = mediaReferenceFile(`/assets/${encodeURIComponent(file)}`, undefined, byFile, process.platform === 'win32');
     if (!name) throw new StudioError(404, '媒体文件不存在');
     const item = byFile.get(name);
     if (item) return this.mediaFile(item.id, poster);

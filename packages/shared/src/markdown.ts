@@ -1,5 +1,5 @@
 import { locales } from './schemas.ts';
-import type { Frame, Locale, Media } from './schemas.ts';
+import type { Album, Article, Frame, Locale, Media } from './schemas.ts';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
@@ -13,7 +13,11 @@ export function parseMarkdown(markdown: string) {
 type Markdown = string | ReturnType<typeof parseMarkdown>;
 
 export const bundleFiles = { zh: 'index.md', en: 'index.en.md' } as const;
-const translationFields = ['title', 'subtitle', 'description'] as const;
+const bundleFieldScopes = {
+  category: 'shared', date: 'shared', status: 'shared', cover: 'shared', featured: 'shared', order: 'shared',
+  title: 'localized', subtitle: 'localized', description: 'localized',
+} satisfies Record<Exclude<keyof Article | keyof Album, 'id' | 'slug'>, 'shared' | 'localized'>;
+const bundleFields = Object.entries(bundleFieldScopes);
 
 export function parseMarkdownFile(value: string) {
   const { frontmatter, markdownText } = splitMarkdown(value);
@@ -26,7 +30,8 @@ export function parseBundle(slug: string, files: Partial<Record<Locale, string>>
   const zh = parseMarkdownFile(files.zh ?? '');
   const en = parseMarkdownFile(files.en ?? '');
   const data = { ...zh.fields };
-  for (const key of translationFields) {
+  for (const [key, scope] of bundleFields) {
+    if (scope !== 'localized') continue;
     if (key === 'subtitle' && !zh.fields[key] && !en.fields[key]) continue;
     data[key] = { zh: zh.fields[key], en: en.fields[key] };
   }
@@ -35,8 +40,10 @@ export function parseBundle(slug: string, files: Partial<Record<Locale, string>>
 
 export function writeBundleFile(data: Record<string, unknown>, locale: Locale, body: string, previous = '', source?: string) {
   const fields = { ...parseMarkdownFile(source ?? '').fields, ...parseMarkdownFile(previous).fields };
-  if (locale === 'zh') for (const key of ['category', 'date', 'status', 'cover', 'featured', 'order']) fields[key] = data[key];
-  for (const key of translationFields) fields[key] = (data[key] as Partial<Record<Locale, string>> | undefined)?.[locale];
+  for (const [key, scope] of bundleFields) {
+    if (scope === 'localized') fields[key] = (data[key] as Partial<Record<Locale, string>> | undefined)?.[locale];
+    else if (locale === 'zh') fields[key] = data[key];
+  }
   for (const key of Object.keys(fields)) if (fields[key] === undefined) delete fields[key];
   return Object.keys(fields).length ? `---\n${stringify(fields)}---\n${body}` : body;
 }
@@ -90,12 +97,12 @@ export function mediaAlt(value?: string | null) {
   return (value ?? '').replace(/^\d+\.\d+$|\|\d+\.\d{2}$/, '').trim();
 }
 
-export function albumFramesFromMarkdown(body: Partial<Record<Locale, Markdown>>, bilingual: boolean, mediaByFile: ReadonlyMap<string, Media>): Frame[] {
+export function albumFramesFromMarkdown(body: Partial<Record<Locale, Markdown>>, bilingual: boolean, mediaByFile: ReadonlyMap<string, Media>, caseInsensitive?: boolean): Frame[] {
   const frames = new Map<string, Frame>();
   const hasChinese = typeof body.zh === 'string' ? body.zh.trim() : body.zh;
   for (const locale of bilingual ? locales : hasChinese ? ['zh'] as const : ['en'] as const) {
     for (const { src, alt, caption } of markdownMedia(body[locale] ?? '')) {
-      const file = mediaReferenceFile(src, 'gallery/album', mediaByFile);
+      const file = mediaReferenceFile(src, undefined, mediaByFile, caseInsensitive);
       if (!file) continue;
       const item = mediaByFile.get(file);
       const id = item?.id ?? file;
@@ -144,9 +151,12 @@ export function articleDescriptions(description: Partial<Record<Locale, string>>
   return result;
 }
 
+export function countWords(body: Markdown) {
+  return (markdownPlainText(body).match(/\p{Script=Han}|[^\p{Script=Han}\s\p{P}\p{S}]+/gu) ?? []).length;
+}
+
 export function readingMinutes(body: Markdown, locale: Locale) {
-  const words = (markdownPlainText(body).match(/\p{Script=Han}|[^\p{Script=Han}\s\p{P}\p{S}]+/gu) ?? []).length;
-  return Math.max(1, Math.ceil(words / (locale === 'zh' ? 400 : 220)));
+  return Math.max(1, Math.ceil(countWords(body) / (locale === 'zh' ? 400 : 220)));
 }
 
 const imageExtension = /\.(avif|gif|heic|heif|jpe?g|png|svg|tiff?|webp)$/i;
@@ -158,7 +168,7 @@ export function decodeImagePath(path: string) {
   catch { return path.replaceAll('%20', ' ').replaceAll('\\', '/'); }
 }
 
-export function mediaReferenceFile(src: string, docDir: string, mediaByFile?: ReadonlyMap<string, Media>) {
+export function mediaReferenceFile(src: string, docDir = 'articles/item', mediaByFile?: ReadonlyMap<string, Media>, caseInsensitive?: boolean) {
   if (/^(?:[a-z][\w+.-]*:|\/\/|#)/i.test(src)) return;
   const input = decodeImagePath(src.split(/[?#]/, 1)[0]);
   const segments: string[] = input.startsWith('/') ? [] : docDir.split('/').filter(Boolean);
@@ -168,7 +178,7 @@ export function mediaReferenceFile(src: string, docDir: string, mediaByFile?: Re
   }
   const [folder, file] = segments;
   if (segments.length !== 2 || folder !== 'assets' || !/^[^./\\:?#\0][^/\\:?#\0]*$/.test(file)) return;
-  if (mediaByFile && !mediaByFile.has(file) && typeof process !== 'undefined' && process.platform === 'win32') {
+  if (caseInsensitive && mediaByFile && !mediaByFile.has(file)) {
     const folded = file.toLowerCase();
     for (const registered of mediaByFile.keys()) if (registered.toLowerCase() === folded) return registered;
   }
@@ -179,7 +189,7 @@ export function bundleMediaPath(file: string) {
   return `../../assets/${encodeURIComponent(file).replaceAll('(', '%28').replaceAll(')', '%29')}`;
 }
 
-export function mediaReferences(data: unknown, documents: readonly Markdown[], docDir: string, mediaById: ReadonlyMap<string, Media>, mediaByFile: ReadonlyMap<string, Media>) {
+export function mediaReferences(data: unknown, documents: readonly Markdown[], docDir: string | undefined, mediaById: ReadonlyMap<string, Media>, mediaByFile: ReadonlyMap<string, Media>, caseInsensitive?: boolean) {
   const ids = new Set<string>();
   const files = new Set<string>();
   const addId = (id: string) => {
@@ -191,7 +201,7 @@ export function mediaReferences(data: unknown, documents: readonly Markdown[], d
     if (item.kind === 'video' && item.posterMediaId) addId(item.posterMediaId);
   };
   const addPath = (src: string) => {
-    const file = mediaReferenceFile(src, docDir, mediaByFile);
+    const file = mediaReferenceFile(src, docDir, mediaByFile, caseInsensitive);
     if (!file) return;
     files.add(file);
     const item = mediaByFile.get(file);

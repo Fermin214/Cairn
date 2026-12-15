@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { z } from 'zod';
-import { loadContent, sessionSchema, targetSchema } from '@cairn/shared';
+import { loadContent } from '@cairn/shared/node';
+import { sessionSchema, targetSchema } from '@cairn/shared/operations';
 import { assertSiteEngineCurrent, draftEntryFor, engineClientDirectory, ensureSiteEngine } from '@cairn/site/engine';
 import type { ContentStore } from './store.ts';
 

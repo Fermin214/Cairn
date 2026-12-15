@@ -1,3 +1,4 @@
+import { SLUG_PATTERN } from '@cairn/shared';
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -13,7 +14,25 @@ export class StudioError extends Error {
   }
 }
 
-export const identifier = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, '使用小写字母、数字及连字符');
+export const identifier = z.string().regex(SLUG_PATTERN, '使用小写字母、数字及连字符');
+
+type RequestOptions = { fetcher: typeof fetch; service: string; timeout: number; init?: RequestInit; timeoutMessage?: string };
+
+export async function fetchResponse(url: string, { fetcher, service, timeout, init, timeoutMessage }: RequestOptions) {
+  const response = await fetcher(url, { signal: AbortSignal.timeout(timeout), ...init }).catch(error => {
+    throw new StudioError(502, error.name === 'TimeoutError' && timeoutMessage ? timeoutMessage : `无法连接 ${service}`);
+  });
+  if (!response.ok) throw new StudioError(502, `${service} 返回 HTTP ${response.status}`);
+  return response;
+}
+
+export async function fetchJson<T = unknown>(url: string, { invalidJson, ...options }: RequestOptions & { invalidJson?: string }): Promise<T> {
+  const response = await fetchResponse(url, options);
+  return response.json().catch((error: unknown) => {
+    if (invalidJson) throw new StudioError(502, invalidJson);
+    throw error;
+  });
+}
 
 export function assertInsideRoot(root: string, path: string) {
   const target = resolve(root, path);

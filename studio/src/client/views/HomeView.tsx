@@ -1,7 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Monitor, PanelRightClose, PanelRightOpen, Smartphone, X } from 'lucide-react';
+import { HOME_COPY_FIELDS } from '@cairn/shared/sections';
 import { resolveHomeConfig } from '@cairn/shared/schemas';
-import type { EditTarget, Locale, Site } from '@cairn/shared';
+import { mapPreviewToStudioHash, parsePublicRoute } from '@cairn/shared/routes';
+import type { EditTarget } from '@cairn/shared/operations';
+import type { Locale, Site } from '@cairn/shared';
 import type { ColorMode } from '@cairn/shared/theme';
 import type { CanvasToStudioMessage, DesignPanel, StudioToCanvasMessage } from '@cairn/shared/frame-messages';
 import type { Entry } from '../../contracts.ts';
@@ -9,15 +12,15 @@ import { canonicalJson, homeFields, homeFieldValue } from '../../home-fields.ts'
 import { entryPath, api } from '../api.ts';
 import { useData, useEntries, useNavigationGuard, useStudio } from '../context.ts';
 import { useWritingUploads } from '../components/useWritingUploads.ts';
-import { Button, Header, Language, newKey, SaveConflict, SaveState } from '../components/ui.tsx';
+import { Button, Header, Language, SaveConflict, SaveState } from '../components/ui.tsx';
 import { useAutosave, useSaveQueue, useSaveShortcut } from '../components/useAutosave.ts';
 import type { SaveStatus } from '../components/useAutosave.ts';
 
 import { HomeCardPanel } from './HomeCardPanel.tsx';
 import { HomeStructurePanel } from './HomeStructurePanel.tsx';
 import { HomeAppearancePanel } from './HomeAppearancePanel.tsx';
-import { invalidHome, isNowRowIncomplete, prepareHome, prepareNow, scrollInspectorAnchor } from './home-helpers.ts';
-import type { HomeConfigPatch, HomeRows } from './home-helpers.ts';
+import { isNowRowIncomplete, prepareNow, scrollInspectorAnchor, useHomeRows } from './home-helpers.ts';
+import type { HomeConfigPatch } from './home-helpers.ts';
 type DeviceMode = 'desktop' | 'mobile';
 type DesktopPref = { open: boolean; panel: DesignPanel };
 function prefKey(workspaceId: string) {
@@ -63,7 +66,7 @@ function selectionPanel(target?: EditTarget): { panel: DesignPanel; anchor?: str
   if (target?.kind !== 'site') return;
   const { field } = target;
   if (field === 'sections') return { panel: 'structure', anchor: 'nav' };
-  if (field === 'homeRecentWriting' || field === 'homeRecentGames' || field === 'homeFeaturedAlbums') return { panel: 'structure', anchor: 'home' };
+  if (HOME_COPY_FIELDS.some(key => key === field)) return { panel: 'structure', anchor: 'home' };
   return { panel: 'card', anchor: field === 'social' ? 'links' : field };
 }
 
@@ -92,11 +95,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const [isNarrow, setIsNarrow] = useState(() => matchMedia('(max-width: 840px)').matches);
   const [desktopPref, setDesktopPref] = useState<DesktopPref>(() => readDesktopPref(workspaceId) ?? { open: true, panel: 'card' });
 
-  const socialMeta = useRef<HomeRows['socialMeta']['current']>(initial.data.social.map(item => ({ id: newKey('soc'), saved: item })));
-  const footerMeta = useRef<HomeRows['footerMeta']['current']>(initial.data.footer.map(item => ({ id: newKey('ftr'), saved: item })));
-  const whisperMeta = useRef<HomeRows['whisperMeta']['current']>(initial.data.whispers.map(item => ({ id: newKey('wsp'), saved: item })));
-
-  const rows = { socialMeta, footerMeta, whisperMeta };
+  const rows = useHomeRows(initial.data);
 
   const initialPanelState = (): { open: boolean; panel: DesignPanel; showEmpty: boolean; focusField?: string; anchor?: string } => {
     if (hashTarget.panel || hashTarget.focus) {
@@ -266,15 +265,11 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const savedNowIds = useMemo(() => new Set((initialNow.data ?? []).map(item => item.id)), [initialNow]);
   const site = useAutosave({
     initial,
-    prepare: (entry, previous) => prepareHome(entry, previous, rows),
+    prepare: rows.prepare,
     enqueue,
     save: saveHome,
-    incomplete: entry => invalidHome(entry, rows).size > 0,
-    onReload: ({ data }) => {
-      socialMeta.current = data.social.map(item => ({ id: newKey('soc'), saved: item }));
-      footerMeta.current = data.footer.map(item => ({ id: newKey('ftr'), saved: item }));
-      whisperMeta.current = data.whispers.map(item => ({ id: newKey('wsp'), saved: item }));
-    },
+    incomplete: entry => rows.invalid(entry).size > 0,
+    onReload: ({ data }) => rows.reset(data),
     hasPending: ({ data }, { data: stored }) => data.social.length > stored.social.length
       || data.footer.length > stored.footer.length || data.whispers.length > stored.whispers.length,
   });
@@ -315,23 +310,16 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   useSaveShortcut(() => void save(false));
 
   const states = [site.status, now.status, appearanceStatus];
-  const invalid = invalidHome(site.entry, rows);
+  const invalid = rows.invalid(site.entry);
   const status = uploads.busy ? 'saving' : (['error', 'saving', 'pending'] as const).find(state => states.includes(state)) ?? 'saved';
   const isHomePage = isHomePathname(canvasRoute);
 
   const editWorkTarget = useMemo(() => {
-    const clean = canvasRoute.replace(/^\/+/, '').replace(/^en(?:\/|$)/, '').replace(/\/+$/, '');
-    if (clean.startsWith('writing/')) {
-      const slug = clean.slice('writing/'.length);
-      const matched = articles?.find(item => item.data.slug === slug);
-      if (matched) return { label: '编辑此文', hash: `articles/${encodeURIComponent(matched.key)}` };
-    }
-    if (clean.startsWith('gallery/') && clean !== 'gallery/all') {
-      const slug = clean.slice('gallery/'.length);
-      const matched = gallery?.find(item => item.data.slug === slug);
-      if (matched) return { label: '编辑影集', hash: `gallery/${encodeURIComponent(matched.key)}` };
-    }
-    return undefined;
+    const { entry } = parsePublicRoute(canvasRoute);
+    if (!entry) return;
+    const isArticle = entry.kind === 'articles';
+    const matched = (isArticle ? articles : gallery)?.find(item => item.data.slug === entry.slug);
+    if (matched) return { label: isArticle ? '编辑此文' : '编辑影集', hash: mapPreviewToStudioHash(canvasRoute, matched.key) };
   }, [canvasRoute, articles, gallery]);
 
   const userChoosePanel = (nextPanel: DesignPanel) => {
@@ -380,9 +368,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
         greeting: data.greeting[lang] ?? '',
         description: data.description[lang] ?? '',
         author: data.author[lang] ?? '',
-        homeRecentWriting: data.copy?.homeRecentWriting?.[lang] ?? '',
-        homeRecentGames: data.copy?.homeRecentGames?.[lang] ?? '',
-        homeFeaturedAlbums: data.copy?.homeFeaturedAlbums?.[lang] ?? '',
+        ...Object.fromEntries(HOME_COPY_FIELDS.map(key => [key, data.copy?.[key]?.[lang] ?? ''])),
       },
     });
   };
@@ -504,7 +490,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
 
             <HomeCardPanel hidden={panel !== 'card'} data={data} update={update} setSiteEntry={site.setEntry}
               invalid={invalid} locale={locale} resolvedHome={resolvedHome} updateHomeConfig={updateHomeConfig}
-              rows={rows} postToCanvas={postToCanvas} setShowEmptyCard={setShowEmptyCard} trackUpload={uploads.track}
+              rows={rows.edit} postToCanvas={postToCanvas} setShowEmptyCard={setShowEmptyCard} trackUpload={uploads.track}
               nowEntry={now.entry} setNowEntry={now.setEntry} savedNowIds={savedNowIds} />
 
             <HomeStructurePanel hidden={panel !== 'structure'} data={data} update={update} setSiteEntry={site.setEntry}

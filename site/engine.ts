@@ -3,7 +3,7 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { linkOrCopy, loadContent, repositoryRoot } from '@cairn/shared';
+import { linkOrCopy, loadContent, repositoryRoot } from '@cairn/shared/node';
 import { href } from './src/lib/i18n.ts';
 import { publicRedirects, publicRoutes } from './src/lib/routes.ts';
 import type { Page } from './src/lib/routes.ts';

@@ -1,26 +1,35 @@
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { BookOpen, Camera, FileText, Folder, Gamepad2, MessageSquare } from 'lucide-react';
 import { sectionVisibility } from '@cairn/shared/schemas';
 import { parsePreferences } from '@cairn/shared/preferences';
+import { SECTIONS } from '@cairn/shared/sections';
 import type { Section, Site } from '@cairn/shared';
 import type { Entry, LocalSettings } from '../../contracts.ts';
 import { entryPath, api } from '../api.ts';
 import { useData, useNavigationGuard, useStudio } from '../context.ts';
 import { Button, Check, Header, Language, Modal, optionalText, Select, TextField, useLanguageChoice } from '../components/ui.tsx';
 import { DirectoryField, directoryName } from '../components/DirectoryField.tsx';
-import { ServiceToggle } from '../components/ServiceToggle.tsx';
+import { useAutosaveTask } from '../components/useAutosave.ts';
 import { WorkspaceDialog } from '../components/WorkspaceDialog.tsx';
 
 const umamiModes = [['cloud', 'Umami Cloud'], ['self-hosted', '自建 Umami']] as const;
-const sections = [
-  ['writing', '文章', 'Writing', FileText], ['games', '游戏', 'Games', Gamepad2], ['gallery', '相册', 'Gallery', Camera],
-  ['notes', '动态', 'Notes', MessageSquare], ['projects', '项目', 'Projects', Folder], ['about', '关于', 'About', BookOpen],
-] as const;
+const sectionIcons = { writing: FileText, games: Gamepad2, gallery: Camera, notes: MessageSquare, projects: Folder, about: BookOpen };
 const emptyR2 = { accountId: '', bucket: '', accessKeyId: '', secretAccessKey: '', publicBaseUrl: '' };
 const emptyMoerise = { enabled: false, baseUrl: '', token: '', tag: '公开' };
 const emptyTranslation = { baseUrl: '', apiKey: '', model: '' };
 const autoFields = ['name', 'url', 'bilingual', 'showReadTime', 'sections'] as const;
 type Service = 'r2' | 'moerise' | 'translation' | 'umami';
+
+function ServiceToggle({ title, enabled, onChange, children, actions, showActions }: {
+  title: string; enabled: boolean; onChange(enabled: boolean): void; children: ReactNode; actions?: ReactNode; showActions?: boolean;
+}) {
+  return <section className="paper-section form-stack">
+    <h2 className="service-head"><label className="check"><input type="checkbox" checked={enabled} onChange={event => onChange(event.target.checked)} />{title}</label></h2>
+    {enabled && children}
+    {(showActions ?? enabled) && actions}
+  </section>;
+}
 
 function WorkspacePaths({ open, obsidian, onObsidian }: { open(): void; obsidian?: string; onObsidian?(value?: string): void }) {
   const { overview } = useStudio();
@@ -52,7 +61,6 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
   const [errors, setErrors] = useState<Partial<Record<'name' | 'url' | 'bilingual' | 'showReadTime' | 'sections', string>>>({});
   const [applied, setApplied] = useState<Partial<Record<Service | 'artalk', { text: string; error?: boolean }>>>({});
   const [tests, setTests] = useState<Partial<Record<Service | 'artalk' | 'obsidian', { text: string; pending?: boolean; error?: boolean }>>>({});
-  const inFlight = useRef<Promise<boolean>>(undefined);
   const { refresh, notify, setSectionDraft, setSavedBilingual } = useStudio();
   const [locale, language] = useLanguageChoice(data.bilingual);
   const { r2, moerise, translation, dashboards } = config;
@@ -61,7 +69,9 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
     [site.artalk, site.umami, local.r2, local.translation, local.moerise, local.umamiToken,
       local.dashboards?.artalk, local.dashboards?.umami, local.dashboards?.r2];
   const unapplied = JSON.stringify(services(data, config)) !== JSON.stringify(services(base.site.data, base.local));
-  const dirty = unapplied || autoFields.some(key => JSON.stringify(data[key]) !== JSON.stringify(base.site.data[key]));
+  const autoDirty = autoFields.some(key => JSON.stringify(data[key]) !== JSON.stringify(base.site.data[key]));
+  const dirty = unapplied || autoDirty;
+  const autosave = useAutosaveTask(data, autoDirty, save, 650);
   const update = (value: Partial<Site>) => setData(current => ({ ...current, ...value }));
   const updateSection = (key: Section, change: NonNullable<Site['sections']>[Section]) =>
     update({ sections: { ...data.sections, [key]: { ...data.sections?.[key], ...change } } });
@@ -70,7 +80,6 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
 
   const latest = useRef(data);
   latest.current = data;
-  const composing = useRef(false);
   const written = useRef(initial.data);
   const incoming = useRef({ site: initial, local: initialLocal });
   useEffect(() => {
@@ -86,38 +95,36 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
       setBase(current => ({ ...current, local: initialLocal }));
     }
   }, [initial, initialLocal]);
-  const save = async () => {
-    if (inFlight.current) await inFlight.current;
-    if (composing.current) return false;
-    const snapshot = latest.current;
-    const patch: Record<string, unknown> = {};
-    for (const key of autoFields) {
-      if (JSON.stringify(snapshot[key]) === JSON.stringify(written.current[key])) continue;
-      if (key !== 'sections') {
-        patch[key] = snapshot[key];
-        continue;
-      }
-      const prevSections = written.current.sections ?? {};
-      const nextSections = snapshot.sections ?? {};
-      const diffSections: Record<string, Record<string, unknown>> = {};
-      for (const id of Object.keys({ ...prevSections, ...nextSections }) as Section[]) {
-        const prevVal = prevSections[id];
-        const nextVal = nextSections[id];
-        if (JSON.stringify(prevVal) === JSON.stringify(nextVal)) continue;
-        const entryDiff: Record<string, unknown> = {};
-        const prevRec = (prevVal ?? {}) as Record<string, unknown>;
-        const nextRec = (nextVal ?? {}) as Record<string, unknown>;
-        for (const prop of Object.keys({ ...prevRec, ...nextRec })) {
-          const val = prop === 'label' ? optionalText(nextRec.label as Site['author']) : nextRec[prop];
-          const old = prop === 'label' ? optionalText(prevRec.label as Site['author']) : prevRec[prop];
-          if (JSON.stringify(val) !== JSON.stringify(old)) entryDiff[prop] = val;
+  function save() {
+    return autosave.run(async () => {
+      const snapshot = latest.current;
+      const patch: Record<string, unknown> = {};
+      for (const key of autoFields) {
+        if (JSON.stringify(snapshot[key]) === JSON.stringify(written.current[key])) continue;
+        if (key !== 'sections') {
+          patch[key] = snapshot[key];
+          continue;
         }
-        if (Object.keys(entryDiff).length) diffSections[id] = entryDiff;
+        const prevSections = written.current.sections ?? {};
+        const nextSections = snapshot.sections ?? {};
+        const diffSections: Record<string, Record<string, unknown>> = {};
+        for (const id of Object.keys({ ...prevSections, ...nextSections }) as Section[]) {
+          const prevVal = prevSections[id];
+          const nextVal = nextSections[id];
+          if (JSON.stringify(prevVal) === JSON.stringify(nextVal)) continue;
+          const entryDiff: Record<string, unknown> = {};
+          const prevRec = (prevVal ?? {}) as Record<string, unknown>;
+          const nextRec = (nextVal ?? {}) as Record<string, unknown>;
+          for (const prop of Object.keys({ ...prevRec, ...nextRec })) {
+            const val = prop === 'label' ? optionalText(nextRec.label as Site['author']) : nextRec[prop];
+            const old = prop === 'label' ? optionalText(prevRec.label as Site['author']) : prevRec[prop];
+            if (JSON.stringify(val) !== JSON.stringify(old)) entryDiff[prop] = val;
+          }
+          if (Object.keys(entryDiff).length) diffSections[id] = entryDiff;
+        }
+        if (Object.keys(diffSections).length) patch.sections = diffSections;
       }
-      if (Object.keys(diffSections).length) patch.sections = diffSections;
-    }
-    if (!Object.keys(patch).length) return true;
-    inFlight.current = (async () => {
+      if (!Object.keys(patch).length) return true;
       const failures: typeof errors = {};
       for (const [field, value] of Object.entries(patch)) {
         try {
@@ -130,13 +137,8 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
       }
       setErrors(failures);
       return !Object.keys(failures).length;
-    })().finally(() => { inFlight.current = undefined; });
-    return inFlight.current;
-  };
-  useEffect(() => {
-    const timer = setTimeout(() => void save(), 650);
-    return () => clearTimeout(timer);
-  }, [data]);
+    });
+  }
   async function canLeave(leaving: boolean) {
     if (!await save()) return false;
     if (!leaving) return true;
@@ -198,7 +200,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
   </div>;
 
   return <Language.Provider value={locale}>
-    <div className="settings-stack" onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} onBlur={() => { if (!composing.current) void save(); }}>
+    <div className="settings-stack" {...autosave.composition}>
       <Header title="设置" actions={language} />
       <div className="form-stack">
         <div className="columns"><div><TextField label="站点名称" value={data.name} onChange={name => update({ name })} required aria-invalid={!!errors.name} />
@@ -211,10 +213,10 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
       </div>
       <section className="paper-section form-stack"><h2>导航栏目</h2>
         {errors.sections && <p role="alert" className="field-error">{errors.sections}</p>}
-        <div className="nav-settings">{sections.map(([key, zh, en, Icon]) => {
+        <div className="nav-settings">{Object.values(SECTIONS).map(({ key, defaultLabels: { zh, en }, movable }) => {
+          const Icon = sectionIcons[key];
           const section = data.sections?.[key];
           const vis = sectionVisibility(data, key);
-          const movable = key === 'projects' || key === 'about';
           const positionValue = vis.nav ? vis.navPosition : 'hidden';
           return <div className="nav-setting" data-movable={movable || undefined} key={key}>
             {movable ? (
@@ -295,7 +297,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
         <div className="actions modal-actions"><Button primary autoFocus onClick={() => finishLeave(false)}>留在设置</Button>
           <Button onClick={() => finishLeave(true)}>放弃并离开</Button></div>
       </Modal>}
-      {stopping && <Modal title={`停止公开${sections.find(([key]) => key === stopping)?.[1]}`} close={() => setStopping(undefined)}>
+      {stopping && <Modal title={`停止公开${SECTIONS[stopping].defaultLabels.zh}`} close={() => setStopping(undefined)}>
         <p>发布后，栏目与详情的原网址将无法访问。稿件仍保存在本机。</p>
         <div className="actions modal-actions"><Button onClick={() => setStopping(undefined)}>取消</Button>
           <Button primary onClick={() => { updateSection(stopping, { public: false }); setStopping(undefined); }}>停止公开</Button></div>

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { bundleMediaPath, exampleContentDirectory, loadContent, parseMarkdownFile, repositoryRoot, writeBundleFile } from '@cairn/shared';
+import { bundleMediaPath, parseMarkdownFile, writeBundleFile } from '@cairn/shared';
+import { exampleContentDirectory, loadContent, repositoryRoot } from '@cairn/shared/node';
 import { chromium } from 'playwright';
 import type { Browser, BrowserContextOptions, Locator, Page } from 'playwright';
 import { workspaceHeader } from '../src/contracts.ts';
@@ -1761,6 +1762,12 @@ try {
   assert.match(new TextDecoder().decode((await events.read()).value), /: cairn/);
   await switchCheck.context().close();
 
+  const firstNote = store.save('notes', 'dsh-switch-first', { data: {
+    id: 'dsh-switch-first', date: '2026-12-14', text: { zh: '从预览点选的动态。' }, status: 'published',
+  } });
+  const secondNote = store.save('notes', 'dsh-switch-second', { data: {
+    id: 'dsh-switch-second', date: '2026-12-15', text: { zh: '切回工作台前正在编辑的动态。' }, status: 'published',
+  } });
   const embedded = await open({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   await embedded.route('**/dsh-fixture', route => route.fulfill({ contentType: 'text/html',
     body: '<iframe src="/?siteRoute=&locale=zh" style="width:100%;height:95vh;border:0"></iframe>' }));
@@ -1788,8 +1795,6 @@ try {
       return section && inspector && section.top >= inspector.top && section.top < inspector.bottom;
     }, `[data-anchor="${anchor}"]`);
   }
-  const firstNote = store.list('notes').find(note => note.data.text.zh === '把今天的星光收好。')!;
-  const secondNote = store.list('notes').find(note => note.key !== firstNote.key && note.data.text.zh)!;
   const pickNote = () => embedded.evaluate(id => document.querySelector('iframe')!.contentWindow!.postMessage({
     type: 'cairn:studio-navigate', hash: `#notes/${id}`, route: '/notes/', locale: 'zh', selection: { kind: 'notes', id, locale: 'zh' },
   }, location.origin), firstNote.key);

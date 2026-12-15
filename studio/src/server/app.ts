@@ -7,7 +7,7 @@ import multipart from '@fastify/multipart';
 import serveStatic from '@fastify/static';
 import { lookup } from 'mrmime';
 import { z } from 'zod';
-import { sessionSchema } from '@cairn/shared';
+import { sessionSchema } from '@cairn/shared/operations';
 import { workspaceHeader } from '../contracts.ts';
 import type { WorkspaceEvent } from '../contracts.ts';
 import { CairnCore } from './core.ts';

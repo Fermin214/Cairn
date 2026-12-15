@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import { locales } from './schemas.ts';
+import { HOME_COPY_FIELDS, SLUG_PATTERN } from './sections.ts';
 
-export const homeCopyFields = ['homeRecentWriting', 'homeRecentGames', 'homeFeaturedAlbums'] as const;
-const targetId = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+const targetId = z.string().regex(SLUG_PATTERN);
 const localeField = z.enum(locales).optional();
 export const targetSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('site'), field: z.enum(['author', 'greeting', 'description', 'copyright', 'hero', 'social', 'footer', 'sections', ...homeCopyFields]), locale: localeField }),
+  z.strictObject({ kind: z.literal('site'), field: z.enum(['author', 'greeting', 'description', 'copyright', 'hero', 'social', 'footer', 'sections', ...HOME_COPY_FIELDS]), locale: localeField }),
   z.strictObject({ kind: z.literal('now'), id: targetId.optional(), locale: localeField }),
   z.strictObject({ kind: z.literal('articles'), id: targetId, field: z.enum(['title', 'subtitle', 'description', 'body']).optional(), locale: localeField }),
   z.strictObject({ kind: z.literal('games'), id: targetId }),

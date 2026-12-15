@@ -5,6 +5,38 @@ import { useStudio } from '../context.ts';
 
 export type SaveStatus = 'pending' | 'saved' | 'saving' | 'error';
 
+export function useAutosaveTask(value: unknown, changed: boolean, flush: () => Promise<boolean>, delay = 600) {
+  const task = useRef<Promise<boolean>>(undefined);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const composing = useRef(false);
+  const latestFlush = useRef(flush);
+  latestFlush.current = flush;
+
+  function schedule() {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => void latestFlush.current(), delay);
+  }
+  useEffect(() => {
+    if (changed) schedule();
+    return () => clearTimeout(timer.current);
+  }, [value]);
+
+  function track(request: Promise<boolean>) {
+    return task.current = request.finally(() => { task.current = undefined; });
+  }
+  async function run(write: () => Promise<boolean>, composingResult = false) {
+    clearTimeout(timer.current);
+    while (task.current) await task.current;
+    return composing.current ? composingResult : track(write());
+  }
+
+  return { run, track, pending: () => task.current, isComposing: () => composing.current, composition: {
+    onCompositionStart: () => { composing.current = true; },
+    onCompositionEnd: () => { composing.current = false; schedule(); },
+    onBlur: () => { if (!composing.current) void latestFlush.current(); },
+  } };
+}
+
 type AutosaveOptions<K extends Kind> = {
   initial: Entry<K>;
   prepare?: (entry: Entry<K>, previous: Entry<K>) => Entry<K> | undefined;
@@ -31,9 +63,6 @@ export function useAutosave<K extends Kind>({
   const draft = useRef(initial);
   const diskEntry = useRef(initial);
   const lastSent = useRef(initial);
-  const task = useRef<Promise<boolean>>(undefined);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const composing = useRef(false);
   const blocked = useRef(false);
   const changed = () => {
     const next = draft.current;
@@ -47,12 +76,13 @@ export function useAutosave<K extends Kind>({
     return bodyChanged || (next.data !== previous.data && JSON.stringify(next.data) !== JSON.stringify(previous.data));
   };
   const dirty = () => changed() || !!incomplete?.(draft.current);
+  const autosave = useAutosaveTask(entry, changed() && !blocked.current, flush);
   function setEntry(update: (previous: Entry<K>) => Entry<K>) {
     draft.current = update(draft.current);
     render(draft.current);
     if (!blocked.current) {
       if (changed()) setStatus('pending');
-      else if (!task.current) setStatus('saved');
+      else if (!autosave.pending()) setStatus('saved');
     }
   }
   function replace(next: Entry<K>) {
@@ -66,7 +96,7 @@ export function useAutosave<K extends Kind>({
   }
   function replaceAfter(request: Promise<Entry<K>>) {
     const result = request.then(next => { replace(next); return next; });
-    task.current = result.then(() => true, () => false).finally(() => { task.current = undefined; });
+    autosave.track(result.then(() => true, () => false));
     return result;
   }
   function loadDisk(next: Entry<K>) {
@@ -83,85 +113,74 @@ export function useAutosave<K extends Kind>({
     setStatus('error');
   }
   async function flush(leaving = false, overwrite = false): Promise<boolean> {
-    clearTimeout(timer.current);
-    while (task.current) await task.current;
-    if (composing.current) return false;
-    if (blocked.current && !overwrite) return leaving && window.confirm('有未保存的修改。放弃并离开？');
-    if (changed() || overwrite) {
-      const snapshot = draft.current;
-      const previous = diskEntry.current;
-      const input = prepare({ ...snapshot, saved: previous.saved }, previous);
-      if (!input) return !leaving || window.confirm('有未填完的内容。放弃并离开？');
-      const baseRevision = overwrite ? undefined : previous.revision;
-      task.current = enqueue(async () => {
-        setStatus('saving');
-        try {
-          const stored = save
-            ? await save(input, previous, baseRevision)
-            : await saveEntry<K>({ ...input, key: previous.saved ? previous.key : input.key, baseRevision });
-          diskEntry.current = stored;
-          lastSent.current = snapshot;
-          blocked.current = false;
-          setConflict(false);
-          const edited = changed();
-          if (!edited && !incomplete?.(draft.current) && !hasPending?.(draft.current, stored)) {
-            const body = draft.current.body;
-            const sameBody = (['zh', 'en'] as const).every(locale =>
-              (body?.[locale] ?? '').replace(/\r\n?/g, '\n') === (stored.body?.[locale] ?? '').replace(/\r\n?/g, '\n'));
-            replace(sameBody ? { ...stored, body } : stored);
-          } else {
-            setStatus(edited ? 'pending' : 'saved');
+    let saved = false;
+    const ok = await autosave.run(async () => {
+      if (blocked.current && !overwrite) return leaving && window.confirm('有未保存的修改。放弃并离开？');
+      if (changed() || overwrite) {
+        const snapshot = draft.current;
+        const previous = diskEntry.current;
+        const input = prepare({ ...snapshot, saved: previous.saved }, previous);
+        if (!input) return !leaving || window.confirm('有未填完的内容。放弃并离开？');
+        const baseRevision = overwrite ? undefined : previous.revision;
+        saved = await enqueue(async () => {
+          setStatus('saving');
+          try {
+            const stored = save
+              ? await save(input, previous, baseRevision)
+              : await saveEntry<K>({ ...input, key: previous.saved ? previous.key : input.key, baseRevision });
+            diskEntry.current = stored;
+            lastSent.current = snapshot;
+            blocked.current = false;
+            setConflict(false);
+            const edited = changed();
+            if (!edited && !incomplete?.(draft.current) && !hasPending?.(draft.current, stored)) {
+              const body = draft.current.body;
+              const sameBody = (['zh', 'en'] as const).every(locale =>
+                (body?.[locale] ?? '').replace(/\r\n?/g, '\n') === (stored.body?.[locale] ?? '').replace(/\r\n?/g, '\n'));
+              replace(sameBody ? { ...stored, body } : stored);
+            } else {
+              setStatus(edited ? 'pending' : 'saved');
+            }
+            refresh();
+            return true;
+          } catch (error) {
+            if (error instanceof ApiError && error.code === 'revision_conflict') {
+              markConflict();
+            } else {
+              setStatus('error');
+              notify((error as Error).message, true);
+            }
+            return false;
           }
-          refresh();
-          return true;
-        } catch (error) {
-          if (error instanceof ApiError && error.code === 'revision_conflict') {
-            markConflict();
-          } else {
-            setStatus('error');
-            notify((error as Error).message, true);
-          }
-          return false;
-        }
-      }).finally(() => { task.current = undefined; });
-      if (!await task.current) return false;
-      if (changed()) return flush(leaving);
-    }
-    return !leaving || !incomplete?.(draft.current) || window.confirm('有未填完的内容。放弃并离开？');
+        });
+        if (!saved) return false;
+        if (changed()) return true;
+      }
+      return !leaving || !incomplete?.(draft.current) || window.confirm('有未填完的内容。放弃并离开？');
+    });
+    return ok && saved && changed() ? flush(leaving) : ok;
   }
-  const latest = useRef({ flush, dirty });
-  latest.current = { flush, dirty };
+  const latestDirty = useRef(dirty);
+  latestDirty.current = dirty;
   useEffect(() => {
     let active = true;
     const unsubscribe = subscribeWorkspace(async event => {
       if (event.kind !== 'workspace' && (event.kind !== initial.kind || event.key && event.key !== diskEntry.current.key)) return;
       if (event.revision && event.revision === diskEntry.current.revision) return;
       if (!diskEntry.current.saved && !diskEntry.current.revision) return;
-      await task.current;
+      await autosave.pending();
       const disk = await getEntry<K>(initial.kind as K, diskEntry.current.key).catch(() => undefined);
       if (!active || !disk || disk.revision === diskEntry.current.revision) return;
-      if (latest.current.dirty() || composing.current) markConflict();
+      if (latestDirty.current() || autosave.isComposing()) markConflict();
       else loadDisk(disk);
     });
-    const beforeUnload = (event: BeforeUnloadEvent) => { if (latest.current.dirty()) event.preventDefault(); };
+    const beforeUnload = (event: BeforeUnloadEvent) => { if (latestDirty.current()) event.preventDefault(); };
     addEventListener('beforeunload', beforeUnload);
     return () => { active = false; unsubscribe(); removeEventListener('beforeunload', beforeUnload); };
   }, [initial.kind, initial.key]);
-  function schedule() {
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => void latest.current.flush(), 600);
-  }
-  useEffect(() => {
-    if (changed() && !blocked.current) schedule();
-    return () => clearTimeout(timer.current);
-  }, [entry]);
   return { entry, setEntry, replaceAfter, flush, reload, status, conflict, overwrite: () => flush(false, true),
     saved: diskEntry.current.saved, lastSaved: () => diskEntry.current.saved ? diskEntry.current : undefined,
-    composition: {
-      onCompositionStart: () => { composing.current = true; },
-      onCompositionEnd: () => { composing.current = false; schedule(); },
-      onBlur: () => { if (!composing.current) void latest.current.flush(); },
-    },
+    composition: autosave.composition,
   };
 }
 

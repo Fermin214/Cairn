@@ -1,7 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { SetStateAction } from 'react';
-import type { EditTarget, Locale } from '@cairn/shared';
-import type { Collection, Entry, Overview, WorkspaceEvent } from '../contracts.ts';
+import type { EditTarget } from '@cairn/shared/operations';
+import type { Locale } from '@cairn/shared';
+import type { Collection } from '@cairn/shared';
+import type { Entry, Overview, WorkspaceEvent } from '../contracts.ts';
 import { api } from './api.ts';
 
 export type SwitchHint = { locale?: Locale; route?: string; scrollY?: number; selection?: EditTarget };

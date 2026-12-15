@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { contentDirectory, repositoryRoot } from '@cairn/shared';
+import { contentDirectory, repositoryRoot } from '@cairn/shared/node';
 import { ensureSiteEngine, exportSite } from '@cairn/site/engine';
 
 const { values } = parseArgs({ options: { 'engine-only': { type: 'boolean' }, outDir: { type: 'string' } } });

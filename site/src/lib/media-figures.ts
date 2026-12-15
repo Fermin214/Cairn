@@ -15,7 +15,7 @@ export function mediaFigures({ media, assetPaths, allowMissing = false, mediaUrl
 }) {
   const items = new Map(media.map(item => [item.id, item]));
   const byFile = new Map(media.map(item => [item.file, item]));
-  const localFile = (src: string) => mediaReferenceFile(src, 'pages/about', byFile);
+  const localFile = (src: string) => mediaReferenceFile(src, undefined, byFile, process.platform === 'win32');
   function visit(parent: Root | Element, inParagraph = false, linked = false) {
     for (let index = 0; index < parent.children.length; index++) {
       const node = parent.children[index];

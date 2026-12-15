@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "noEmit": false, "rewriteRelativeImportExtensions": true, "outDir": "dist/server", "rootDir": "src" },
-  "include": ["src/server", "src/contracts.ts"]
+  "compilerOptions": { "types": ["node"], "noEmit": false, "rewriteRelativeImportExtensions": true, "outDir": "dist/server", "rootDir": "src" },
+  "include": ["src/server", "src/contracts.ts", "src/home-fields.ts"]
 }

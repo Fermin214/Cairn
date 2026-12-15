@@ -14,6 +14,10 @@ const ALLOWED_CLIENT_EXTERNALS = new Set([
   '@deepseek-ai/dsh-client-store',
   '@deepseek-ai/cordis',
 ]);
+const ALLOWED_SHARED_CLIENT_INPUTS = new Set([
+  resolve(root, '../shared/src/routes.ts'),
+  resolve(root, '../shared/src/sections.ts'),
+]);
 
 const browser = await build({
   absWorkingDir: root,
@@ -37,7 +41,7 @@ const browser = await build({
 });
 
 const badInputs = Object.keys(browser.metafile.inputs).filter(inputPath => {
-  if (inputPath === 'icon.svg' || resolve(root, inputPath) === resolve(root, '../shared/src/frame-messages.ts')) return false;
+  if (inputPath === 'icon.svg' || ALLOWED_SHARED_CLIENT_INPUTS.has(resolve(root, inputPath))) return false;
   const rel = relative(resolve(root, 'src'), resolve(root, inputPath)).replaceAll('\\', '/');
   return rel.startsWith('..') || !basename(rel).startsWith('client');
 });

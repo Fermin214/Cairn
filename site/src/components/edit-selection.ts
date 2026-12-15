@@ -1,4 +1,5 @@
-import type { EditTarget, Locale } from '@cairn/shared';
+import type { EditTarget } from '@cairn/shared/operations';
+import type { Locale } from '@cairn/shared';
 import type { SelectionFrameMessage } from '@cairn/shared/frame-messages';
 
 async function syncPreview(events: EventSource) {

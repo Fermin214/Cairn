@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { loadContent, repositoryRoot } from '@cairn/shared';
+import { loadContent, repositoryRoot } from '@cairn/shared/node';
 
 const envFile = join(repositoryRoot, '.env');
 if (existsSync(envFile)) process.loadEnvFile(envFile);

@@ -10,7 +10,7 @@ import { CoverFrame } from '../components/CoverFrame.tsx';
 import { Button, Localized, newKey, optionalText, Select, showText, TextField } from '../components/ui.tsx';
 import { SortableList } from '../components/SortableList.tsx';
 import { isFooterRowEmpty, isNowRowIncomplete, isSocialRowEmpty, normalizeFooterRow, normalizeSocialRow } from './home-helpers.ts';
-import type { HomeConfigPatch, HomeRows } from './home-helpers.ts';
+import type { HomeConfigPatch, useHomeRows } from './home-helpers.ts';
 
 const platforms = new Map(socialIcons);
 
@@ -24,7 +24,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
   locale: Locale;
   resolvedHome: ReturnType<typeof resolveHomeConfig>;
   updateHomeConfig(patch: HomeConfigPatch): void;
-  rows: HomeRows;
+  rows: ReturnType<typeof useHomeRows>['edit'];
   postToCanvas(message: StudioToCanvasMessage): void;
   setShowEmptyCard(show: boolean): void;
   trackUpload(task: Promise<boolean>): void;
@@ -36,7 +36,6 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
   const media = useEntries('media');
   const articles = useEntries('articles');
   const games = useEntries('games');
-  const { socialMeta, footerMeta, whisperMeta } = rows;
   const [touchedEmail, setTouchedEmail] = useState(false);
   const [touchedSocial, setTouchedSocial] = useState<Set<string>>(() => new Set());
   const [touchedFooter, setTouchedFooter] = useState<Set<string>>(() => new Set());
@@ -254,7 +253,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
       <div className="link-group">
         <h3>社交外链</h3>
         {data.social.map((link, index) => {
-          const rowId = socialMeta.current[index]?.id ?? `soc-${index}`;
+          const rowId = rows.id('social', index);
           const showRowError = touchedSocial.has(rowId) && !isSocialRowEmpty(link) && !normalizeSocialRow(link);
           return <div className="form-stack" key={rowId} onBlur={event => {
             if (!event.currentTarget.contains(event.relatedTarget)) {
@@ -278,7 +277,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
                 onChange={url => update({ social: data.social.map((row, i) => i === index ? { ...row, url } : row) })} />
               <Button type="button" className="icon-button text-button" aria-label="移除外链" title="移除外链"
                 onClick={() => {
-                  socialMeta.current = socialMeta.current.filter((_, i) => i !== index);
+                  rows.remove('social', index);
                   setTouchedSocial(prev => { const next = new Set(prev); next.delete(rowId); return next; });
                   update({ social: data.social.filter((_, i) => i !== index) });
                 }}><Trash2 size={17} /></Button>
@@ -287,7 +286,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
           </div>;
         })}
         <Button type="button" className="align-start" onClick={() => {
-          socialMeta.current = [...socialMeta.current, { id: newKey('soc') }];
+          rows.add('social');
           update({ social: [...data.social, { icon: 'link', label: {}, url: '' }] });
         }}>新增外链</Button>
       </div>
@@ -295,7 +294,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
       <div className="link-group" data-anchor="footer">
         <h3>页脚链接</h3>
         {data.footer.map((link, index) => {
-          const rowId = footerMeta.current[index]?.id ?? `ftr-${index}`;
+          const rowId = rows.id('footer', index);
           const showRowError = touchedFooter.has(rowId) && !isFooterRowEmpty(link) && !normalizeFooterRow(link);
           return <div className="form-stack" key={rowId} onBlur={event => {
             if (!event.currentTarget.contains(event.relatedTarget)) {
@@ -309,7 +308,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
                 onChange={url => update({ footer: data.footer.map((row, i) => i === index ? { ...row, url } : row) })} />
               <Button type="button" className="icon-button text-button" aria-label="移除页脚链接" title="移除页脚链接"
                 onClick={() => {
-                  footerMeta.current = footerMeta.current.filter((_, i) => i !== index);
+                  rows.remove('footer', index);
                   setTouchedFooter(prev => { const next = new Set(prev); next.delete(rowId); return next; });
                   update({ footer: data.footer.filter((_, i) => i !== index) });
                 }}><Trash2 size={17} /></Button>
@@ -318,7 +317,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
           </div>;
         })}
         <Button type="button" className="align-start" onClick={() => {
-          footerMeta.current = [...footerMeta.current, { id: newKey('ftr') }];
+          rows.add('footer');
           update({ footer: [...data.footer, { label: '', url: '' }] });
         }}>新增页脚链接</Button>
       </div>
@@ -327,18 +326,18 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
         <h3>主图耳语</h3>
         {invalid.has('whispers') && <p className="field-error" role="alert">请填写耳语正文，或点移除删除。</p>}
         {data.whispers.map((value, index) => {
-          const rowId = whisperMeta.current[index]?.id ?? `wsp-${index}`;
+          const rowId = rows.id('whispers', index);
           return <div className="whisper-row" key={rowId}>
             <Localized label="耳语" hideLabel value={value} onChange={val => update({ whispers: data.whispers.map((row, i) => i === index ? val : row) })} />
             <Button type="button" className="text-button icon-button" aria-label="移除耳语" title="移除耳语"
               onClick={() => {
-                whisperMeta.current = whisperMeta.current.filter((_, i) => i !== index);
+                rows.remove('whispers', index);
                 update({ whispers: data.whispers.filter((_, i) => i !== index) });
               }}><Trash2 size={17} aria-hidden="true" /></Button>
           </div>;
         })}
         <Button type="button" className="align-start" onClick={() => {
-          whisperMeta.current = [...whisperMeta.current, { id: newKey('wsp') }];
+          rows.add('whispers');
           update({ whispers: [...data.whispers, {}] });
         }}>新增耳语</Button>
       </div>

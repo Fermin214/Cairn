@@ -17,11 +17,11 @@ description: 用户要用 Cairn 建个人网站、编辑站点内容与外观、
 ## 修改内容
 
 - 用 `read --target` 读取点选字段。修改时用 `get <类别> [ID]` 读取工作稿，保留未修改的数据，再用 `save <类别> [ID] --input` 保存 `data` 和双语 Markdown `body`。外观用 `get appearance` 和 `save appearance`。选区 target 示例：
-  - 站点文案：`{"kind":"site","field":"greeting","locale":"zh"}`。主图、外链、页脚链接、版权和导航分别用 `hero`、`social`、`footer`、`copyright`、`sections`。
+  - 站点文案：`{"kind":"site","field":"greeting","locale":"zh"}`。署名和简介用 `author`、`description`，首页栏目标题用 `homeRecentWriting`、`homeRecentGames`、`homeFeaturedAlbums`。主图、外链、页脚链接、版权和导航分别用 `hero`、`social`、`footer`、`copyright`、`sections`。
   - 文章正文：`{"kind":"articles","id":"文章网址别名","field":"body","locale":"en"}`。标题、副标题和摘要分别用 `title`、`subtitle`、`description`。
   - 条目：`{"kind":"now","id":"近况 ID"}`。游戏和动态用 `games`、`notes` 搭配条目 ID，影集用 `gallery` 搭配网址别名。关于和项目直接用 `about`、`projects`，可附上 `locale`。
   - 全站外观：`{"kind":"theme","field":"appearance"}`
-- 导入旧稿用 `import --source <目录>`，先扫描核对清单，加 `--apply` 才写入。导入的稿件默认纳入下次发布。已绑定 Obsidian 库时可用 `import-notes` 列出笔记，DSH 的 `import-notes` 支持 `draft: true` 导入为草稿。
+- 导入旧稿用 `import --source <目录>`，先扫描核对清单，加 `--apply` 才写入。已绑定 Obsidian 库时可用 `import-notes` 列出笔记。写入时可传 `--draft` 导入为草稿，DSH 对应参数为 `draft: true`。省略时稿件纳入下次发布。
 - 文章、影集修改网址时用 `rename <类别> <旧slug> --input` 传入包含新 `slug` 的 JSON。Cairn 会同步引用并保留旧网址跳转。
 
 ## 个人偏好

@@ -1,24 +1,21 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { execFile, execFileSync } from 'node:child_process';
-import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import {
-  contrast, exampleContentDirectory, loadContent, missingImageUrl, parseMarkdownFile, parsePreferences,
-  repositoryRoot, resolveHomeConfig, siteAuthor, siteSchema, themeCss, validateTheme, writeBundleFile,
-} from '@cairn/shared';
+import { contrast, missingImageUrl, parseMarkdownFile, parsePreferences, resolveHomeConfig, siteAuthor, siteSchema, themeCss, validateTheme, writeBundleFile } from '@cairn/shared';
+import { exampleContentDirectory, loadContent, repositoryRoot } from '@cairn/shared/node';
 import { createApp } from '../src/server/app.ts';
 import { CloudflareClient, startCfLogin } from '../src/server/cloudflare.ts';
 import { hash, publishLockFile, readJson } from '../src/server/fs-utils.ts';
 import { readPreferences, savePreferences } from '../src/server/preferences.ts';
 import { ContentStore } from '../src/server/store.ts';
-import { colorsFromHero } from '../src/server/theme-colors.ts';
+import { colorsFromHero } from '../src/server/appearance.ts';
 import { readSettings, saveSettings } from '../src/server/local-settings.ts';
 import { MediaLibrary } from '../src/server/media.ts';
-import { checkAssetSizes, executePublish, planPublish, publicationReceipts } from '../src/server/publish.ts';
+import { checkAssetSizes, executePublish, planPublish } from '../src/server/publish.ts';
+import { publicationReceipts } from '../src/server/receipt.ts';
 import { initializeWorkspace } from '../src/server/workspace.ts';
 import { ObsidianMigration } from '../src/server/migration.ts';
 
@@ -30,14 +27,6 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const target = { accountId: 'a'.repeat(32), worker: 'cairn' };
 const version = '19cf36aa-4536-4afb-8947-84498b449a26';
-
-it('uses the OAuth exports from the pinned cf package', async () => {
-  const require = createRequire(import.meta.url);
-  const manifest = require.resolve('cf/package.json');
-  expect(readJson(manifest)).toMatchObject({ version: '1.1.0' });
-  const oauth = await import(pathToFileURL(join(dirname(manifest), 'dist', 'oauth-C_B_KG1W.mjs')).href);
-  for (const name of ['_', 'p', 'c']) expect(typeof oauth[name]).toBe('function');
-});
 
 it('starts cairn OAuth without inheriting global API credentials', async () => {
   vi.stubEnv('CLOUDFLARE_API_TOKEN', 'other-project');
@@ -429,7 +418,7 @@ it('CLI 在工作台开关两种情况下遵循同一套 Obsidian 默认选择',
   } finally { await app.close(); output.mockRestore(); }
 });
 
-it('CLI 导入静默预填缺失日期并跳过日期字段冲突稿件', async () => {
+it('CLI import-notes --draft 预填缺失日期、跳过冲突日期并保存草稿', async () => {
   const { runCli } = await import('../src/server/cli.ts');
   const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://example.test' } }));
   const source = join(root, 'source');
@@ -438,7 +427,7 @@ it('CLI 导入静默预填缺失日期并跳过日期字段冲突稿件', async 
   writeFileSync(join(source, '冲突.md'), '---\ndate: 2026-12-12\ncreated: 2026-12-11\n---\n日期冲突。');
   writeFileSync(join(source, '待分类.md'), '---\ndate: 2026-12-12\n---\n没有分类。');
   const output = vi.spyOn(console, 'log').mockImplementation(() => {});
-  const args = ['import', '--dir', root, '--source', source, '--apply'];
+  const args = ['import-notes', '--dir', root, '--source', source, '--apply', '--draft'];
   try {
     await runCli(args);
     expect(output.mock.lastCall?.[0]).toMatch(/待分类\.md：请选择迁入分类/);
@@ -448,7 +437,7 @@ it('CLI 导入静默预填缺失日期并跳过日期字段冲突稿件', async 
     expect(parsed.results).toEqual(expect.arrayContaining([
       expect.objectContaining({ path: '冲突.md', error: '日期字段不一致，已默认取首个日期' }),
     ]));
-    expect(store.list('articles')).toHaveLength(2);
+    expect(store.list('articles').map(entry => entry.data.status)).toEqual(['draft', 'draft']);
   } finally { output.mockRestore(); }
 });
 

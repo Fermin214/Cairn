@@ -1,3 +1,4 @@
+import { SLUG_PATTERN } from '@cairn/shared/sections';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { ChevronRight } from 'lucide-react';
@@ -35,7 +36,6 @@ type Item = { path: string; category?: string; date?: string; slug?: string };
 const notePath = (path: string) => /\.md$/i.test(path) && !path.split('/').slice(0, -1)
   .some(part => part.startsWith('.') || /^(附件|attachments?|node_modules)$/i.test(part));
 const isDiaryPath = (path: string) => path.split('/').slice(0, -1).some(part => /^(日记|diary|journal)$/i.test(part));
-const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const localFiles = (files: FileList | null): LocalFile[] => [...files ?? []].map(file => ({ file, path: file.webkitRelativePath || file.name }));
 function upload(files: LocalFile[]) {
   const body = new FormData();
@@ -318,7 +318,7 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
   const currentSlug = (row: ObsidianScanRow) => slugsById[row.id] ?? row.slug;
   const slugError = (row: ObsidianScanRow) => {
     const val = currentSlug(row).trim().toLowerCase();
-    if (!val || !slugPattern.test(val)) return '网址别名只能包含小写字母、数字和横杠 -';
+    if (!val || !SLUG_PATTERN.test(val)) return '网址别名只能包含小写字母、数字和横杠 -';
     if (selected.some(other => other.id !== row.id && currentSlug(other).trim().toLowerCase() === val)) return '与本批另一篇文章别名重复';
     return '';
   };

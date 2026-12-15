@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp } from 'lucide-react';
-import { homeContentBlocks, sectionVisibility } from '@cairn/shared/schemas';
+import { sectionVisibility } from '@cairn/shared/schemas';
+import { homeContentBlocks, SECTIONS } from '@cairn/shared/sections';
 import type { resolveHomeConfig } from '@cairn/shared/schemas';
 import type { HomeContentBlock, Locale, Section, Site } from '@cairn/shared';
 import type { StudioToCanvasMessage } from '@cairn/shared/frame-messages';
@@ -9,17 +10,7 @@ import { SortableList } from '../components/SortableList.tsx';
 import { homeCopy } from './home-helpers.ts';
 import type { HomeConfigPatch } from './home-helpers.ts';
 
-const allSections: readonly [Section, string, string][] = [
-  ['writing', '文章', 'Writing'],
-  ['games', '游戏', 'Games'],
-  ['gallery', '相册', 'Gallery'],
-  ['notes', '动态', 'Notes'],
-  ['projects', '项目', 'Projects'],
-  ['about', '关于', 'About'],
-];
-
-const contentBlockNames: Record<HomeContentBlock, string> = { writing: '文章', games: '游戏', gallery: '影集' };
-const defaultBlockLimits: Record<HomeContentBlock, number> = { writing: 5, games: 4, gallery: 2 };
+const contentBlockName = (key: HomeContentBlock) => key === 'gallery' ? '影集' : SECTIONS[key].defaultLabels.zh;
 
 export function HomeStructurePanel({ hidden, data, update, setSiteEntry, isHomePage, locale, resolvedHome, updateHomeConfig, postToCanvas }: {
   hidden: boolean;
@@ -38,13 +29,13 @@ export function HomeStructurePanel({ hidden, data, update, setSiteEntry, isHomeP
       const nextSite = { ...previous.data, sections: nextSections };
       postToCanvas({
         type: 'cairn:nav',
-        items: allSections.map(([sectionKey, zh, en]) => {
+        items: Object.values(SECTIONS).map(({ key: sectionKey, defaultLabels }) => {
           const vis = sectionVisibility(nextSite, sectionKey);
           const customLabel = nextSections[sectionKey]?.label?.[locale]?.trim();
           return {
             section: sectionKey,
             visibleInHeader: vis.nav && vis.navPosition === 'header',
-            label: customLabel || (locale === 'en' ? en : zh),
+            label: customLabel || defaultLabels[locale],
           };
         }),
       });
@@ -69,10 +60,10 @@ export function HomeStructurePanel({ hidden, data, update, setSiteEntry, isHomeP
         <div className="form-stack">
           <h3>首页内容栏目</h3>
           <div className="actions">
-            {homeContentBlocks.map(key => <Check key={key} label={contentBlockNames[key]} value={resolvedHome.blocks.some(block => block.key === key)}
+            {homeContentBlocks.map(key => <Check key={key} label={contentBlockName(key)} value={resolvedHome.blocks.some(block => block.key === key)}
               onChange={show => updateHomeConfig({
                 blocks: show
-                  ? [...resolvedHome.blocks, { key, limit: defaultBlockLimits[key] }]
+                  ? [...resolvedHome.blocks, { key, limit: SECTIONS[key].defaultHomeLimit }]
                   : resolvedHome.blocks.filter(block => block.key !== key),
               })} />)}
           </div>
@@ -80,14 +71,14 @@ export function HomeStructurePanel({ hidden, data, update, setSiteEntry, isHomeP
             onChange={blocks => updateHomeConfig({ blocks })}
             render={(block, index, handle) => <div className="actions home-block-row">
               {handle}
-              <span className="home-block-name">{contentBlockNames[block.key]}</span>
+              <span className="home-block-name">{contentBlockName(block.key)}</span>
               <div className="actions">
-                <Button type="button" className="icon-button text-button" aria-label={`上移${contentBlockNames[block.key]}`} disabled={index === 0} onClick={() => moveBlock(index, -1)}><ArrowUp size={15} /></Button>
-                <Button type="button" className="icon-button text-button" aria-label={`下移${contentBlockNames[block.key]}`} disabled={index === resolvedHome.blocks.length - 1} onClick={() => moveBlock(index, 1)}><ArrowDown size={15} /></Button>
+                <Button type="button" className="icon-button text-button" aria-label={`上移${contentBlockName(block.key)}`} disabled={index === 0} onClick={() => moveBlock(index, -1)}><ArrowUp size={15} /></Button>
+                <Button type="button" className="icon-button text-button" aria-label={`下移${contentBlockName(block.key)}`} disabled={index === resolvedHome.blocks.length - 1} onClick={() => moveBlock(index, 1)}><ArrowDown size={15} /></Button>
               </div>
-              <TextField label={`${contentBlockNames[block.key]}展示数量`} value={block.limit} type="number" min={1} max={20}
+              <TextField label={`${contentBlockName(block.key)}展示数量`} value={block.limit} type="number" min={1} max={20}
                 onChange={limit => updateHomeConfig({
-                  blocks: resolvedHome.blocks.map(item => item.key === block.key ? { ...item, limit: limit ? Number(limit) : defaultBlockLimits[block.key] } : item),
+                  blocks: resolvedHome.blocks.map(item => item.key === block.key ? { ...item, limit: limit ? Number(limit) : SECTIONS[block.key].defaultHomeLimit } : item),
                 })} />
             </div>} />}
         </div>
@@ -105,10 +96,9 @@ export function HomeStructurePanel({ hidden, data, update, setSiteEntry, isHomeP
     <div className={isHomePage ? 'inspector-divider form-stack' : 'form-stack'} data-anchor="nav">
       <h3>导航与栏目</h3>
       <div className="structure-nav-list">
-        {allSections.map(([key, zh, en]) => {
+        {Object.values(SECTIONS).map(({ key, defaultLabels: { zh, en }, movable }) => {
           const section = data.sections?.[key];
           const vis = sectionVisibility(data, key);
-          const movable = key === 'projects' || key === 'about';
           const pos = vis.nav ? vis.navPosition : 'hidden';
           return <div key={key} className="structure-nav-item">
             <div className="split">

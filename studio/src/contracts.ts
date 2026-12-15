@@ -1,4 +1,5 @@
 import type { Album, Article, Game, Locale, Media, Note, NowItem, Site } from '@cairn/shared';
+import type { Collection } from '@cairn/shared';
 import type { siteSchema } from '@cairn/shared/schemas';
 import type { z } from 'zod';
 
@@ -14,13 +15,7 @@ export interface ContentData {
   site: Site;
 }
 
-export const collections = ['articles', 'gallery', 'games', 'notes', 'media'] as const;
 export const workspaceHeader = 'x-cairn-workspace';
-export type Collection = typeof collections[number];
-export const writingPages = ['about', 'projects'] as const;
-export type WritingPage = typeof writingPages[number];
-export const isWritingPage = (kind: string): kind is WritingPage => kind === 'about' || kind === 'projects';
-export const isWritingCollection = (kind: string): kind is 'articles' | 'gallery' => kind === 'articles' || kind === 'gallery';
 export type Kind = keyof ContentData;
 export type Bilingual = Partial<Record<Locale, string>>;
 export type Entry<K extends Kind = Kind> = K extends Kind ? {

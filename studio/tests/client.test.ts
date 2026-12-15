@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
-import type { EditTarget } from '@cairn/shared';
+import type { EditTarget } from '@cairn/shared/operations';
 import { WritingPaper } from '../src/client/components/WritingPaper.tsx';
 import { runNavigationGuards, Studio } from '../src/client/context.ts';
 import { scrollInspectorAnchor } from '../src/client/views/home-helpers.ts';

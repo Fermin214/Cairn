@@ -1,6 +1,9 @@
 import { themeSchema, themeCss, safeThemeCss } from './theme.ts';
 import { sectionVisibility } from './schemas.ts';
-import type { Section } from './schemas.ts';
+import type { Section } from './sections.ts';
+import { writingPages } from './sections.ts';
+import { parseContent, resolveMedia, resolveTranslation } from './content.ts';
+import type { DraftEntry, SiteContent } from './content.ts';
 import { copyFileSync, existsSync, linkSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
@@ -31,24 +34,7 @@ export function localMediaPath(directory: string, item: Media) {
   if (existsSync(file)) return file;
 }
 
-export function publicMediaUrl(item: { file: string; url?: string }, preferLocal = false) {
-  return (!preferLocal && item.url) || `/assets/${encodeURIComponent(item.file)}`;
-}
-
 type Translations = Partial<Record<Locale, string>>;
-export class ContentValidationError extends Error {
-  readonly source: string;
-  constructor(source: string, cause: z.ZodError) {
-    super(`${source}\n${cause.issues.map(issue => `  ${issue.path.join('.') || '(root)'}: ${issue.message}`).join('\n')}`, { cause });
-    this.source = source;
-  }
-}
-
-export function parseContent<T>(schema: z.ZodType<T>, value: unknown, source: string): T {
-  const result = schema.safeParse(value);
-  if (result.success) return result.data;
-  throw new ContentValidationError(source, result.error);
-}
 
 function readJson<T>(schema: z.ZodType<T>, path: string): T {
   let input: unknown;
@@ -75,19 +61,6 @@ const pageBodies = (files: Translations): Translations => Object.fromEntries(loc
   const body = parseMarkdownFile(files[locale] ?? '').body.trim();
   return body ? [[locale, body]] : [];
 }));
-
-export function resolveTranslation(body: Translations, requested: Locale) {
-  const other = requested === 'zh' ? 'en' : 'zh';
-  const locale = body[requested]?.trim() || !body[other]?.trim() ? requested : other;
-  return { body: body[locale] ?? '', locale, fallback: locale !== requested };
-}
-
-export function resolveMedia(id: string, media: ReadonlyMap<string, Media>): { item: Media; poster?: Media } | undefined {
-  const item = media.get(id);
-  if (item?.kind !== 'video') return item && { item };
-  const poster = item.posterMediaId && media.get(item.posterMediaId);
-  return poster && poster.kind !== 'video' ? { item, poster } : undefined;
-}
 
 function unique<T>(entries: T[], key: (entry: T) => string, source: string) {
   const ids = new Set<string>();
@@ -137,9 +110,8 @@ export function loadAllContent(directory = contentDirectory()) {
   return { directory, site, now, articles, games, gallery, notes, projects, media, about, pages };
 }
 
-export type DraftEntry = { kind: 'articles' | 'gallery'; slug: string };
-
-export function loadContent(directory = contentDirectory(), { draft, preview = false }: { draft?: DraftEntry; preview?: boolean } = {}) {
+export function loadContent(directory = contentDirectory(), { draft, preview = false }: { draft?: DraftEntry; preview?: boolean } = {}): SiteContent {
+  const caseInsensitive = process.platform === 'win32';
   const { site, now, articles, games, gallery, notes, projects, media, about } = loadAllContent(directory);
   const visible = <T extends { status: string }>(entries: T[]) =>
     entries.filter(entry => entry.status === 'published');
@@ -189,7 +161,7 @@ export function loadContent(directory = contentDirectory(), { draft, preview = f
   const referencedIds = new Set<string>();
   const referencedFiles = new Set<string>();
   const addReferences = (data: unknown, documents: Parameters<typeof mediaReferences>[1], folder: string) => {
-    const refs = mediaReferences(data, documents, folder, mediaById, mediaByFile);
+    const refs = mediaReferences(data, documents, folder, mediaById, mediaByFile, caseInsensitive);
     for (const id of refs.ids) referencedIds.add(id);
     for (const file of refs.files) referencedFiles.add(file);
   };
@@ -211,7 +183,7 @@ export function loadContent(directory = contentDirectory(), { draft, preview = f
   for (const [folder, documents] of [['articles', articleDocuments], ['gallery', albumDocuments]] as const) {
     for (const document of documents) addReferences({ cover: document.entry.cover }, publicTrees(document), `${folder}/${document.entry.slug}`);
   }
-  for (const page of ['about', 'projects'] as const) if (visibleSection(page)) {
+  for (const page of writingPages) if (visibleSection(page)) {
     addReferences(null, publicDocuments(page === 'about' ? about : projects), `pages/${page}`);
   }
   for (const id of referencedIds) {
@@ -229,7 +201,7 @@ export function loadContent(directory = contentDirectory(), { draft, preview = f
   const draftBundle = draftArticleDocument ?? draftAlbumDocument;
   if (draft && draftBundle) {
     const refs = mediaReferences({ cover: draftBundle.entry.cover }, publicTrees(draftBundle),
-      `${draft.kind}/${draft.slug}`, mediaById, mediaByFile);
+      `${draft.kind}/${draft.slug}`, mediaById, mediaByFile, caseInsensitive);
     for (const id of refs.ids) referencedIds.add(id);
     for (const file of refs.files) {
       const item = mediaByFile.get(file);
@@ -241,14 +213,14 @@ export function loadContent(directory = contentDirectory(), { draft, preview = f
   const publicMedia = media.filter(item => referencedIds.has(item.id) && (item.url || hasAsset(item.file)));
   const availableMedia = new Map(publicMedia.map(item => [item.id, item]));
   const coverId = (cover: string | undefined, folder: string) => {
-    const file = cover && mediaReferenceFile(cover, folder, mediaByFile);
+    const file = cover && mediaReferenceFile(cover, folder, mediaByFile, caseInsensitive);
     if (!file) return undefined;
     const item = mediaByFile.get(file);
     return item ? resolveMedia(item.id, availableMedia)?.item.id : hasAsset(file) ? file : undefined;
   };
   const byOrder = (a: { order: number; id: string }, b: { order: number; id: string }) => a.order - b.order || a.id.localeCompare(b.id);
   const albumView = ({ entry: { files, ...album }, markdown }: typeof albumDocuments[number]) => {
-    const items = albumFramesFromMarkdown(markdown, site.bilingual, mediaByFile)
+    const items = albumFramesFromMarkdown(markdown, site.bilingual, mediaByFile, caseInsensitive)
       .filter(({ mediaId }) => resolveMedia(mediaId, availableMedia) || hasAsset(mediaId));
     return { ...album, items, coverMediaId: coverId(album.cover, `gallery/${album.slug}`) ?? items[0]?.mediaId,
       title: album.title.zh || album.title.en ? album.title : { zh: '未命名影集', en: 'Untitled Album' } };
@@ -297,5 +269,3 @@ export function loadContent(directory = contentDirectory(), { draft, preview = f
     },
   };
 }
-
-export type SiteContent = ReturnType<typeof loadContent>;

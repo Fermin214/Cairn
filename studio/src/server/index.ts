@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { contentDirectory, repositoryRoot } from '@cairn/shared';
+import { contentDirectory, repositoryRoot } from '@cairn/shared/node';
 import open from 'open';
 import { createApp } from './app.ts';
 

@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "node --watch src/server/index.ts --dev",
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit -p tsconfig.client.json && tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p tsconfig.json",
     "build": "node -e \"require('node:fs').rmSync('dist/server', { recursive: true, force: true })\" && vite build && tsc -p tsconfig.server.json"
   },
   "dependencies": {

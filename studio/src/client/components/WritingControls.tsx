@@ -1,3 +1,4 @@
+import { SLUG_PATTERN } from '@cairn/shared/sections';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { X } from 'lucide-react';
@@ -65,7 +66,7 @@ export function useWritingEntry<K extends 'articles' | 'gallery' | 'projects' | 
 
 const normalizeSlug = (text: string) => text.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/-{2,}/g, '-');
 export const savedSlug = (text: string, previous: string, key: string, reserved?: string) =>
-  /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(text) && text !== reserved ? text : previous || key;
+  SLUG_PATTERN.test(text) && text !== reserved ? text : previous || key;
 
 export const hasBody = (body?: Bilingual) => Object.values(body ?? {}).some(text => splitMarkdown(text).markdownText.trim());
 
@@ -83,7 +84,7 @@ export function SlugField({ collection, value, previous, onChange, rename }: {
   return <><TextField label="自定义链接" prefix={`/${collection}/`} placeholder="自动生成" value={display}
     autoCapitalize="none" spellCheck={false} onChange={input => update(normalizeSlug(input))}
     onBlur={() => { const trimmed = display.replace(/^-|-$/g, ''); if (trimmed !== display) update(trimmed); }} />
-    {previous && display !== previous && <Button className="align-start" disabled={busy || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(display)} onClick={async () => {
+    {previous && display !== previous && <Button className="align-start" disabled={busy || !SLUG_PATTERN.test(display)} onClick={async () => {
       setBusy(true);
       try { await rename(display); } finally { setBusy(false); }
     }}>重命名</Button>}</>;

@@ -1,3 +1,4 @@
+import { SLUG_PATTERN } from '@cairn/shared/sections';
 import { useEffect, useState } from 'react';
 import type { CloudflareAccount, CloudflareLogin, PublicationPlan, PublishProgress, PublishTarget } from '../../contracts.ts';
 import { api, ApiError } from '../api.ts';
@@ -114,7 +115,7 @@ export function PublishDialog({ close }: { close(): void }) {
           <TextField label="Worker 名称" value={worker} onChange={setWorker} />
           <div className="actions modal-actions">
             {plan?.last && <Button disabled={busy} onClick={() => setEditingTarget(false)}>返回清单</Button>}
-            <Button primary disabled={busy || !accountId || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(worker)}
+            <Button primary disabled={busy || !accountId || !SLUG_PATTERN.test(worker)}
               onClick={() => void task(async () => { if (await flushEdits()) await loadPlan({ accountId, worker }); })}>查看变更</Button>
           </div>
         </> : <>

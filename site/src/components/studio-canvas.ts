@@ -1,5 +1,7 @@
 import type { CanvasCopyField, CanvasToStudioMessage, StudioToCanvasMessage } from '@cairn/shared/frame-messages';
 import type { Locale } from '@cairn/shared';
+import { formatCopyrightYear, HOME_COPY_FIELDS, homeContentBlocks } from '@cairn/shared';
+import { parsePublicRoute } from '@cairn/shared/routes';
 
 export function initStudioCanvas() {
   const params = new URLSearchParams(location.search);
@@ -76,7 +78,7 @@ export function initStudioCanvas() {
       const raw = field.dataset.cairnRaw;
       const fallbackText = field.textContent ?? '';
       const rawValue = raw !== undefined ? raw : fallbackText;
-      const isSectionHeading = key === 'homeRecentWriting' || key === 'homeRecentGames' || key === 'homeFeaturedAlbums';
+      const isSectionHeading = HOME_COPY_FIELDS.some(field => field === key);
       const input = document.createElement('textarea');
       input.className = 'cairn-canvas-copy';
       input.rows = 1;
@@ -334,8 +336,7 @@ export function initStudioCanvas() {
         const nowYear = new Date().getFullYear();
         const start = Number(data.copyright.startYear);
         yearNode.dataset.startYear = Number.isFinite(start) && start > 0 ? String(start) : '';
-        yearNode.textContent = Number.isFinite(start) && start > 0 && start < nowYear
-          ? `${start}–${nowYear}` : String(nowYear);
+        yearNode.textContent = formatCopyrightYear(data.copyright, nowYear);
       }
     } else if (data.type === 'cairn:home-layout' && Array.isArray(data.order)) {
       const blocksWrap = document.querySelector('.home-blocks');
@@ -348,7 +349,7 @@ export function initStudioCanvas() {
           node.hidden = false;
           blocksWrap.appendChild(node);
         }
-        for (const key of ['writing', 'games', 'gallery'] as const) {
+        for (const key of homeContentBlocks) {
           if (desired.has(key)) continue;
           const node = blocksWrap.querySelector<HTMLElement>(`:scope > [data-home-block="${key}"]`);
           if (node) node.hidden = true;
@@ -362,10 +363,8 @@ export function initStudioCanvas() {
       if (navLinks) {
         let handledAll = true;
         for (const item of data.items) {
-          const link = [...navLinks.querySelectorAll<HTMLAnchorElement>('a.nav-link')].find(a => {
-            const p = new URL(a.href).pathname.replace(/^\/en(?=\/|$)/, '');
-            return p === `/${item.section}` || p === `/${item.section}/`;
-          });
+          const link = [...navLinks.querySelectorAll<HTMLAnchorElement>('a.nav-link')]
+            .find(a => parsePublicRoute(new URL(a.href).pathname).route === item.section);
           if (link) {
             link.hidden = !item.visibleInHeader;
             if (item.label) link.textContent = item.label;
