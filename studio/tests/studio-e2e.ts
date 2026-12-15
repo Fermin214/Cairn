@@ -1812,7 +1812,7 @@ try {
   await pickNote();
   const editor = studioFrame.locator('.composer-inline').getByRole('textbox', { name: '动态内容' });
   await editor.waitFor();
-  await studioFrame.getByRole('button', { name: secondNote.data.text.zh }).click();
+  await studioFrame.locator('.content-rows .content-row').filter({ hasText: secondNote.data.text.zh }).click();
   await editor.fill('切回工作台前的最后一笔。');
   await pickNote();
   const studio = await (await embedded.locator('iframe').elementHandle())!.contentFrame();
