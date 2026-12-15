@@ -42,7 +42,6 @@ export function notesGames(browser: Browser) {
     const game = page.getByRole('dialog', { name: '新增游戏' });
     await field(game, '年份').fill('2026');
     await field(game, '名称').fill('星际拓荒测试');
-    await field(game, '短评').fill('用烤棉花糖开启一晚。');
     await button(game, 'EN').click();
     await field(game, '名称').fill('Outer Wilds');
     await game.locator('.cover-frame').dispatchEvent('drop', { dataTransfer: await uploadEvent(page, picture, '松枝.jpg') });
@@ -58,29 +57,48 @@ export function notesGames(browser: Browser) {
     await button(unsavedGame, '取消').click();
     await button(game, '保存').click();
     await game.waitFor({ state: 'hidden' });
-    assert.equal(store.list('games').find(({ data }) => data.title.zh === '星际拓荒测试')?.data.status, 'published');
+    assert(loadContent(directory).games.some(item => item.title.zh === '星际拓荒测试'));
+    const gameRow = page.locator('.row-with-delete').filter({ hasText: '星际拓荒测试' });
+    await gameRow.waitFor();
+    assert.equal(await gameRow.locator('.row-summary').count(), 0);
+    const gameMeta = gameRow.locator('.row-meta');
+    const gameActions = gameRow.locator('.row-actions');
+    await page.mouse.move(0, 0);
+    await gameMeta.waitFor();
+    const yearBox = (await gameMeta.locator('span').boundingBox())!;
+    const metaBox = (await gameMeta.boundingBox())!;
+    const rowBox = (await gameRow.boundingBox())!;
+    assert(Math.abs(metaBox.width - yearBox.width) < 1, '未悬停时右栏只占年份宽度');
+    assert(Math.abs(metaBox.x + metaBox.width - rowBox.x - rowBox.width) < 1, '年份贴齐行尾');
+    await gameRow.locator('.content-row').press('Tab');
+    await gameMeta.waitFor({ state: 'hidden' });
+    assert.equal(await gameActions.evaluate(element => getComputedStyle(element).opacity), '1');
     const firstGame = await page.locator('.game-rows .content-row strong').first().innerText();
     const gameMove = put(page);
     await drag(page, page.locator('.game-rows .drag-handle'));
     await gameMove;
     await page.waitForFunction(title => document.querySelector('.game-rows .content-row strong')?.textContent !== title, firstGame);
-    await page.locator('.game-rows .content-row').filter({ hasText: '星际拓荒测试' }).click();
+    await gameRow.locator('.content-row').click();
     const editingGame = page.getByRole('dialog', { name: '编辑游戏' });
     const editedGame = put(page);
     await field(editingGame, '短评').fill('烤棉花糖后看星星。');
     await button(editingGame, '完成').click();
     await editedGame;
     await editingGame.waitFor({ state: 'hidden' });
-    await page.getByText('烤棉花糖后看星星。', { exact: true }).waitFor();
+    await gameRow.locator('.row-summary').filter({ hasText: '烤棉花糖后看星星。' }).waitFor();
 
     await view(page, 'notes');
     const noteRow = page.locator('.row-with-delete').filter({ hasText: note.text.zh });
     await noteRow.getByText('草稿', { exact: true }).waitFor();
+    await noteRow.hover();
     await button(noteRow, '取消草稿').click();
     await button(noteRow, '标为草稿').waitFor();
     await button(noteRow, '标为草稿').click();
     await button(noteRow, '取消草稿').waitFor();
-    const deleteNote = () => button(noteRow, `删除${note.text.zh}`).click();
+    const deleteNote = async () => {
+      await noteRow.hover();
+      await button(noteRow, `删除${note.text.zh}`).click();
+    };
     const noteDeletions: string[] = [];
     page.on('request', request => { if (request.method() === 'DELETE' && request.url().includes('/api/entities/notes/')) noteDeletions.push(request.url()); });
     await deleteNote();
@@ -105,6 +123,7 @@ export function notesGames(browser: Browser) {
     }
     await importNote();
     const deleteImported = observe(page.waitForResponse(response => response.request().method() === 'DELETE' && response.ok()));
+    await importedNote.hover();
     await button(importedNote, '删除用于导入的散步记录。').click();
     await button(page, '关闭撤销提示').click();
     await deleteImported;
@@ -144,10 +163,12 @@ export function notesGames(browser: Browser) {
     await button(noteCalendar, '2026').click();
     await button(noteCalendar, '12 月').click();
     await button(noteCalendar, '2026-12-09').click();
-    const noteButtons = page.locator('.row-with-delete .row-delete');
-    const notesBefore = await noteButtons.count();
-    await noteButtons.first().click();
-    await noteButtons.first().click();
+    const noteList = page.locator('.row-with-delete');
+    const notesBefore = await noteList.count();
+    for (const _ of [0, 1]) {
+      await noteList.first().hover();
+      await noteList.first().locator('.row-delete').click();
+    }
     await page.getByText('已移除 2 项', { exact: true }).waitFor();
     await field(page, '动态内容').focus();
     await field(page, '动态内容').press('Control+Enter');
@@ -243,6 +264,7 @@ export function notesGames(browser: Browser) {
     assert(publicContent.games.some(item => item.title.zh === '星际拓荒测试'));
     assert(publicContent.notes.some(item => item.text.zh === '把今天的星光收好。'));
     await view(page, 'games');
+    await gameRow.hover();
     await button(page, '删除星际拓荒测试').click();
     await button(page.getByRole('dialog', { name: '删除「星际拓荒测试」？' }), '删除').click();
     await page.getByText('星际拓荒测试', { exact: true }).waitFor({ state: 'hidden' });
@@ -272,6 +294,9 @@ export function notesGames(browser: Browser) {
 
     const mobile = await open({ viewport: { width: 390, height: 844 }, colorScheme: 'light', isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     await view(mobile, 'games');
+    const touchGame = mobile.locator('.game-rows .row-with-delete').first();
+    await touchGame.locator('.row-meta').waitFor();
+    assert.equal(await touchGame.locator('.row-actions').evaluate(element => getComputedStyle(element).opacity), '1');
     await button(mobile, '新增游戏').click();
     await checkLayout(mobile, '390-game-modal');
     await mobile.keyboard.press('Escape');

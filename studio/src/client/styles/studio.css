@@ -345,6 +345,8 @@ dialog .toast { position: sticky; margin-top: 12px; inset: auto 0 0; max-width: 
 .nav-item[data-disabled] { color: var(--ink-faint); }
 .row-with-delete { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .sorted-content-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+.row-with-delete:has(> .check) { grid-template-columns: minmax(24px, auto) minmax(0, 1fr) auto; }
+.row-with-delete > .check:has(input[aria-label]) { justify-self: start; }
 
 .language-switch { display: inline-flex; align-items: center; flex: none; gap: 2px; padding: 2px; background: var(--surface); border-radius: var(--radius-sm); }
 .language-switch button { background: transparent; border: 0; border-radius: var(--radius-xs); color: var(--ink-muted); padding: 3px 8px; min-height: 28px; white-space: nowrap; }
@@ -741,6 +743,22 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 @media (hover: hover) and (pointer: fine) {
   .row-actions { opacity: 0; }
   :is(.row-with-delete, .sortable-album):is(:hover, :focus-within) > .row-actions { opacity: 1; }
+  .row-with-delete { position: relative; grid-template-columns: minmax(0, 1fr); }
+  .sorted-content-row { grid-template-columns: auto minmax(0, 1fr); }
+  .row-with-delete:has(> .check) { grid-template-columns: minmax(24px, auto) minmax(0, 1fr); }
+  .row-with-delete > .content-row { flex-direction: row; align-items: center; }
+  .row-with-delete > .content-row > :first-child { min-inline-size: 0; }
+  .row-with-delete > .content-row > .row-meta { max-inline-size: 40%; justify-content: flex-end; }
+  .row-with-delete > .row-actions {
+    position: absolute;
+    inset-inline-end: 0;
+    inset-block-start: 50%;
+    transform: translateY(-50%);
+    background: var(--bg);
+    pointer-events: none;
+  }
+  .row-with-delete:is(:hover, :focus-within) > .content-row > .row-meta { visibility: hidden; }
+  .row-with-delete:is(:hover, :focus-within) > .row-actions { pointer-events: auto; }
 }
 
 :root { --form-label-gap: 5px; --form-field-gap: 17px; --form-section-gap: 34px; }
@@ -760,9 +778,6 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 @media (hover: hover) { .media-quick:not(:hover, :focus-within, [data-selected]) .media-quick-actions { opacity: 0; } }
 .remote-media-row { display: grid; gap: 8px; padding-block: 10px; }
 .remote-media-row > .button { justify-self: start; }
-
-.row-with-delete:has(> .check) { grid-template-columns: minmax(24px, auto) minmax(0, 1fr) auto; }
-.row-with-delete > .check:has(input[aria-label]) { justify-self: start; }
 
 @media (max-width: 640px) {
 }

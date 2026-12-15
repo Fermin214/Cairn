@@ -335,6 +335,7 @@ export function settingsPublish(browser: Browser) {
       await view(prefPage, 'settings');
       const preferenceSection = prefPage.locator('[data-preferences-section]');
       await button(preferenceSection, '展开').waitFor();
+      assert.equal(await preferenceSection.locator('.meta').count(), 0);
       const preferences = prefPage.getByRole('textbox', { name: '偏好原文 (.cairn/preferences.md)' });
       await preferences.waitFor({ state: 'hidden' });
       await button(preferenceSection, '展开').click();
@@ -351,6 +352,7 @@ export function settingsPublish(browser: Browser) {
         const saved = put(prefPage);
         await button(preferenceSection, '保存').click();
         await saved;
+        await preferenceSection.getByText('已记录 1 条', { exact: true }).waitFor();
         assert.equal(await readFile(join(directory, '.cairn', 'preferences.md'), 'utf8'), raw);
       }
       await prefPage.context().close();

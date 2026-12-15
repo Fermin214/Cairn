@@ -104,6 +104,7 @@ export function gallery(browser: Browser) {
     assert(photoPosition, '影集正文的落点段落应可见');
     await dropParagraph.dispatchEvent('drop', { dataTransfer: photos, clientX: photoPosition.x + 8, clientY: photoPosition.y + 8 });
     await albumBody.locator('img[src^="/api/assets/"][alt=""]').nth(10).waitFor();
+    assert.equal(await albumBody.locator('.upload-preview').count(), 0);
     assert.equal(await albumBody.locator('img[src^="/api/assets/"]').count(), 11);
     assert.equal(await draftEditor!.evaluate(element => element.isConnected), true);
     await page.locator('.paper-media-link').getByText('照片 1', { exact: true }).waitFor();

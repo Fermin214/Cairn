@@ -54,6 +54,8 @@ try {
     }
 
     await visit(page, '/');
+    const portrait = page.locator('img.hero-portrait').first();
+    assert.equal(await portrait.getAttribute('alt'), '');
     assert.equal(await page.locator('.now-signal-item:first-child .signal-dot').count(), 1);
     assert.equal(await page.locator('.now-signal-item .signal-dot').count(), await page.locator('.now-signal-item').count());
     assert.equal(await page.locator('.post-row').getByText(/约 \d+ 分钟/).count(), 0);
@@ -74,6 +76,7 @@ try {
     await page.locator('#themeToggle').click();
     const nextTheme = colorScheme === 'light' ? 'dark' : 'light';
     await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, nextTheme);
+    assert.equal(await portrait.getAttribute('alt'), '');
     await page.locator('#langToggle').click();
     assert.equal(new URL(page.url()).pathname, '/en/');
     assert.equal(await page.locator('html').getAttribute('data-theme'), nextTheme);

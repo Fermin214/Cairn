@@ -7,7 +7,7 @@ const fieldNames: Record<string, string> = {
   author: '作者署名', greeting: '首屏问候', description: '简介',
   copy: '页面文案', homeRecentWriting: '最近文章标题', homeRecentGames: '近期游戏标题',
   homeFeaturedAlbums: '精选影集标题', gamesTitle: '游戏页标题',
-  hero: '昼夜主图', alt: '替代文字', size: '主图尺寸',
+  hero: '昼夜主图', size: '主图尺寸',
   copyright: '页脚年份', startYear: '起始年份',
   home: '首页组合', blocks: '首页区块', limit: '展示数量',
   sections: '栏目设置', navPosition: '导航位置',

@@ -521,8 +521,10 @@ describe('本机 API 与内容文件', () => {
       store.save('notes', 'partial-note', { data: { id: 'partial-note', text: {}, date: '2026-12-10', status: 'published' } });
       const blocked = await plan();
       expect(blocked.contentDigest).toBe('');
-      expect(blocked.issues).toEqual(['未命名游戏（partial-game）缺少名称、短评，请补全或勾为草稿',
+      expect(blocked.issues).toEqual(['未命名游戏（partial-game）缺少名称，请补全或勾为草稿',
         '无内容动态（partial-note）缺少内容，请补全或勾为草稿']);
+      store.save('games', 'partial-game', { data: { id: 'partial-game', title: { zh: '只有名称的游戏' }, note: {}, year: 2026, status: 'published' } });
+      expect((await plan()).issues).toEqual(['无内容动态（partial-note）缺少内容，请补全或勾为草稿']);
     } finally { await app.close(); }
   });
 

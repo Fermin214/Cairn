@@ -83,10 +83,11 @@ export function GamesView() {
       <SortableList key={value} items={games.filter(item => item.data.year === value)} identify={item => item.key} onChange={reorder} render={(entry, _index, handle) => {
       const { data } = entry;
       const cover = media?.find(item => item.data.id === data.coverMediaId)?.data;
+      const note = showText(data.note);
       return <div className="row-with-delete sorted-content-row">{handle}<button type="button" className="content-row split" onClick={() => setEdit(entry)}>
         <span className="row-with-image">{cover ? <MediaThumb media={cover} /> : <span className="game-initial" aria-hidden="true">{data.typoChar ?? showText(data.title).slice(0, 1)}</span>}
           <span><strong>{showText(data.title)}<Publication status={data.status} /></strong>
-            <span className="row-summary">{showText(data.note)}</span></span></span>
+            {note && <span className="row-summary">{note}</span>}</span></span>
         <span className="row-meta"><span>{data.year}</span>
           {data.goty && <span>年度游戏</span>}</span>
       </button><div className="actions row-actions"><RowDraft entry={entry} /><RowDelete entry={entry} title={showText(data.title) || '未命名游戏'} /></div></div>;

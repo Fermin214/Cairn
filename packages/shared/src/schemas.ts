@@ -29,7 +29,7 @@ const sectionShape = Object.fromEntries(Object.values(SECTIONS).map(({ key, mova
 const homeBlock = z.object({ key: z.enum(homeContentBlocks), limit: z.number().int().min(1).max(20).optional() });
 const heroSizes = ['compact', 'standard', 'large'] as const;
 export type HeroSize = typeof heroSizes[number];
-const heroImage = z.object({ mediaId: id, alt: localized.optional(), x: z.number().min(0).max(100).default(50), y: z.number().min(0).max(100).default(50) });
+const heroImage = z.object({ mediaId: id, x: z.number().min(0).max(100).default(50), y: z.number().min(0).max(100).default(50) });
 
 export function resolveHomeConfig(site: Pick<Site, 'home' | 'sections'>) {
   const defaults = homeContentBlocks.map(key => ({ key, limit: SECTIONS[key].defaultHomeLimit }));

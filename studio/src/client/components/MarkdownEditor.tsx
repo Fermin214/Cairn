@@ -27,6 +27,16 @@ const external = 'cairn-content';
 const mediaAttrs = (item: Media) => ({ src: bundleMediaPath(item.file), alt: '' });
 const isVideo = (file: File) => file.type.startsWith('video/') || videoFilePath(file.name);
 
+function preloadImage(url: string, timeoutMs = 3000) {
+  return new Promise<void>(resolve => {
+    const image = new Image();
+    const timeout = setTimeout(resolve, timeoutMs);
+    const settle = () => { clearTimeout(timeout); resolve(); };
+    image.src = url;
+    void image.decode().then(settle, settle);
+  });
+}
+
 export function MarkdownEditor({ value, onChange, english, video, pickMedia, trackUpload, ref }: {
   value: string; onChange(value: string): void; english: boolean; video: boolean; pickMedia(insert: MediaInsert): void;
   trackUpload: TrackUpload; ref?: Ref<EditorHandle>;
@@ -89,7 +99,11 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
         [feature.CodeMirror]: { theme: [], searchPlaceholder: '搜索语言', copyText: '复制', noResultText: '没有匹配的语言' },
         [feature.ImageBlock]: {
           onUpload(file) {
-            const task = importSingleMedia(file).then(item => { latest.current.refresh(); return bundleMediaPath(item.file); })
+            const task = importSingleMedia(file).then(async item => {
+              latest.current.refresh();
+              if (item.kind !== 'video') await preloadImage(assetUrl(item.file));
+              return bundleMediaPath(item.file);
+            })
               .catch(error => { latest.current.notify(error.message, true); return ''; });
             latest.current.trackUpload(task.then(src => new Promise<boolean>(resolve => setTimeout(() => resolve(!!src), 0))));
             return task;
@@ -129,9 +143,10 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
             latest.current.notify(mediaImportMessage(unsupported), true);
             return Promise.resolve([]);
           }
-          const task = importMedia(accepted).then(({ imported, failed }) => {
+          const task = importMedia(accepted).then(async ({ imported, failed }) => {
             if (failed.length || unsupported.length) latest.current.notify(mediaImportMessage([...failed, ...unsupported]), true);
             if (imported.length) latest.current.refresh();
+            await Promise.all(imported.map(({ entry: { data } }) => data.kind !== 'video' && preloadImage(assetUrl(data.file))));
             return imported.map(({ entry }) => imageBlockSchema.type(ctx).create(mediaAttrs(entry.data)));
           }).catch(error => { latest.current.notify(error.message, true); return []; });
           latest.current.trackUpload(task.then(nodes => new Promise<boolean>(resolve => setTimeout(() => resolve(nodes.length > 0), 0))));

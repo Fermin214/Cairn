@@ -7,7 +7,7 @@ import { socialIcons, socialIconPaths } from '@cairn/shared/icons';
 import type { Entry } from '../../contracts.ts';
 import { useEntries, useStudio } from '../context.ts';
 import { CoverFrame } from '../components/CoverFrame.tsx';
-import { Button, Localized, newKey, optionalText, Select, showText, TextField } from '../components/ui.tsx';
+import { Button, Localized, newKey, Select, showText, TextField } from '../components/ui.tsx';
 import { SortableList } from '../components/SortableList.tsx';
 import { isFooterRowEmpty, isNowRowIncomplete, isSocialRowEmpty, normalizeFooterRow, normalizeSocialRow } from './home-helpers.ts';
 import type { HomeConfigPatch, useHomeRows } from './home-helpers.ts';
@@ -179,40 +179,36 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
                   if (current?.mediaId === id) return current;
                   return id ? { mediaId: id, x: 50, y: 50 } : undefined;
                 })} />
-              {own && <>
-                <Localized label={`${label}替代文字`} value={own.alt}
-                  onChange={alt => updateHeroSlot(mode, current => current ? { ...current, alt: optionalText(alt) } : current)} />
-                <div className="focal-sliders">
-                  <label className="field">
-                    <span>水平焦点 {focal.x}%</span>
-                    <input type="range" min={0} max={100} value={focal.x}
-                      onInput={event => {
-                        const x = Number((event.target as HTMLInputElement).value);
-                        setFocalDraft(prev => ({ ...prev, [mode]: { x, y: focal.y } }));
-                        postToCanvas({ type: 'cairn:hero-position', x, y: focal.y });
-                      }}
-                      onChange={event => {
-                        const x = Number(event.target.value);
-                        setFocalDraft(prev => ({ ...prev, [mode]: undefined }));
-                        updateHeroSlot(mode, current => current ? { ...current, x } : current);
-                      }} />
-                  </label>
-                  <label className="field">
-                    <span>垂直焦点 {focal.y}%</span>
-                    <input type="range" min={0} max={100} value={focal.y}
-                      onInput={event => {
-                        const y = Number((event.target as HTMLInputElement).value);
-                        setFocalDraft(prev => ({ ...prev, [mode]: { x: focal.x, y } }));
-                        postToCanvas({ type: 'cairn:hero-position', x: focal.x, y });
-                      }}
-                      onChange={event => {
-                        const y = Number(event.target.value);
-                        setFocalDraft(prev => ({ ...prev, [mode]: undefined }));
-                        updateHeroSlot(mode, current => current ? { ...current, y } : current);
-                      }} />
-                  </label>
-                </div>
-              </>}
+              {own && <div className="focal-sliders">
+                <label className="field">
+                  <span>水平焦点 {focal.x}%</span>
+                  <input type="range" min={0} max={100} value={focal.x}
+                    onInput={event => {
+                      const x = Number((event.target as HTMLInputElement).value);
+                      setFocalDraft(prev => ({ ...prev, [mode]: { x, y: focal.y } }));
+                      postToCanvas({ type: 'cairn:hero-position', x, y: focal.y });
+                    }}
+                    onChange={event => {
+                      const x = Number(event.target.value);
+                      setFocalDraft(prev => ({ ...prev, [mode]: undefined }));
+                      updateHeroSlot(mode, current => current ? { ...current, x } : current);
+                    }} />
+                </label>
+                <label className="field">
+                  <span>垂直焦点 {focal.y}%</span>
+                  <input type="range" min={0} max={100} value={focal.y}
+                    onInput={event => {
+                      const y = Number((event.target as HTMLInputElement).value);
+                      setFocalDraft(prev => ({ ...prev, [mode]: { x: focal.x, y } }));
+                      postToCanvas({ type: 'cairn:hero-position', x: focal.x, y });
+                    }}
+                    onChange={event => {
+                      const y = Number(event.target.value);
+                      setFocalDraft(prev => ({ ...prev, [mode]: undefined }));
+                      updateHeroSlot(mode, current => current ? { ...current, y } : current);
+                    }} />
+                </label>
+              </div>}
             </div>;
           })}
         </div>

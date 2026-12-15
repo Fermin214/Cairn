@@ -315,7 +315,7 @@ function PreferencesSettings() {
   useNavigationGuard(async leaving => draft === undefined || leaving && window.confirm('偏好尚未保存。放弃并离开？'));
   if (!state) return null;
   return <section className="paper-section form-stack" data-preferences-section>
-    <div className="split"><div className="actions"><h2>个人偏好</h2><span className="meta">{state.rules.length ? `已记录 ${state.rules.length} 条` : '尚未填写'}</span></div>
+    <div className="split"><div className="actions"><h2>个人偏好</h2>{state.rules.length > 0 && <span className="meta">已记录 {state.rules.length} 条</span>}</div>
       <Button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起' : '展开'}</Button></div>
     {open && <><TextField label="偏好原文 (.cairn/preferences.md)" lines={1} value={draft ?? state.raw} onChange={setDraft} />
     <div className="actions"><Button primary disabled={busy || draft === undefined || overview?.usingExampleContent} onClick={async () => {

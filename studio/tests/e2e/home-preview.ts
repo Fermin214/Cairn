@@ -187,10 +187,11 @@ export function homePreview(browser: Browser) {
     assert.deepEqual(store.site().whispers, [...linksBefore.whispers, { zh: '新耳语' }]);
     const previousHero = store.get('site', 'index')!;
     const siteFile = join(directory, 'site.json');
-    await atomicWriteFile(siteFile, JSON.stringify({ ...previousHero.data, hero: { ...previousHero.data.hero, light: { ...previousHero.data.hero!.light!, alt: { zh: '旧图描述', en: 'Previous image' }, x: 20, y: 80 } } }));
+    await atomicWriteFile(siteFile, JSON.stringify({ ...previousHero.data, hero: { ...previousHero.data.hero, light: { ...previousHero.data.hero!.light!, x: 20, y: 80 } } }));
     await view(page, 'home');
     await homePanel(page, '主图');
     const hero = page.locator('.hero-fields .cover-frame').first();
+    assert.equal(await page.getByLabel(/主图替代文字/).count(), 0);
     const savedHero = saveHome(page);
     await hero.dispatchEvent('drop', { dataTransfer: await uploadEvent(page, picture, '松枝.jpg') });
     await hero.locator('img[src^="/api/media/media-"]').waitFor();
@@ -199,7 +200,6 @@ export function homePreview(browser: Browser) {
     const newHero = store.get('site', 'index')?.data.hero?.light;
     assert(newHero);
     assert.notEqual(newHero.mediaId, previousHero.data.hero?.light?.mediaId);
-    assert.equal(newHero.alt, undefined);
     assert.deepEqual([newHero.x, newHero.y], [50, 50]);
     await capture(page, '1440-home');
     await homePanel(page, '首页组合');
@@ -282,7 +282,7 @@ export function homePreview(browser: Browser) {
 
     const finalSite = store.site();
     await atomicWriteFile(siteFile, JSON.stringify({ ...finalSite, hero: { ...finalSite.hero,
-      dark: { mediaId: 'observatory', x: 37, y: 65, alt: { zh: '夜空', en: 'Night sky' } } } }));
+      dark: { mediaId: 'observatory', x: 37, y: 65 } } }));
     const article = join(directory, 'articles', 'quiet-web-reading', 'index.md');
     const finalArticle = store.get('articles', 'quiet-web-reading')!;
     await atomicWriteFile(article, writeBundleFile(finalArticle.data, 'zh', `${finalArticle.body?.zh ?? ''}\n\n最后一段只准备中文。`, await readFile(article, 'utf8')));
@@ -326,6 +326,10 @@ export function homePreview(browser: Browser) {
     }
 
     const stageEHeaders = { ...sameOrigin, 'Content-Type': 'application/json' };
+    for (const key of ['g-observatory', 'g-outer-wilds']) {
+      const game = store.get('games', key)!;
+      await atomicWriteFile(join(directory, 'games', `${key}.json`), JSON.stringify({ ...game.data, note: {}, gotyQuote: undefined }));
+    }
     const previewStart = await fetch(`${address}/api/preview`, {
       method: 'POST', headers: stageEHeaders, body: JSON.stringify({}),
     });
@@ -358,6 +362,13 @@ export function homePreview(browser: Browser) {
         await pv.locator('#cairnPick').waitFor();
         await shareFeedback.waitFor({ state: 'hidden' });
         if (label === '1440-light') {
+          await pv.goto(new URL('games/', stageEPreviewUrl).href);
+          const noNote = pv.locator('.game-item').filter({ hasText: '群山观测者' });
+          const noQuote = pv.locator('.goty-showcase').filter({ hasText: '星际拓荒' });
+          await noNote.waitFor();
+          await noQuote.waitFor();
+          assert.equal(await noNote.locator('.game-note').count(), 0);
+          assert.equal(await noQuote.locator('.goty-quote').count(), 0);
           for (const [path, selector, kind, field] of [
             ['', '.now-signal-item:visible', 'now'], ['', '.hero-socials', 'site', 'social'],
             ['', '.footer-links', 'site', 'footer'], ['', '.footer-brand-year', 'site', 'copyright'],

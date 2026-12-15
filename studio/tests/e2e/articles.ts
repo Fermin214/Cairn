@@ -26,7 +26,21 @@ export function articles(browser: Browser) {
       assert.equal(await button(page, '待补英文').getAttribute('aria-pressed'), 'true');
       await button(page, '全部').click();
       const row = page.locator('.content-row').filter({ hasText: '在安静的网页里慢慢阅读' });
+      const meta = row.locator('.row-meta');
+      const actions = row.locator('..').locator('.row-actions');
+      const titleBox = row.locator('strong');
+      await meta.waitFor();
+      const right = (await row.boundingBox())!;
+      const metaBox = (await meta.boundingBox())!;
+      const titleBefore = await titleBox.boundingBox();
+      assert(Math.abs(metaBox.x + metaBox.width - right.x - right.width) < 1);
+      assert.equal(await actions.evaluate(element => getComputedStyle(element).opacity), '0');
       await row.hover();
+      await meta.waitFor({ state: 'hidden' });
+      const buttons = (await actions.boundingBox())!;
+      assert(Math.abs(buttons.x + buttons.width - right.x - right.width) < 1);
+      assert.equal(await actions.evaluate(element => getComputedStyle(element).opacity), '1');
+      assert.deepEqual(await titleBox.boundingBox(), titleBefore);
       if (colorScheme === 'light') await checkLayout(page, '1920-light-article-hover');
       await row.click();
       await field(page, '文章标题').waitFor();
@@ -317,6 +331,14 @@ export function articles(browser: Browser) {
     const pasteRequest = observe(page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/media/import')));
     const pasteResponse = observe(page.waitForResponse(response => response.url().endsWith('/api/media/import') && response.ok()));
     await page.route('**/api/media/import', async route => { await pendingPaste; await route.continue(); }, { times: 1 });
+    let releaseAsset!: () => void;
+    const pendingAsset = new Promise<void>(resolve => { releaseAsset = resolve; });
+    const assetPath = /\/api\/assets\/media-[\da-f]+\.webp\?poster=1$/;
+    const assetRequest = observe(page.waitForRequest(assetPath));
+    await page.route(assetPath, async route => {
+      await pendingAsset;
+      await route.continue();
+    }, { times: 1 });
     await body.press('Control+End');
     await body.press('Enter');
     await body.press('Control+v');
@@ -328,6 +350,13 @@ export function articles(browser: Browser) {
     assert.equal(draftPreview.url(), 'about:blank');
     releasePaste();
     const { imported: [{ entry: { data: pasted } }] }: MediaImportResult = await (await pasteResponse).json();
+    await assetRequest;
+    try {
+      assert(await uploadPreview.isVisible());
+    } finally {
+      releaseAsset();
+    }
+    await uploadPreview.waitFor({ state: 'hidden' });
     const slug = draft;
     await draftPreview.getByRole('heading', { name: '自动保存的标题', exact: true }).waitFor({ timeout: 40_000 });
     assert.equal(new URL(draftPreview.url()).pathname, `/writing/${slug}/`);

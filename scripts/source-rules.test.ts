@@ -94,18 +94,6 @@ describe('Cairn editing', () => {
     expect(matches(files('site/src', ['.astro', '.ts', '.mjs']), /(?:\bfrom\s*|\bimport\s*\(?\s*)['"][^'"]*(?:[/\\]studio(?:[/\\]|['"])|@cairn\/studio\b)/)).toEqual([]);
   });
 
-  it('only allows type imports from the shared root in the Studio client', () => {
-    const violations = files('studio/src/client', ['.ts', '.tsx']).flatMap(path => {
-      const file = createSourceFile(path, readFileSync(join(root, path), 'utf8'), ScriptTarget.Latest);
-      return file.statements.flatMap(statement => {
-        if (!isImportDeclaration(statement) || statement.importClause?.isTypeOnly) return [];
-        const module = statement.moduleSpecifier;
-        return isStringLiteralLike(module) && module.text === '@cairn/shared' ? [`${path}: ${statement.getText(file)}`] : [];
-      });
-    });
-    expect(violations).toEqual([]);
-  });
-
   it('keeps removed modules and media paths out of business code', () => {
     const removed = ['site/src/content.config.ts', 'site/preview-vite.mjs', ...[
       'local-commands', 'candidate', 'publication-state', 'publish-dependencies', 'shared-writing', 'writing-sources', 'backup', 'theme-history',

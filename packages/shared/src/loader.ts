@@ -126,7 +126,7 @@ export function loadContent(directory = contentDirectory(), { draft, preview = f
           !localize(entry.title, 'zh') && '标题', !Object.values(entry.body).some(text => text.trim()) && '正文',
         ]))),
       ...visible(games).flatMap(entry => missing(entry.id, localize(entry.title, 'zh') || '未命名游戏', [
-        !localize(entry.title, 'zh') && '名称', !localize(entry.note, 'zh') && '短评',
+        !localize(entry.title, 'zh') && '名称',
       ])),
       ...visible(notes).flatMap(entry => missing(entry.id, '无内容动态', [!localize(entry.text, 'zh') && '内容'])),
     ];

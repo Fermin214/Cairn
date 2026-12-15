@@ -15,7 +15,7 @@ const { site, sections, now, articles, games, gallery } = content;
 const t = copy(locale);
 const portrait = (value: NonNullable<Site['hero']>['light']) => {
   const image = imageFor(value?.mediaId);
-  return value && image && { src: mediaUrl(image), alt: value.alt ? localize(value.alt, locale) : '',
+  return value && image && { src: mediaUrl(image),
     width: image.width, height: image.height, position: `${value.x}% ${value.y}%` };
 };
 const light = portrait(site.hero?.light ?? site.hero?.dark);
@@ -77,8 +77,8 @@ const siteField = (field: 'greeting' | 'description') => editable({ kind: 'site'
     </div>
     {hero && !nameCard && <div class="hero-portrait-col" data-whispers={JSON.stringify(whispers)}>
       <div class="hero-portrait-wrap" data-hero-light={JSON.stringify(light)} data-hero-dark={JSON.stringify(dark)} {...editable({ kind: 'site', field: 'hero' })}>
-        <img class="hero-portrait" src={hero.src} alt={hero.alt} width={hero.width} height={hero.height} style={{ objectPosition: hero.position }} fetchpriority="high" />
-        <noscript><img class="hero-portrait" src={hero.src} alt={hero.alt} width={hero.width} height={hero.height} style={{ objectPosition: hero.position }} /></noscript>
+        <img class="hero-portrait" src={hero.src} alt="" width={hero.width} height={hero.height} style={{ objectPosition: hero.position }} fetchpriority="high" />
+        <noscript><img class="hero-portrait" src={hero.src} alt="" width={hero.width} height={hero.height} style={{ objectPosition: hero.position }} /></noscript>
         {whispers.length > 0 && <button type="button" class="hero-portrait-hit" aria-label={translated(locale, '松枝案头短句', 'A note from the desk')}></button>}
       </div>
       {whispers.length > 0 && <p class="pine-whisper" aria-live="polite"></p>}
@@ -119,9 +119,8 @@ const siteField = (field: 'greeting' | 'description') => editable({ kind: 'site'
         const raw = document.documentElement.dataset.theme === 'dark' ? frame.dataset.heroDark : frame.dataset.heroLight;
         if (!raw) return;
         try {
-          const source = JSON.parse(raw) as { src?: string; alt?: string; position?: string } | null;
+          const source = JSON.parse(raw) as { src?: string; position?: string } | null;
           if (!source) return;
-          portraitImage.alt = source.alt ?? '';
           if (source.position) portraitImage.style.objectPosition = source.position;
           if (source.src && portraitImage.getAttribute('src') !== source.src) portraitImage.src = source.src;
         } catch {}
