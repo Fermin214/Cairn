@@ -218,7 +218,7 @@ export async function runCli(args: string[]) {
           if (answer.trim() !== target.worker) throw new StudioError(400, '已取消发布');
         } finally { terminal.close(); }
         const request = { ...target, expectedDigest: plan.contentDigest, confirmOverwrite: true };
-        output(await run('POST', '/publish', () => core.publish(request), request));
+        output(await core.publish(request));
         break;
       }
       case 'selection':

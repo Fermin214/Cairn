@@ -1,5 +1,6 @@
 ---
 import { renderMarkdown } from '../lib/markdown.ts';
+import { editable } from '../lib/editable.ts';
 import { currentRequest } from '../lib/request.ts';
 import { localize, resolveTranslation } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
@@ -63,7 +64,7 @@ const markup = translation && await renderMarkdown(translation.body, translation
 {mode === 'album' && album && <article class="photo-essay-col">
   <header>
     <a class="back-btn" href={href(locale, 'gallery')}>{t.backToGallery}</a>
-    <div class="page-heading"><h1>{localize(album.title, locale)}</h1>{album.status === 'draft' && <span class="draft-mark">{translated(locale, '草稿', 'Draft')}</span>}</div>
+    <div class="page-heading"><h1 {...editable({ kind: 'gallery', id: album.slug })}>{localize(album.title, locale)}</h1>{album.status === 'draft' && <span class="draft-mark">{translated(locale, '草稿', 'Draft')}</span>}</div>
     {subdivision && <p class="section-meta tabular">{subdivision}</p>}
   </header>
   {markup && <div class="prose photo-essay-prose" lang={translation?.locale} data-lightbox-group set:html={markup.code} />}

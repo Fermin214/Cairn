@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Game } from '@cairn/shared';
 import type { Entry } from '../../contracts.ts';
 import { entryPath } from '../api.ts';
@@ -24,8 +24,9 @@ function GameEditor({ initial, close }: { initial: Entry<'games'>; close(): void
   const prepare = (entry: Entry<'games'>) => ({ ...entry, data: { ...entry.data, title: optionalText(entry.data.title) ?? {}, note: optionalText(entry.data.note) ?? {}, gotyQuote: optionalText(entry.data.gotyQuote) } });
   const pending = useAutosave({ initial, prepare: value => initial.saved ? prepare(value) : undefined });
   const { entry, setEntry } = pending;
-  const { bilingual } = useStudio();
-  const [locale, language] = useLanguageChoice(bilingual);
+  const { bilingual, switchHint, clearSwitchHint } = useStudio();
+  const [locale, language] = useLanguageChoice(bilingual, switchHint?.locale);
+  useEffect(() => { if (switchHint) clearSwitchHint(); }, [switchHint, clearSwitchHint]);
   const media = useEntries('media');
   const articles = useEntries('articles');
   const action = useEntryAction();
@@ -84,10 +85,10 @@ export function GamesView() {
       const cover = media?.find(item => item.data.id === data.coverMediaId)?.data;
       return <div className="row-with-delete sorted-content-row">{handle}<button type="button" className="content-row split" onClick={() => setEdit(entry)}>
         <span className="row-with-image">{cover ? <MediaThumb media={cover} /> : <span className="game-initial" aria-hidden="true">{data.typoChar ?? showText(data.title).slice(0, 1)}</span>}
-          <span><strong>{showText(data.title)}</strong>
+          <span><strong>{showText(data.title)}<Publication status={data.status} /></strong>
             <span className="row-summary">{showText(data.note)}</span></span></span>
         <span className="row-meta"><span>{data.year}</span>
-          {data.goty && <span>年度游戏</span>}<Publication status={data.status} /></span>
+          {data.goty && <span>年度游戏</span>}</span>
       </button><div className="actions row-actions"><RowDraft entry={entry} /><RowDelete entry={entry} title={showText(data.title) || '未命名游戏'} /></div></div>;
     }} />)}</div>
     {entries && !games.length && <p className="empty">没有匹配的游戏</p>}

@@ -137,7 +137,7 @@ input[type="checkbox"] { inline-size: 16px; block-size: 16px; flex: none; accent
 .button.icon-button { min-inline-size: 36px; padding-inline: 6px; }
 .text-button { color: var(--accent); border-color: transparent; background: transparent; }
 .back { padding-inline: 0; margin-bottom: 5px; }
-.back:hover:not(:disabled) { background: transparent; text-decoration: underline; }
+.back:hover:not(:disabled) { text-decoration: underline; }
 .meta { color: var(--ink-faint); font-variant-numeric: tabular-nums; }
 .empty { color: var(--ink-muted); padding: 25px 0; }
 .align-start { justify-self: start; align-self: start; }
@@ -345,11 +345,6 @@ dialog .toast { position: sticky; margin-top: 12px; inset: auto 0 0; max-width: 
 .nav-item[data-disabled] { color: var(--ink-faint); }
 .row-with-delete { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .sorted-content-row { grid-template-columns: auto minmax(0, 1fr) auto; }
-.row-with-delete .row-delete { color: var(--ink-muted); }
-@media (hover: hover) and (pointer: fine) {
-  .row-with-delete .row-delete { opacity: 0; }
-  .row-with-delete:is(:hover, :focus-within) .row-delete { opacity: 1; }
-}
 
 .language-switch { display: inline-flex; align-items: center; flex: none; gap: 2px; padding: 2px; background: var(--surface); border-radius: var(--radius-sm); }
 .language-switch button { background: transparent; border: 0; border-radius: var(--radius-xs); color: var(--ink-muted); padding: 3px 8px; min-height: 28px; white-space: nowrap; }
@@ -654,10 +649,11 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .home-editor .paper-section { padding: 0; border: 0; }
 .home-editor .columns, .home-editor .home-copy { grid-template-columns: minmax(0, 1fr); }
 .home-editor .link-group { border: 0; padding: 0; }
-.home-editor .link-edit-row { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-.home-editor .social-edit-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+.home-editor .link-edit-row { grid-template-columns: minmax(0, 170px) 1fr auto; align-items: center; }
+.home-editor .social-edit-row { grid-template-columns: auto minmax(0, 132px) minmax(0, 1fr) auto; }
+.home-editor .social-edit-row > .localized { grid-column: 3; grid-row: 1; }
 .home-editor .link-edit-row > .button { grid-column: -2; grid-row: 1; }
-.home-editor .link-edit-row > .field:has(input[type="url"]), .home-editor .social-edit-row > .localized { grid-column: 1 / -1; }
+.home-editor .link-edit-row > .field:has(input[type="url"]) { grid-column: 1 / -1; grid-row: 2; }
 .home-editor .link-edit-row + .link-edit-row { border: 0; padding-block-start: var(--form-label-gap); }
 .home-editor [hidden], .home-inspector[hidden] { display: none; }
 .inspector-divider { border-top: 1px solid var(--ink-ghost); padding-top: 16px; }
@@ -740,7 +736,12 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .import-counts { gap: 10px 20px; }
 .batch-articles { margin-block-end: 12px; flex-wrap: wrap; }
 .row-actions { flex-wrap: nowrap; gap: 4px; }
-.row-draft { white-space: nowrap; color: var(--ink-muted); }
+.row-publication { display: inline-block; margin-inline-start: 7px; padding: 0 6px; border: 1px solid var(--border); border-radius: 999px; font: 400 var(--text-ui)/1.4 var(--font-sans); white-space: nowrap; }
+.sortable-album > .row-actions { justify-content: flex-end; }
+@media (hover: hover) and (pointer: fine) {
+  .row-actions { opacity: 0; }
+  :is(.row-with-delete, .sortable-album):is(:hover, :focus-within) > .row-actions { opacity: 1; }
+}
 
 :root { --form-label-gap: 5px; --form-field-gap: 17px; --form-section-gap: 34px; }
 .field { gap: var(--form-label-gap); }
@@ -805,4 +806,3 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .publish-progress { display: grid; gap: 6px; }
 .publish-progress-bar { height: 2.5px; border-radius: 999px; background: var(--ink-ghost); overflow: hidden; }
 .publish-progress-fill { height: 100%; background: var(--accent); transition: width 260ms ease; }
-.publish-advanced { padding-top: 4px; }

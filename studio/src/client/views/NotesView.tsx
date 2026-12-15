@@ -26,8 +26,9 @@ function NoteEditor({ initial, close, quick = false }: { initial: Entry<'notes'>
   const pending = useAutosave({ initial, prepare: value => quick ? undefined : prepare(value) });
   const { entry, setEntry } = pending;
   const media = useEntries('media');
-  const { notify, bilingual, refresh } = useStudio();
-  const [locale, language] = useLanguageChoice(bilingual);
+  const { notify, bilingual, refresh, switchHint, clearSwitchHint } = useStudio();
+  const [locale, language] = useLanguageChoice(bilingual, quick ? undefined : switchHint?.locale);
+  useEffect(() => { if (!quick && switchHint) clearSwitchHint(); }, [quick, switchHint, clearSwitchHint]);
   const [picker, setPicker] = useState(false);
   const [preview, setPreview] = useState<string>();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -154,7 +155,7 @@ export function NotesView() {
       if (!entry || await flushEdits()) setEntry(item);
     }}><span className="row-with-image note-row">
         {item.data.image && <MediaThumb media={media?.find(entry => entry.data.id === item.data.image?.mediaId)?.data} />}
-        <span>{showText(item.data.text)}</span></span><span className="row-meta"><span>{item.data.date}</span><Publication status={item.data.status} /></span>
+        <span>{showText(item.data.text)}<Publication status={item.data.status} /></span></span><span className="row-meta"><span>{item.data.date}</span></span>
       </button><div className="actions row-actions"><RowDraft entry={item} /><Button className="icon-button text-button row-delete" aria-label={`删除${showText(item.data.text)}`} title="删除" onClick={() => remove(item)}>
         <Trash2 size={17} aria-hidden="true" />
       </Button></div></div>}</li>)}</ul>

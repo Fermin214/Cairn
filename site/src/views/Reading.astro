@@ -16,9 +16,9 @@ const { content } = currentRequest();
 const { body, locale: bodyLocale, fallback } = resolveTranslation(post.body, locale);
 const { code, metadata: { headings } } = await renderMarkdown(body, bodyLocale);
 const category = articleCategory(post.category);
-const target = { kind: 'articles', id: post.id, field: 'title', locale } as const;
+const target = { kind: 'articles', id: post.slug, field: 'title', locale } as const;
 const title = localize(post.title, locale);
-const subtitleTarget = { kind: 'articles', id: post.id, field: 'subtitle', locale } as const;
+const subtitleTarget = { kind: 'articles', id: post.slug, field: 'subtitle', locale } as const;
 const subtitle = post.subtitle ? localize(post.subtitle, locale) : '';
 const linkedGame = content.games.some(game => game.postId === post.id);
 ---
@@ -39,6 +39,7 @@ const linkedGame = content.games.some(game => game.postId === post.id);
         {fallback && <p class="translation-note">{translated(locale, '此文暂提供英文原文。', 'This article is available in Chinese.')}</p>}
       </header>
       <div class="prose" lang={bodyLocale} data-lightbox-group
+        {...editable({ kind: 'articles', id: post.slug, field: 'body', locale: bodyLocale })}
         data-copy={translated(locale, '复制', 'Copy')} data-copied={translated(locale, '已复制', 'Copied')} set:html={code} />
       <ArtalkComments locale={locale} pageKey={href('zh', `writing/${post.slug}`)} title={title} />
     </article>

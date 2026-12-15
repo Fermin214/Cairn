@@ -44,9 +44,8 @@ const homeFields = {
   social: '社交外链',
   footer: '页脚链接',
 };
-export type HomeField = keyof typeof homeFields;
+type HomeField = keyof typeof homeFields;
 export const homeFieldNames = Object.keys(homeFields) as HomeField[];
-export const homeFieldLabel = (field: HomeField) => homeFields[field];
 
 const pruneWhenEmpty = new Set([
   'copy',

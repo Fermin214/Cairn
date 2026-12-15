@@ -82,12 +82,8 @@ export function initEditSelection(bar: HTMLElement) {
     if (key !== 'local') sessionStorage.setItem('cairn-session', key);
     if (pendingScroll) history.replaceState(null, '', location.pathname + location.search);
   }
-  const canShare = key !== 'sidebar';
-
-  function labelForLocale(entry: string | { label?: string; labels?: Partial<Record<Locale, string>> }, fallback: string) {
-    if (!entry) return '';
-    if (typeof entry === 'string') return entry;
-    return entry.labels?.[locale] || entry.label || fallback || '';
+  function labelForLocale(entry: { labels: Record<Locale, string> }) {
+    return entry.labels[locale];
   }
 
   let feedbackTimer: ReturnType<typeof setTimeout>;
@@ -153,18 +149,18 @@ export function initEditSelection(bar: HTMLElement) {
     selected = field;
     selected.setAttribute('data-cairn-selected', '');
     const parsed = JSON.parse(field.dataset.cairnField!);
-    const label = labelForLocale(parsed, field.textContent?.trim().slice(0, 24) || messages.picked);
+    const label = labelForLocale(parsed);
     pickSep.hidden = false;
     pickedLabel.textContent = label;
     pickedLabel.title = label;
     pickedLabel.hidden = false;
     share.textContent = messages.shareVerb;
-    share.hidden = !canShare;
+    share.hidden = false;
     status.textContent = `${messages.picked} ${label}`;
-    if (canShare) share.focus({ preventScroll: true });
+    share.focus({ preventScroll: true });
   }, true);
   share.addEventListener('click', async () => {
-    if (!canShare || composing) return;
+    if (composing) return;
     const field = selected;
     if (!field) return;
     try {
@@ -172,7 +168,7 @@ export function initEditSelection(bar: HTMLElement) {
       const payload = JSON.parse(field.dataset.cairnField!);
       const response = await send({ target: payload.target, excerpt: field.textContent?.trim().slice(0, 300) || '' });
       if (response.ok) {
-        const label = labelForLocale(payload, field.textContent?.trim().slice(0, 24) || '');
+        const label = labelForLocale(payload);
         feedback.hidden = false;
         clearTimeout(feedbackTimer);
         feedbackTimer = setTimeout(() => { feedback.hidden = true; }, 1200);

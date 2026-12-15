@@ -13,40 +13,14 @@ When rebuilding Cairn, I set one clear constraint: plain Markdown and local medi
 
 ## 2. Loading Bilingual Content
 
-Essays, game reflections, and building notes share one timeline, and only game reflections show a cover thumbnail. The Astro 7 content collection uses a loader to read articles, albums, and standalone pages, then renders their Markdown for each enabled language.
+Essays, game reflections, and building notes share one timeline. Game reflections can display a cover thumbnail. The build and local preview use the same Astro pages. An article page picks the body for the requested language, falls back to the available manuscript, and renders that Markdown as HTML.
 
-```ts title="src/content.config.ts"
-import { defineCollection } from 'astro:content';
+```ts title="site/src/views/Reading.astro"
 import { resolveTranslation } from '@cairn/shared';
-import { content, enabledLocales, includeDrafts } from './lib/content.ts';
+import { renderMarkdown } from '../lib/markdown.ts';
 
-const documents = defineCollection({
-  loader: {
-    name: 'cairn-markdown',
-    async load({ store, renderMarkdown }) {
-      store.clear();
-      const entries = [
-        ...content.articles.map(article => ({ id: `post-${article.id}`, body: article.body })),
-        ...content.gallery.map(album => ({ id: `album-${album.id}`, body: album.body })),
-      ];
-      for (const id of ['about', 'projects'] as const) {
-        if (includeDrafts || content.sections[id]) entries.push({ id, body: content[id] });
-      }
-      for (const entry of entries) {
-        for (const requested of enabledLocales) {
-          const { body, locale, fallback } = resolveTranslation(entry.body, requested);
-          store.set({
-            id: `${requested}-${entry.id}`,
-            data: { locale, fallback },
-            rendered: await renderMarkdown(body),
-          });
-        }
-      }
-    },
-  },
-});
-
-export const collections = { documents };
+const { body, locale: bodyLocale, fallback } = resolveTranslation(post.body, locale);
+const { code, metadata: { headings } } = await renderMarkdown(body, bodyLocale);
 ```
 
 ## 3. Quiet Interactions Built to Last

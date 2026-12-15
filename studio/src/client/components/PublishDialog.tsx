@@ -132,7 +132,7 @@ export function PublishDialog({ close }: { close(): void }) {
         </>}
       </> : <>
         <div className="split"><strong>{plan?.target?.worker}</strong><Button className="text-button" disabled={busy} onClick={() => setEditingTarget(true)}>更改发布目标</Button></div>
-        {plan?.url && <p className="meta publish-address">{plan.defaultUrl ? '默认地址 ' : ''}{plan.url}</p>}
+        {plan && <p className="meta publish-address">{plan.url ? `${plan.defaultUrl ? '默认地址 ' : ''}${plan.url}` : 'Cloudflare 默认地址'}</p>}
         {plan?.changes.length ? <ul className="rows publish-list">{plan.changes.map(change =>
           <li key={change.key}><span>{change.label}</span><span className="meta">{labels[change.action]}</span></li>)}</ul>
           : !plan?.issues.length && <p className="meta">没有待发布的变更</p>}

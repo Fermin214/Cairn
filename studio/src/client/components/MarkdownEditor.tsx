@@ -243,7 +243,7 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
     };
   }, [english, video, id]);
   useLayoutEffect(() => {
-    if (source.current === markdownText) return;
+    if (source.current.replace(/\r\n?/g, '\n') === markdownText.replace(/\r\n?/g, '\n')) return;
     source.current = markdownText;
     instance.current?.setMarkdown(markdownText, { origin: external, addToHistory: false });
   }, [markdownText]);

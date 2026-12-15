@@ -58,7 +58,7 @@ export class MediaLibrary {
     return this.store.save('media', id, { data: { id, file, hash: digest, ...fields } });
   }
 
-  async image(bytes: Buffer) {
+  async prepareImage(bytes: Buffer) {
     const metadata = await sharp(bytes).metadata().catch(() => { throw new StudioError(400, '无法读取图片'); });
     const animated = (metadata.pages ?? 1) > 1;
     const optical = await exifr.parse(bytes, { pick: opticalFields, gps: false }).catch(() => undefined);
@@ -73,13 +73,13 @@ export class MediaLibrary {
       .webp({ quality: 82 }).toBuffer({ resolveWithObject: true })
       .catch(() => { throw new StudioError(400, '无法读取图片'); });
     const { pageHeight, height, width } = await sharp(data, { animated }).metadata();
-    return this.save(data, 'webp', { kind: animated ? 'gif' : 'image', width: width ?? info.width,
+    return () => this.save(data, 'webp', { kind: animated ? 'gif' : 'image', width: width ?? info.width,
       height: pageHeight ?? height ?? info.height, exif: exif || undefined });
   }
 
-  async import(bytes: Buffer, name: string) {
+  async prepareImport(bytes: Buffer, name: string) {
     const ext = extname(name).toLowerCase();
-    if (!['.mp4', '.mov', '.webm'].includes(ext)) return this.image(bytes);
+    if (!['.mp4', '.mov', '.webm'].includes(ext)) return this.prepareImage(bytes);
     if (!this.ffmpeg) throw new StudioError(400, '视频需要 FFmpeg。可运行 winget install Gyan.FFmpeg，安装后重启工作台。');
     const directory = await mkdtemp(join(tmpdir(), 'cairn-media-'));
     try {
@@ -97,9 +97,10 @@ export class MediaLibrary {
         'stream=width,height:format=duration', '-of', 'json', video]);
       const { streams: [size], format } = JSON.parse(stdout);
       await run('ffmpeg', ['-nostdin', '-i', video, '-frames:v', '1', frame]);
-      const poster = await this.image(await readFile(frame));
-      return this.save(await readFile(video), 'mp4', { kind: 'video', width: size.width, height: size.height,
-        duration: Number(format.duration), posterMediaId: poster.data.id });
+      const savePoster = await this.prepareImage(await readFile(frame));
+      const videoBytes = await readFile(video);
+      return () => this.save(videoBytes, 'mp4', { kind: 'video', width: size.width, height: size.height,
+        duration: Number(format.duration), posterMediaId: savePoster().data.id });
     } finally { await rm(directory, { recursive: true, force: true }); }
   }
 

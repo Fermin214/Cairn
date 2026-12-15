@@ -1,3 +1,6 @@
+import { studioHashForTarget } from '../../shared/src/frame-messages.ts';
+import type { EditTarget } from '../../shared/src/operations.ts';
+
 export type DshSidebarRight = {
   openTab(kind: string, options?: { params?: { url?: string } }): unknown;
   openTabFromTarget?(kind: string, target: unknown, options?: { params?: Record<string, unknown> }): unknown;
@@ -5,7 +8,7 @@ export type DshSidebarRight = {
 };
 
 export type CairnViewState = { route?: string; locale?: 'zh' | 'en'; scrollY?: number } | null;
-export type CairnSelectionRef = { target?: Record<string, unknown> } | null;
+export type CairnSelectionRef = { target: EditTarget; route: string } | null;
 
 export type CairnToolEvent = { sessionId: string; action: string; seq: number };
 
@@ -38,18 +41,15 @@ export function buildStudioSwitchUrl(studioUrl: string, viewState?: CairnViewSta
   const url = new URL(studioUrl);
   const route = viewState?.route ?? '';
   const mapped = viewState ? mapPreviewToStudioHash(route) : '';
-  const destination = studioKey ? `${mapped.startsWith('gallery/') ? 'gallery' : 'articles'}/${encodeURIComponent(studioKey)}` : mapped;
+  const target = selection?.route === route ? selection?.target : undefined;
+  const destination = target ? studioHashForTarget(target)
+    : studioKey ? `${mapped.startsWith('gallery/') ? 'gallery' : 'articles'}/${encodeURIComponent(studioKey)}` : mapped;
   if (viewState) {
     url.searchParams.set('siteRoute', route);
     if (viewState.locale) url.searchParams.set('locale', viewState.locale);
     if (viewState.scrollY) url.searchParams.set('scrollY', String(Math.round(viewState.scrollY)));
   }
-  const target = selection?.target;
-  if (target) {
-    const selected = target.kind === 'articles' && typeof target.id === 'string' ? `articles/${encodeURIComponent(target.id)}`
-      : target.kind === 'theme' || target.kind === 'site' ? 'home' : '';
-    if (!destination || !selected || selected === destination) url.searchParams.set('selection', JSON.stringify(target));
-  }
+  if (target) url.searchParams.set('selection', JSON.stringify(target));
   url.hash = destination;
   return url.href;
 }

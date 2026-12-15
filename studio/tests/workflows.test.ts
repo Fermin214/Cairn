@@ -1,5 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { execFile, execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -16,7 +18,7 @@ import { ContentStore } from '../src/server/store.ts';
 import { colorsFromHero } from '../src/server/theme-colors.ts';
 import { saveSettings } from '../src/server/local-settings.ts';
 import { MediaLibrary } from '../src/server/media.ts';
-import { checkAssetSizes, executePublish, planPublish, publicationReceipts } from '../src/server/publish.ts';
+import { checkAssetSizes, executePublish, planPublish, publicationReceipts, publishLockFile } from '../src/server/publish.ts';
 import { initializeWorkspace } from '../src/server/workspace.ts';
 import { ObsidianMigration } from '../src/server/migration.ts';
 
@@ -28,6 +30,14 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const target = { accountId: 'a'.repeat(32), worker: 'cairn' };
 const version = '19cf36aa-4536-4afb-8947-84498b449a26';
+
+it('uses the OAuth exports from the pinned cf package', async () => {
+  const require = createRequire(import.meta.url);
+  const manifest = require.resolve('cf/package.json');
+  expect(readJson(manifest)).toMatchObject({ version: '1.1.0' });
+  const oauth = await import(pathToFileURL(join(dirname(manifest), 'dist', 'oauth-C_B_KG1W.mjs')).href);
+  for (const name of ['_', 'p', 'c']) expect(typeof oauth[name]).toBe('function');
+});
 
 it('starts cairn OAuth without inheriting global API credentials', async () => {
   vi.stubEnv('CLOUDFLARE_API_TOKEN', 'other-project');
@@ -99,8 +109,8 @@ it.each(['empty', 'single', 'batch'] as const)('uploads static assets with a %s 
 it('publishes a fixed public input, retains local R2 files, and confirms changes to the deployment target', async () => {
   const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: '' } }));
   const library = new MediaLibrary(store, false);
-  const kept = await library.image(readFileSync(join(exampleContentDirectory, 'assets/pine.jpg')));
-  const unused = await library.image(readFileSync(join(exampleContentDirectory, 'assets/outer-wilds.jpg')));
+  const kept = (await library.prepareImage(readFileSync(join(exampleContentDirectory, 'assets/pine.jpg'))))();
+  const unused = (await library.prepareImage(readFileSync(join(exampleContentDirectory, 'assets/outer-wilds.jpg'))))();
   const data = { id: 'pine', slug: 'pine', category: 'essay', title: { zh: '松' }, date: '2026-12-12', status: 'published' };
   store.save('articles', 'pine', { data, body: { zh: `原正文。\n\n![松](../../assets/${kept.data.file})` } });
   store.save('articles', 'draft', { data: { ...data, id: 'draft', slug: 'draft', status: 'draft' }, body: { zh: `![](../../assets/${unused.data.file})` } });
@@ -120,6 +130,9 @@ it('publishes a fixed public input, retains local R2 files, and confirms changes
     expect(source.list('media').map(item => item.key)).toEqual([kept.key]);
     expect(existsSync(source.path(`assets/${kept.data.file}`))).toBe(false);
     expect(url).toBe('https://cairn.fixture.workers.dev');
+    await expect(executePublish(new MediaLibrary(new ContentStore(store.root), false), {
+      ...target, expectedDigest: plan().contentDigest, confirmOverwrite: true,
+    }, cloud, receive, () => r2, build)).rejects.toMatchObject({ statusCode: 409 });
     store.save('articles', 'pine', { data, body: { zh: '发布中编辑。' } });
     mkdirSync(dist);
     writeFileSync(join(dist, 'index.html'), 'Cairn');
@@ -132,6 +145,7 @@ it('publishes a fixed public input, retains local R2 files, and confirms changes
   await expect(run('0'.repeat(64), true)).rejects.toMatchObject({ code: 'publish_changed' });
   await expect(run(plan().contentDigest)).rejects.toMatchObject({ code: 'publish_overwrite' });
   await run(plan().contentDigest, true);
+  expect(existsSync(store.path(publishLockFile))).toBe(false);
   expect(send).toHaveBeenCalledExactlyOnceWith(expect.any(PutObjectCommand));
   const recorded = store.get('media', kept.key)!.data;
   expect(recorded).toMatchObject({ file: kept.data.file, url: expect.stringMatching(/^https:\/\/cdn.example\//) });
@@ -140,9 +154,15 @@ it('publishes a fixed public input, retains local R2 files, and confirms changes
   expect(receive).toHaveBeenLastCalledWith(expect.objectContaining({ stage: 'done' }));
   expect(plan().changes.map(item => [item.key, item.action])).toEqual([['articles/pine', 'update'], [`media/${kept.key}`, 'remove']]);
   expect(publicationReceipts(store).targets[`${target.accountId}:${target.worker}`].remoteObjectKeys).toEqual([recorded.objectKey]);
+  expect(plan().url).toBe('https://cairn.fixture.workers.dev');
   latest.mockResolvedValue('online-changed');
   await expect(run(plan().contentDigest)).rejects.toMatchObject({ code: 'publish_overwrite' });
   expect(planPublish(store, { ...target, worker: 'other' }).confirmOverwrite).toBe(true);
+  const receipts = publicationReceipts(store);
+  receipts.targets[receipts.lastTarget!].url = 'https://example.test';
+  writeJson(store.path('.cairn/publication.json'), receipts);
+  expect(plan()).toMatchObject({ defaultUrl: true, last: { url: 'https://example.test' } });
+  expect(plan().url).toBeUndefined();
 });
 
 it('keeps the 25 MiB static asset limit', () => {
@@ -220,7 +240,7 @@ it('imports bilingual Obsidian files into bundles with shared attachments and re
   const second = migration.rows.find(row => row.title === 'English 1')!;
   expect(migration.rows.find(row => row.title === '中文 4')).toMatchObject({ date: '2024-01-03', state: 'review', issues: [expect.stringContaining('同名路径有歧义')] });
   expect(first).toMatchObject({ date: '2024-01-02', previousPath: '/archive/first/', images: expect.arrayContaining([expect.objectContaining({ name: '缺.png', state: 'missing' })]) });
-  const applied = await migration.apply(migration.rows);
+  const applied = await migration.apply(migration.rows, async write => write());
   expect(applied.filter(row => row.error)).toEqual([]);
   expect(store.get('articles', first.slug)?.body?.zh).toContain(`/en/writing/${second.slug}/`);
   expect(store.list('media')).toHaveLength(1);
@@ -242,11 +262,11 @@ it('keeps identical source paths in different imported vaults separate', async (
   }
   saveSettings(root, { obsidianDirectory: one });
   const first = new ObsidianMigration(library, { obsidianDirectory: one }, { paths: [path] });
-  await first.apply(first.rows);
+  await first.apply(first.rows, async write => write());
   saveSettings(root, { obsidianDirectory: two });
   const second = new ObsidianMigration(library, { obsidianDirectory: two }, { paths: [path] });
   expect(second.rows[0].slug).not.toBe(first.rows[0].slug);
-  expect((await second.apply(second.rows))[0].error).toBeUndefined();
+  expect((await second.apply(second.rows, async write => write()))[0].error).toBeUndefined();
   expect(store.get('articles', first.rows[0].slug)?.body?.zh).toContain('旧原文');
   expect(store.get('articles', second.rows[0].slug)?.body?.zh).toContain('另一篇');
 });
@@ -309,12 +329,12 @@ it('同批双语稿重试沿用共享分类', async () => {
   const migration = new ObsidianMigration(new MediaLibrary(store, false), {}, { files: [note('a.md', 'zh'), note('b.md', 'en', 'b.md\n\n![[missing.png]]')] });
   const chinese = { path: 'a.md', category: first.id };
   const english = { path: 'b.md', category: second.id };
-  const [saved, failed] = await migration.apply([chinese, english]);
+  const [saved, failed] = await migration.apply([chinese, english], async write => write());
   expect(saved.error).toBeUndefined();
   expect(failed.error).toContain('中英文稿件共用分类');
-  expect((await migration.apply([english]))[0].error).toBe(failed.error);
+  expect((await migration.apply([english], async write => write()))[0].error).toBe(failed.error);
   expect(store.get('articles', saved.id)?.data.category).toBe(first.id);
-  expect((await migration.apply([{ ...english, category: first.id }]))[0].error).toBeUndefined();
+  expect((await migration.apply([{ ...english, category: first.id }], async write => write()))[0].error).toBeUndefined();
   expect(store.get('articles', saved.id)?.body?.en).toContain('b.md');
   expect(planPublish(store).issues.join('\n')).toContain('英文正文缺少图片：missing.png');
 });
@@ -395,7 +415,7 @@ it('Obsidian 导入自动生成日期短别名，支持手填改名并统一重�
   const results = await migration.apply([
     { path: '2026-12-13-第一篇.md', category, slug: 'first-note' },
     { path: '第二篇.md', category, slug: 'second-note' },
-  ]);
+  ], async write => write());
   expect(results.every(item => !item.error)).toBe(true);
   const first = store.list('articles').find(item => item.data.slug === 'first-note');
   expect(first?.body?.zh).toContain('/writing/second-note/#');
@@ -418,23 +438,4 @@ it('合并重复前景对比度告警并应用首页布局配置', () => {
     showNow: true,
     blocks: [{ key: 'writing', limit: 5 }, { key: 'games', limit: 4 }, { key: 'gallery', limit: 2 }],
   });
-});
-
-it('一次性转换旧首页布局，保留栏目和近况设置', () => {
-  const path = join(root, 'site.json');
-  const blocks = [{ key: 'gallery', limit: 3 }, { key: 'writing', limit: 2 }];
-  const site = { name: '松间', author: { zh: '主人' } };
-  for (const [home, showNow] of [
-    [{ mode: 'manual', blocks: [{ key: 'intro' }, ...blocks], showNow: true }, true],
-    [{ mode: 'manual', blocks: [{ key: 'intro' }, { key: 'now' }, ...blocks], showNow: false }, false],
-    [{ mode: 'manual', blocks: [{ key: 'intro' }, { key: 'now' }, ...blocks] }, true],
-    [{ mode: 'manual', blocks: [{ key: 'intro' }, ...blocks] }, false],
-  ] as const) {
-    writeJson(path, { ...site, home });
-    execFileSync(process.execPath, [join(repositoryRoot, 'scripts', 'migrate-home-layout.ts'), root]);
-    expect(readJson(path)).toEqual({ ...site, home: { mode: 'manual', blocks, showNow } });
-    for (const saved of [new ContentStore(root).site(), loadContent(root).site]) {
-      expect(resolveHomeConfig(saved)).toEqual({ cardOnly: false, showNow, blocks });
-    }
-  }
 });

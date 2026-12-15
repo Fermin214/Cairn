@@ -2,6 +2,7 @@
 import { localize } from '@cairn/shared';
 import type { Game, Locale } from '@cairn/shared';
 import { articleFor, imageFor, mediaUrl } from '../lib/content.ts';
+import { editable } from '../lib/editable.ts';
 import { copy, href } from '../lib/i18n.ts';
 interface Props { game: Game; locale: Locale; home?: boolean; featured?: boolean; }
 const { game, locale, home, featured } = Astro.props;
@@ -11,9 +12,10 @@ const cover = imageFor(game.coverMediaId);
 const post = articleFor(game.postId);
 const url = home ? href(locale, 'games') : post && `${href(locale, `writing/${post.slug}`)}?from=games`;
 const Tag = url ? 'a' : 'div';
+const selection = editable({ kind: 'games', id: game.id });
 ---
 {featured ? (
-  <Tag class:list={['goty-showcase', { clickable: !!url }]} href={url}>
+  <Tag class:list={['goty-showcase', { clickable: !!url }]} href={url} {...selection}>
     <div class="goty-cover-box">
       {cover ? <img src={mediaUrl(cover)} alt="" /> : <div class="game-cover-typo">{game.typoChar ?? title[0]}</div>}
     </div>
@@ -24,7 +26,7 @@ const Tag = url ? 'a' : 'div';
     </div>
   </Tag>
 ) : (
-  <Tag class:list={[home ? 'home-game-card' : 'game-item', { clickable: !home && !!url }]} href={url}>
+  <Tag class:list={[home ? 'home-game-card' : 'game-item', { clickable: !home && !!url }]} href={url} {...selection}>
     <div class={home ? 'home-game-cover' : 'game-cover-box'}>
       {cover ? <img class={home ? undefined : 'game-cover-img'} src={mediaUrl(cover)} alt="" loading="lazy" />
         : <div class="game-cover-typo">{game.typoChar ?? title[0]}</div>}

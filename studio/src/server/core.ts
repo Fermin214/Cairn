@@ -7,7 +7,7 @@ import { collections } from '../contracts.ts';
 import type { Collection, Entry, MediaImportResult, Overview, PendingChange, PublishProgress, WorkspaceEvent } from '../contracts.ts';
 import { homeFieldNames, setHomeField } from '../home-fields.ts';
 import { assertInsideRoot, hash, StudioError, withEditLock } from './fs-utils.ts';
-import { importMoerise, moeriseConfigured, moeriseNotes, translate } from './external.ts';
+import { prepareMoerise, moeriseConfigured, moeriseNotes, translate } from './external.ts';
 import { integrations, overviewStats, sitePulse, testIntegration } from './insights.ts';
 import { obsidianVaultRoot, readSettings, saveSettings, settingsSchema } from './local-settings.ts';
 import { MediaLibrary, mediaFile, r2Client } from './media.ts';
@@ -19,12 +19,12 @@ import { appearance, saveAppearance } from './appearance.ts';
 import { colorsFromHero, validateThemeFile } from './theme-colors.ts';
 import { validationMessage } from './validation.ts';
 import { Preview } from './preview.ts';
-import { describeChange, executePublish, planPublish, publishInput, publishTarget, validate } from './publish.ts';
+import { describeChange, executePublish, planPublish, publishInput, publishLockFile, publishTarget, validate } from './publish.ts';
 import { publishLog } from './publish-log.ts';
 import { ContentStore, kinds, markdownBody, revisionSchema, saveSchema } from './store.ts';
 import { isExampleWorkspace } from './workspace.ts';
 
-export function contentCounts(entries: Entry[]) {
+function contentCounts(entries: Entry[]) {
   return {
     articles: entries.filter(entry => entry.kind === 'articles').length,
     games: entries.filter(entry => entry.kind === 'games').length,
@@ -284,17 +284,33 @@ export class CairnCore {
 
   readTarget(input: unknown) {
     const target = targetSchema.parse(input);
+    const { store } = this;
+    const locale = 'locale' in target ? target.locale : undefined;
+    const currentText = (text?: Partial<Record<'zh' | 'en', string>>) => locale ? text?.[locale] ?? '' : text ?? {};
     let value;
     if (target.kind === 'theme') value = this.appearance();
-    else if (target.kind === 'articles') {
-      const article = this.store.get('articles', target.id);
-      if (!article) throw new StudioError(404, '文章不存在');
-      value = article.data[target.field]?.[target.locale] ?? '';
-    } else {
-      const site = this.store.site();
+    else if (target.kind === 'site') {
+      const site = store.site();
       const copy = homeCopyFields.find(field => field === target.field);
-      const text = copy ? site.copy?.[copy] : site[target.field as 'author' | 'greeting' | 'description'];
-      value = text?.[target.locale] ?? '';
+      const { field } = target;
+      if (copy) value = currentText(site.copy?.[copy]);
+      else if (field === 'author' || field === 'greeting' || field === 'description') value = currentText(site[field]);
+      else if (field === 'social') value = { links: site.social, email: site.email };
+      else if (field === 'copyright' || field === 'hero' || field === 'footer' || field === 'sections') value = site[field] ?? {};
+    } else if (target.kind === 'now') {
+      const items = store.get('now', 'index')?.data ?? [];
+      value = target.id ? items.find(item => item.id === target.id) : items;
+      if (!value) throw new StudioError(404, '近况不存在');
+    } else if (target.kind === 'about' || target.kind === 'projects') {
+      value = currentText(store.get(target.kind, 'index')?.body);
+    } else if (target.kind === 'articles') {
+      const article = store.get('articles', target.id);
+      if (!article) throw new StudioError(404, '文章不存在');
+      value = target.field === 'body' ? currentText(article.body)
+        : target.field ? currentText(article.data[target.field]) : { data: article.data, body: article.body };
+    } else {
+      const entry = this.get(target.kind, target.id);
+      value = entry.kind === 'gallery' ? { data: entry.data, body: entry.body } : entry.data;
     }
     return { target, label: targetLabel(target), value };
   }
@@ -303,7 +319,7 @@ export class CairnCore {
     const { store } = this;
     const kind = kinds.exclude(['media']).parse(kindValue);
     const input = saveSchema.parse(body);
-    const saved = withEditLock(store.root, () => store.save(kind, key, input));
+    const saved = await withEditLock(store.root, () => store.save(kind, key, input));
     await this.notifyChange(kind, saved.key, saved.revision);
     return saved;
   }
@@ -311,7 +327,7 @@ export class CairnCore {
   async rename(kindValue: string, key: string, body: unknown) {
     const kind = z.enum(['articles', 'gallery']).parse(kindValue);
     const { slug, baseRevision } = z.object({ slug: z.string(), baseRevision: revisionSchema.optional() }).parse(body);
-    const saved = withEditLock(this.store.root, () => this.store.rename(kind, key, slug, baseRevision));
+    const saved = await withEditLock(this.store.root, () => this.store.rename(kind, key, slug, baseRevision));
     await this.notifyChange('workspace');
     return saved;
   }
@@ -321,7 +337,7 @@ export class CairnCore {
     const { changes, baseRevision } = z.strictObject({
       changes: z.array(z.strictObject({ field: z.enum(homeFieldNames), value: z.json() })), baseRevision: revisionSchema.optional(),
     }).parse(body);
-    const saved = withEditLock(store.root, () => {
+    const saved = await withEditLock(store.root, () => {
       store.checkRevision('site', 'index', baseRevision);
       const site = new ContentStore(store.root).site();
       for (const { field, value } of changes) setHomeField(site, field, value);
@@ -334,7 +350,7 @@ export class CairnCore {
   async delete(kindValue: string, key: string) {
     const { store } = this;
     const kind = z.enum(['articles', 'gallery', 'games', 'notes']).parse(kindValue);
-    withEditLock(store.root, () => {
+    await withEditLock(store.root, () => {
       const entry = store.get(kind, key);
       if (!entry) throw new StudioError(404, '找不到内容');
       const references = linkedWorks(store, entry);
@@ -348,7 +364,7 @@ export class CairnCore {
   async reorder(kindValue: string, body: unknown) {
     const { store } = this;
     const kind = z.enum(['games', 'gallery']).parse(kindValue);
-    const result = withEditLock(store.root, () => store.reorder(kind, z.array(z.string()).min(2).parse(body)));
+    const result = await withEditLock(store.root, () => store.reorder(kind, z.array(z.string()).min(2).parse(body)));
     await this.notifyChange(kind);
     return result;
   }
@@ -398,7 +414,7 @@ export class CairnCore {
   deleteRemoteMedia(body: unknown) {
     const { library } = this;
     const { objectKey } = z.object({ objectKey: z.string(), confirmed: z.literal(true) }).parse(body);
-    if (this.isPublishing) throw new StudioError(409, '请在发布完成后清理 R2');
+    if (existsSync(library.store.path(publishLockFile))) throw new StudioError(409, '请在发布完成后清理 R2');
     return library.removeRemote(objectKey, this.settings().r2);
   }
 
@@ -421,8 +437,11 @@ export class CairnCore {
     for await (const file of files) {
       const { name } = file;
       try {
-        const bytes = await file.bytes();
-        result.imported.push({ name, entry: await withEditLock(store.root, () => library.import(bytes, name)) });
+        const save = await library.prepareImport(await file.bytes(), name);
+        result.imported.push({ name, entry: await withEditLock(store.root, () => {
+          store.invalidate('media');
+          return save();
+        }) });
       } catch (error) {
         const message = error instanceof StudioError ? error.message : validationMessage(error, store.root) ?? '无法导入文件';
         result.failed.push({ name, message });
@@ -466,8 +485,11 @@ export class CairnCore {
     const input = z.object({ id: operationId, rows: z.array(z.object({ path: z.string(), category: z.string().optional(), date: z.iso.date().optional(), slug: z.string().optional() })), acceptSuggestions: z.boolean().optional(), draft: z.boolean().optional() }).parse(body);
     if (this.migration?.id !== input.id) throw new StudioError(409, '导入清单已更新，请重新扫描');
     const batch = this.migration;
-    const target = store;
-    const result = await withEditLock(target.root, () => batch.apply(input.rows, input.acceptSuggestions, input.draft));
+    const result = await batch.apply(input.rows, write => withEditLock(store.root, () => {
+      store.invalidate('articles');
+      store.invalidate('media');
+      return write();
+    }), input.acceptSuggestions, input.draft);
     await this.notifyChange('articles', undefined);
     return result;
   }
@@ -482,7 +504,7 @@ export class CairnCore {
     const { store } = this;
     const { ids, category } = z.object({ ids: z.array(z.string()), category: z.string() }).parse(body);
     if (!store.site().articleCategories.some(item => item.id === category)) throw new StudioError(400, '请选择已有分类');
-    withEditLock(store.root, () => {
+    await withEditLock(store.root, () => {
       for (const id of ids) {
         const article = store.get('articles', id);
         if (article) store.save('articles', id, { data: { ...article.data, category } });
@@ -502,9 +524,13 @@ export class CairnCore {
   async importMoerise(body: unknown) {
     const { library, fetcher } = this;
     const ids = z.array(z.string()).parse(body);
-    const target = library;
-    const config = this.settings();
-    const result = await withEditLock(target.store.root, () => importMoerise(ids, config, target, fetcher));
+    const save = await prepareMoerise(ids, this.settings(), library, fetcher);
+    const { store } = library;
+    const result = await withEditLock(store.root, () => {
+      store.invalidate('notes');
+      store.invalidate('media');
+      return save();
+    });
     await this.notifyChange('notes', undefined);
     return result;
   }
@@ -522,7 +548,7 @@ export class CairnCore {
     const { store } = this;
     if (this.usingExampleContent) throw new StudioError(403, '请先创建自己的站点');
     const { raw } = z.strictObject({ raw: z.string().max(20_000) }).parse(body);
-    const result = withEditLock(store.root, () => savePreferences(store, raw));
+    const result = await withEditLock(store.root, () => savePreferences(store, raw));
     await this.notifyChange('preferences');
     return result;
   }
@@ -537,19 +563,21 @@ export class CairnCore {
     const { store } = this;
     const patch = z.object({ name: z.unknown(), url: z.unknown(), bilingual: z.unknown(),
       showReadTime: z.unknown(), sections: z.record(z.string(), z.record(z.string(), z.unknown())).optional() }).partial().parse(body);
-    const current = store.site();
-    let mergedSections = current.sections;
-    if (patch.sections) {
-      const nextSections: Record<string, unknown> = { ...(current.sections ?? {}) };
-      for (const [key, value] of Object.entries(patch.sections)) {
-        const prev = (nextSections[key] && typeof nextSections[key] === 'object' ? nextSections[key] : {}) as Record<string, unknown>;
-        const merged = { ...prev, ...value };
-        if (merged.label === undefined) delete merged.label;
-        nextSections[key] = merged;
+    const saved = await withEditLock(store.root, () => {
+      const current = new ContentStore(store.root).site();
+      let mergedSections = current.sections;
+      if (patch.sections) {
+        const nextSections: Record<string, unknown> = { ...(current.sections ?? {}) };
+        for (const [key, value] of Object.entries(patch.sections)) {
+          const prev = (nextSections[key] && typeof nextSections[key] === 'object' ? nextSections[key] : {}) as Record<string, unknown>;
+          const merged = { ...prev, ...value };
+          if (merged.label === undefined) delete merged.label;
+          nextSections[key] = merged;
+        }
+        mergedSections = nextSections as typeof current.sections;
       }
-      mergedSections = nextSections as typeof current.sections;
-    }
-    const saved = store.save('site', 'index', { data: siteSchema.parse({ ...current, ...patch, ...(patch.sections ? { sections: mergedSections } : {}) }) });
+      return store.save('site', 'index', { data: siteSchema.parse({ ...current, ...patch, ...(patch.sections ? { sections: mergedSections } : {}) }) });
+    });
     await this.notifyChange();
     return saved;
   }
@@ -558,19 +586,20 @@ export class CairnCore {
     const { store } = this;
     const input = z.object({ site: z.partialRecord(z.enum(['umami', 'artalk']), z.unknown()), local: z.record(z.string(), z.unknown()) }).parse(body);
     const assign = (base: object, changes: Record<string, unknown>) => Object.fromEntries(Object.entries({ ...base, ...changes }).filter(([, value]) => value !== null));
-    const before = this.settings();
-    const local = settingsSchema.parse(assign(before, { ...input.local, ...(input.local.dashboards ? { dashboards: assign(before.dashboards ?? {}, z.record(z.string(), z.unknown()).parse(input.local.dashboards)) } : {}) }));
-    const site = siteSchema.parse(assign(store.site(), input.site));
-    const result = { site: store.save('site', 'index', { data: site }), local: saveSettings(store.root, local) };
+    const result = await withEditLock(store.root, () => {
+      const before = readSettings(store.root);
+      const local = settingsSchema.parse(assign(before, { ...input.local, ...(input.local.dashboards ? { dashboards: assign(before.dashboards ?? {}, z.record(z.string(), z.unknown()).parse(input.local.dashboards)) } : {}) }));
+      const site = siteSchema.parse(assign(new ContentStore(store.root).site(), input.site));
+      return { site: store.save('site', 'index', { data: site }), local: saveSettings(store.root, local) };
+    });
     await this.notifyChange();
     return result;
   }
 
   async reassignCategories(body: unknown) {
     const { store } = this;
-    const { site, moves, field } = z.object({ site: saveSchema, field: z.enum(['articleCategories', 'albumCategories']).optional(), moves: z.record(z.string(), z.record(z.string(), z.string())) }).parse(body);
-    const saved = withEditLock(store.root, () => {
-      if (!field) return store.save('site', 'index', site, moves);
+    const { site, moves, field } = z.object({ site: saveSchema, field: z.enum(['articleCategories', 'albumCategories']), moves: z.record(z.string(), z.record(z.string(), z.string())) }).parse(body);
+    const saved = await withEditLock(store.root, () => {
       store.checkRevision('site', 'index', site.baseRevision);
       const current = new ContentStore(store.root).site();
       return store.save('site', 'index', { data: { ...current, [field]: siteSchema.parse(site.data)[field] } }, moves);
@@ -599,7 +628,7 @@ export class CairnCore {
       customCss: themeSchema.shape.customCss.nullable().optional(),
       css: z.string().optional(),
     }).parse(body);
-    const saved = withEditLock(store.root, () => {
+    const saved = await withEditLock(store.root, () => {
       const current = appearance(store);
       const theme = { ...current.theme };
       for (const key of ['colors', 'typography', 'density', 'customCss'] as const) {

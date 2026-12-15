@@ -15,40 +15,14 @@ status: published
 
 ## 二、加载双语内容
 
-`essay`、`game` 和 `building` 三类文章共享同一条时间轴，只有游戏玩后感显示封面缩略图。Astro 7 的内容集合通过加载器读取文章、影集和静态页面，为每种启用的语言渲染 Markdown。
+`essay`、`game` 和 `building` 三类文章共享一条时间轴，游戏玩后感可显示封面缩略图。构建与本机预览都使用同一套 Astro 页面。文章详情页先按访问语言挑选正文，缺少译文时显示现有原稿，再把 Markdown 渲染成 HTML。
 
-```ts title="src/content.config.ts"
-import { defineCollection } from 'astro:content';
+```ts title="site/src/views/Reading.astro"
 import { resolveTranslation } from '@cairn/shared';
-import { content, enabledLocales, includeDrafts } from './lib/content.ts';
+import { renderMarkdown } from '../lib/markdown.ts';
 
-const documents = defineCollection({
-  loader: {
-    name: 'cairn-markdown',
-    async load({ store, renderMarkdown }) {
-      store.clear();
-      const entries = [
-        ...content.articles.map(article => ({ id: `post-${article.id}`, body: article.body })),
-        ...content.gallery.map(album => ({ id: `album-${album.id}`, body: album.body })),
-      ];
-      for (const id of ['about', 'projects'] as const) {
-        if (includeDrafts || content.sections[id]) entries.push({ id, body: content[id] });
-      }
-      for (const entry of entries) {
-        for (const requested of enabledLocales) {
-          const { body, locale, fallback } = resolveTranslation(entry.body, requested);
-          store.set({
-            id: `${requested}-${entry.id}`,
-            data: { locale, fallback },
-            rendered: await renderMarkdown(body),
-          });
-        }
-      }
-    },
-  },
-});
-
-export const collections = { documents };
+const { body, locale: bodyLocale, fallback } = resolveTranslation(post.body, locale);
+const { code, metadata: { headings } } = await renderMarkdown(body, bodyLocale);
 ```
 
 ## 三、克制的交互，与可长久陪伴的纸感

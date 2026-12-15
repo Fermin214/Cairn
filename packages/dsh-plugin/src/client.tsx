@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Input, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client';
+import { Button, Input, Modal, Tag, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client';
 import cairnSvg from '../icon.svg';
 import { buildStudioSwitchUrl, mapStudioHashToPreviewRoute } from './client-helpers.ts';
 import type { CairnToolEvent, CairnViewState, DshSidebarRight, StudioPreviewEntry } from './client-helpers.ts';
+import type { EditTarget } from '../../shared/src/operations.ts';
 import type { DshToStudioMessage, SelectionFrameMessage, StudioToDshMessage } from '../../shared/src/frame-messages.ts';
 
 export { buildStudioSwitchUrl, mapPreviewToStudioHash, mapStudioHashToPreviewRoute } from './client-helpers.ts';
@@ -66,7 +67,7 @@ type ClientContext = {
 
 type DiscoveredSite = { directory: string; name: string; active: boolean };
 type CairnSelection = {
-  target: Record<string, unknown>;
+  target: EditTarget;
   session: string;
   shareId: number;
   route: string;
@@ -333,35 +334,34 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
     return true;
   }
 
-  function studioAddress() {
-    return frame && buildStudioSwitchUrl(frame.studioUrl, view.current, shared.current, studioKey.current);
-  }
-
   const lastPreviewDestination = useRef<string>(undefined);
   const studioEntryHash = useRef<string>(undefined);
 
   function openStudio() {
     void task(async () => {
       const revision = scope.current;
-      const status = await callApi('sidebar-status', { sessionId, skipSelection: true }) as CairnStatusReply;
+      const status = await callApi('sidebar-status', { sessionId }) as CairnStatusReply;
       if (revision !== scope.current || status.generation !== connection.current?.generation) return;
       if (status.viewState !== undefined) {
         view.current = status.viewState;
         studioKey.current = status.studioKey;
       }
-      const address = studioAddress();
-      if (!address) return;
+      if (!frame) return;
+      const selection = status.selection?.route === (view.current?.route ?? '') ? status.selection : undefined;
+      const address = buildStudioSwitchUrl(frame.studioUrl, view.current, selection, studioKey.current);
       const url = new URL(address);
+      const destination = `${url.hash}:${view.current?.locale ?? ''}`;
       if (!studioFrame) {
         studioEntryHash.current = url.hash;
         setStudioFrame(address);
-      } else if (url.hash && url.hash !== lastPreviewDestination.current) {
+      } else if (url.hash && (selection || destination !== lastPreviewDestination.current)) {
         studioEntryHash.current = url.hash;
-        studio.current?.contentWindow?.postMessage({ type: 'cairn:studio-navigate', hash: url.hash } satisfies DshToStudioMessage, url.origin);
+        studio.current?.contentWindow?.postMessage({ type: 'cairn:studio-navigate', hash: url.hash,
+          selection: selection?.target, locale: view.current?.locale, route: view.current?.route, scrollY: view.current?.scrollY } satisfies DshToStudioMessage, url.origin);
       } else {
         studioEntryHash.current = studioLocation.current && new URL(studioLocation.current).hash;
       }
-      lastPreviewDestination.current = url.hash;
+      lastPreviewDestination.current = destination;
       setMode('studio');
     });
   }
@@ -491,22 +491,28 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
   </div>;
 }
 
-function CairnIcon({ size = 16 }: { size?: number }) {
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.15}
-    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    {cairnPaths.map(path => <path key={path} d={path} vectorEffect="non-scaling-stroke" />)}
-  </svg>;
-}
-
 function CairnHeaderButton({ open }: { open: () => void }) {
-  return <Button size="sm" variant="ghost" title="打开 Cairn 工作台" aria-label="打开 Cairn 工作台" style={{ flexShrink: 0 }} onClick={open}>
-    <CairnIcon size={16} />
-  </Button>;
+  return <Tooltip label="打开 Cairn 工作台" side="bottom" delayMs={500}>
+    <Button size="sm" variant="ghost" data-cairn-header aria-label="打开 Cairn 工作台" onClick={open}
+      style={{ flexShrink: 0, width: 28, minWidth: 28, height: 28, padding: 0 }}>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1"
+        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        {cairnPaths.map(path => <path key={path} d={path} vectorEffect="non-scaling-stroke" />)}
+      </svg>
+    </Button>
+  </Tooltip>;
 }
 
 export const inject = ['slots'];
 
 export function apply(ctx: ClientContext) {
+  ctx.effect(() => {
+    const style = document.createElement('style');
+    style.textContent = `[data-cairn-header] { color: var(--dsw-alias-label-secondary); }
+      [data-cairn-header]:is(:hover, :focus-visible) { color: var(--dsw-alias-label-primary); }`;
+    document.head.append(style);
+    return () => style.remove();
+  }, 'cairn: header button style');
   const currentSession = () => (ctx.get('uiSession') as ClientContext['uiSession'])?.adapter?.current?.getSnapshot().key;
   const getStatus = (discover = false) => callCairnApi<CairnStatusReply>(discover ? 'discover' : 'status', {
     sessionId: currentSession(),
@@ -543,7 +549,7 @@ export function apply(ctx: ClientContext) {
     const actx = sessions?.scope(sessionId);
     const input = actx?.get?.('conversation')?.input?.for(actx);
     if (!input?.insertQuote) return false;
-    const label = selection.excerpt || String(selection.target.field ?? '页面选区');
+    const label = selection.excerpt || ('field' in selection.target && selection.target.field) || '页面选区';
     const quoteText = `Cairn 页面选区「${label}」\n\`\`\`json\n${JSON.stringify({ shareId: selection.shareId, route: selection.route, target: selection.target, excerpt: selection.excerpt })}\n\`\`\``;
     return input.insertQuote(quoteText, {
       label: 'Cairn：',

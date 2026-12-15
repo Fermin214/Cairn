@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Monitor, PanelRightClose, PanelRightOpen, Smartphone, X } from 'lucide-react';
 import { resolveHomeConfig } from '@cairn/shared/schemas';
-import type { Locale, Site } from '@cairn/shared';
+import type { EditTarget, Locale, Site } from '@cairn/shared';
 import type { ColorMode } from '@cairn/shared/theme';
 import type { CanvasToStudioMessage, DesignPanel, StudioToCanvasMessage } from '@cairn/shared/frame-messages';
 import type { Entry } from '../../contracts.ts';
@@ -53,9 +53,18 @@ function parseHashQuery(): { panel?: DesignPanel; focus?: string } {
   const params = new URLSearchParams(query);
   const rawPanel = params.get('panel');
   const panel: DesignPanel | undefined = rawPanel === 'card' || rawPanel === 'structure' || rawPanel === 'appearance'
-    ? rawPanel : rawPanel === 'hero' || rawPanel === 'now' || rawPanel === 'links' ? 'card'
-    : rawPanel === 'home' || rawPanel === 'nav' ? 'structure' : undefined;
+    ? rawPanel : undefined;
   return { panel, focus: params.get('focus') ?? undefined };
+}
+
+function selectionPanel(target?: EditTarget): { panel: DesignPanel; anchor?: string } | undefined {
+  if (target?.kind === 'theme') return { panel: 'appearance' };
+  if (target?.kind === 'now') return { panel: 'card', anchor: target.id ? `now-${target.id}` : 'now' };
+  if (target?.kind !== 'site') return;
+  const { field } = target;
+  if (field === 'sections') return { panel: 'structure', anchor: 'nav' };
+  if (field === 'homeRecentWriting' || field === 'homeRecentGames' || field === 'homeFeaturedAlbums') return { panel: 'structure', anchor: 'home' };
+  return { panel: 'card', anchor: field === 'social' ? 'links' : field };
 }
 
 function isHomePathname(pathname: string) {
@@ -99,14 +108,8 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
         anchor: hashTarget.focus,
       };
     }
-    if (initialHint?.selection?.kind === 'theme') return { open: true, panel: 'appearance', showEmpty: isEmptySite };
-    if (initialHint?.selection?.kind === 'site') {
-      const field = String(initialHint.selection.field ?? '');
-      if (['homeRecentWriting', 'homeRecentGames', 'homeFeaturedAlbums'].includes(field)) {
-        return { open: true, panel: 'structure', showEmpty: isEmptySite, anchor: 'home' };
-      }
-      return { open: true, panel: 'card', showEmpty: true, focusField: ['greeting', 'description', 'author'].includes(field) ? field : undefined };
-    }
+    const selection = selectionPanel(initialHint?.selection);
+    if (selection) return { ...selection, open: true, showEmpty: isEmptySite || selection.panel === 'card' };
     if (matchMedia('(max-width: 840px)').matches) return { open: false, panel: desktopPref.panel, showEmpty: isEmptySite };
     return { open: desktopPref.open, panel: desktopPref.panel, showEmpty: isEmptySite };
   };
@@ -116,11 +119,11 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(boot.open);
   const [showEmptyCard, setShowEmptyCard] = useState<boolean>(boot.showEmpty);
   const [device, setDevice] = useState<DeviceMode>('desktop');
-  const [locale, setLocale] = useState<Locale>(() => (initialHint?.selection?.locale === 'en' || initialHint?.locale === 'en') ? 'en' : 'zh');
+  const [locale, setLocale] = useState<Locale>(() => bilingual ? initialHint?.locale ?? 'zh' : 'zh');
   const [canvasTheme, setCanvasTheme] = useState<ColorMode>(() => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'));
   const initialRoute = useMemo(() => {
     if (hashTarget.panel === 'card' || hashTarget.focus === 'greeting' || hashTarget.focus === 'description') return '/';
-    if (initialHint?.route) return initialHint.route;
+    if (initialHint?.route !== undefined) return initialHint.route;
     try {
       return sessionStorage.getItem(routeCacheKey(workspaceId)) || '/';
     } catch {
@@ -181,9 +184,27 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   }
 
   useEffect(() => {
-    if (switchHint) clearSwitchHint();
     void startPreview();
   }, []);
+
+  useEffect(() => {
+    if (!switchHint) return;
+    if (switchHint !== initialHint) {
+      if (!previewBase) return;
+      const selection = selectionPanel(switchHint.selection);
+      const lang = bilingual ? switchHint.locale ?? locale : 'zh';
+      const showEmpty = showEmptyCard || selection?.panel === 'card';
+      if (selection) {
+        setPanel(selection.panel);
+        setInspectorOpen(true);
+        setShowEmptyCard(showEmpty);
+        scrollInspectorTo(selection.anchor);
+      }
+      setLocale(lang);
+      setPreviewSrc(buildIframeUrl(previewBase, switchHint.route ?? canvasRoute, lang, showEmpty, switchHint.scrollY));
+    }
+    clearSwitchHint();
+  }, [switchHint, previewBase]);
 
   useEffect(() => {
     const mq = matchMedia('(max-width: 840px)');
@@ -492,7 +513,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
             onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) { site.composition.onBlur(); now.composition.onBlur(); } }}>
 
             <HomeCardPanel hidden={panel !== 'card'} data={data} update={update} setSiteEntry={site.setEntry}
-              invalid={invalid} isHomePage={isHomePage} locale={locale} resolvedHome={resolvedHome} updateHomeConfig={updateHomeConfig}
+              invalid={invalid} locale={locale} resolvedHome={resolvedHome} updateHomeConfig={updateHomeConfig}
               rows={rows} postToCanvas={postToCanvas} setShowEmptyCard={setShowEmptyCard} trackUpload={uploads.track}
               nowEntry={now.entry} setNowEntry={now.setEntry} savedNowIds={savedNowIds} />
 

@@ -1,10 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { SetStateAction } from 'react';
-import type { Locale } from '@cairn/shared';
+import type { EditTarget, Locale } from '@cairn/shared';
 import type { Collection, Entry, Overview, WorkspaceEvent } from '../contracts.ts';
 import { api } from './api.ts';
 
-export type SwitchHint = { locale?: Locale; route?: string; scrollY?: number; selection?: Record<string, unknown> };
+export type SwitchHint = { locale?: Locale; route?: string; scrollY?: number; selection?: EditTarget };
 
 export interface StudioContext {
   overview?: Overview;
@@ -91,9 +91,13 @@ export function useEntries<K extends Collection>(kind: K) {
 }
 
 export function useEntrySelection<K extends Collection>(entries?: Entry<K>[]) {
-  const { entryKey } = useStudio();
+  const { entryKey, switchHint } = useStudio();
   const [selection, setSelection] = useState<Entry<K> | null>();
-  const selected = selection === undefined ? entries?.find(entry => encodeURIComponent(entry.key) === entryKey) : selection;
+  const routed = entries?.find(entry => encodeURIComponent(entry.key) === entryKey);
+  const target = switchHint?.selection;
+  const picked = routed && target?.kind === routed.kind && 'id' in target && target.id === routed.key ? routed : undefined;
+  useEffect(() => { if (picked) setSelection(picked); }, [picked]);
+  const selected = picked ?? (selection === undefined ? routed : selection);
   return [selected, (entry?: Entry<K>) => setSelection(entry ?? null)] as const;
 }
 

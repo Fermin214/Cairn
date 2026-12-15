@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "node --watch src/server/index.ts --dev",
     "check": "tsc --noEmit",
-    "build": "vite build && tsc -p tsconfig.server.json"
+    "build": "node -e \"require('node:fs').rmSync('dist/server', { recursive: true, force: true })\" && vite build && tsc -p tsconfig.server.json"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1189.0",

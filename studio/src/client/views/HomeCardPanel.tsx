@@ -7,21 +7,20 @@ import { socialIcons, socialIconPaths } from '@cairn/shared/icons';
 import type { Entry } from '../../contracts.ts';
 import { useEntries, useStudio } from '../context.ts';
 import { CoverFrame } from '../components/CoverFrame.tsx';
-import { Button, Check, Localized, newKey, optionalText, Select, showText, TextField } from '../components/ui.tsx';
+import { Button, Localized, newKey, optionalText, Select, showText, TextField } from '../components/ui.tsx';
 import { SortableList } from '../components/SortableList.tsx';
 import { isFooterRowEmpty, isNowRowIncomplete, isSocialRowEmpty, normalizeFooterRow, normalizeSocialRow } from './home-helpers.ts';
 import type { HomeConfigPatch, HomeRows } from './home-helpers.ts';
 
 const platforms = new Map(socialIcons);
 
-export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, isHomePage, locale, resolvedHome, updateHomeConfig,
+export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, locale, resolvedHome, updateHomeConfig,
   rows, postToCanvas, setShowEmptyCard, trackUpload, nowEntry, setNowEntry, savedNowIds }: {
   hidden: boolean;
   data: Site;
   update(value: Partial<Site>): void;
   setSiteEntry(update: (entry: Entry<'site'>) => Entry<'site'>): void;
   invalid: ReadonlySet<string>;
-  isHomePage: boolean;
   locale: Locale;
   resolvedHome: ReturnType<typeof resolveHomeConfig>;
   updateHomeConfig(patch: HomeConfigPatch): void;
@@ -96,13 +95,13 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, isH
 
 
   return <section hidden={hidden} className="paper-section form-stack">
-    <div className="form-stack" data-anchor="greeting">
+    <div className="form-stack">
       <TextField label="站点名称" value={data.name} onChange={name => update({ name })} required aria-invalid={invalid.has('name')} />
       {invalid.has('name') && <p className="field-error" role="alert">请填写站点名称。</p>}
-      <Localized label="页脚署名" placeholder={data.name} value={data.author} onChange={author => {
+      <div data-anchor="author"><Localized label="页脚署名" placeholder={data.name} value={data.author} onChange={author => {
         update({ author });
         postToCanvas({ type: 'cairn:sync-copy', values: { author: author[locale] ?? '' } });
-      }} />
+      }} /></div>
       <div className="copyright-controls" data-anchor="copyright">
         <span className="field-label">页脚年份</span>
         <div className="segmented align-start" role="group" aria-label="页脚年份">
@@ -119,16 +118,16 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, isH
             }} />
         </div>}
       </div>
-      {isHomePage && <div className="actions">
-        <Button type="button" className="text-button" onClick={() => {
-          setShowEmptyCard(true);
-          postToCanvas({ type: 'cairn:focus-field', field: 'greeting' });
-        }}>编辑首屏问候</Button>
-        <Button type="button" className="text-button" onClick={() => {
-          setShowEmptyCard(true);
-          postToCanvas({ type: 'cairn:focus-field', field: 'description' });
-        }}>编辑站点简介</Button>
-      </div>}
+      <div data-anchor="greeting"><Localized label="首屏问候" value={data.greeting} onChange={greeting => {
+        setShowEmptyCard(true);
+        update({ greeting });
+        postToCanvas({ type: 'cairn:sync-copy', values: { greeting: greeting[locale] ?? '' } });
+      }} /></div>
+      <div data-anchor="description"><Localized label="站点简介" value={data.description} lines={1} onChange={description => {
+        setShowEmptyCard(true);
+        update({ description });
+        postToCanvas({ type: 'cairn:sync-copy', values: { description: description[locale] ?? '' } });
+      }} /></div>
     </div>
 
     <div className="inspector-divider form-stack" data-anchor="hero">
@@ -224,9 +223,9 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, isH
     <div className="inspector-divider form-stack" data-anchor="now">
       <div className="split section-head">
         <h3>首页近况</h3>
-        <Button type="button" onClick={() => updateNow([...nowEntry.data, { id: newKey('now'), active: false, text: {}, status: 'published' }])}>新增一条</Button>
+        <Button type="button" onClick={() => updateNow([...nowEntry.data, { id: newKey('now'), text: {}, status: 'published' }])}>新增一条</Button>
       </div>
-      <SortableList items={nowEntry.data} identify={item => item.id} onChange={updateNow} render={(item, index, handle) => <div className="now-edit-row">
+      <SortableList items={nowEntry.data} identify={item => item.id} onChange={updateNow} render={(item, index, handle) => <div className="now-edit-row" data-anchor={`now-${item.id}`}>
         {handle}
         <Localized label="近况" hideLabel value={item.text} onChange={text => setItem(item.id, { text })}
           placeholder={locale === 'en' ? 'Lately reading **a book**' : '最近在读《一本书》'} />
@@ -236,7 +235,6 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, isH
         }}><Trash2 size={17} /></Button>
         {isNowRowIncomplete(item, savedNowIds) && <p className="field-error" role="alert">请填写近况正文，或移除这条近况。</p>}
         <div className="now-options">
-          <Check label="进行中" value={item.active} onChange={active => setItem(item.id, { active })} />
           <Select label="链接到" inline value={item.postId ? `post/${item.postId}` : item.gameId ? `game/${item.gameId}` : ''}
             onChange={target => {
               const [kind, id] = target.split('/');
@@ -294,7 +292,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, isH
         }}>新增外链</Button>
       </div>
 
-      <div className="link-group">
+      <div className="link-group" data-anchor="footer">
         <h3>页脚链接</h3>
         {data.footer.map((link, index) => {
           const rowId = footerMeta.current[index]?.id ?? `ftr-${index}`;

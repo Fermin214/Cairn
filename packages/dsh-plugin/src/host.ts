@@ -290,7 +290,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
             ? await request.json().catch(() => ({})) as Record<string, unknown>
             : { action: url.searchParams.get('action') ?? 'status', sessionId: url.searchParams.get('sessionId') ?? undefined };
           const action = String(payload.action ?? 'status');
-          const session = typeof payload.sessionId === 'string' && payload.sessionId ? sessionKey(payload.sessionId) : 'sidebar';
+          const session = typeof payload.sessionId === 'string' && payload.sessionId ? sessionKey(payload.sessionId) : 'local';
 
           if (action === 'status' || action === 'discover' || action === 'sidebar-status') {
             const setup = action === 'discover' ? resolved = resolveSetup() : currentSetup();

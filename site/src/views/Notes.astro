@@ -1,5 +1,6 @@
 ---
 import { localize } from '@cairn/shared';
+import { editable } from '../lib/editable.ts';
 import type { Locale } from '@cairn/shared';
 import Lightbox from '../components/Lightbox.astro';
 import LightboxLink from '../components/LightboxLink.astro';
@@ -13,7 +14,7 @@ const { locale } = Astro.props as { locale: Locale };
   <div class="notes-timeline">
     {content.notes.map(note => {
       const frame = note.image && frameFor(note.image, locale);
-      return <article class="note-entry">
+      return <article class="note-entry" {...editable({ kind: 'notes', id: note.id })}>
         <time class="note-date tabular" datetime={note.date}>{note.date.replaceAll('-', '.')}</time>
         <div class="note-body">
           <p>{localize(note.text, locale)}</p>

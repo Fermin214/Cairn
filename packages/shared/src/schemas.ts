@@ -75,7 +75,7 @@ export const siteSchema = z.object({
   hero: z.object({ light: heroImage.optional(), dark: heroImage.optional(), size: z.enum(heroSizes).optional() }).optional(),
   copyright: z.object({ hidden: z.boolean().optional(), startYear: z.number().int().min(1970).max(9999).optional() }).optional(),
   home: z.object({
-    mode: z.enum(['auto', 'card', 'manual']),
+    mode: z.enum(['card', 'manual']),
     blocks: z.array(homeBlock).default([])
       .refine(blocks => new Set(blocks.map(block => block.key)).size === blocks.length, '首页区块不能重复'),
     showNow: z.boolean().optional(),
@@ -118,7 +118,6 @@ export const siteSchema = z.object({
 
 const nowItem = z.object({
   id,
-  active: z.boolean().default(false),
   text: localized,
   gameId: id.optional(),
   postId: id.optional(),
@@ -132,7 +131,7 @@ export const articleSchema = z.object({
   slug: id,
   category: categoryId,
   date,
-  status: publication.default('draft'),
+  status: publication,
   title: translations,
   description: translations.default({}),
   subtitle: localized.optional(),
@@ -164,7 +163,7 @@ const frame = z.object({
 export const albumSchema = z.object({
   id,
   slug: id.refine(value => value !== 'all', 'all is reserved for the photostream'),
-  status: publication.default('draft'),
+  status: publication,
   category: categoryId,
   title: translations,
   subtitle: localized.optional(),

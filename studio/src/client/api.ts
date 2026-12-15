@@ -1,24 +1,6 @@
 import type { Entry, Kind, MediaImportResult, SaveEntry, WorkspaceEvent, WorkspaceSwitchInput } from '../contracts.ts';
 import { workspaceHeader } from '../contracts.ts';
 
-if (typeof window !== 'undefined' && window.parent !== window) {
-  let parentOrigin: string | undefined;
-  const sendLocation = () => {
-    if (parentOrigin) window.parent.postMessage({ type: 'cairn:studio-location', url: location.href } satisfies StudioToDshMessage, parentOrigin);
-  };
-  window.addEventListener('message', (event: MessageEvent<DshToStudioMessage>) => {
-    if (event.source !== window.parent || event.origin === 'null') return;
-    if (event.data?.type === 'cairn:studio-connect') {
-      parentOrigin = event.origin;
-      sendLocation();
-    }
-    if (event.origin === parentOrigin && event.data?.type === 'cairn:studio-refresh') location.reload();
-    if (event.origin === parentOrigin && event.data?.type === 'cairn:studio-navigate' &&
-      typeof event.data.hash === 'string' && event.data.hash.startsWith('#')) location.hash = event.data.hash;
-  });
-  window.addEventListener('hashchange', sendLocation);
-}
-
 let workspaceId: string | undefined;
 const workspaceListeners = new Set<(event: WorkspaceEvent) => void>();
 let events: EventSource | undefined;
@@ -91,4 +73,3 @@ export async function importSingleMedia(file: File) {
   if (failed.length) throw new Error(failed[0].message);
   return imported[0].entry.data;
 }
-import type { DshToStudioMessage, StudioToDshMessage } from '@cairn/shared/frame-messages';

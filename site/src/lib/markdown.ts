@@ -35,10 +35,12 @@ export function renderMarkdown(body: string, locale: Locale) {
     [file, content.assetPaths.has(file), content.draftAssetPaths.has(file)])];
   const key = createHash('sha256').update(JSON.stringify({ body, locale, mediaSig, previewMode })).digest('hex');
   let markup = rendered.get(key);
-  if (!markup) {
+  if (markup) rendered.delete(key);
+  else {
     markup = (renderer ??= createRenderer()).then(parser => parser.render(body));
-    rendered.set(key, markup);
-    void markup.catch(() => rendered.delete(key));
+    void markup.catch(() => { if (rendered.get(key) === markup) rendered.delete(key); });
   }
+  rendered.set(key, markup);
+  if (rendered.size > 200) rendered.delete(rendered.keys().next().value!);
   return markup;
 }

@@ -1,7 +1,6 @@
 [
   {
     "id": "game",
-    "active": true,
     "postId": "outer-wilds-reflection",
     "text": {
       "zh": "最近在重玩《星际拓荒》",
@@ -11,7 +10,6 @@
   },
   {
     "id": "book",
-    "active": false,
     "text": {
       "zh": "最近在翻《看不见的城市》 · 卡尔维诺",
       "en": "Reading **Invisible Cities** by Italo Calvino"
@@ -20,7 +18,6 @@
   },
   {
     "id": "film",
-    "active": false,
     "text": {
       "zh": "刚重温完《完美的日子》 · 维姆·文德斯",
       "en": "Just rewatched **Perfect Days** by Wim Wenders"
@@ -29,7 +26,6 @@
   },
   {
     "id": "music",
-    "active": false,
     "text": {
       "zh": "写东西时循环 **Travelers** · Andrew Prahlow",
       "en": "On repeat while writing: **Travelers** by Andrew Prahlow"

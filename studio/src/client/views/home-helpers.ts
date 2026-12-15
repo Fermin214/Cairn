@@ -40,7 +40,7 @@ export function normalizeFooterRow(link: Site['footer'][number]): Site['footer']
 
 export function isNowRowIncomplete(item: NowItem, savedIds: ReadonlySet<string>) {
   if (optionalText(item.text)) return false;
-  return savedIds.has(item.id) || item.active || !!item.postId || !!item.gameId;
+  return savedIds.has(item.id) || !!item.postId || !!item.gameId;
 }
 
 export function prepareNow(entry: Entry<'now'>, previous: Entry<'now'>): Entry<'now'> {

@@ -26,8 +26,8 @@ npm run studio -- preview
 Cairn 使用锁定的 `cf` 1.1.0 登录 Cloudflare，工作台通过 Cloudflare API 直传静态资源。
 
 1. 在工作台概览打开「发布」，连接 Cloudflare。授权保存在独立的 `cairn` 登录档案。浏览器回调不可用时可切换设备码。终端也可运行 `npm run studio -- publish login`。
-2. 填写专用站点标识（默认网址前缀，仅限小写英文字母、数字和横杠 `-`，对应 Cloudflare Worker 名称）。留空公开主站域名时，Cairn 按账号补齐 `workers.dev` 网址。新账号先到 Cloudflare 控制台 **Compute → Workers & Pages** 开通子域，再返回重试。
-3. 在编辑页把准备上线的稿件切为「公开」，需要撤下的稿件切回「草稿」。在概览中核对全站变更后确认发布。首次发布、更换目标或线上版本已被其他工具更新时，需要确认覆盖 Worker。
+2. 填写专用站点标识（默认网址前缀，仅限小写英文字母、数字和横杠 `-`，对应 Cloudflare Worker 名称）。「自定义域名（选填）」留空时，Cairn 按账号补齐 `workers.dev` 网址。新账号先到 Cloudflare 控制台 **Compute → Workers & Pages** 开通子域，再返回重试。
+3. 稿件默认纳入发布，暂缓上线或需要撤下的稿件标为草稿。在概览中核对全站变更后确认发布。首次发布、更换目标或线上版本已被其他工具更新时，需要确认覆盖 Worker。
 4. 发布成功后，Cairn 在内容目录记下各目标的最后一次回执，供下次计算变更和保护仍在线上使用的 R2 文件。
 
 本机预览屏蔽 Umami 和 Artalk 请求，待上传的 R2 媒体由本机提供，正式产物保留公开地址。直传静态素材单文件上限 25 MiB，超限时换用小文件或使用 R2。
@@ -48,11 +48,11 @@ npm exec -- cf deploy ./site/dist --profile cairn --dry-run
 2. 恢复备份的内容目录，再从工作台打开该目录。
 3. 重新运行 `npm run studio -- publish login` 连接 Cloudflare，并在工作台设置页补回 R2 密钥、翻译密钥或 Moerise 令牌。
 
-## 旧站升级与无 AI 运行
+## 内容目录与无 AI 运行
 
-- **V1 预发布版首页配置**：如果用过旧工作台编辑首页结构，在 Cairn 程序目录运行一次 `node scripts/migrate-home-layout.ts "D:\Sites\松间"`，把示例路径换成你的内容目录。脚本保留栏目顺序、条数和近况的显示状态。完成后可打开工作台或构建公开站。
-- **内容目录**：文章、影集和单页使用 Page Bundle。每篇以 `index.md` 保存主稿及 YAML 元数据，英文译稿为同目录下的 `index.en.md`。正文中的站内媒体写作 `../../assets/<文件名>`。使用旧版 `meta.json`、`zh.md`、`en.md` 格式的内容目录，需要先转换 Markdown 和媒体元数据再打开。
-- **无 AI 运行**：不配置翻译密钥、不安装 DSH 插件、不调用 `skills/cairn/SKILL.md` 时，仍可在工作台直接完成写作、外观调试、个人偏好手写编辑与静默发布全流程。
+- `site.json` 保存站点设置，`now.json` 保存首页近况，`games/` 和 `notes/` 分别保存游戏与动态条目。
+- 文章、影集和单页分别保存在 `articles/`、`gallery/` 和 `pages/` 下。每篇以 `index.md` 保存主稿及 YAML 元数据，英文译稿为同目录下的 `index.en.md`。媒体文件在 `assets/`，元数据在 `media/`。正文通过 `../../assets/<文件名>` 引用站内媒体。稿件省略 `status` 时按已发布处理，显式设置 `status: draft` 可暂缓发布。
+- 工作台可独立完成写作、外观调整、个人偏好编辑和发布。翻译密钥、DSH 插件与助手 Skill 均为选配。
 
 ## 使用 GitHub Actions 实际上线
 

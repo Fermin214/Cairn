@@ -37,14 +37,16 @@ export function useWritingProperties(title: string) {
     : <Modal title={title} className="sheet property-sheet" close={toggle}><div className="form-stack">{children}</div></Modal>) }) };
 }
 
-export function useWritingEntry<K extends 'articles' | 'gallery' | 'projects' | 'about'>(initial: Entry<K>, prepare?: (entry: Entry<K>, previous: Entry<K>) => Entry<K> | undefined) {
+export function useWritingEntry<K extends 'articles' | 'gallery' | 'projects' | 'about'>(initial: Entry<K>, prepare?: (entry: Entry<K>, previous: Entry<K>) => Entry<K> | undefined, onFirstSave?: (entry: Entry<K>) => void) {
   const state = useAutosave<K>({ initial, prepare });
   const uploads = useWritingUploads();
   const { navigate, refresh, notify } = useStudio();
+  const persisted = state.lastSaved();
   useEffect(() => {
-    if (initial.saved || !state.entry.saved || state.entry.key === initial.key) return;
-    if (location.hash === `#${initial.kind}/${encodeURIComponent(initial.key)}`) navigate(`${initial.kind}/${encodeURIComponent(state.entry.key)}`);
-  }, [initial.saved, initial.kind, initial.key, state.entry.saved, state.entry.key, navigate]);
+    if (initial.saved || !persisted || location.hash !== `#${initial.kind}/${encodeURIComponent(initial.key)}`) return;
+    onFirstSave?.(persisted);
+    if (persisted.key !== initial.key) navigate(`${initial.kind}/${encodeURIComponent(persisted.key)}`);
+  }, [initial, persisted, onFirstSave, navigate]);
   const save = async () => await uploads.finish() && state.flush();
   useNavigationGuard(async leaving => await uploads.finish() && state.flush(leaving));
   useSaveShortcut(() => void save());

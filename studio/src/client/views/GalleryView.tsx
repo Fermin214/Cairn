@@ -7,7 +7,7 @@ import { entryPath, api, importSingleMedia, mediaUrl } from '../api.ts';
 import { useData, useEntries, useEntryOrder, useStudio } from '../context.ts';
 import { CategoryDialog, categoryOptions } from '../components/CategoryDialog.tsx';
 import { CoverFrame } from '../components/CoverFrame.tsx';
-import { DeleteButton, DraftCheck, Publication, RowDraft } from '../components/EntryControls.tsx';
+import { DeleteButton, DraftCheck, Publication, RowDelete, RowDraft } from '../components/EntryControls.tsx';
 import { mediaFiles, MediaMonthGrid, mediaType, MediaThumb, useMedia } from '../components/MediaPickerModal.tsx';
 import { Button, Check, Files, Header, Modal, newKey, optionalText, showText, Tabs } from '../components/ui.tsx';
 import { SortableList } from '../components/SortableList.tsx';
@@ -28,12 +28,14 @@ function prepareAlbum(entry: Entry<'gallery'>, previous: Entry<'gallery'>): Entr
   return { ...entry, data: { ...data, ...draftWritingFields(entry), slug: previous.saved ? previous.key : savedSlug(data.slug, '', entry.key, 'all') } };
 }
 
-function AlbumWriting({ initial, site, albums, media }: { initial: Entry<'gallery'>; site: Entry<'site'>; albums: Entry<'gallery'>[]; media?: MediaListEntry[] }) {
+function AlbumWriting({ initial, site, albums, media, onFirstSave }: {
+  initial: Entry<'gallery'>; site: Entry<'site'>; albums: Entry<'gallery'>[]; media?: MediaListEntry[]; onFirstSave(entry: Entry<'gallery'>): void;
+}) {
   const { navigate, overview, bilingual, switchHint, clearSwitchHint } = useStudio();
   const paper = useRef<PaperHandle>(null);
   const action = useEntryAction();
-  const { entry, setEntry, updateBody, save, rename, uploads, status, reload, saved, lastSaved, composition, conflict, overwrite } = useWritingEntry<'gallery'>(initial, prepareAlbum);
-  const [initialLanguage] = useState<Locale>(() => (switchHint?.selection?.locale === 'en' || switchHint?.locale === 'en') ? 'en' : 'zh');
+  const { entry, setEntry, updateBody, save, rename, uploads, status, reload, saved, lastSaved, composition, conflict, overwrite } = useWritingEntry<'gallery'>(initial, prepareAlbum, onFirstSave);
+  const [initialLanguage] = useState<Locale>(() => switchHint?.locale ?? 'zh');
   const [locale, setLocale] = useState<Locale>(initialLanguage);
   useEffect(() => { if (switchHint) clearSwitchHint(); }, [switchHint, clearSwitchHint]);
   const [manage, setManage] = useState(false);
@@ -225,22 +227,26 @@ export function GalleryView() {
   const albums = useEntries('gallery');
   const { ordered, reorder } = useEntryOrder('gallery', albums);
   const [draft, setDraft] = useState<Entry<'gallery'>>();
+  const draftMountKey = useRef<string>(undefined);
   const media = useMedia();
   const decodedKey = entryKey ? decodeURIComponent(entryKey) : '';
-  const edit = (albums ?? []).find(entry => encodeURIComponent(entry.key) === entryKey || (decodedKey && entry.data.slug === decodedKey)) ?? (draft?.key === entryKey ? draft : undefined);
+  const isNewDraft = draft && (draft.key === decodedKey || draftMountKey.current === decodedKey);
+  const edit = (albums ?? []).find(entry => entry.key === decodedKey || (decodedKey && entry.data.slug === decodedKey)) ?? (isNewDraft ? draft : undefined);
+  useEffect(() => { if (!isNewDraft) setDraft(undefined); }, [entryKey]);
   const categories = site?.data.albumCategories ?? [];
   const options = categoryOptions(categories);
   const labels = new Map(options);
   const activeFilter = labels.has(filter) ? filter : 'all';
   const filtered = ordered && ordered.filter(({ data }) => activeFilter === 'all' || data.category === activeFilter).sort((a, b) => a.data.order - b.data.order || a.key.localeCompare(b.key));
   const open = (entry: Entry<'gallery'>) => navigate(`gallery/${encodeURIComponent(entry.key)}`);
-  if (edit && site) return <AlbumWriting key={edit.key} initial={edit}
-    site={site} albums={albums ?? []} media={media} />;
+  if (edit && site) return <AlbumWriting key={isNewDraft ? draftMountKey.current : edit.key} initial={edit}
+    site={site} albums={albums ?? []} media={media} onFirstSave={setDraft} />;
   return <>
     <Header title={overview?.sections?.gallery?.label?.zh ?? '相册'} beside={<Tabs label="媒体内容" items={[[ 'albums', '影集'], ['media', '媒体库']]} value={tab} onChange={setTab} />} actions={tab === 'albums' && <>
       <Button disabled={!site || !albums} onClick={() => setManage(true)}>管理分类</Button>
       <Button primary disabled={!site} onClick={() => {
         const next = newAlbum(categories[0].id, Math.max(-1, ...(albums ?? []).map(item => item.data.order)) + 1);
+        draftMountKey.current = next.key;
         setDraft(next); open(next);
       }}>新增影集</Button>
     </>} />
@@ -253,10 +259,10 @@ export function GalleryView() {
           : albumFramesFromMarkdown(markdownBodies(entry.body), bilingual, new Map())[0]?.mediaId;
         return <div className="sortable-album">{handle}<button className="album-card" type="button" onClick={() => open(entry)}>
           <MediaThumb media={media?.find(item => item.data.file === cover)?.data} file={cover} />
-          <span className="split album-caption"><span><strong>{showText(data.title) || '未命名影集'}</strong>
+          <span className="split album-caption"><span><strong>{showText(data.title) || '未命名影集'}<Publication status={data.status} /></strong>
             {data.subtitle && <span className="meta row-summary">{showText(data.subtitle)}</span>}</span>
-            <span className="row-meta"><span className="row-category">{labels.get(data.category)}</span><Publication status={data.status} /></span></span>
-        </button><RowDraft entry={entry} /></div>;
+            <span className="row-meta"><span className="row-category">{labels.get(data.category)}</span></span></span>
+        </button><div className="actions row-actions"><RowDraft entry={entry} /><RowDelete entry={entry} title={showText(data.title) || '未命名影集'} /></div></div>;
       }} /></div>
       {filtered?.length === 0 && <p className="empty">没有匹配的影集</p>}
     </>}

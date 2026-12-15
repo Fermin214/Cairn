@@ -98,7 +98,7 @@ const draftLink = page?.post?.status === 'draft' || page?.album?.status === 'dra
           <span class="brand-name">{site.name}</span>
         </a>
         <div class="nav-group">
-          {primaryNav.length > 0 && <nav class="nav-links" aria-label={translated(locale, '主导航', 'Main navigation')}>
+          {primaryNav.length > 0 && <nav class="nav-links" aria-label={translated(locale, '主导航', 'Main navigation')} {...editable({ kind: 'site', field: 'sections' })}>
             {primaryNav.map(section => (
               <a class:list={['nav-link', { active: activeSection === section }]}
                 aria-current={route === section ? 'page' : route.startsWith(`${section}/`) ? 'location' : undefined}
@@ -126,14 +126,14 @@ const draftLink = page?.post?.status === 'draft' || page?.album?.status === 'dra
         <div class="footer-brand">
           <span class="footer-brand-title" data-cairn-inline={studioCanvas ? 'author' : undefined} data-cairn-raw={studioCanvas ? (site.author[locale] ?? '') : undefined} {...editable(authorTarget, site.author[locale] ? locale : site.author.zh ? 'zh' : site.author.en ? 'en' : locale)}>{author}</span>
           {(!copyrightHidden || studioCanvas) && (
-            <span class="footer-brand-year tabular" data-cairn-copyright="1" data-start-year={copyrightStartYear ?? ''} data-build-year={buildYear} hidden={copyrightHidden}>{copyrightLabel}</span>
+            <span class="footer-brand-year tabular" data-cairn-copyright="1" data-start-year={copyrightStartYear ?? ''} data-build-year={buildYear} hidden={copyrightHidden} {...editable({ kind: 'site', field: 'copyright' })}>{copyrightLabel}</span>
           )}
         </div>
-        <div class="footer-links">
+        <div class="footer-links" {...editable({ kind: 'site', field: 'footer' })}>
           {footerPages.map(section => (
             <a class:list={['footer-link', { active: activeSection === section }]}
               aria-current={route === section ? 'page' : undefined}
-              href={href(locale, section)}>{sectionLabel(section, locale)}</a>
+              href={href(locale, section)} {...editable({ kind: 'site', field: 'sections' })}>{sectionLabel(section, locale)}</a>
           ))}
           {site.footer.map(link => <a class="footer-link" href={link.url}>{link.label}</a>)}
           <a class="footer-link" href={feedPath}>RSS</a>

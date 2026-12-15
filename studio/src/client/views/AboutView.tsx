@@ -6,8 +6,10 @@ import { useWritingEntry } from '../components/WritingControls.tsx';
 import { Header } from '../components/ui.tsx';
 
 function PageEditor({ initial, label }: { initial: Entry<WritingPage>; label: string }) {
+  const { switchHint, clearSwitchHint } = useStudio();
   const { entry, updateBody, uploads, save, status, reload, composition, conflict, overwrite } = useWritingEntry<WritingPage>(initial);
-  return <WritingPaper composition={composition} label={label} uploads={uploads} body={entry.body ?? {}} save={save} reload={reload} conflict={conflict} overwrite={overwrite}
+  useEffect(() => { if (switchHint) clearSwitchHint(); }, [switchHint, clearSwitchHint]);
+  return <WritingPaper initialLanguage={switchHint?.locale} composition={composition} label={label} uploads={uploads} body={entry.body ?? {}} save={save} reload={reload} conflict={conflict} overwrite={overwrite}
     previewPath={() => ({ path: `${entry.kind}/` })}
     updateBody={updateBody}
     status={status} />;
@@ -23,3 +25,4 @@ export function WritingPageView({ kind, title }: { kind: WritingPage; title: str
 export function AboutView() {
   return <WritingPageView kind="about" title="关于" />;
 }
+import { useEffect } from 'react';

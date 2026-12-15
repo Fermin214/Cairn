@@ -1,6 +1,6 @@
-import { lazy, Suspense, useImperativeHandle, useRef, useState } from 'react';
+import { lazy, Suspense, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
-import { PanelRight } from 'lucide-react';
+import { ChevronLeft, PanelRight } from 'lucide-react';
 import type { Locale } from '@cairn/shared';
 import { splitMarkdown } from '@cairn/shared/markdown';
 import type { Bilingual } from '../../contracts.ts';
@@ -36,7 +36,7 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
   overwrite(): Promise<boolean>;
   ref?: Ref<PaperHandle>;
 }) {
-  const { bilingual, notify, refresh } = useStudio();
+  const { bilingual, notify, refresh, switchHint } = useStudio();
   const [MarkdownEditor] = useState(() => editor?.MarkdownEditor ?? LazyEditor);
   const [language, setLanguage] = useState<Locale | 'split'>(bilingual ? initialLanguage : 'zh');
   const [active, setActive] = useState<Locale>(bilingual ? initialLanguage : 'zh');
@@ -54,6 +54,9 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
     const selected = locale === 'split' ? chosen : locale;
     setActive(selected); setLanguage(locale); onLanguage?.(selected);
   };
+  useLayoutEffect(() => {
+    if (bilingual && switchHint?.locale) choose(switchHint.locale);
+  }, [switchHint, bilingual]);
   useImperativeHandle(ref, () => ({
     addMedia: () => editors.current[chosen]?.pick(),
     locateMedia(id, locale) {
@@ -83,7 +86,7 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
     <header className="writing-top">
       <div className="writing-toolbar">
         <div className="writing-left">
-          {back ? <Button className="text-button" onClick={back}>{label}</Button> : <span className="writing-label">{label}</span>}
+          {back ? <Button className="text-button" onClick={back}><ChevronLeft size={16} aria-hidden="true" />{label}</Button> : <span className="writing-label">{label}</span>}
           {!conflict && <SaveState status={uploads.busy ? 'saving' : status} retry={() => void save()} />}
         </div>
         <div className="writing-right">

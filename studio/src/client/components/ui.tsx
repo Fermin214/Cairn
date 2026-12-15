@@ -49,8 +49,9 @@ export function LanguageSwitch({ value, onChange, enabled, split = false }: {
   </div>;
 }
 
-export function useLanguageChoice(enabled: boolean) {
-  const [choice, setChoice] = useState<Locale>('zh');
+export function useLanguageChoice(enabled: boolean, preferred?: Locale) {
+  const [choice, setChoice] = useState<Locale>(preferred ?? 'zh');
+  useLayoutEffect(() => { if (preferred) setChoice(preferred); }, [preferred]);
   return [enabled ? choice : 'zh', <LanguageSwitch key="language" value={choice} enabled={enabled}
     onChange={value => { if (value !== 'split') setChoice(value); }} />] as const;
 }
@@ -107,23 +108,23 @@ export function Select<T extends string>({ label, value, onChange, options, inli
   </select></div>;
 }
 
-export function Check({ label, value, onChange, hideLabel, disabled }: { label: string; value: boolean; onChange(value: boolean): void; hideLabel?: boolean; disabled?: boolean }) {
-  return <label className="check"><input type="checkbox" name={label} checked={value} disabled={disabled} aria-label={hideLabel ? label : undefined} onChange={event => onChange(event.target.checked)} />{!hideLabel && <span>{label}</span>}</label>;
+export function Check({ label, value, onChange, hideLabel, disabled, title }: { label: string; value: boolean; onChange(value: boolean): void; hideLabel?: boolean; disabled?: boolean; title?: string }) {
+  return <label className="check" title={title}><input type="checkbox" name={label} checked={value} disabled={disabled} aria-label={hideLabel ? label : undefined} onChange={event => onChange(event.target.checked)} />{!hideLabel && <span>{label}</span>}</label>;
 }
 
-export function TranslateButton({ text, translation, revision, onResult, visible = true }: {
-  text?: string; translation?: string; revision?: string; onResult(value: string): void | Promise<void>; visible?: boolean;
+export function TranslateButton({ text, translation, onResult, visible = true }: {
+  text?: string; translation?: string; onResult(value: string): void | Promise<void>; visible?: boolean;
 }) {
   const { overview, bilingual, notify } = useStudio();
   const [busy, setBusy] = useState(false);
-  const latest = useRef({ translation, revision, onResult });
-  useLayoutEffect(() => { latest.current = { translation, revision, onResult }; }, [translation, revision, onResult]);
+  const latest = useRef({ translation, onResult });
+  useLayoutEffect(() => { latest.current = { translation, onResult }; }, [translation, onResult]);
   if (!visible || !bilingual || !overview?.translation) return null;
   async function translate() {
     setBusy(true);
     try {
       const result = await api<{ text: string }>('/translate', 'POST', text);
-      if (translation !== latest.current.translation || revision !== latest.current.revision) notify('英文稿已变化，已保留现有内容。');
+      if (translation !== latest.current.translation) notify('英文稿已变化，已保留现有内容。');
       else await latest.current.onResult(result.text);
     }
     catch (error) { notify((error as Error).message, true); }

@@ -29,9 +29,9 @@ function WorkspacePaths({ open, obsidian, onObsidian }: { open(): void; obsidian
   return <section className="paper-section workspace-paths">
     <h2 className="meta">本机路径</h2>
     <div className="path-item"><span>内容文件夹</span><span className="path-name meta" title={overview?.contentDirectory}>{directoryName(overview?.contentDirectory)}</span>
-      <Button className="text-button" aria-label="切换内容文件夹" onClick={open}>切换</Button></div>
+      <Button aria-label="切换内容文件夹" onClick={open}>切换</Button></div>
     {onObsidian && <div className="path-item"><span>Obsidian 仓库目录</span><span className="path-name meta" title={obsidian}>{directoryName(obsidian)}</span>
-      <Button className="text-button" aria-label="修改 Obsidian 仓库目录" onClick={() => { setValue(obsidian ?? ''); setEditing(true); }}>{obsidian ? '切换' : '选择'}</Button></div>}
+      <Button aria-label="修改 Obsidian 仓库目录" onClick={() => { setValue(obsidian ?? ''); setEditing(true); }}>{obsidian ? '切换' : '选择'}</Button></div>}
     {editing && <Modal title="Obsidian 仓库目录" close={() => setEditing(false)}>
       <DirectoryField label="路径" value={value} onChange={setValue} autoFocus />
       <div className="actions modal-actions"><Button onClick={() => setEditing(false)}>取消</Button>
@@ -41,7 +41,8 @@ function WorkspacePaths({ open, obsidian, onObsidian }: { open(): void; obsidian
 }
 
 function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Entry<'site'>; initialLocal: LocalSettings; openWorkspace(): void }) {
-  const defaultUrl = useStudio().overview?.publication?.last?.url;
+  const lastUrl = useStudio().overview?.publication?.last?.url;
+  const workersDevUrl = lastUrl && URL.parse(lastUrl)?.hostname.endsWith('.workers.dev') ? lastUrl : undefined;
   const [base, setBase] = useState({ site: initial, local: initialLocal });
   const [data, setData] = useState(initial.data);
   const [config, setConfig] = useState(initialLocal);
@@ -202,8 +203,8 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
       <div className="form-stack">
         <div className="columns"><div><TextField label="站点名称" value={data.name} onChange={name => update({ name })} required aria-invalid={!!errors.name} />
           {errors.name && <p role="alert" className="field-error">{errors.name}</p>}</div>
-          <div><TextField label="公开主站域名" type="url" value={data.url} onChange={url => update({ url })} aria-invalid={!!errors.url} />
-          {!data.url && defaultUrl && <p className="meta">默认地址 {defaultUrl}</p>}
+          <div><TextField label="自定义域名（选填）" type="url" value={data.url} onChange={url => update({ url })} aria-invalid={!!errors.url}
+            placeholder={`留空则使用 ${workersDevUrl ?? 'Cloudflare 默认地址'}`} />
           {errors.url && <p role="alert" className="field-error">{errors.url}</p>}</div></div>
         <div className="actions setting-checks"><Check label="启用英文版（双语站）" value={data.bilingual} onChange={bilingual => update({ bilingual })} />
           <Check label="文章显示预计阅读时间" value={data.showReadTime} onChange={showReadTime => update({ showReadTime })} /></div>
@@ -313,7 +314,7 @@ function PreferencesSettings() {
   if (!state) return null;
   return <section className="paper-section form-stack" data-preferences-section>
     <div className="split"><div className="actions"><h2>个人偏好</h2><span className="meta">{state.rules.length ? `已记录 ${state.rules.length} 条` : '尚未填写'}</span></div>
-      <Button className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起' : '展开'}</Button></div>
+      <Button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起' : '展开'}</Button></div>
     {open && <><TextField label="偏好原文 (.cairn/preferences.md)" lines={1} value={draft ?? state.raw} onChange={setDraft} />
     <div className="actions"><Button primary disabled={busy || draft === undefined || overview?.usingExampleContent} onClick={async () => {
       setBusy(true);

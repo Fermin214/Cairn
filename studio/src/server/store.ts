@@ -68,6 +68,10 @@ export class ContentStore {
     if (!this.cached) return;
     const [top, name] = file?.split('/') ?? [];
     if (file === '.cairn/preferences.md') return 'preferences';
+    if (file === '.cairn/publication.json') {
+      this.invalidateDerived();
+      return 'workspace';
+    }
     if (top?.startsWith('.') || top === 'node_modules') return;
     let kind: WorkspaceEvent['kind'] = 'workspace';
     if (!top) {

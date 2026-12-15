@@ -58,34 +58,8 @@ describe('public content', () => {
     expect(articleSchema.safeParse({ ...content.articles[0], date: '2026-02-31' }).success).toBe(false);
   });
 
-  it('reads legacy game and now markers while dropping unused metadata and references', () => {
-    const directory = blankSite();
-    const site = loadContent(directory).site;
-    write(['site.json'], { ...site, bilingual: false, signatureMediaId: 'missing' });
-    const game = { title: { zh: '游戏' }, note: { zh: '短评' }, year: 2026, genre: {}, developer: '工作室' };
-    for (const [id, state] of Object.entries({
-      'game-a': { tier: 'playing' }, 'game-b': { tier: 'fond' }, 'game-c': { tier: 'playing', playing: false },
-    })) write(['games', `${id}.json`], { id, ...game, ...state });
-    write(['now.json'], [
-      { id: 'a', active: true, text: { zh: '最近玩《游戏》的续作', en: 'Lately playing **Game** again' } },
-      { id: 'b', text: { zh: '读' } },
-      { id: 'c', active: false, text: { zh: '新版《近况》' } },
-    ]);
-    bundle('articles', 'example', { category: 'essay', date: '2026-12-10', status: 'published', title: { zh: '示例' }, description: { zh: '简介' } }, '正文');
-    const loaded = loadContent(directory);
-    expect(loaded.site.bilingual).toBe(false);
-    expect(loaded.site).not.toHaveProperty('signatureMediaId');
-    for (const game of loaded.games) for (const key of ['playing', 'tier', 'genre', 'developer']) expect(game).not.toHaveProperty(key);
-    expect(loaded.now.map(({ active }) => active)).toEqual([true, false, false]);
-    expect(loaded.now[0].text).toEqual({ zh: '最近玩《游戏》的续作', en: 'Lately playing **Game** again' });
-    expect(loaded.now[2].text.zh).toBe('新版《近况》');
-    expect(loaded.now[0]).not.toHaveProperty('title');
-    expect(loaded.now[0]).not.toHaveProperty('kind');
-    expect(loaded.articles[0]).not.toHaveProperty('gameId');
-  });
-
   it('reads single-sentence now items and highlights marked passages without rewriting the sentence', () => {
-    const input = [{ id: 'now', active: true, text: { zh: '读《山川》再听**松风**', en: 'Read **Mountains**' }, status: 'draft' }];
+    const input = [{ id: 'now', text: { zh: '读《山川》再听**松风**', en: 'Read **Mountains**' }, status: 'draft' }];
     expect(nowSchema.parse(input)).toEqual(input);
     expect(signalParts(input[0].text.zh)).toEqual([
       { text: '读', emphasis: false }, { text: '《山川》', emphasis: true },
@@ -241,18 +215,20 @@ describe('public content', () => {
     expect(() => loadContent(directory)).toThrow('assets/missing.jpg: 找不到媒体文件');
   });
 
-  it('keeps bundles without a status private and preserves the game and note defaults', () => {
+  it('publishes content without a status and keeps explicit drafts private', () => {
     const directory = blankSite();
     mkdirSync(join(directory, 'assets'));
     writeFileSync(join(directory, 'assets', 'draft.jpg'), 'local image');
     const body = '![草稿](../../assets/draft.jpg)';
-    bundle('articles', 'draft', { category: 'essay', date: '2026-12-10', title: { zh: '文章' } }, body);
-    bundle('gallery', 'draft', { category: 'photo', title: { zh: '影集' } }, body);
+    bundle('articles', 'draft', { category: 'essay', date: '2026-12-10', status: 'draft', title: { zh: '文章' } }, body);
+    bundle('articles', 'published', { category: 'essay', date: '2026-12-10', title: { zh: '公开文章' } }, '正文');
+    bundle('gallery', 'draft', { category: 'photo', status: 'draft', title: { zh: '影集' } }, body);
+    bundle('gallery', 'published', { category: 'photo', title: { zh: '公开影集' } }, '正文');
     write(['games', 'game.json'], { id: 'game', title: { zh: '游戏' }, year: 2026, note: { zh: '短评' } });
     write(['notes', 'note.json'], { id: 'note', date: '2026-12-10', text: { zh: '动态' } });
     const published = loadContent(directory);
-    expect(published.articles).toEqual([]);
-    expect(published.gallery).toEqual([]);
+    expect(published.articles).toMatchObject([{ slug: 'published', status: 'published' }]);
+    expect(published.gallery).toMatchObject([{ slug: 'published', status: 'published' }]);
     expect(published.assetPaths.size).toBe(0);
     expect(published.games[0].status).toBe('published');
     expect(published.notes[0].status).toBe('published');
@@ -260,7 +236,7 @@ describe('public content', () => {
     expect(loadContent(directory, { draft: { kind: 'gallery', slug: 'draft' } }).draftAlbum?.status).toBe('draft');
   });
 
-  it('loads legacy site settings with default categories', () => {
+  it('loads default site categories', () => {
     const directory = blankSite();
     const { name, url, greeting, description } = loadContent(directory).site;
     write(['site.json'], { name, url, greeting, description });

@@ -20,8 +20,8 @@ export function DeleteButton({ title, remove, disabled, published, icon = false 
   </>;
 }
 
-export function Publication({ status }: { status: 'draft' | 'local' | 'published' }) {
-  return status === 'draft' ? <span className="meta">草稿</span> : null;
+export function Publication({ status }: { status: 'draft' | 'published' }) {
+  return status === 'draft' ? <span className="meta row-publication">草稿</span> : null;
 }
 
 export function DraftCheck({ value, onChange }: { value: 'draft' | 'published'; onChange(value: 'draft' | 'published'): void }) {
@@ -39,7 +39,7 @@ export function RowDraft({ entry, disabled }: { entry: Entry<'articles' | 'galle
       refresh();
     } catch (error) { notify((error as Error).message, true); }
     finally { setBusy(false); }
-  }}>{draft ? '移出草稿' : '设为草稿'}</Button>;
+  }}>{draft ? '取消草稿' : '标为草稿'}</Button>;
 }
 
 export function RowDelete({ entry, title, after }: { entry: Entry; title: string; after?(): void }) {

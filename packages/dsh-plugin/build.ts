@@ -37,7 +37,7 @@ const browser = await build({
 });
 
 const badInputs = Object.keys(browser.metafile.inputs).filter(inputPath => {
-  if (inputPath === 'icon.svg') return false;
+  if (inputPath === 'icon.svg' || resolve(root, inputPath) === resolve(root, '../shared/src/frame-messages.ts')) return false;
   const rel = relative(resolve(root, 'src'), resolve(root, inputPath)).replaceAll('\\', '/');
   return rel.startsWith('..') || !basename(rel).startsWith('client');
 });

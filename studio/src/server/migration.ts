@@ -303,7 +303,7 @@ export class ObsidianMigration {
     return { name: match.asset.path, bytes: match.asset.bytes() };
   }
 
-  async apply(items: { path: string; category?: string; date?: string; slug?: string }[], acceptSuggestions = false, draft = false) {
+  async apply(items: { path: string; category?: string; date?: string; slug?: string }[], commit: (write: () => void) => Promise<void>, acceptSuggestions = false, draft = false) {
     if (this.busy) throw new StudioError(409, '正在写入这批稿件');
     this.busy = true;
     const store = this.library.store;
@@ -348,57 +348,71 @@ export class ObsidianMigration {
         try {
           const note = this.notes.get(row.path)!;
           if (privateNote(note.metadata)) throw new StudioError(400, '原稿已标记为私密，请先明确修改来源设置');
-          const entry = store.get('articles', resolvedSlug);
-          if (entry && (entry.body?.[row.locale] || !this.appliedCategories.has(row.id))) throw new StudioError(409, '网址已被使用，请更换别名');
           if (row.blocked) throw new StudioError(400, '请先修正原稿的 YAML');
-          const category = item.category ?? entry?.data.category ?? row.category;
-          if (!category) throw new StudioError(400, '请选择迁入分类');
-          const importedCategory = this.appliedCategories.get(row.id);
-          if (importedCategory && importedCategory !== category) throw new StudioError(400, '同一篇文章的中英文稿件共用分类');
-          let body = note.body;
+          const references: { match: Match & { targetPath?: string }; digest?: string; save?: Awaited<ReturnType<MediaLibrary['prepareImport']>> }[] = [];
           for (const match of note.references as (Match & { targetPath?: string })[]) {
-            const { ref, asset, url, image, targetPath } = match;
-            let target = url;
-            if (targetPath && rowByPath.has(targetPath)) {
-              const destRow = rowByPath.get(targetPath)!;
-              if (!selectedPaths.has(targetPath) && !store.get('articles', finalSlugFor(destRow))) {
-                target = undefined;
-              } else {
-                const anchorPart = url?.includes('#') ? url.slice(url.indexOf('#')) : '';
-                target = `${destRow.locale === 'en' && store.site().bilingual ? '/en' : ''}/writing/${finalSlugFor(destRow)}/${anchorPart}`;
-              }
-            } else {
-              const slug = url?.match(/^\/(?:en\/)?writing\/([^/]+)\//)?.[1];
-              if (slug && !store.list('articles').some(existingItem => existingItem.data.slug === slug) &&
-                !this.rows.some(candidate => finalSlugFor(candidate) === slug && selectedPaths.has(candidate.path))) target = undefined;
-            }
-            if (asset && (image?.state === 'matched' || acceptSuggestions && image?.state === 'suggested')) {
+            const { asset, image } = match;
+            let digest;
+            let save;
+            if (asset && image && (image.state === 'matched' || acceptSuggestions && image.state === 'suggested')) {
               const bytes = asset.bytes();
-              const digest = `${image.video ? 'video' : 'image'}:${hash(bytes)}`;
+              digest = `${image.video ? 'video' : 'image'}:${hash(bytes)}`;
               try {
-                const media = this.importedMedia.get(digest) ?? (await this.library.import(bytes, asset.path)).data;
-                this.importedMedia.set(digest, media);
-                target = bundleMediaPath(media.file);
+                if (!this.importedMedia.has(digest)) save = await this.library.prepareImport(bytes, asset.path);
               } catch (error) {
                 if (image.video || !(error instanceof StudioError) || error.statusCode !== 400) throw error;
               }
             }
-            if (image?.video && !target) throw new StudioError(400, `未匹配到视频「${image.name}」，请选择视频文件`);
-            if (ref.kind !== 'embed') body = replaceReference(body, ref, target);
+            references.push({ match, digest, save });
           }
-          const subtitle = localized(note.metadata.subtitle, row.locale);
-          const description = localized(note.metadata.description ?? note.metadata.summary, row.locale);
-          const data = { slug: resolvedSlug, date: item.date ?? row.date, ...entry?.data, category,
-            status: entry?.data.status ?? (draft ? 'draft' : 'published'), title: { ...entry?.data.title, [row.locale]: row.title },
-            subtitle: subtitle ? { ...entry?.data.subtitle, [row.locale]: subtitle } : entry?.data.subtitle,
-            description: { ...entry?.data.description, [row.locale]: description || undefined } };
-          store.save('articles', resolvedSlug, { data, body: { [row.locale]: body } }, undefined, { [row.locale]: note.frontmatter });
-          if (row.previousPath) store.addRedirects({ [row.previousPath]: `${row.locale === 'en' && store.site().bilingual ? '/en' : ''}/writing/${resolvedSlug}/` });
-          this.appliedCategories.set(row.id, category);
-          row.slug = resolvedSlug;
-          row.state = 'existing';
-          this.applied.add(row.path);
-          results.push({ path: row.path, id: resolvedSlug });
+          await commit(() => {
+            const entry = store.get('articles', resolvedSlug);
+            if (entry && (entry.body?.[row.locale] || !this.appliedCategories.has(row.id))) throw new StudioError(409, '网址已被使用，请更换别名');
+            const category = item.category ?? entry?.data.category ?? row.category;
+            if (!category) throw new StudioError(400, '请选择迁入分类');
+            const importedCategory = this.appliedCategories.get(row.id);
+            if (importedCategory && importedCategory !== category) throw new StudioError(400, '同一篇文章的中英文稿件共用分类');
+            let body = note.body;
+            for (const { match, digest, save } of references) {
+              const { ref, url, image, targetPath } = match;
+              let target = url;
+              if (targetPath && rowByPath.has(targetPath)) {
+                const destRow = rowByPath.get(targetPath)!;
+                if (!selectedPaths.has(targetPath) && !store.get('articles', finalSlugFor(destRow))) {
+                  target = undefined;
+                } else {
+                  const anchorPart = url?.includes('#') ? url.slice(url.indexOf('#')) : '';
+                  target = `${destRow.locale === 'en' && store.site().bilingual ? '/en' : ''}/writing/${finalSlugFor(destRow)}/${anchorPart}`;
+                }
+              } else {
+                const slug = url?.match(/^\/(?:en\/)?writing\/([^/]+)\//)?.[1];
+                if (slug && !store.list('articles').some(existingItem => existingItem.data.slug === slug) &&
+                  !this.rows.some(candidate => finalSlugFor(candidate) === slug && selectedPaths.has(candidate.path))) target = undefined;
+              }
+              if (digest) {
+                const media = this.importedMedia.get(digest) ?? save?.().data;
+                if (media) {
+                  this.importedMedia.set(digest, media);
+                  target = bundleMediaPath(media.file);
+                }
+              }
+              if (image?.video && !target) throw new StudioError(400, `未匹配到视频「${image.name}」，请选择视频文件`);
+              if (ref.kind !== 'embed') body = replaceReference(body, ref, target);
+            }
+            const subtitle = localized(note.metadata.subtitle, row.locale);
+            const description = localized(note.metadata.description ?? note.metadata.summary, row.locale);
+            const data = { slug: resolvedSlug, date: item.date ?? row.date, ...entry?.data, category,
+              status: entry?.data.status ?? (draft ? 'draft' : 'published'), title: { ...entry?.data.title, [row.locale]: row.title },
+              subtitle: subtitle ? { ...entry?.data.subtitle, [row.locale]: subtitle } : entry?.data.subtitle,
+              description: { ...entry?.data.description, [row.locale]: description || undefined } };
+            store.save('articles', resolvedSlug, { data, body: { [row.locale]: body } }, undefined, { [row.locale]: note.frontmatter });
+            if (row.previousPath) store.addRedirects({ [row.previousPath]: `${row.locale === 'en' && store.site().bilingual ? '/en' : ''}/writing/${resolvedSlug}/` });
+            this.appliedCategories.set(row.id, category);
+            row.slug = resolvedSlug;
+            row.state = 'existing';
+            this.applied.add(row.path);
+            results.push({ path: row.path, id: resolvedSlug });
+          });
         } catch (error) { results.push({ path: row.path, id: row.id, error: (error as Error).message }); }
       }
       return results;

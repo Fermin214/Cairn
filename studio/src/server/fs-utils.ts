@@ -36,23 +36,28 @@ export function writeJson(path: string, value: unknown) {
   writeText(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
-export function withEditLock<T>(root: string, write: () => T): T {
-  const lock = join(root, '.cairn', 'edit.lock');
-  mkdirSync(dirname(lock), { recursive: true });
-  let descriptor: number;
-  try { descriptor = openSync(lock, 'wx'); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new StudioError(409, '此站点正在写入，请稍后继续', 'edit_locked');
-    throw error;
-  }
-  const release = () => { closeSync(descriptor); rmSync(lock, { force: true }); };
-  let pending = false;
-  try {
-    const result = write();
-    if (result instanceof Promise) {
-      pending = true;
-      return result.finally(release) as T;
+const editQueues = new Map<string, Promise<void>>();
+
+export async function withEditLock<T>(root: string, write: () => T): Promise<Awaited<T>> {
+  const directory = resolve(root);
+  const key = process.platform === 'win32' ? directory.toLowerCase() : directory;
+  const run = (editQueues.get(key) ?? Promise.resolve()).then(async () => {
+    const lock = join(directory, '.cairn', 'edit.lock');
+    mkdirSync(dirname(lock), { recursive: true });
+    let descriptor: number;
+    for (let attempt = 0; ; attempt++) {
+      try { descriptor = openSync(lock, 'wx'); break; }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        if (attempt === 25) throw new StudioError(409, '此站点正在写入，请稍后继续', 'edit_locked');
+        await new Promise(resolve => setTimeout(resolve, 40));
+      }
     }
-    return result;
-  } finally { if (!pending) release(); }
+    try { return await write(); }
+    finally { closeSync(descriptor); rmSync(lock, { force: true }); }
+  });
+  const tail = run.then(() => {}, () => {});
+  editQueues.set(key, tail);
+  try { return await run; }
+  finally { if (editQueues.get(key) === tail) editQueues.delete(key); }
 }

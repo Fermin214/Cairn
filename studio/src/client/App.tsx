@@ -1,6 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { BookOpen, Camera, FileText, Folder, Gamepad2, House, LayoutDashboard, Menu, MessageSquare, Moon, Settings2, Square, Sun, Sprout, X } from 'lucide-react';
-import type { Locale } from '@cairn/shared';
+import type { EditTarget } from '@cairn/shared';
+import { studioHashForTarget } from '@cairn/shared/frame-messages';
+import type { DshToStudioMessage, StudioToDshMessage } from '@cairn/shared/frame-messages';
+import { targetSchema } from '../../../packages/shared/src/operations.ts';
 import type { Overview } from '../contracts.ts';
 import { api, bindWorkspace, mediaUrl, subscribeWorkspace } from './api.ts';
 import { invalidateData, Studio } from './context.ts';
@@ -55,23 +58,21 @@ function mapSiteRouteToHash(siteRoute: string) {
 
 function parseInitialSwitch() {
   const params = new URLSearchParams(location.search);
-  let selection: Record<string, unknown> | undefined;
+  let selection: EditTarget | undefined;
   const rawSelection = params.get('selection');
   if (rawSelection) {
     try {
-      const parsed = JSON.parse(rawSelection);
-      if (parsed && typeof parsed === 'object') selection = parsed as Record<string, unknown>;
+      selection = targetSchema.safeParse(JSON.parse(rawSelection)).data;
     } catch {}
   }
-  const localeParam = params.get('locale') ?? (typeof selection?.locale === 'string' ? selection.locale : undefined);
+  const localeParam = selection && 'locale' in selection && selection.locale || params.get('locale');
   const siteRoute = params.get('siteRoute');
   const rawScroll = Number(params.get('scrollY'));
   const scrollY = Number.isFinite(rawScroll) && rawScroll > 0 ? Math.round(rawScroll) : undefined;
   const locale = localeParam === 'en' || localeParam === 'zh' ? localeParam
     : siteRoute && /^\/?en(?:\/|$)/.test(siteRoute) ? 'en' : undefined;
   let mapped = '';
-  if (selection?.kind === 'articles' && typeof selection.id === 'string') mapped = `articles/${encodeURIComponent(selection.id)}`;
-  else if (selection?.kind === 'theme' || selection?.kind === 'site') mapped = 'home';
+  if (selection) mapped = studioHashForTarget(selection);
   else if (location.hash.slice(1)) mapped = location.hash.slice(1);
   else if (siteRoute !== null) mapped = mapSiteRouteToHash(siteRoute);
   if (params.has('siteRoute') || params.has('locale') || params.has('scrollY') || params.has('selection')) {
@@ -88,6 +89,7 @@ export function App() {
   const [route, setRoute] = useState(initialSwitch.route);
   const [, startTransition] = useTransition();
   const [switchHint, setSwitchHint] = useState<SwitchHint | undefined>(initialSwitch.hint);
+  const parentOrigin = useRef<string>(undefined);
   const clearSwitchHint = useCallback(() => setSwitchHint(undefined), []);
   const [routePath] = route.split('?');
   const [section, entryKey] = routePath.split('/');
@@ -171,6 +173,10 @@ export function App() {
   }, [revision, windowId]);
   useEffect(() => {
     let moving = false;
+    let requested: { route: string; hint: SwitchHint } | undefined;
+    const sendLocation = () => {
+      if (parentOrigin.current) window.parent.postMessage({ type: 'cairn:studio-location', url: location.href } satisfies StudioToDshMessage, parentOrigin.current);
+    };
     const update = async () => {
       if (moving || location.hash.slice(1) === route) return;
       moving = true;
@@ -178,18 +184,51 @@ export function App() {
       for (const guard of [...guards.current].reverse()) {
         if (!await guard(true)) { allowed = false; break; }
       }
-      if (!allowed) { moving = false; history.replaceState(null, '', route ? `#${route}` : `${location.pathname}${location.search}`); return; }
+      if (!allowed) {
+        moving = false;
+        requested = undefined;
+        history.replaceState(null, '', route ? `#${route}` : `${location.pathname}${location.search}`);
+        return;
+      }
       finishUndo();
       setNotice(undefined);
       const next = location.hash.slice(1);
+      const hint = requested?.route === next ? requested.hint : undefined;
+      requested = undefined;
       moving = false;
       startTransition(() => {
+        setSwitchHint(hint);
         setRoute(next);
         if (!next || next === 'overview') setRevision(value => value + 1);
       });
+      sendLocation();
+    };
+    const onMessage = (event: MessageEvent<DshToStudioMessage>) => {
+      if (window.parent === window || event.source !== window.parent || event.origin === 'null') return;
+      const message = event.data;
+      if (message?.type === 'cairn:studio-connect') {
+        parentOrigin.current = event.origin;
+        sendLocation();
+      } else if (event.origin === parentOrigin.current && message?.type === 'cairn:studio-refresh') location.reload();
+      else if (event.origin === parentOrigin.current && message?.type === 'cairn:studio-navigate' &&
+        typeof message.hash === 'string' && message.hash.startsWith('#')) {
+        const selection = targetSchema.safeParse(message.selection).data;
+        const locale = selection && 'locale' in selection && selection.locale || message.locale;
+        const hint = { selection, locale, route: message.route, scrollY: message.scrollY };
+        const next = selection ? studioHashForTarget(selection) : message.hash.slice(1);
+        if (next === route) setSwitchHint(hint);
+        else {
+          requested = { route: next, hint };
+          location.hash = next;
+        }
+      }
     };
     addEventListener('hashchange', update);
-    return () => removeEventListener('hashchange', update);
+    addEventListener('message', onMessage);
+    return () => {
+      removeEventListener('hashchange', update);
+      removeEventListener('message', onMessage);
+    };
   }, [route]);
   useEffect(() => { window.scrollTo(0, 0); }, [route]);
   useEffect(() => {

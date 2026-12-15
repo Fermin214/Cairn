@@ -517,13 +517,6 @@ a.signal-highlight:hover {
   width: 360px;
 }
 
-.hero-portrait-btn {
-  display: block;
-  padding: 0;
-  border-radius: var(--radius-lg);
-  cursor: pointer;
-}
-
 .hero-portrait-wrap {
   width: 312px;
   height: 312px;
@@ -813,7 +806,6 @@ a.signal-highlight:hover {
   min-width: 0;
 }
 
-.post-read-time { color: var(--ink-faint); font-size: var(--text-ui); }
 
 .post-excerpt {
   font-size: var(--text-ui);
@@ -1827,10 +1819,6 @@ p.missing-media { padding: 12px; text-align: center; }
     transform: scale(1.04);
   }
 
-  .hero-portrait-btn:hover .hero-portrait-wrap {
-    transform: scale(1.015);
-  }
-
   .home-game-card:hover {
     transform: translateY(-3px);
   }
@@ -2210,8 +2198,6 @@ button .hero-portrait-wrap { display: block; }
 .home-hero.home-hero-compact { min-height: auto; padding: 36px 0 18px; margin-bottom: 44px; }
 .home-hero.home-hero-compact .hero-signature:last-child { margin-bottom: 0; }
 .draft-mark { color: var(--accent); font-family: var(--font-sans); font-size: var(--text-ui); font-weight: 500; }
-.inline-draft-mark { margin-inline-start: 8px; }
-.album-draft-mark { margin-inline-start: 8px; color: #E7E4DC; }
 .article-title, .prose { overflow-wrap: anywhere; }
 
 .home-blocks { display: flex; flex-direction: column; }

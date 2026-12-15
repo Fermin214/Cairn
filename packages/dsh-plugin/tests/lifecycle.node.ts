@@ -109,12 +109,12 @@ test('supports DSH 0.3.0-rc.1 compatibility, site discovery, switch URL mapping,
       'http://127.0.0.1:4322/?siteRoute=&locale=en#home',
     );
     assert.equal(
-      buildStudioSwitchUrl('http://127.0.0.1:4322/', { route: 'writing/hello-world', locale: 'en', scrollY: 420 }, { target: { kind: 'articles', id: 'a1' } }),
+      buildStudioSwitchUrl('http://127.0.0.1:4322/', { route: 'writing/hello-world', locale: 'en', scrollY: 420 }, { route: 'writing/other', target: { kind: 'articles', id: 'a1' } }),
       'http://127.0.0.1:4322/?siteRoute=writing%2Fhello-world&locale=en&scrollY=420#articles/hello-world',
     );
     assert.equal(
-      buildStudioSwitchUrl('http://127.0.0.1:4322/', { route: 'writing/hello-world', locale: 'en', scrollY: 420 }, { target: { kind: 'articles', id: 'a1' } }, 'a1'),
-      'http://127.0.0.1:4322/?siteRoute=writing%2Fhello-world&locale=en&scrollY=420&selection=%7B%22kind%22%3A%22articles%22%2C%22id%22%3A%22a1%22%7D#articles/a1',
+      buildStudioSwitchUrl('http://127.0.0.1:4322/', { route: '', locale: 'en' }, { route: '', target: { kind: 'now', id: 'book', locale: 'zh' } }),
+      'http://127.0.0.1:4322/?siteRoute=&locale=en&selection=%7B%22kind%22%3A%22now%22%2C%22id%22%3A%22book%22%2C%22locale%22%3A%22zh%22%7D#home',
     );
 
     const calls: string[] = [];
@@ -163,6 +163,7 @@ test('client mounts the header and right pane and opens once per foreground sess
       },
     },
     globalThis: {} as Record<string, unknown>,
+    document: { baseURI: 'http://127.0.0.1/', createElement: () => ({ remove() {} }), head: { append() {} } },
     EventSource: ToolEvents,
     sessionStorage: {
       getItem: (key: string) => stored.get(key) ?? null,
@@ -170,11 +171,12 @@ test('client mounts the header and right pane and opens once per foreground sess
     },
     URL,
   };
-  const jsx = (type: unknown, props: unknown) => ({ type, props });
+  type Element = { type: unknown; props: Record<string, unknown> };
+  const jsx = (type: unknown, props: Element['props']): Element => ({ type, props });
   const seed = {
     react: { useCallback: (fn: unknown) => fn, useEffect: () => {}, useRef: (v: unknown) => ({ current: v }), useState: (v: unknown) => [v, () => {}] },
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: Symbol('Fragment') },
-    '@deepseek-ai/dsh-client-ui-primitives': { Button: () => null, Input: () => null, Modal: () => null, Tag: () => null },
+    '@deepseek-ai/dsh-client-ui-primitives': { Button: () => null, Input: () => null, Modal: () => null, Tag: () => null, Tooltip: () => null },
   };
   const loadClient = () => {
     const page = { ...sandbox };
@@ -204,19 +206,21 @@ test('client mounts the header and right pane and opens once per foreground sess
     })[name],
     slots: {
       inject: (_name: string, fn: () => () => void) => fn(),
-      register: (opts: { name: string; inject?: (sessionId: string) => { sessionId?: string } }, component: (props: { open(): void }) => {
-        props: { children: { type(props: { size: number }): { type: string; props: { strokeWidth: number; children: { type: string; props: { vectorEffect: string } }[] } }; props: { size: number } } };
-      }) => {
+      register: (opts: { name: string; inject?: (sessionId: string) => { sessionId?: string } }, component: (props: { open(): void }) => Element) => {
         registeredSlots.push(opts.name);
         if (opts.name === 'sidebar.right.pane.tab') assert.equal(opts.inject?.('chat-session').sessionId, 'chat-session');
         if (opts.name === 'conversation.session.header.utilities') {
-          const child = component({ open() {} }).props.children;
-          assert.equal(child.props.size, 16);
-          const icon = child.type(child.props);
+          const tooltip = component({ open() {} });
+          assert.equal(tooltip.type, seed['@deepseek-ai/dsh-client-ui-primitives'].Tooltip);
+          assert.equal(tooltip.props.delayMs, 500);
+          const button = tooltip.props.children as Element;
+          const icon = button.props.children as Element;
           assert.equal(icon.type, 'svg');
-          assert.equal(icon.props.strokeWidth, 1.15);
-          assert(icon.props.children.length > 0);
-          for (const path of icon.props.children) {
+          assert.equal(icon.props.viewBox, '0 0 16 16');
+          assert.equal(icon.props.strokeWidth, '1');
+          const paths = icon.props.children as Element[];
+          assert.equal(paths.length, 2);
+          for (const path of paths) {
             assert.equal(path.type, 'path');
             assert.equal(path.props.vectorEffect, 'non-scaling-stroke');
           }

@@ -48,37 +48,44 @@ export async function moeriseNotes(config: NonNullable<LocalSettings['moerise']>
   return notes;
 }
 
-export async function importMoerise(ids: string[], settings: LocalSettings, library: MediaLibrary, fetcher = fetch) {
+export async function prepareMoerise(ids: string[], settings: LocalSettings, library: MediaLibrary, fetcher = fetch) {
   if (!settings.moerise) throw new StudioError(400, '请先在设置中启用 Moerise');
   const config = settings.moerise;
   const selected = new Set(ids);
   const notes = await moeriseNotes(config, library, fetcher);
   const missing: string[] = [];
-  let count = 0;
+  const prepared: { id: string; note: MoeriseNote; text: string; saveImage?: Awaited<ReturnType<MediaLibrary['prepareImage']>> }[] = [];
   for (const note of notes.filter(note => selected.has(note.sourceId))) {
-    let image;
+    let saveImage;
     for (const attachment of note.images) {
       try {
         if (!attachment.url) throw new Error('Moerise 未提供只读下载地址');
         const url = new URL(attachment.url, config.baseUrl);
         const headers = url.origin === new URL(config.baseUrl).origin ? { Authorization: `Bearer ${config.token}` } : undefined;
         const response = await request(fetcher, url.href, 'Moerise 配图', { headers });
-        const media = await library.image(Buffer.from(await response.arrayBuffer()));
-        image = { mediaId: media.data.id, title: {} };
+        saveImage = await library.prepareImage(Buffer.from(await response.arrayBuffer()));
         break;
       } catch (error) {
         missing.push(`${attachment.name}：${(error as Error).message}`);
       }
     }
-    const text = note.text || (image ? '图片' : '');
+    const text = note.text || (saveImage ? '图片' : '');
     if (!text) continue;
     const id = `moerise-${hash(note.sourceId).slice(0, 24)}`;
-    library.store.save('notes', id, { data: {
-      id, status: 'published', date: note.date, sourceId: note.sourceId, text: { zh: text }, image,
-    } });
-    count++;
+    prepared.push({ id, note, text, saveImage });
   }
-  return { count, missing };
+  return () => {
+    let count = 0;
+    for (const { id, note, text, saveImage } of prepared) {
+      if (library.store.get('notes', id)) continue;
+      const image = saveImage && { mediaId: saveImage().data.id, title: {} };
+      library.store.save('notes', id, { data: {
+        id, status: 'published', date: note.date, sourceId: note.sourceId, text: { zh: text }, image,
+      } });
+      count++;
+    }
+    return { count, missing };
+  };
 }
 
 export async function translate(text: string, config?: LocalSettings['translation'], fetcher = fetch, translationPreferences: string[] = []) {

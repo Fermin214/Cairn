@@ -13,11 +13,11 @@ import { StudioError } from './fs-utils.ts';
 const require = createRequire(import.meta.url);
 const cfRoot = dirname(require.resolve('cf/package.json'));
 export const cfEntrypoint = join(cfRoot, 'bin', 'cf');
-export const cfProfile = 'cairn';
-export const cfScopes = ['account:read', 'workers_scripts:write'];
+const cfProfile = 'cairn';
+const cfScopes = ['account:read', 'workers_scripts:write'];
 export const accountIdSchema = z.string().regex(/^[a-f\d]{32}$/i);
 export const workerSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(63);
-export const subdomainHelp = '这个 Cloudflare 账号还没有开通 workers.dev。到 Cloudflare 控制台的「Compute → Workers & Pages」设置子域名，再回来重试。';
+const subdomainHelp = '这个 Cloudflare 账号还没有开通 workers.dev。到 Cloudflare 控制台的「Compute → Workers & Pages」设置子域名，再回来重试。';
 
 export function cfError(error: unknown) {
   const failure = error as { stderr?: string; stdout?: string; message?: string };

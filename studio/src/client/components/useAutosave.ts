@@ -84,7 +84,7 @@ export function useAutosave<K extends Kind>({
   }
   async function flush(leaving = false, overwrite = false): Promise<boolean> {
     clearTimeout(timer.current);
-    if (task.current) await task.current;
+    while (task.current) await task.current;
     if (composing.current) return false;
     if (blocked.current && !overwrite) return leaving && window.confirm('有未保存的修改。放弃并离开？');
     if (changed() || overwrite) {
@@ -105,7 +105,10 @@ export function useAutosave<K extends Kind>({
           setConflict(false);
           const edited = changed();
           if (!edited && !incomplete?.(draft.current) && !hasPending?.(draft.current, stored)) {
-            replace(stored);
+            const body = draft.current.body;
+            const sameBody = (['zh', 'en'] as const).every(locale =>
+              (body?.[locale] ?? '').replace(/\r\n?/g, '\n') === (stored.body?.[locale] ?? '').replace(/\r\n?/g, '\n'));
+            replace(sameBody ? { ...stored, body } : stored);
           } else {
             setStatus(edited ? 'pending' : 'saved');
           }

@@ -1,5 +1,6 @@
 import type { HeroSize, HomeContentBlock, Locale, Section, Site } from './schemas.ts';
 import type { ColorMode } from './theme.ts';
+import type { EditTarget } from './operations.ts';
 
 export type DesignPanel = 'card' | 'structure' | 'appearance';
 export type HomeCopyKey = 'homeRecentWriting' | 'homeRecentGames' | 'homeFeaturedAlbums';
@@ -27,6 +28,14 @@ export type SelectionFrameMessage = { type: 'cairn:selection-cleared'; session?:
 
 export type DshToStudioMessage =
   | { type: 'cairn:studio-connect' | 'cairn:studio-refresh' }
-  | { type: 'cairn:studio-navigate'; hash: string };
+  | { type: 'cairn:studio-navigate'; hash: string; selection?: EditTarget; locale?: Locale; route?: string; scrollY?: number };
+
+export function studioHashForTarget(target: EditTarget) {
+  switch (target.kind) {
+    case 'theme': case 'site': case 'now': return 'home';
+    case 'about': case 'projects': return target.kind;
+    default: return `${target.kind}/${encodeURIComponent(target.id)}`;
+  }
+}
 
 export type StudioToDshMessage = { type: 'cairn:studio-location'; url: string };

@@ -50,15 +50,15 @@ const siteField = (field: 'greeting' | 'description') => editable({ kind: 'site'
     <div class="hero-copy">
       {showGreeting && <h1 class="hero-greeting" data-cairn-inline={studioCanvas ? 'greeting' : undefined} data-cairn-raw={studioCanvas ? (site.greeting[locale] ?? '') : undefined} {...siteField('greeting')}>{greeting}</h1>}
       {(description || studioCanvas) && <p class="hero-signature" data-cairn-inline={studioCanvas ? 'description' : undefined} data-cairn-raw={studioCanvas ? (site.description[locale] ?? '') : undefined} {...siteField('description')}>{description}</p>}
-      {showNow && <div class="now-signal-row" id="nowSignalRow">
+      {showNow && <div class="now-signal-row" id="nowSignalRow" {...(now.length ? editable({ kind: 'now', locale }) : {})}>
         {now.map((item, index) => {
           const game = games.find(game => game.id === item.gameId);
           const post = articleFor(item.postId ?? game?.postId);
           const link = post ? href(locale, `writing/${post.slug}`) : game ? `${href(locale, 'games')}#games-year-${game.year}` : undefined;
           const text = localize(item.text, locale);
           const parts = signalParts(text);
-          return <span class="now-signal-item" hidden={index !== 0}>
-            {item.active && <span class="signal-dot" aria-hidden="true"></span>}
+          return <span class="now-signal-item" hidden={index !== 0} {...editable({ kind: 'now', id: item.id, locale: item.text[locale] ? locale : item.text.zh ? 'zh' : 'en' })}>
+            <span class="signal-dot" aria-hidden="true"></span>
             {link && !parts.some(part => part.emphasis) ? <a class="signal-highlight" href={link}>{text}</a>
               : <span>{parts.map(part => part.emphasis ? (link
                 ? <a class="signal-highlight" href={link}>{part.text}</a>
@@ -66,7 +66,7 @@ const siteField = (field: 'greeting' | 'description') => editable({ kind: 'site'
           </span>;
         })}
       </div>}
-      {(site.social.length > 0 || site.email) && <div class="hero-socials">
+      {(site.social.length > 0 || site.email) && <div class="hero-socials" {...editable({ kind: 'site', field: 'social' })}>
         {site.social.map(link => <a class="social-icon-btn" href={link.url} data-label={localize(link.label, locale)} aria-label={localize(link.label, locale)}><Icon name={link.icon} /></a>)}
         {site.email && <>
           <a class="social-icon-btn" id="homeEmailBtn" href={`mailto:${site.email}`} data-label={translated(locale, '邮箱', 'Email')}
@@ -76,7 +76,7 @@ const siteField = (field: 'greeting' | 'description') => editable({ kind: 'site'
       </div>}
     </div>
     {hero && !nameCard && <div class="hero-portrait-col" data-whispers={JSON.stringify(whispers)}>
-      <div class="hero-portrait-wrap" data-hero-light={JSON.stringify(light)} data-hero-dark={JSON.stringify(dark)}>
+      <div class="hero-portrait-wrap" data-hero-light={JSON.stringify(light)} data-hero-dark={JSON.stringify(dark)} {...editable({ kind: 'site', field: 'hero' })}>
         <img class="hero-portrait" src={hero.src} alt={hero.alt} width={hero.width} height={hero.height} style={{ objectPosition: hero.position }} fetchpriority="high" />
         <noscript><img class="hero-portrait" src={hero.src} alt={hero.alt} width={hero.width} height={hero.height} style={{ objectPosition: hero.position }} /></noscript>
         {whispers.length > 0 && <button type="button" class="hero-portrait-hit" aria-label={translated(locale, '松枝案头短句', 'A note from the desk')}></button>}

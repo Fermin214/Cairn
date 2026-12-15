@@ -12,8 +12,8 @@ import { workspaceHeader } from '../src/contracts.ts';
 import { createApp } from '../src/server/app.ts';
 import { cfError } from '../src/server/cloudflare.ts';
 import { CairnCore } from '../src/server/core.ts';
-import { importMoerise, moeriseNotes, translate } from '../src/server/external.ts';
-import { assertInsideRoot, hash, withEditLock, writeJson } from '../src/server/fs-utils.ts';
+import { prepareMoerise, moeriseNotes, translate } from '../src/server/external.ts';
+import { assertInsideRoot, hash, writeJson } from '../src/server/fs-utils.ts';
 import { readSettings, saveSettings } from '../src/server/local-settings.ts';
 import { callApi, connectionFor } from '../src/server/connection.ts';
 import { hasFfmpeg, MediaLibrary, mediaFile, runFile } from '../src/server/media.ts';
@@ -141,7 +141,7 @@ describe('本机 API 与内容文件', () => {
       const target = { accountId: 'a'.repeat(32), worker: 'fixture' };
       const plan = await callApi(connection, 'POST', '/api/publish/plan', target);
       expect(plan).toMatchObject({ target, confirmOverwrite: true, contentDigest: expect.stringMatching(/^[a-f0-9]{64}$/) });
-      await expect(callApi(connection, 'POST', '/api/publish', target)).rejects.toThrow();
+      await expect(callApi(connection, 'POST', '/api/publish', target)).rejects.toMatchObject({ statusCode: 403 });
     } finally { await app.close(); }
   });
 
@@ -155,10 +155,8 @@ describe('本机 API 与内容文件', () => {
       const stale = await patch(revision);
       expect(stale.statusCode).toBe(409);
       expect(stale.json().code).toBe('revision_conflict');
-      const concurrent = await withEditLock(directory, async () => patch());
-      expect(concurrent.statusCode).toBe(409);
-      expect(concurrent.json().code).toBe('edit_locked');
-      const saved = await patch();
+      const [saved, concurrent] = await Promise.all([patch(), patch()]);
+      expect(concurrent.statusCode).toBe(200);
       expect(saved.statusCode).toBe(200);
       expect(saved.json().revision).toBe(store.get('site', 'index')!.revision);
       expect(store.site()).toMatchObject({ author: { zh: '磁盘署名' }, description: { zh: '手动改简介' } });
@@ -289,7 +287,7 @@ describe('本机 API 与内容文件', () => {
       id: 'hosted', kind: 'image', file: 'hosted.webp', width: 32, height: 20, url: 'https://media.example/media/image.webp', objectKey: 'media/image.webp',
     } });
     saveSettings(directory, { r2 });
-    await library.image(await png());
+    (await library.prepareImage(await png()))();
     const fetcher = vi.fn<typeof fetch>();
     const app = await createApp({ directory, ffmpeg: false, fetcher });
     const overview = async () => (await app.inject({ url: '/api/overview', headers: { host: 'localhost' } })).json();
@@ -474,7 +472,7 @@ describe('本机 API 与内容文件', () => {
     expect(removed.data.articleCategories.some(category => category.id === custom.id)).toBe(false);
   });
 
-  it('将使用中的文章与影集分类一起迁移并保留 Markdown', async () => {
+  it('分别迁移使用中的文章与影集分类并保留 Markdown', async () => {
     const site = store.get('site', 'index')!;
     const article = store.list('articles').find(entry => entry.data.category === 'essay')!;
     const album = store.list('gallery').find(entry => entry.data.category === 'photo')!;
@@ -484,12 +482,15 @@ describe('本机 API 与内容文件', () => {
         articleCategories: site.data.articleCategories.filter(row => row.id !== 'essay'),
         albumCategories: site.data.albumCategories.filter(row => row.id !== 'photo'),
       } }, moves: { articleCategories: { essay: 'building' }, albumCategories: { photo: 'game' } } };
-      const change = () => app.inject({ method: 'POST', url: '/api/categories/reassign', headers: workspaceHeaders(), payload });
-      expect((await change()).statusCode).toBe(200);
+      const change = (field: keyof typeof payload.moves) => app.inject({ method: 'POST', url: '/api/categories/reassign', headers: workspaceHeaders(),
+        payload: { site: payload.site, field, moves: { [field]: payload.moves[field] } } });
+      expect((await change('articleCategories')).statusCode).toBe(200);
+      expect(store.get('gallery', album.key)?.data.category).toBe('photo');
+      expect((await change('albumCategories')).statusCode).toBe(200);
       expect(store.get('articles', article.key)).toMatchObject({ body: article.body, data: { category: 'building' } });
       expect(store.get('gallery', album.key)?.data.category).toBe('game');
       expect(loadContent(directory).site.articleCategories.some(row => row.id === 'essay')).toBe(false);
-      expect((await change()).statusCode).toBe(200);
+      expect((await change('albumCategories')).statusCode).toBe(200);
     } finally { await app.close(); }
   });
 
@@ -623,7 +624,7 @@ describe('本地媒体与 Obsidian', () => {
       IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '32/1 0/1 0/1', GPSLongitudeRef: 'W', GPSLongitude: '96/1 0/1 0/1' },
     }).toBuffer();
     expect(await exifr.gps(source)).toMatchObject({ latitude: 32, longitude: -96 });
-    const saved = await library.image(source);
+    const saved = (await library.prepareImage(source))();
     expect(saved.data).toMatchObject({ kind: 'image', width: 32, height: 20 });
     expect(saved.data.exif).toContain('35 mm');
     expect(saved.data.exif).toContain('1/125 s');
@@ -631,7 +632,7 @@ describe('本地媒体与 Obsidian', () => {
     const output = readFileSync(mediaFile(store, 'file' in saved.data ? saved.data.file : ''));
     expect(await sharp(output).metadata()).toMatchObject({ format: 'webp', hasProfile: false });
     expect((await sharp(output).metadata()).exif).toBeUndefined();
-    expect((await library.image(source)).key).toBe(saved.key);
+    expect((await library.prepareImage(source))().key).toBe(saved.key);
   });
 
   it('保留两帧 GIF 动图及每帧尺寸', async () => {
@@ -639,7 +640,7 @@ describe('本地媒体与 Obsidian', () => {
     const source = await sharp(Buffer.concat([Buffer.alloc(frame, 30), Buffer.alloc(frame, 175)]), {
       raw: { width: 2, height: 4, channels: 3, pageHeight: 2 },
     }).gif({ delay: [120, 170] }).toBuffer();
-    const entry = await library.image(source);
+    const entry = (await library.prepareImage(source))();
     expect(entry.data).toMatchObject({ kind: 'gif', width: 2, height: 2 });
     const filename = 'file' in entry.data ? entry.data.file : '';
     expect(await sharp(mediaFile(store, filename), { animated: true }).metadata())
@@ -650,7 +651,7 @@ describe('本地媒体与 Obsidian', () => {
     const missing = vi.fn(async () => { throw new Error('ENOENT'); });
     expect(await hasFfmpeg(missing as unknown as typeof runFile)).toBe(false);
     expect(missing).toHaveBeenCalledWith('ffmpeg', ['-version']);
-    await expect(library.import(Buffer.from('fake'), '短 录屏.mov')).rejects.toThrow('winget install Gyan.FFmpeg');
+    await expect(library.prepareImport(Buffer.from('fake'), '短 录屏.mov')).rejects.toThrow('winget install Gyan.FFmpeg');
     const image = await png();
     const run = vi.fn(async (command: string, args: string[]) => {
       if (command === 'ffprobe') return { stdout: '{"streams":[{"width":1920,"height":1080}],"format":{"duration":"4.1"}}', stderr: '' };
@@ -664,7 +665,7 @@ describe('本地媒体与 Obsidian', () => {
     const withoutFfmpeg = new ObsidianMigration(library, {}, { files });
     expect(withoutFfmpeg.rows.find(row => row.path === 'notes/录像.md')?.images?.[1]?.warning).toMatch(/FFmpeg.*25 MiB/);
     const migration = new ObsidianMigration(new MediaLibrary(store, true, run as unknown as typeof runFile), {}, { files });
-    const [imported, missingVideo] = await migration.apply([{ path: 'notes/录像.md' }, { path: '遗失.md' }]);
+    const [imported, missingVideo] = await migration.apply([{ path: 'notes/录像.md' }, { path: '遗失.md' }], async write => write());
     expect(missingVideo.error).toContain('未匹配到视频「缺失.webm」');
     expect(imported.error).toBeUndefined();
     const video = store.list('media').find(item => item.data.kind === 'video' && item.data.duration === 4.1)!;
@@ -675,7 +676,7 @@ describe('本地媒体与 Obsidian', () => {
     expect(article.data.status).toBe('published');
     expect(article.body?.zh?.match(/\.\.\/\.\.\/assets\/[^ )]+\.mp4/g)).toEqual(Array(2).fill(bundleMediaPath(video.data.file)));
     const drafts = new ObsidianMigration(library, {}, { files: [note('备忘.md', '正文。')] });
-    const [draft] = await drafts.apply([{ path: '备忘.md' }], false, true);
+    const [draft] = await drafts.apply([{ path: '备忘.md' }], async write => write(), false, true);
     expect(store.get('articles', draft.id)?.data.status).toBe('draft');
   });
 
@@ -698,7 +699,7 @@ describe('本地媒体与 Obsidian', () => {
       { name: '笔记/图 一.png', bytes: image },
       { name: '归档/原图/图 一.png', bytes: image },
     ] });
-    const [result] = await migration.apply(migration.rows.map(({ path }) => ({ path })));
+    const [result] = await migration.apply(migration.rows.map(({ path }) => ({ path })), async write => write());
     const imported = store.get('articles', result.id)!;
     expect(missingMarkdownImages(imported.body?.zh ?? '').map(image => image.name)).toEqual(['图 一.png', '未选.png']);
     expect(parseMarkdownFile(readFileSync(store.path(`articles/${imported.key}/index.md`), 'utf8')).fields.tags).toEqual(['归档']);
@@ -710,7 +711,7 @@ describe('本地媒体与 Obsidian', () => {
     const media = store.get('media', ids[0])!;
     store.save('about', 'index', { data: null, body: { zh: `![照片](${bundleMediaPath(media.data.file)})` } });
     expect(library.removeBatch([media.key]).kept[0].references).toEqual(expect.arrayContaining(['关于页', '文章 · 《新文章》']));
-    const spare = await library.image(await sharp(await png()).flop().negate().png().toBuffer());
+    const spare = (await library.prepareImage(await sharp(await png()).flop().negate().png().toBuffer()))();
     expect(library.removeBatch([spare.key]).removed).toEqual([spare.key]);
     expect(store.get('media', spare.key)).toBeUndefined();
   });
@@ -729,7 +730,7 @@ describe('本地媒体与 Obsidian', () => {
     writeFileSync(join(vault, '川边.md'), '# 川边\n\n别处的正文。\n\n![[近景.png]]');
     writeFileSync(join(vault, '近景.png'), await sharp(await png()).resize(24).png().toBuffer());
     const migration = new ObsidianMigration(library, { obsidianDirectory: vault }, { files: [{ name: '川边.md', bytes: Buffer.from(`---\ncategory: ${store.site().articleCategories[0].id}\n---\n${markdown}`.replaceAll('\n', '\r\n')) }] });
-    const [result] = await migration.apply(migration.rows.map(({ path }) => ({ path })));
+    const [result] = await migration.apply(migration.rows.map(({ path }) => ({ path })), async write => write());
     const entry = store.get('articles', result.id)!;
     expect(missingMarkdownImages(entry.body?.zh ?? '').map(image => image.name)).toEqual(['远景.png']);
     expect(entry.data).toMatchObject({ title: { zh: '川边' }, description: {} });
@@ -752,7 +753,7 @@ describe('本地媒体与 Obsidian', () => {
       writeFileSync(join(path, '照片.png'), bytes);
     }
     const migration = new ObsidianMigration(library, { obsidianDirectory: vault }, { files: [{ name: '手记.md', bytes: Buffer.from(`---\ncategory: ${store.site().articleCategories[0].id}\n---\n${body}`) }] });
-    const [result] = await migration.apply(migration.rows.map(({ path }) => ({ path })));
+    const [result] = await migration.apply(migration.rows.map(({ path }) => ({ path })), async write => write());
     const entry = store.get('articles', result.id)!;
     expect(missingMarkdownImages(entry.body?.zh ?? '').map(image => image.name)).toEqual(['照片.png']);
     expect(entry.body?.zh).toContain('cairn-missing:');
@@ -766,7 +767,7 @@ describe('本地媒体与 Obsidian', () => {
       { name: '坏图.png', bytes: Buffer.from('bad image') },
       { name: '可用.png', bytes: await png() },
     ] });
-    const imported = await migration.apply(migration.rows.map(({ path }) => ({ path })));
+    const imported = await migration.apply(migration.rows.map(({ path }) => ({ path })), async write => write());
     expect(imported).toHaveLength(2);
     const note = store.get('articles', imported.find(item => item.path === '导入.md')!.id)!;
     expect(missingMarkdownImages(note.body?.zh ?? '').map(image => image.name)).toEqual(['坏图.png']);
@@ -777,15 +778,15 @@ describe('本地媒体与 Obsidian', () => {
     const { ObsidianMigration } = await import('../src/server/migration.ts');
     const migration = new ObsidianMigration(library, {}, { files: [{ name: '观察.md', bytes: Buffer.from('---\ntags: [旅行, 观察]\n---\n正文') }] });
     expect(migration.rows[0].category).toBeUndefined();
-    expect((await migration.apply([{ path: '观察.md' }]))[0].error).toContain('分类');
+    expect((await migration.apply([{ path: '观察.md' }], async write => write()))[0].error).toContain('分类');
     const category = store.site().articleCategories[0].id;
-    const [result] = await migration.apply([{ path: '观察.md', category }]);
+    const [result] = await migration.apply([{ path: '观察.md', category }], async write => write());
     expect(store.get('articles', result.id)?.data.category).toBe(category);
-    expect(await migration.apply([{ path: '观察.md', category }])).toEqual([]);
+    expect(await migration.apply([{ path: '观察.md', category }], async write => write())).toEqual([]);
   });
 
   it('清理 R2 只删除线上对象并保留本地文件和媒体记录', async () => {
-    const entry = await library.image(await png());
+    const entry = (await library.prepareImage(await png()))();
     const objectKey = `media/${entry.data.file}`;
     store.save('media', entry.key, { data: { ...entry.data, objectKey, url: `${r2.publicBaseUrl}/${objectKey}` } });
     saveSettings(directory, { r2 });
@@ -823,7 +824,10 @@ describe('外部只读集成', () => {
     });
     const notes = await moeriseNotes(moerise, library, fetcher);
     expect(notes.map(note => note.sourceId)).toEqual(['memos/a', 'memos/b']);
-    expect(await importMoerise(['memos/a', 'memos/b'], { moerise }, library, fetcher)).toEqual({ count: 2, missing: ['私有图.png：Moerise 未提供只读下载地址'] });
+    const commit = await prepareMoerise(['memos/a', 'memos/b'], { moerise }, library, fetcher);
+    const concurrent = await prepareMoerise(['memos/a'], { moerise }, library, fetcher);
+    expect(commit()).toEqual({ count: 2, missing: ['私有图.png：Moerise 未提供只读下载地址'] });
+    expect(concurrent()).toEqual({ count: 0, missing: [] });
     expect(fetcher.mock.calls.map(([url]) => String(url)).some(url => url.includes('/api/app/'))).toBe(false);
     expect(store.list('notes').find(entry => entry.data.sourceId === 'memos/a')?.data).toMatchObject({ status: 'published',
       text: { zh: '导入正文' }, image: { mediaId: expect.stringMatching(/^media-/) } });
@@ -868,7 +872,7 @@ describe('发布与内容仓边界', () => {
   });
 
   it('Windows 为大小写不同的媒体引用保留删除保护并使用登记文件名', async () => {
-    const entry = await library.image(await png());
+    const entry = (await library.prepareImage(await png()))();
     const body = `![实图][photo]\n\n[photo]: ../../assets/${entry.data.file.toUpperCase()}`;
     const article = draftArticle('mixed-case', body);
     const platform = process.platform;
@@ -922,8 +926,8 @@ describe('发布与内容仓边界', () => {
       expect(message).not.toContain('请填写正文');
     }
     const nowResult = nowSchema.safeParse([
-      { id: 'one', active: false, text: { zh: '有效近况' }, status: 'published' },
-      { id: 'two', active: true, text: {}, status: 'published' },
+      { id: 'one', text: { zh: '有效近况' }, status: 'published' },
+      { id: 'two', text: {}, status: 'published' },
     ]);
     expect(nowResult.success).toBe(false);
     if (!nowResult.success) {

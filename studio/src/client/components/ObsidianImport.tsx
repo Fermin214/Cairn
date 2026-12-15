@@ -362,9 +362,10 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
 
     return <li key={item.path} className="import-row">
       <div className="import-row-main">
-        <Check label={item.title} disabled={busy || !editable} value={!!saved || item.state === 'existing' || included.has(item.path)} onChange={checked => {
+        <Check label={item.title} title={item.path} disabled={busy || !editable} value={!!saved || item.state === 'existing' || included.has(item.path)} onChange={checked => {
           setIncluded(current => { const next = new Set(current); if (checked) next.add(item.path); else next.delete(item.path); return next; });
         }} />
+        {bilingual && item.locale === 'en' && <span className="meta">EN</span>}
         {editable && <>
           <Select label="分类" hideLabel options={options} value={category(item)} onChange={value => setMapping(current => ({ ...current, [item.id]: value }))} />
           <TextField label="发布日期" hideLabel type="date" value={dates[item.path] ?? item.date} onChange={date => updateRowDate(item, date)} />
@@ -374,9 +375,8 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
         </span>}
         {saved && <Button className="text-button" onClick={() => close(result.id)}>打开文章</Button>}
       </div>
-      {!saved && <details open={issueCount > 0 || undefined}>
+      {!saved && <details open={scan.rows.length <= 3 || issueCount > 0}>
         <summary>详情</summary>
-        <p className="meta">{item.path} · {item.locale === 'en' ? '英文' : '中文'}</p>
         <div className="import-slug-row">
           {item.previousPath && <span className="meta">原网址 {item.previousPath}</span>}
           {editable ? <label className="import-slug-input" aria-label={`「${item.title}」的网址别名`}>

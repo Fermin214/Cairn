@@ -430,12 +430,14 @@ try {
   assert.equal((await folders()).length, before.length + 1);
   await title.fill('第二稿');
   const body = field(page, '正文');
+  const draftBody = await body.elementHandle();
   const uploadPreview = body.locator('.upload-preview img[src^="blob:"]');
   await body.fill('开始落笔。');
   assert.equal(await page.locator('.milkdown-block-handle').count(), 0);
   const finalWrite = page.waitForResponse(response => response.request().method() === 'PUT' && response.request().postDataJSON().data.title.zh === '第二稿');
   unblock();
   assert((await finalWrite).ok());
+  assert.equal(await draftBody!.evaluate(element => element.isConnected), true);
   const draft = (await folders()).find(key => !before.includes(key))!;
   assert.equal(parseMarkdownFile(await readFile(join(directory, 'articles', draft, 'index.md'), 'utf8')).body.trim(), '开始落笔。');
   await field(page, '摘要').fill('本地草稿');
@@ -672,15 +674,17 @@ try {
 
   const articleRow = page.locator('.content-rows > li').filter({ hasText: '单篇发布测试' });
   const singleDraft = put(page);
-  await button(articleRow, '设为草稿').click();
+  await articleRow.hover();
+  await button(articleRow, '标为草稿').click();
   await singleDraft;
-  await button(articleRow, '移出草稿').waitFor();
+  await button(articleRow, '取消草稿').waitFor();
   assert.equal(new URL(page.url()).hash, '#articles');
   await field(articleRow, '选择 单篇发布测试').check();
   const batchPublish = put(page);
-  await button(page.locator('.batch-articles'), '移出草稿').click();
+  await button(page.locator('.batch-articles'), '取消草稿').click();
   await batchPublish;
-  await button(articleRow, '设为草稿').waitFor();
+  await articleRow.hover();
+  await button(articleRow, '标为草稿').waitFor();
   await field(articleRow, '选择 单篇发布测试').check();
   const changeCategory = page.waitForResponse(response => response.url().endsWith('/api/articles/categories') && response.ok());
   await field(page, '批量分类').selectOption('essay');
@@ -925,10 +929,10 @@ try {
   await field(page, '自定义链接').fill('Pine Road');
   await albumTitle.fill('松间旅途');
   const albumBody = field(page, '正文');
-  const draftEditor = await albumBody.getAttribute('id');
+  const draftEditor = await albumBody.elementHandle();
   await albumTitle.press('Control+s');
   await page.waitForURL('**/#gallery/pine-road');
-  await page.locator(`[id="${draftEditor}"]`).waitFor({ state: 'detached' });
+  assert.equal(await draftEditor!.evaluate(element => element.isConnected), true);
   await albumBody.fill('沿溪边走到松林。');
   await albumBody.press('Enter');
   const photos = await page.evaluateHandle(bytes => {
@@ -1613,7 +1617,8 @@ try {
         const row = shot.locator('.now-edit-row').last();
         const invalid = shot.getByText('请填写近况正文，或移除这条近况。');
         assert.equal(await invalid.count(), 0);
-        await row.getByRole('checkbox', { name: '进行中' }).check();
+        const link = field(row, '链接到');
+        await link.selectOption({ index: 1 });
         await invalid.scrollIntoViewIfNeeded();
         await capture(shot, `${tag}-unsaved-now`);
         await button(row, '移除近况').click();
@@ -1683,15 +1688,6 @@ try {
   });
   assert(previewStart.ok);
   const { url: stageEPreviewUrl } = await previewStart.json() as { url: string };
-  const globalPreview = await open({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
-  const globalUrl = new URL(stageEPreviewUrl);
-  globalUrl.hash = 'cairn-session=sidebar';
-  await globalPreview.goto(globalUrl.href);
-  await globalPreview.locator('#cairnPick').click();
-  await globalPreview.locator('.hero-greeting').click();
-  await globalPreview.locator('#cairnPickedLabel').waitFor();
-  assert.equal(await globalPreview.locator('#cairnShare').isVisible(), false);
-  await globalPreview.context().close();
   for (const [label, viewport, colorScheme] of [
     ['1440-light', { width: 1440, height: 900 }, 'light'],
     ['440-dark', { width: 440, height: 844 }, 'dark'],
@@ -1719,6 +1715,29 @@ try {
       await pv.locator('#cairnPick').waitFor();
       await shareFeedback.waitFor({ state: 'hidden' });
       if (label === '1440-light') {
+        for (const [path, selector, kind, field] of [
+          ['', '.now-signal-item:visible', 'now'], ['', '.hero-socials', 'site', 'social'],
+          ['', '.footer-links', 'site', 'footer'], ['', '.footer-brand-year', 'site', 'copyright'],
+          ['', '.hero-portrait-wrap', 'site', 'hero'], ['', '.nav-links', 'site', 'sections'],
+          ['games/', '.game-item[data-cairn-field]', 'games'], ['gallery/', '.album-cover-card', 'gallery'],
+          ['gallery/outer-wilds/', '.page-heading h1', 'gallery'], ['notes/', '.note-entry', 'notes'],
+          ['writing/rebuilding-cairn-site/', '.prose', 'articles', 'body'],
+          ['about/', '.about-prose', 'about'], ['projects/', '.projects-prose', 'projects'],
+        ] as const) {
+          await pv.goto(new URL(path, stageEPreviewUrl).href);
+          await pv.locator('#cairnPick').click();
+          const element = pv.locator(selector).first();
+          if (await element.evaluate(node => node.tagName === 'A')) await element.click();
+          else await element.press('Enter');
+          const delivered = pv.waitForResponse(response => response.url().endsWith('/__cairn_selection') && !!response.request().postDataJSON()?.target);
+          await pv.locator('#cairnShare').click();
+          const response = await delivered;
+          assert(response.ok());
+          const { target } = response.request().postDataJSON();
+          assert.equal(target.kind, kind);
+          if (field) assert.equal(target.field, field);
+        }
+        await pv.goto(stageEPreviewUrl);
         await pv.locator('#langToggle').click();
         await pv.getByRole('button', { name: 'Select content' }).waitFor();
         await capture(pv, 'stage-e-1440-light-preview-en');
@@ -1740,6 +1759,34 @@ try {
   const events = stream.body!.getReader();
   assert.match(new TextDecoder().decode((await events.read()).value), /: cairn/);
   await switchCheck.context().close();
+
+  const embedded = await open({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+  await embedded.route('**/dsh-fixture', route => route.fulfill({ contentType: 'text/html',
+    body: '<iframe src="/?siteRoute=&locale=zh" style="width:100%;height:95vh;border:0"></iframe>' }));
+  await embedded.goto(`${address}/dsh-fixture`);
+  const studioFrame = embedded.frameLocator('iframe');
+  await studioFrame.frameLocator('iframe[title="网站编辑预览"]').getByRole('textbox', { name: '首屏问候' }).waitFor();
+  const inspector = studioFrame.getByRole('complementary', { name: '网站设计面板' });
+  await embedded.evaluate(() => document.querySelector('iframe')!.contentWindow!.postMessage({ type: 'cairn:studio-connect' }, location.origin));
+  for (const [selection, heading, anchor] of [
+    [{ kind: 'site', field: 'sections' }, '结构与导航', 'nav'],
+    [{ kind: 'now', id: 'game' }, '个人名片', 'now-game'],
+    [{ kind: 'site', field: 'footer' }, '个人名片', 'footer'],
+  ] as const) {
+    await embedded.evaluate(target => document.querySelector('iframe')!.contentWindow!.postMessage({
+      type: 'cairn:studio-navigate', hash: '#home', route: '', locale: 'zh', selection: target,
+    }, location.origin), selection);
+    await inspector.getByText(heading, { exact: true }).waitFor();
+    const section = inspector.locator(`[data-anchor="${anchor}"]`);
+    await section.waitFor();
+    const frame = await (await embedded.locator('iframe').elementHandle())!.contentFrame();
+    await frame!.waitForFunction(selector => {
+      const section = document.querySelector(selector)?.getBoundingClientRect();
+      const inspector = document.querySelector('.home-inspector')?.getBoundingClientRect();
+      return section && inspector && section.top >= inspector.top && section.top < inspector.bottom;
+    }, `[data-anchor="${anchor}"]`);
+  }
+  await embedded.context().close();
 
   await app.close();
   assert.equal((await events.read()).done, true);
@@ -1783,7 +1830,7 @@ try {
   await capture(setup, '390-workspace-path');
   await button(setup, '下一步').click();
   await field(setup, '站点名称').fill('松间手记');
-  await field(setup, '公开主站域名').fill('https://pine.example');
+  await field(setup, '自定义域名（选填）').fill('https://pine.example');
   await field(setup, '启用英文版').uncheck();
   await capture(setup, '390-workspace-details');
   await button(setup, '保存并切换').click();
