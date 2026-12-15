@@ -1,4 +1,6 @@
 import type { Album, Article, Game, Locale, Media, Note, NowItem, Site } from '@cairn/shared';
+import type { siteSchema } from '@cairn/shared/schemas';
+import type { z } from 'zod';
 
 export interface ContentData {
   articles: Article;
@@ -47,7 +49,7 @@ export interface WorkspaceEvent {
   key?: string;
   revision?: string;
   version: number;
-  source?: 'studio' | 'local' | 'external';
+  source?: 'studio' | 'external';
   at: number;
 }
 
@@ -60,12 +62,12 @@ export interface LocalSettings {
   dashboards?: { artalk?: string; umami?: string; r2?: string };
 }
 
-export interface PendingChange { kind: Kind | 'file'; key: string; label: string; draft: boolean; deleted?: boolean; mediaCount?: number }
+export interface PendingChange { kind: Kind | 'file'; key: string; label: string; deleted?: boolean }
 export interface RecentEdit {
   kind: Kind;
   key: string;
   label: string;
-  status: 'draft' | 'local' | 'published';
+  status: 'draft' | 'published';
   updatedAt: number;
 }
 export interface Overview {
@@ -121,6 +123,11 @@ export interface WorkspaceChoice {
   site?: Pick<Site, 'name' | 'url' | 'bilingual'>;
 }
 
+export interface WorkspaceSwitchInput {
+  directory: string;
+  site: Pick<z.input<typeof siteSchema>, 'name' | 'url' | 'bilingual'>;
+}
+
 export interface MoeriseNote {
   sourceId: string;
   date: string;
@@ -149,7 +156,7 @@ export interface PublicationReceipt extends PublishTarget {
 export interface PublishProgress {
   id: string;
   worker: string;
-  stage: 'uploading' | 'deploying' | 'verifying' | 'finalizing' | 'done' | 'failed';
+  stage: 'uploading' | 'deploying' | 'finalizing' | 'done' | 'failed';
   message: string;
   startedAt: number;
   updatedAt: number;
@@ -159,11 +166,10 @@ export interface PublishProgress {
 
 export interface PublishLogEntry {
   id: string;
-  stage: PublishProgress['stage'] | 'preparing' | 'probe';
+  stage: PublishProgress['stage'] | 'probe';
   at: string;
   elapsedMs: number;
   status?: number;
-  route?: string;
   error?: string;
   code?: string;
 }

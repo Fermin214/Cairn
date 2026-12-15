@@ -15,7 +15,6 @@ export function CoverFrame({ label, value, fallback, fallbackNote, onChange, med
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [uploadedId, setUploadedId] = useState<string>();
   const fileInput = useRef<HTMLInputElement>(null);
   const tokenRef = useRef(0);
   const { refresh, overview } = useStudio();
@@ -34,11 +33,9 @@ export function CoverFrame({ label, value, fallback, fallbackNote, onChange, med
     const workspaceId = overview?.workspaceId;
     setBusy(true);
     setError('');
-    setUploadedId(undefined);
     const task = importSingleMedia(file).then(imported => {
       if (tokenRef.current !== token || workspaceRef.current !== workspaceId) return true;
       const selected = byFile ? imported.file : imported.id;
-      setUploadedId(selected);
       onChange(selected);
       refresh();
       return true;
@@ -56,7 +53,6 @@ export function CoverFrame({ label, value, fallback, fallbackNote, onChange, med
     tokenRef.current++;
     setBusy(false);
     setError('');
-    setUploadedId(undefined);
     onChange(undefined);
   }
 
@@ -93,7 +89,6 @@ export function CoverFrame({ label, value, fallback, fallbackNote, onChange, med
     <Button type="button" className="text-button align-start cover-library-link" disabled={busy} onClick={() => setOpen(true)}>从媒体库选择</Button>
     {error && <div className="cover-error-row">
       <p className="field-error" role="alert">{error}</p>
-      {uploadedId && <Button type="button" className="text-button" onClick={() => { setError(''); onChange(uploadedId); }}>重新应用</Button>}
     </div>}
     {open && <MediaPickerModal close={() => setOpen(false)} select={([picked]) => { if (picked) { tokenRef.current++; setError(''); onChange(byFile ? picked.file : picked.id); } }} imagesOnly trackUpload={trackUpload} />}
   </div>;

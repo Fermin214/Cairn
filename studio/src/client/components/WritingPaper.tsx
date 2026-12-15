@@ -42,7 +42,6 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
   const [active, setActive] = useState<Locale>(bilingual ? initialLanguage : 'zh');
   const [picker, setPicker] = useState<MediaInsert>();
   const [previewing, setPreviewing] = useState(false);
-  const translation = useRef<Promise<void>>(undefined);
   const busy = previewing;
   const mode = bilingual ? language : 'zh';
   const chosen = mode === 'split' ? active : mode;
@@ -109,7 +108,6 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
             placeholder={summary ? (locale === 'zh' ? '影集摘要' : 'Album summary') : (locale === 'zh' ? '副标题' : 'Subtitle')} value={subtitle?.[locale] ?? ''} onChange={event => updateSubtitle(locale, event.target.value)} />}
           {(mode === locale || (mode === 'split' && locale === 'zh')) && meta?.(locale)}
           {locale === 'en' && <TranslateButton text={chinese.markdownText} translation={body.en}
-            track={task => { translation.current = task; }}
             onResult={text => updateBody('en', (english.frontmatter || chinese.frontmatter) + text)} />}
           </div>
           {<Suspense fallback={<div className="markdown-paper" />}><MarkdownEditor ref={editor => { if (editor) editors.current[locale] = editor; }} value={body[locale] ?? ''} english={locale === 'en'} video={video}

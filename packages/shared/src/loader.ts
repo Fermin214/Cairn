@@ -3,7 +3,6 @@ import { sectionVisibility } from './schemas.ts';
 import type { Section } from './schemas.ts';
 import { copyFileSync, existsSync, linkSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
   albumSchema, articleSchema, gameSchema, locales, localize, mediaSchema,
@@ -27,14 +26,9 @@ export function linkOrCopy(source: string, destination: string) {
   }
 }
 
-export const mediaCachePath = (directory: string, id: string, key: string) =>
-  join(directory, '.cairn', 'media-cache', id, createHash('sha256').update(key).digest('hex'), key.split('/').at(-1)!);
-
 export function localMediaPath(directory: string, item: Media) {
   const file = contentAssetPath(directory, item.file);
   if (existsSync(file)) return file;
-  const cached = item.objectKey && mediaCachePath(directory, item.id, item.objectKey);
-  if (cached && existsSync(cached)) return cached;
 }
 
 export function publicMediaUrl(item: { file: string; url?: string }, preferLocal = false) {

@@ -141,7 +141,7 @@ const draftLink = page?.post?.status === 'draft' || page?.album?.status === 'dra
       </div>
     </footer>
     {studioCanvas && <StudioCanvas />}
-    {previewMode && <EditSelection locale={locale} route={route} />}
+    {previewMode && <EditSelection locale={locale} route={route} studioCanvas={studioCanvas} />}
   </body>
 </html>
 <script>

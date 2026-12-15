@@ -111,8 +111,8 @@ export function Check({ label, value, onChange, hideLabel, disabled }: { label: 
   return <label className="check"><input type="checkbox" name={label} checked={value} disabled={disabled} aria-label={hideLabel ? label : undefined} onChange={event => onChange(event.target.checked)} />{!hideLabel && <span>{label}</span>}</label>;
 }
 
-export function TranslateButton({ text, translation, revision, onResult, visible = true, track }: {
-  text?: string; translation?: string; revision?: string; onResult(value: string): void | Promise<void>; visible?: boolean; track?(task: Promise<void>): void;
+export function TranslateButton({ text, translation, revision, onResult, visible = true }: {
+  text?: string; translation?: string; revision?: string; onResult(value: string): void | Promise<void>; visible?: boolean;
 }) {
   const { overview, bilingual, notify } = useStudio();
   const [busy, setBusy] = useState(false);
@@ -129,10 +129,7 @@ export function TranslateButton({ text, translation, revision, onResult, visible
     catch (error) { notify((error as Error).message, true); }
     finally { setBusy(false); }
   }
-  return <Button disabled={!text?.trim() || busy} className="text-button" onClick={() => {
-    const task = translate();
-    track?.(task);
-  }}><Languages size={16} />{busy ? '正在生成…' : 'AI 译自中文'}</Button>;
+  return <Button disabled={!text?.trim() || busy} className="text-button" onClick={() => void translate()}><Languages size={16} />{busy ? '正在生成…' : 'AI 译自中文'}</Button>;
 }
 
 export function Localized({ label, value = {}, onChange, lines, translate, placeholder, hideLabel }: {

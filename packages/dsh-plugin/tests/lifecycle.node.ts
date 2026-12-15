@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import vm from 'node:vm';
-import { buildStudioSwitchUrl, mapPreviewToStudioHash, mapStudioHashToPreviewRoute, openCairn } from '../src/client-helpers.ts';
+import { buildStudioSwitchUrl, mapPreviewToStudioHash, mapStudioHashToPreviewRoute } from '../src/client-helpers.ts';
 import { discoverCairnSetup, readPluginOverride, siteIdOf, writePluginOverride } from '../src/discover.ts';
 import { ConnectionRejected, LocalStudio } from '../src/lifecycle.ts';
 import type { Connection } from '../src/lifecycle.ts';
@@ -47,12 +47,6 @@ test('ending a session during its first preview waits for the call and shuts dow
   start.resolve(connection);
   await Promise.all([preview, end]);
   assert.deepEqual(requests, ['preview', 'end-session', 'shutdown']);
-});
-
-test('opens the documented Browser tab with the same loopback selection reference', () => {
-  const url = 'http://127.0.0.1:4323/#cairn-session=test-session';
-  openCairn({ openTab(type, options) { assert.equal(type, 'browser'); assert.deepEqual(options, { params: { url } }); } }, url);
-  assert.throws(() => openCairn({ openTab: () => assert.fail() }, 'https://example.com'), /本机预览/);
 });
 
 test('a rejected binding is rechecked against the configured site during the first safe call', async () => {
@@ -148,9 +142,19 @@ test('supports DSH 0.3.0-rc.1 compatibility, site discovery, switch URL mapping,
   }
 });
 
-test('built dist/client.js registers through __ModuleLoader__, uses only DSH seed modules, and mounts sidebar/settings/shortcuts', () => {
-  const clientJs = readFileSync(resolve(import.meta.dirname, '..', 'dist', 'client.js'), 'utf8');
+test('client mounts the header and right pane and opens once per foreground session or on preview', async () => {
+  const { wrappedClientCode } = await import('../build.ts');
   let registered: { id: string; factory: (require: (name: string) => unknown) => Record<string, unknown> } | undefined;
+  let events: ToolEvents;
+  class ToolEvents {
+    onmessage?: (event: { data: string }) => void;
+    closed = false;
+    constructor(url: string) {
+      assert.equal(url, 'http://127.0.0.1/api/cairn/events');
+      events = this;
+    }
+    close() { this.closed = true; }
+  }
   const sandbox = {
     window: {
       __ModuleLoader__: {
@@ -158,9 +162,11 @@ test('built dist/client.js registers through __ModuleLoader__, uses only DSH see
       },
     },
     globalThis: {} as Record<string, unknown>,
+    EventSource: ToolEvents,
+    URL,
   };
   sandbox.globalThis = sandbox;
-  vm.runInNewContext(clientJs, sandbox);
+  vm.runInNewContext(wrappedClientCode, sandbox);
   assert.equal(registered?.id, 'cairn-dsh-plugin');
 
   const jsx = (type: unknown, props: unknown) => ({ type, props });
@@ -178,20 +184,27 @@ test('built dist/client.js registers through __ModuleLoader__, uses only DSH see
   const registeredSlots: string[] = [];
   const registeredTabs: string[] = [];
   const registeredShortcuts: Array<{ id: string; defaults: Record<string, { code: string; modifiers: string[] }> }> = [];
+  const cleanups: (() => void)[] = [];
+  const openedTabs: string[] = [];
+  let foreground = 'chat-session';
   const mockCtx = {
-    effect: (fn: () => void | (() => void)) => { fn(); },
+    effect: (fn: () => void | (() => void)) => { const cleanup = fn(); if (cleanup) cleanups.push(cleanup); },
     inject: (_deps: string[], cb: (scope: unknown) => void) => cb(mockCtx),
-    get: () => undefined,
+    get: (name: string) => ({
+      uiSession: { adapter: { current: { getSnapshot: () => ({ key: foreground }) } } },
+      sidebarRight: mockCtx.sidebarRight,
+    })[name],
     slots: {
       inject: (_name: string, fn: () => () => void) => fn(),
-      register: (opts: { name: string; id?: string; key?: string; label?: () => string; inject?: (sessionId: string) => { sessionId?: string } },
-        component: (props: { size: number }) => { type: string; props: { strokeWidth: number; children: { type: string; props: { vectorEffect: string } }[] } }) => {
+      register: (opts: { name: string; inject?: (sessionId: string) => { sessionId?: string } }, component: (props: { open(): void }) => {
+        props: { children: { type(props: { size: number }): { type: string; props: { strokeWidth: number; children: { type: string; props: { vectorEffect: string } }[] } }; props: { size: number } } };
+      }) => {
         registeredSlots.push(opts.name);
         if (opts.name === 'sidebar.right.pane.tab') assert.equal(opts.inject?.('chat-session').sessionId, 'chat-session');
-        if (opts.name === 'sidebar.panellist') {
-          assert.equal(opts.id, 'cairn-workbench');
-          assert.equal(opts.label?.(), 'Cairn 工作台');
-          const icon = component({ size: 16 });
+        if (opts.name === 'conversation.session.header.utilities') {
+          const child = component({ open() {} }).props.children;
+          assert.equal(child.props.size, 16);
+          const icon = child.type(child.props);
           assert.equal(icon.type, 'svg');
           assert.equal(icon.props.strokeWidth, 1.15);
           assert(icon.props.children.length > 0);
@@ -200,11 +213,10 @@ test('built dist/client.js registers through __ModuleLoader__, uses only DSH see
             assert.equal(path.props.vectorEffect, 'non-scaling-stroke');
           }
         }
-        if (opts.name === 'main') assert.equal(opts.key, 'cairn-workbench');
         return () => {};
       },
     },
-    sidebarRight: { openTab: () => {} },
+    sidebarRight: { openTab: (kind: string) => openedTabs.push(kind), mounted: { getSnapshot: () => foreground } },
     sidebarRightTabs: {
       get: () => ({ id: 'cairn' }),
       register: (def: { kind: string }) => { registeredTabs.push(def.kind); return () => {}; },
@@ -216,13 +228,30 @@ test('built dist/client.js registers through __ModuleLoader__, uses only DSH see
   (exportsObj.apply as (ctx: unknown) => void)(mockCtx);
   assert(registeredSlots.includes('conversation.session.header.utilities'));
   assert(registeredSlots.includes('sidebar.right.pane.tab'));
-  assert(registeredSlots.includes('sidebar.panellist'));
-  assert(registeredSlots.includes('main'));
+  assert(!registeredSlots.includes('sidebar.panellist'));
+  assert(!registeredSlots.includes('main'));
   assert(registeredSlots.includes('plugins.bundle.config'));
   assert(registeredSlots.includes('plugins.row.config'));
   assert(registeredSlots.includes('plugins.bundle.activation'));
   assert.deepEqual(registeredTabs, ['cairn']);
   assert.deepEqual(registeredShortcuts.map(c => c.id), ['cairn.open']);
+
+  let seq = 0;
+  const send = (sessionId: string, action: string) => events.onmessage?.({ data: JSON.stringify({ sessionId, action, seq: ++seq }) });
+  send('other-session', 'preview');
+  assert.deepEqual(openedTabs, []);
+  send('chat-session', 'status');
+  assert.deepEqual(openedTabs, ['cairn']);
+  openedTabs.pop();
+  send('chat-session', 'list');
+  assert.deepEqual(openedTabs, []);
+  send('chat-session', 'preview');
+  assert.deepEqual(openedTabs, ['cairn']);
+  foreground = 'other-session';
+  send('other-session', 'status');
+  assert.deepEqual(openedTabs, ['cairn', 'cairn']);
+  for (const cleanup of cleanups) cleanup();
+  assert(events!.closed);
 
   const reservedCodes = new Set(['KeyC', 'KeyV', 'KeyX', 'KeyZ', 'KeyY', 'KeyQ', 'KeyH']);
   const linux = registeredShortcuts[0].defaults['desktop:linux'];
@@ -232,8 +261,8 @@ test('built dist/client.js registers through __ModuleLoader__, uses only DSH see
   }
 });
 
-test('an invalid settings save preserves the current connection and pauses writes until corrected', async () => {
-  const { apply } = await import(new URL('../dist/host.js', import.meta.url).href);
+test('host streams tool events and an invalid settings save pauses writes until corrected', async () => {
+  const { apply } = await import('../src/host.ts');
   const home = mkdtempSync(join(tmpdir(), 'cairn-dsh-settings-'));
   const homeVar = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
   const previousHome = process.env[homeVar];
@@ -248,7 +277,7 @@ test('an invalid settings save preserves the current connection and pauses write
     writeFileSync(join(site, 'site.json'), JSON.stringify({ name: '站点' }));
     writeFileSync(join(site, '.cairn', 'studio-session.json'), JSON.stringify({ ...connection, token: '0'.repeat(64) }));
     writePluginOverride({ contentDirectory: site }, home);
-    let endpoint!: { fetch(request: Request): Promise<Response> };
+    const endpoints = new Map<string, { fetch(request: Request): Promise<Response> }>();
     let tool!: { execute(args: unknown, ctx: unknown): Promise<unknown> };
     const calls: string[] = [];
     globalThis.fetch = async (url, init) => {
@@ -262,10 +291,10 @@ test('an invalid settings save preserves the current connection and pauses write
       on() {}, effect() {},
       inject: (_deps: string[], register: (scope: object) => void) => register({
         effect: (setup: () => void) => setup(),
-        connection: { fetch: { register: (value: typeof endpoint) => { endpoint = value; } } },
+        connection: { fetch: { register: (value: { path: string; fetch(request: Request): Promise<Response> }) => { endpoints.set(value.path, value); } } },
       }),
     }, { programDirectory: program });
-    const request = (action: string, data = {}) => endpoint.fetch(new Request('http://127.0.0.1/api/cairn', {
+    const request = (action: string, data = {}) => endpoints.get('/api/cairn')!.fetch(new Request('http://127.0.0.1/api/cairn', {
       method: 'POST', body: JSON.stringify({ action, sessionId: 'chat-session', ...data }),
     }));
     assert.equal((await request('preview')).status, 200);
@@ -273,7 +302,12 @@ test('an invalid settings save preserves the current connection and pauses write
     assert.deepEqual(readPluginOverride(home), { contentDirectory: site });
     const exec = { agent: { session: { id: 'chat-session' } } };
     const rule = { subaction: 'save', raw: '## 翻译\n- 保留小标题\n' };
+    const response = await endpoints.get('/api/cairn/events')!.fetch(new Request('http://127.0.0.1/api/cairn/events'));
+    assert.equal(response.headers.get('Content-Type'), 'text/event-stream');
+    const events = response.body!.getReader();
     await assert.rejects(tool.execute({ action: 'preferences', args: rule }, exec), /修正并保存/);
+    assert.equal(new TextDecoder().decode((await events.read()).value), 'data: {"sessionId":"chat-session","action":"preferences","seq":1}\n\n');
+    await events.cancel();
     await tool.execute({ action: 'preferences' }, exec);
     assert.equal((await request('save-setup', { contentDirectory: site })).status, 200);
     await tool.execute({ action: 'preferences', args: rule }, exec);

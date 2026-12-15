@@ -2,15 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Input, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client';
 import cairnSvg from '../icon.svg';
 import { buildStudioSwitchUrl, mapStudioHashToPreviewRoute } from './client-helpers.ts';
-import type { CairnViewState, DshSidebarRight, StudioPreviewEntry } from './client-helpers.ts';
+import type { CairnToolEvent, CairnViewState, DshSidebarRight, StudioPreviewEntry } from './client-helpers.ts';
+import type { DshToStudioMessage, SelectionFrameMessage, StudioToDshMessage } from '../../shared/src/frame-messages.ts';
 
-export { openCairn, buildStudioSwitchUrl, mapPreviewToStudioHash, mapStudioHashToPreviewRoute } from './client-helpers.ts';
+export { buildStudioSwitchUrl, mapPreviewToStudioHash, mapStudioHashToPreviewRoute } from './client-helpers.ts';
 export const CAIRN_PACKAGE_ID = 'cairn-dsh-plugin';
 export const CAIRN_ROW_CONFIG_KEY = 'cairn-dsh-plugin#cairn';
 export const CAIRN_TAB_ID = 'cairn-dsh-plugin/preview';
 export const CAIRN_TAB_KIND = 'cairn';
 const workbenchTitle = 'Cairn 工作台';
-const workbenchPanel = 'cairn-workbench';
 const cairnPaths = [...cairnSvg.matchAll(/<path d="([^"]+)"/g)].map(([, path]) => path);
 
 type QuoteSummary = {
@@ -83,7 +83,7 @@ type CairnStatusReply = {
   node: string;
   running?: boolean;
   studioUrl?: string;
-  site?: { id?: string; name?: string; url?: string | null; bilingual?: boolean; publication?: string; counts?: { articles: number; gallery: number } };
+  site?: { id: string; name: string };
   selection?: CairnSelection | null;
   consumed?: boolean;
   viewState?: CairnViewState;
@@ -107,10 +107,10 @@ type ActivationProps = {
 };
 
 type SidebarPaneProps = {
-  sessionId?: string;
+  sessionId: string;
   callApi: (action: string, payload?: Record<string, unknown>) => Promise<Record<string, unknown>>;
   getStatus: ConfigPageProps['getStatus'];
-  shareToComposer: (sessionId: string | undefined, selection: CairnSelection) => boolean;
+  shareToComposer: (sessionId: string, selection: CairnSelection) => boolean;
   visible?: boolean;
 };
 
@@ -262,9 +262,8 @@ function CairnConversationPane({ useTabInfo, ...props }: SidebarPaneProps & { us
 function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visible = true }: SidebarPaneProps) {
   const isVisible = useRef(visible);
   isVisible.current = visible;
-  const defaultMode = sessionId ? 'preview' : 'studio';
   const composing = useRef(false);
-  const [mode, setMode] = useState<'preview' | 'studio'>(defaultMode);
+  const [mode, setMode] = useState<'preview' | 'studio'>('preview');
   const [studioFrame, setStudioFrame] = useState<string>();
   const studio = useRef<HTMLIFrameElement>(null);
   const studioLocation = useRef<string>(undefined);
@@ -316,7 +315,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
 
   function forget() {
     syncSelection(null);
-    setMode(defaultMode); setStudioFrame(undefined); studioLocation.current = undefined;
+    setMode('preview'); setStudioFrame(undefined); studioLocation.current = undefined;
     studioKey.current = undefined;
     lastPreviewDestination.current = undefined;
     studioEntryHash.current = undefined;
@@ -358,7 +357,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
         setStudioFrame(address);
       } else if (url.hash && url.hash !== lastPreviewDestination.current) {
         studioEntryHash.current = url.hash;
-        studio.current?.contentWindow?.postMessage({ type: 'cairn:studio-navigate', hash: url.hash }, url.origin);
+        studio.current?.contentWindow?.postMessage({ type: 'cairn:studio-navigate', hash: url.hash } satisfies DshToStudioMessage, url.origin);
       } else {
         studioEntryHash.current = studioLocation.current && new URL(studioLocation.current).hash;
       }
@@ -379,7 +378,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
 
   function refreshFrame() {
     if (mode === 'preview') return void task(() => showPreview( view.current, true));
-    if (studioFrame) studio.current?.contentWindow?.postMessage({ type: 'cairn:studio-refresh' }, new URL(studioFrame).origin);
+    if (studioFrame) studio.current?.contentWindow?.postMessage({ type: 'cairn:studio-refresh' } satisfies DshToStudioMessage, new URL(studioFrame).origin);
   }
 
   function previewAddress() {
@@ -408,7 +407,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
     let attempted = false;
     const beginComposition = () => { composing.current = true; };
     const endComposition = () => { composing.current = false; };
-    const trackStudio = (event: MessageEvent) => {
+    const trackStudio = (event: MessageEvent<StudioToDshMessage>) => {
       if (event.source !== studio.current?.contentWindow || event.data?.type !== 'cairn:studio-location') return;
       const url = URL.parse(event.data.url);
       if (url?.origin === new URL(studio.current!.src).origin && event.origin === url?.origin) studioLocation.current = url.href;
@@ -442,9 +441,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
         const lost = previous?.studioUrl && previous.studioUrl !== status.studioUrl;
         if (!previous || changed || !previous.ready || lost && !attempted) {
           attempted = true;
-          await task(async () => {
-            if (await showPreview() && !sessionId && connection.current?.studioUrl) setStudioFrame(connection.current.studioUrl);
-          });
+          await task(() => showPreview());
         } else if (status.running) attempted = false;
       } catch (error) { if (mounted) setError((error as Error).message); }
       finally { if (mounted) timer = setTimeout(poll, 1400); }
@@ -480,13 +477,13 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
         await callApi('selection', { sessionId, clear: true });
         if (revision !== scope.current) return;
         syncSelection(null);
-        if (frame) iframe.current?.contentWindow?.postMessage({ type: 'cairn:selection-cleared' }, new URL(frame.url).origin);
+        if (frame) iframe.current?.contentWindow?.postMessage({ type: 'cairn:selection-cleared' } satisfies SelectionFrameMessage, new URL(frame.url).origin);
       })}>×</Button>
     </div>}
     {error && <p role="alert" style={{ margin: 0, overflowWrap: 'anywhere' }}>{error}</p>}
     {frame && <iframe key={frame.studioUrl} ref={iframe} src={frame.url} title="Cairn 预览" style={{ ...embedded, display: mode === 'preview' ? 'block' : 'none' }} />}
     {studioFrame && <iframe ref={studio} src={studioFrame} title="Cairn 工作台" onLoad={() => {
-      studio.current?.contentWindow?.postMessage({ type: 'cairn:studio-connect' }, new URL(studioFrame).origin);
+      studio.current?.contentWindow?.postMessage({ type: 'cairn:studio-connect' } satisfies DshToStudioMessage, new URL(studioFrame).origin);
     }} style={{ ...embedded, display: mode === 'studio' ? 'block' : 'none' }} />}
     {settingsOpen && <Modal open title="Cairn 插件设置" closeLabel="关闭" onClose={() => setSettingsOpen(false)}>
       <CairnConfigPanel getStatus={getStatus} openCairnPreview={() => setSettingsOpen(false)} />
@@ -510,8 +507,9 @@ function CairnHeaderButton({ open }: { open: () => void }) {
 export const inject = ['slots'];
 
 export function apply(ctx: ClientContext) {
+  const currentSession = () => (ctx.get('uiSession') as ClientContext['uiSession'])?.adapter?.current?.getSnapshot().key;
   const getStatus = (discover = false) => callCairnApi<CairnStatusReply>(discover ? 'discover' : 'status', {
-    sessionId: (ctx.get('uiSession') as ClientContext['uiSession'])?.adapter?.current?.getSnapshot().key,
+    sessionId: currentSession(),
   });
 
   const openCairnPreview = () => {
@@ -527,8 +525,20 @@ export function apply(ctx: ClientContext) {
     });
   };
 
-  const shareToComposer = (sessionId: string | undefined, selection: CairnSelection): boolean => {
-    if (!sessionId) return false;
+  ctx.effect(() => {
+    const opened = new Set<string>();
+    const events = new EventSource(`${apiRoute()}/events`);
+    events.onmessage = ({ data }: MessageEvent<string>) => {
+      const { sessionId, action } = JSON.parse(data) as CairnToolEvent;
+      if (sessionId !== currentSession()) return;
+      if (opened.has(sessionId) && action !== 'preview') return;
+      opened.add(sessionId);
+      openCairnPreview();
+    };
+    return () => events.close();
+  }, 'cairn: tool events');
+
+  const shareToComposer = (sessionId: string, selection: CairnSelection): boolean => {
     const sessions = ctx.get('sessions') as ClientContext['sessions'];
     const actx = sessions?.scope(sessionId);
     const input = actx?.get?.('conversation')?.input?.for(actx);
@@ -583,15 +593,6 @@ export function apply(ctx: ClientContext) {
   });
 
   ctx.inject(['slots'], scope => {
-    scope.effect(() => scope.slots!.inject('sidebar.panellist', () => scope.slots!.register({
-      name: 'sidebar.panellist', id: workbenchPanel, order: 20, label: () => workbenchTitle,
-    }, CairnIcon)), 'cairn: global sidebar entry');
-
-    scope.effect(() => scope.slots!.inject('main', () => scope.slots!.register({
-      name: 'main', key: workbenchPanel,
-      inject: () => ({ callApi: callCairnApi, getStatus, shareToComposer }),
-    }, CairnSidebarPane)), 'cairn: main workbench');
-
     const configProps = () => ({
       getStatus,
       openCairnPreview,

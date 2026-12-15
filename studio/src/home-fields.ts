@@ -53,7 +53,6 @@ const pruneWhenEmpty = new Set([
   'copy.homeRecentWriting',
   'copy.homeRecentGames',
   'copy.homeFeaturedAlbums',
-  'copy.gamesTitle',
   'hero',
   'copyright',
   'sections',

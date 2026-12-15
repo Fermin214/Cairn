@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, Camera, FileText, Folder, Gamepad2, MessageSquare, Trash2 } from 'lucide-react';
+import { BookOpen, Camera, FileText, Folder, Gamepad2, MessageSquare } from 'lucide-react';
 import { sectionVisibility } from '@cairn/shared/schemas';
 import { parsePreferences } from '@cairn/shared';
 import type { Section, Site } from '@cairn/shared';

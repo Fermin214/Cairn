@@ -38,10 +38,10 @@ export function publishedMediaUsage(store: ContentStore, key: string) {
 
 export function describeChange(entry: Entry): PendingChange & { kind: Kind } {
   const { kind, key, data } = entry;
-  if (kind === 'now' || kind === 'site' || kind === 'about' || kind === 'projects') return { kind, key, label: pageLabels[kind], draft: false };
+  if (kind === 'now' || kind === 'site' || kind === 'about' || kind === 'projects') return { kind, key, label: pageLabels[kind] };
   const label = 'title' in data ? localize(data.title, 'zh') : 'text' in data ? localize(data.text, 'zh') : data.file;
   const names = { articles: '未命名文章', gallery: '未命名影集', games: '未命名游戏', notes: '无内容动态', media: key };
-  return { kind, key, label: label || names[kind], draft: 'status' in data && data.status === 'draft' };
+  return { kind, key, label: label || names[kind] };
 }
 
 export function validate(store: ContentStore) {

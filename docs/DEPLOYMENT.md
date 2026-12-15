@@ -19,7 +19,7 @@ npm run studio -- init --name 松间 --dir D:\Sites\松间
 npm run studio -- preview
 ```
 
-打开 `preview` 返回的本机地址。它显示草稿，供编辑和点选字段。下次运行 `npm run studio` 会打开同一站点。用 `npm run studio -- preview --stop` 关闭终端启动的预览。
+打开 `preview` 返回的本机地址，以访客视角查看公开内容。要看单篇草稿，在工作台的文章或影集编辑页点击「预览」。下次运行 `npm run studio` 会打开同一站点。用 `npm run studio -- preview --stop` 关闭终端启动的预览。
 
 ## 核对静态部署
 
@@ -30,7 +30,7 @@ Cairn 使用锁定的 `cf` 1.1.0 登录 Cloudflare，工作台通过 Cloudflare 
 3. 在编辑页把准备上线的稿件切为「公开」，需要撤下的稿件切回「草稿」。在概览中核对全站变更后确认发布。首次发布、更换目标或线上版本已被其他工具更新时，需要确认覆盖 Worker。
 4. 发布成功后，Cairn 在内容目录记下各目标的最后一次回执，供下次计算变更和保护仍在线上使用的 R2 文件。
 
-本机访客版屏蔽 Umami 和 Artalk 请求，待上传的 R2 媒体由本机提供，正式产物保留公开地址。直传静态素材单文件上限 25 MiB，超限时换用小文件或使用 R2。
+本机预览屏蔽 Umami 和 Artalk 请求，待上传的 R2 媒体由本机提供，正式产物保留公开地址。直传静态素材单文件上限 25 MiB，超限时换用小文件或使用 R2。
 
 ```powershell
 npm run build

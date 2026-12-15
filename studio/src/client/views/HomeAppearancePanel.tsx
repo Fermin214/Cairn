@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { adjustThemeContrast, defaultColors, safeThemeCss, themeCss, themeKeys, themeSchema, validateTheme } from '@cairn/shared/theme';
+import type { StudioToCanvasMessage } from '@cairn/shared/frame-messages';
 import type { ColorMode, Theme } from '@cairn/shared/theme';
-type ColorKey = typeof themeKeys[number];
 import { api, subscribeWorkspace } from '../api.ts';
 import { useData, useNavigationGuard, useStudio } from '../context.ts';
-import { Button, Check, SaveState, TextField } from './ui.tsx';
-import type { SaveStatus } from './useAutosave.ts';
+import { Button, Check, TextField } from '../components/ui.tsx';
+import type { SaveStatus } from '../components/useAutosave.ts';
 
+type ColorKey = typeof themeKeys[number];
 type Appearance = { theme: Theme; css: string };
 
 const colorLabels: Record<ColorKey, string> = {
@@ -423,25 +424,27 @@ function Editor({
   </section>;
 }
 
-export function AppearanceEditor({
+export function HomeAppearancePanel({
+  hidden,
   mode = 'light',
   onModeChange = () => {},
   hasHero = false,
   onJumpToHero,
   ensureHeroSaved,
-  onPreview,
+  postToCanvas,
   onStatusChange,
 }: {
+  hidden: boolean;
   mode?: ColorMode;
   onModeChange?(mode: ColorMode): void;
   hasHero?: boolean;
   onJumpToHero?(): void;
   ensureHeroSaved?(): Promise<boolean>;
-  onPreview?(css: string): void;
+  postToCanvas(message: StudioToCanvasMessage): void;
   onStatusChange?(status: SaveStatus): void;
 }) {
   const value = useData<Appearance>('/appearance');
-  return value ? (
+  return <div hidden={hidden}>{value && (
     <Editor
       initial={value}
       mode={mode}
@@ -449,8 +452,8 @@ export function AppearanceEditor({
       hasHero={hasHero}
       onJumpToHero={onJumpToHero}
       ensureHeroSaved={ensureHeroSaved}
-      onPreview={onPreview}
+      onPreview={css => postToCanvas({ type: 'cairn:appearance', css })}
       onStatusChange={onStatusChange}
     />
-  ) : null;
+  )}</div>;
 }

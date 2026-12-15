@@ -5,40 +5,61 @@ import { useStudio } from '../context.ts';
 
 export type SaveStatus = 'pending' | 'saved' | 'saving' | 'error';
 
-export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: Entry<K>, previous: Entry<K>) => Entry<K> | undefined = entry => entry,
-  enqueue: (write: () => Promise<boolean>) => Promise<boolean> = write => write(),
-  save?: (entry: Entry<K>, previous: Entry<K>, baseRevision?: string) => Promise<Entry<K>>,
-  incomplete?: (entry: Entry<K>) => boolean,
-  onReload?: (entry: Entry<K>) => void,
-  hasPendingRow?: (entry: Entry<K>, stored: Entry<K>) => boolean) {
+type AutosaveOptions<K extends Kind> = {
+  initial: Entry<K>;
+  prepare?: (entry: Entry<K>, previous: Entry<K>) => Entry<K> | undefined;
+  enqueue?: (write: () => Promise<boolean>) => Promise<boolean>;
+  save?: (entry: Entry<K>, previous: Entry<K>, baseRevision?: string) => Promise<Entry<K>>;
+  incomplete?: (entry: Entry<K>) => boolean;
+  onReload?: (entry: Entry<K>) => void;
+  hasPending?: (entry: Entry<K>, stored: Entry<K>) => boolean;
+};
+
+export function useAutosave<K extends Kind>({
+  initial,
+  prepare = entry => entry,
+  enqueue = write => write(),
+  save,
+  incomplete,
+  onReload,
+  hasPending,
+}: AutosaveOptions<K>) {
   const { notify, refresh } = useStudio();
   const [entry, render] = useState(initial);
   const [status, setStatus] = useState<SaveStatus>('saved');
   const [conflict, setConflict] = useState(false);
-  const current = useRef(initial), committed = useRef(initial), written = useRef(initial);
+  const draft = useRef(initial);
+  const diskEntry = useRef(initial);
+  const lastSent = useRef(initial);
   const task = useRef<Promise<boolean>>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const composing = useRef(false);
   const blocked = useRef(false);
   const changed = () => {
-    const next = current.current, previous = written.current;
+    const next = draft.current;
+    const previous = lastSent.current;
     if (next === previous) return false;
     const bodyChanged = (['zh', 'en'] as const).some(locale => {
-      const text = next.body?.[locale] ?? '', saved = previous.body?.[locale] ?? '';
+      const text = next.body?.[locale] ?? '';
+      const saved = previous.body?.[locale] ?? '';
       return text !== saved && Boolean(text.trim() || saved.trim());
     });
     return bodyChanged || (next.data !== previous.data && JSON.stringify(next.data) !== JSON.stringify(previous.data));
   };
-  const dirty = () => changed() || !!incomplete?.(current.current);
+  const dirty = () => changed() || !!incomplete?.(draft.current);
   function setEntry(update: (previous: Entry<K>) => Entry<K>) {
-    render(current.current = update(current.current));
+    draft.current = update(draft.current);
+    render(draft.current);
     if (!blocked.current) {
       if (changed()) setStatus('pending');
       else if (!task.current) setStatus('saved');
     }
   }
   function replace(next: Entry<K>) {
-    render(current.current = written.current = committed.current = next);
+    draft.current = next;
+    lastSent.current = next;
+    diskEntry.current = next;
+    render(next);
     blocked.current = false;
     setConflict(false);
     setStatus('saved');
@@ -53,7 +74,7 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
     replace(next);
   }
   async function reload() {
-    try { loadDisk(await getEntry<K>(initial.kind as K, committed.current.key)); }
+    try { loadDisk(await getEntry<K>(initial.kind as K, diskEntry.current.key)); }
     catch (error) { notify((error as Error).message, true); }
   }
   function markConflict() {
@@ -67,45 +88,55 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
     if (composing.current) return false;
     if (blocked.current && !overwrite) return leaving && window.confirm('有未保存的修改。放弃并离开？');
     if (changed() || overwrite) {
-      const snapshot = current.current, previous = committed.current;
+      const snapshot = draft.current;
+      const previous = diskEntry.current;
       const input = prepare({ ...snapshot, saved: previous.saved }, previous);
       if (!input) return !leaving || window.confirm('有未填完的内容。放弃并离开？');
       const baseRevision = overwrite ? undefined : previous.revision;
       task.current = enqueue(async () => {
         setStatus('saving');
         try {
-          const stored = await (save ? save(input, previous, baseRevision) : saveEntry<K>({ ...input, key: previous.saved ? previous.key : input.key, baseRevision }));
-          committed.current = stored;
-          written.current = snapshot;
+          const stored = save
+            ? await save(input, previous, baseRevision)
+            : await saveEntry<K>({ ...input, key: previous.saved ? previous.key : input.key, baseRevision });
+          diskEntry.current = stored;
+          lastSent.current = snapshot;
           blocked.current = false;
           setConflict(false);
           const edited = changed();
-          if (!edited && !incomplete?.(current.current) && !hasPendingRow?.(current.current, stored)) replace(stored);
-          else setStatus(edited ? 'pending' : 'saved');
+          if (!edited && !incomplete?.(draft.current) && !hasPending?.(draft.current, stored)) {
+            replace(stored);
+          } else {
+            setStatus(edited ? 'pending' : 'saved');
+          }
           refresh();
           return true;
         } catch (error) {
-          if (error instanceof ApiError && error.code === 'revision_conflict') markConflict();
-          else { setStatus('error'); notify((error as Error).message, true); }
+          if (error instanceof ApiError && error.code === 'revision_conflict') {
+            markConflict();
+          } else {
+            setStatus('error');
+            notify((error as Error).message, true);
+          }
           return false;
         }
       }).finally(() => { task.current = undefined; });
       if (!await task.current) return false;
       if (changed()) return flush(leaving);
     }
-    return !leaving || !incomplete?.(current.current) || window.confirm('有未填完的内容。放弃并离开？');
+    return !leaving || !incomplete?.(draft.current) || window.confirm('有未填完的内容。放弃并离开？');
   }
   const latest = useRef({ flush, dirty });
   latest.current = { flush, dirty };
   useEffect(() => {
     let active = true;
     const unsubscribe = subscribeWorkspace(async event => {
-      if (event.kind !== 'workspace' && (event.kind !== initial.kind || event.key && event.key !== committed.current.key)) return;
-      if (event.revision && event.revision === committed.current.revision) return;
-      if (!committed.current.saved && !committed.current.revision) return;
+      if (event.kind !== 'workspace' && (event.kind !== initial.kind || event.key && event.key !== diskEntry.current.key)) return;
+      if (event.revision && event.revision === diskEntry.current.revision) return;
+      if (!diskEntry.current.saved && !diskEntry.current.revision) return;
       await task.current;
-      const disk = await getEntry<K>(initial.kind as K, committed.current.key).catch(() => undefined);
-      if (!active || !disk || disk.revision === committed.current.revision) return;
+      const disk = await getEntry<K>(initial.kind as K, diskEntry.current.key).catch(() => undefined);
+      if (!active || !disk || disk.revision === diskEntry.current.revision) return;
       if (latest.current.dirty() || composing.current) markConflict();
       else loadDisk(disk);
     });
@@ -122,7 +153,7 @@ export function useAutosave<K extends Kind>(initial: Entry<K>, prepare: (entry: 
     return () => clearTimeout(timer.current);
   }, [entry]);
   return { entry, setEntry, replaceAfter, flush, reload, status, conflict, overwrite: () => flush(false, true),
-    saved: committed.current.saved, lastSaved: () => committed.current.saved ? committed.current : undefined,
+    saved: diskEntry.current.saved, lastSaved: () => diskEntry.current.saved ? diskEntry.current : undefined,
     composition: {
       onCompositionStart: () => { composing.current = true; },
       onCompositionEnd: () => { composing.current = false; schedule(); },

@@ -5,6 +5,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./icons": "./src/icons.ts",
+    "./frame-messages": "./src/frame-messages.ts",
     "./markdown": "./src/markdown.ts",
     "./signal": "./src/signal.ts",
     "./theme": "./src/theme.ts",

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
 import { visit } from 'unist-util-visit';
 import { z } from 'zod';
@@ -11,8 +11,7 @@ import { importMoerise, moeriseConfigured, moeriseNotes, translate } from './ext
 import { integrations, overviewStats, sitePulse, testIntegration } from './insights.ts';
 import { obsidianVaultRoot, readSettings, saveSettings, settingsSchema } from './local-settings.ts';
 import { MediaLibrary, mediaFile, r2Client } from './media.ts';
-import { importObsidian } from './obsidian.ts';
-import type { ImportFile } from './obsidian.ts';
+import type { ImportFile } from './migration.ts';
 import { importNotePath, ObsidianMigration, portablePath, vaultFiles } from './migration.ts';
 import { readPreferences, savePreferences } from './preferences.ts';
 import { CloudflareClient } from './cloudflare.ts';
@@ -176,12 +175,11 @@ export class CairnCore {
       const plan = read(() => planPublish(store), undefined);
       for (const issue of plan?.issues ?? []) if (!issues.includes(issue)) issues.push(issue);
       const changes = plan?.changes ?? [];
-      const changeKeys = new Set(changes.map(change => change.key));
       const pending: PendingChange[] = plan?.last ? changes.map(change => {
         const [kind, key] = change.key.split('/');
         const parsed = kinds.safeParse(kind);
         return { kind: parsed.data ?? 'file', key: parsed.success ? key : change.key,
-          label: change.label, draft: false, deleted: change.action === 'remove' };
+          label: change.label, deleted: change.action === 'remove' };
       }) : [];
       let config: ReturnType<typeof readSettings> = {};
       try { config = readSettings(store.root); } catch (error) { issues.push(validationMessage(error, store.root) ?? (error as Error).message); }
@@ -204,13 +202,12 @@ export class CairnCore {
       for (const entry of [...entries, aboutEntry, projectsEntry, nowEntry]) {
         if (!entry || entry.kind === 'media' || !entry.saved || (entry.kind === 'now' && !entry.data.length) ||
           ((entry.kind === 'about' || entry.kind === 'projects') && !Object.values(entry.body ?? {}).some(body => markdownBody(body).trim()))) continue;
-        const { kind, key, label, draft } = describeChange(entry);
+        const { kind, key, label } = describeChange(entry);
         const files = store.files(kind, key);
         if (kind === 'now') files.push('site.json');
         const updatedAt = Math.max(...files.map(file => statSync(store.path(file), { throwIfNoEntry: false })?.mtimeMs ?? 0));
         if (entry.kind === 'gallery') albumDates.set(key, entry.data.date ?? new Date(updatedAt).toISOString());
-        const isOnline = !!plan?.last && publication?.publicEntries.has(`${kind}/${key}`) && !changeKeys.has(`${kind}/${key}`);
-        const status: 'draft' | 'local' | 'published' = draft ? 'draft' : isOnline ? 'published' : 'local';
+        const status = entry.data && 'status' in entry.data && entry.data.status === 'draft' ? 'draft' : 'published';
         recent.push({ kind, key, label: kind === 'now' ? '首页近况' : label, status, updatedAt });
       }
       recent.sort((a, b) => b.updatedAt - a.updatedAt);
@@ -334,14 +331,10 @@ export class CairnCore {
     return saved;
   }
 
-  async delete(kindValue: string, key: string, body?: unknown) {
-    const { store, library } = this;
-    const kind = z.enum(collections).parse(kindValue);
-    if (kind === 'media') {
-      if (this.isPublishing) throw new StudioError(409, '请在发布完成后删除媒体');
-      const { referencesRemovedOnline } = z.object({ referencesRemovedOnline: z.boolean().optional() }).parse(body ?? {});
-      await library.remove(key, this.settings().r2, referencesRemovedOnline);
-    } else withEditLock(store.root, () => {
+  async delete(kindValue: string, key: string) {
+    const { store } = this;
+    const kind = z.enum(['articles', 'gallery', 'games', 'notes']).parse(kindValue);
+    withEditLock(store.root, () => {
       const entry = store.get(kind, key);
       if (!entry) throw new StudioError(404, '找不到内容');
       const references = linkedWorks(store, entry);
@@ -409,10 +402,6 @@ export class CairnCore {
     return library.removeRemote(objectKey, this.settings().r2);
   }
 
-  mediaReferences(id: string) {
-    return this.store.mediaReferences(id);
-  }
-
   importMediaFile(body: unknown) {
     const { path } = z.object({ path: z.string().min(1) }).parse(body);
     const relative = path.replaceAll('\\', '/');
@@ -441,13 +430,6 @@ export class CairnCore {
     }
     if (!result.imported.length && !result.failed.length) throw new StudioError(400, '请选择文件');
     if (result.imported.length) await this.notifyChange('media');
-    return result;
-  }
-
-  async importObsidian(files: ImportFile[]) {
-    const { store, library } = this;
-    const result = await withEditLock(store.root, () => importObsidian(files, library, this.settings()));
-    await this.notifyChange('articles');
     return result;
   }
 
@@ -545,10 +527,6 @@ export class CairnCore {
     return result;
   }
 
-  saveSettings(body: unknown) {
-    return saveSettings(this.store.root, body);
-  }
-
   saveObsidianSetting(body: unknown) {
     const { store } = this;
     const { obsidianDirectory } = z.object({ obsidianDirectory: z.string().trim().optional() }).parse(body);
@@ -588,24 +566,6 @@ export class CairnCore {
     return result;
   }
 
-  async saveAllSettings(body: unknown) {
-    const { store } = this;
-    const { site, local } = z.object({ site: saveSchema, local: settingsSchema }).parse(body);
-    const result = withEditLock(store.root, () => {
-      const path = store.path('site.json');
-      const previous = existsSync(path) ? readFileSync(path) : undefined;
-      const entry = store.save('site', 'index', site);
-      try { return { site: entry, local: saveSettings(store.root, local) }; }
-      catch (error) {
-        if (previous) writeFileSync(path, previous);
-        else rmSync(path, { force: true });
-        throw error;
-      }
-    });
-    await this.notifyChange('site', 'index', result.site.revision);
-    return result;
-  }
-
   async reassignCategories(body: unknown) {
     const { store } = this;
     const { site, moves, field } = z.object({ site: saveSchema, field: z.enum(['articleCategories', 'albumCategories']).optional(), moves: z.record(z.string(), z.record(z.string(), z.string())) }).parse(body);
@@ -628,20 +588,6 @@ export class CairnCore {
 
   appearance() {
     return appearance(this.store);
-  }
-
-  async saveAppearance(body: unknown) {
-    const { store } = this;
-    const input = z.object({ theme: themeSchema, css: z.string().optional() }).parse(body);
-    const current = appearance(store);
-    const nextTheme = {
-      ...input.theme,
-      ...(input.css === undefined && input.theme.customCss === undefined && current.theme.customCss !== undefined
-        ? { customCss: current.theme.customCss } : {}),
-    };
-    const saved = withEditLock(store.root, () => saveAppearance(store, { theme: nextTheme, css: input.css ?? current.css }));
-    await this.notifyChange('theme');
-    return saved;
   }
 
   async patchAppearance(body: unknown) {

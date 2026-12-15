@@ -38,7 +38,7 @@ export function useWritingProperties(title: string) {
 }
 
 export function useWritingEntry<K extends 'articles' | 'gallery' | 'projects' | 'about'>(initial: Entry<K>, prepare?: (entry: Entry<K>, previous: Entry<K>) => Entry<K> | undefined) {
-  const state = useAutosave<K>(initial, prepare);
+  const state = useAutosave<K>({ initial, prepare });
   const uploads = useWritingUploads();
   const { navigate, refresh, notify } = useStudio();
   useEffect(() => {

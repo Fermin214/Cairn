@@ -68,7 +68,7 @@ export class ContentStore {
     if (!this.cached) return;
     const [top, name] = file?.split('/') ?? [];
     if (file === '.cairn/preferences.md') return 'preferences';
-    if (top?.startsWith('.') || top === 'writing' || top === 'node_modules') return;
+    if (top?.startsWith('.') || top === 'node_modules') return;
     let kind: WorkspaceEvent['kind'] = 'workspace';
     if (!top) {
       this.entries.clear();
@@ -281,8 +281,6 @@ export class ContentStore {
     });
   }
 
-  mediaReferences(id: string) { return this.mediaReferenceLocations(id).map(item => item.label); }
-
   mediaReferenceLocations(id: string, references = this.references()) {
     const locations = new Map<string, MediaReference>();
     for (const [path, ids] of references) {
@@ -306,18 +304,6 @@ export class ContentStore {
     return [...locations.values()];
   }
 
-  referencedMedia(kind: Kind, key: string, references: ReturnType<ContentStore['references']>, media: ReadonlyMap<string, Entry<'media'>>) {
-    const items = new Set<Entry<'media'>>();
-    for (const path of this.files(kind, key)) {
-      for (const id of references.get(path) ?? []) {
-        const entry = media.get(id);
-        if (!entry) continue;
-        items.add(entry);
-      }
-    }
-    return items;
-  }
-
   references(): Map<string, Set<string>> {
     return this.remember('references', () => this.scanReferences());
   }
@@ -329,7 +315,7 @@ export class ContentStore {
     const byFile = new Map(media.map(item => [item.file, item]));
     const visit = (directory: string) => {
       for (const file of list(directory)) {
-        if (file.name.startsWith('.') || file.name === 'node_modules' || (directory === this.root && ['assets', 'projects', 'writing'].includes(file.name))) continue;
+        if (file.name.startsWith('.') || file.name === 'node_modules' || (directory === this.root && file.name === 'assets')) continue;
         const path = join(directory, file.name);
         if (file.isDirectory()) { visit(path); continue; }
         if (!file.isFile() || !/\.(json|md)$/i.test(file.name)) continue;

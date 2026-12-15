@@ -23,7 +23,7 @@ function NoteEditor({ initial, close, quick = false }: { initial: Entry<'notes'>
     const image = entry.data.image && { ...entry.data.image, title: optionalText(entry.data.image.title) ?? {} };
     return { ...entry, data: { ...entry.data, status: entry.data.status, text: text ?? {}, image } };
   };
-  const pending = useAutosave(initial, value => quick ? undefined : prepare(value));
+  const pending = useAutosave({ initial, prepare: value => quick ? undefined : prepare(value) });
   const { entry, setEntry } = pending;
   const media = useEntries('media');
   const { notify, bilingual, refresh } = useStudio();

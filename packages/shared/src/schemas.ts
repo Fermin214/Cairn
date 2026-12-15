@@ -17,19 +17,16 @@ const publication = z.enum(['draft', 'published']).default('published');
 const categoryId = id.refine(value => value !== 'all', 'all is reserved for the category filter');
 const albumCategory = z.object({ id: categoryId, label: localized });
 const uniqueCategories = (values: { id: string }[]) => new Set(values.map(category => category.id)).size === values.length;
-export const sectionKeys = ['writing', 'games', 'gallery', 'notes', 'projects', 'about'] as const;
+const sectionKeys = ['writing', 'games', 'gallery', 'notes', 'projects', 'about'] as const;
 export type Section = typeof sectionKeys[number];
-export const navPositions = ['header', 'footer'] as const;
+const navPositions = ['header', 'footer'] as const;
 export type NavPosition = typeof navPositions[number];
-export const movableNavSections = ['projects', 'about'] as const;
-export type MovableNavSection = typeof movableNavSections[number];
 const sectionOptions = z.object({ public: z.boolean().optional(), nav: z.boolean().optional(), label: localized.optional() });
 const movableSectionOptions = sectionOptions.extend({ navPosition: z.enum(navPositions).optional() });
-export const homeBlocks = ['intro', 'now', 'writing', 'gallery', 'games'] as const;
 export const homeContentBlocks = ['writing', 'games', 'gallery'] as const;
 export type HomeContentBlock = typeof homeContentBlocks[number];
-const homeBlock = z.object({ key: z.enum(homeBlocks), limit: z.number().int().min(1).max(20).optional() });
-export const heroSizes = ['compact', 'standard', 'large'] as const;
+const homeBlock = z.object({ key: z.enum(homeContentBlocks), limit: z.number().int().min(1).max(20).optional() });
+const heroSizes = ['compact', 'standard', 'large'] as const;
 export type HeroSize = typeof heroSizes[number];
 const heroImage = z.object({ mediaId: id, alt: localized.optional(), x: z.number().min(0).max(100).default(50), y: z.number().min(0).max(100).default(50) });
 
@@ -41,12 +38,9 @@ export function resolveHomeConfig(site: Pick<Site, 'home' | 'sections'>) {
   ];
   const home = site.home;
   const cardOnly = home?.mode === 'card';
-  const showNow = home?.showNow ?? (home?.mode === 'manual' ? home.blocks.some(block => block.key === 'now') : true);
+  const showNow = home?.showNow ?? true;
   const blocks = home?.mode === 'manual'
-    ? home.blocks
-      .filter((block): block is { key: HomeContentBlock; limit?: number } =>
-        block.key === 'writing' || block.key === 'games' || block.key === 'gallery')
-      .map(block => ({ key: block.key, limit: block.limit ?? defaults.find(item => item.key === block.key)!.limit }))
+    ? home.blocks.map(block => ({ key: block.key, limit: block.limit ?? defaults.find(item => item.key === block.key)!.limit }))
     : defaults.filter(block => sectionVisibility(site, block.key).public);
   return { cardOnly, showNow, blocks };
 }
@@ -204,7 +198,6 @@ export const mediaSchema = z.object({
   duration: z.number().positive().optional(),
 }).refine(item => item.kind !== 'video' || !!item.posterMediaId && !!item.duration, '视频需要封面与时长');
 
-export const aboutSchema = localized;
 export type Site = z.infer<typeof siteSchema>;
 export type AlbumCategory = z.infer<typeof albumCategory>;
 export type Article = z.infer<typeof articleSchema>;

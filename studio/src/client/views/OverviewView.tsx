@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import type { Kind, PendingChange, PublishProgress, Pulse } from '../../contracts.ts';
-import { api, mediaUrl } from '../api.ts';
+import { api, mediaUrl, switchWorkspace } from '../api.ts';
 import { useStudio } from '../context.ts';
 import { Publication } from '../components/EntryControls.tsx';
 import { Button, Header } from '../components/ui.tsx';
@@ -74,7 +74,7 @@ export function OverviewView() {
         {item.kind === 'media' && !item.deleted && <img className="pending-media-thumb" src={`${mediaUrl(item.key)}?poster=1`} loading="lazy" alt="" />}
         <span>{item.label}</span>
       </div>
-      <span className="meta">{kinds[item.kind]}{item.deleted ? ' · 删除' : item.draft ? ' · 草稿' : ''}{item.mediaCount ? ` · 含 ${item.mediaCount} 项媒体` : ''}</span>
+      <span className="meta">{kinds[item.kind]}{item.deleted && ' · 删除'}</span>
     </li>;
   }
 
@@ -88,7 +88,7 @@ export function OverviewView() {
           <Button primary disabled={initBusy} onClick={async () => {
             setInitBusy(true);
             try {
-              const result = await api<{ workspaceId: string }>('/workspace/switch', 'POST', { directory: overview.contentDirectory, mode: 'empty', name: '我的站点', bilingual: true });
+              const result = await switchWorkspace({ directory: overview.contentDirectory, site: { name: '我的站点', bilingual: true } });
               await reloadWorkspace(result.workspaceId);
             } catch (error) {
               notify((error as Error).message, true);

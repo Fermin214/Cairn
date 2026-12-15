@@ -25,7 +25,7 @@ export function useEntryAction() {
     busy,
     save: <K extends Kind>(entry: SaveEntry<K>, success: (value: Entry<K>) => void) =>
       perform(() => saveEntry<K>(entry), success, '已保存'),
-    remove: (entry: Entry, success: () => void, referencesRemovedOnline?: boolean) => perform(() =>
-      api(entryPath(entry.kind, entry.key), 'DELETE', referencesRemovedOnline ? { referencesRemovedOnline } : undefined), success, '已删除'),
+    remove: (entry: Entry, success: () => void) => perform(() =>
+      api(entryPath(entry.kind, entry.key), 'DELETE'), success, '已删除'),
   };
 }

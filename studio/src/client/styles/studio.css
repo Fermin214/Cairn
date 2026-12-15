@@ -139,7 +139,6 @@ input[type="checkbox"] { inline-size: 16px; block-size: 16px; flex: none; accent
 .back { padding-inline: 0; margin-bottom: 5px; }
 .back:hover:not(:disabled) { background: transparent; text-decoration: underline; }
 .meta { color: var(--ink-faint); font-variant-numeric: tabular-nums; }
-.status-published { color: var(--accent); }
 .empty { color: var(--ink-muted); padding: 25px 0; }
 .align-start { justify-self: start; align-self: start; }
 
@@ -296,7 +295,6 @@ dialog form > p, dialog form > .check { margin-bottom: 11px; }
 .toast { display: flex; align-items: start; gap: 9px; padding: 7px 7px 7px 13px; min-width: 0; border: 1px solid var(--accent); border-radius: var(--radius-md); background: var(--bg); }
 .toast > span { max-height: 33dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding-block: 5px; }
 dialog .toast { position: sticky; margin-top: 12px; inset: auto 0 0; max-width: none; }
-.missing-list { margin-bottom: 16px; padding-bottom: 8px; }
 
 @media (max-width: 1120px) {
   :root { --sidebar-width: 195px; }
@@ -521,10 +519,7 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
   .social-edit-row > .button { grid-column: 3; grid-row: 1; }
 }
 
-.publish-choice { display: flex; align-items: flex-start; gap: 12px; padding: 8px 0; cursor: pointer; }
-.publish-choice input { margin-top: 5px; flex: none; }
-.publish-impact { display: block; }
-.publish-address, .publish-routes { overflow-wrap: anywhere; }
+.publish-address { overflow-wrap: anywhere; }
 .appearance-details > .form-stack { margin-block-start: 14px; }
 .home-block-row { padding-block: 8px; }
 .field-error { color: var(--ink); white-space: pre-line; }
@@ -534,8 +529,6 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 
 .publication-dialog .publish-list { max-block-size: min(48dvh, 420px); overflow: auto; }
 .hero-fields input[type="range"] { accent-color: var(--accent); }
-.publication-diff { margin-inline-start: 26px; }
-.publication-diff pre { white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 200px; overflow: auto; }
 
 :root { scrollbar-width: thin; scrollbar-color: var(--ink-faint) var(--bg); }
 @media (min-width: 841px) and (max-width: 1600px) {
@@ -668,8 +661,6 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .home-editor .link-edit-row + .link-edit-row { border: 0; padding-block-start: var(--form-label-gap); }
 .home-editor [hidden], .home-inspector[hidden] { display: none; }
 .inspector-divider { border-top: 1px solid var(--ink-ghost); padding-top: 16px; }
-.inspector-fold summary { font-weight: 500; color: var(--ink); padding: 4px 0; }
-.inspector-fold .fold-body { margin-top: 14px; }
 .focal-sliders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .home-block-name { flex: 1; min-width: 0; }
 .structure-nav-list { display: grid; gap: 12px; }
@@ -773,9 +764,6 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .row-with-delete > .check:has(input[aria-label]) { justify-self: start; }
 
 @media (max-width: 640px) {
-  .pref-add { grid-template-columns: minmax(0, 1fr); }
-  .pref-add > .button { justify-self: start; }
-  .pref-suggestion { flex-direction: column; align-items: stretch; }
 }
 
 /* Obsidian 导入与 Cloudflare 发布 */
@@ -812,7 +800,6 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .copyright-year-input { max-inline-size: 140px; }
 .hero-size-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .site-missing-card { max-inline-size: 540px; }
-.publish-url-preview { font-family: var(--font-mono); font-size: var(--text-ui); color: var(--ink-muted); overflow-wrap: anywhere; }
 .contrast-advisory { padding-top: 8px; border-top: 1px solid var(--ink-ghost); gap: 8px; }
 .contrast-advisory-list { margin: 8px 0 0; padding-inline-start: 18px; display: grid; gap: 4px; }
 .publish-progress { display: grid; gap: 6px; }

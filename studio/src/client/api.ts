@@ -1,12 +1,12 @@
-import type { Entry, Kind, MediaImportResult, SaveEntry, WorkspaceEvent } from '../contracts.ts';
+import type { Entry, Kind, MediaImportResult, SaveEntry, WorkspaceEvent, WorkspaceSwitchInput } from '../contracts.ts';
 import { workspaceHeader } from '../contracts.ts';
 
 if (typeof window !== 'undefined' && window.parent !== window) {
   let parentOrigin: string | undefined;
   const sendLocation = () => {
-    if (parentOrigin) window.parent.postMessage({ type: 'cairn:studio-location', url: location.href }, parentOrigin);
+    if (parentOrigin) window.parent.postMessage({ type: 'cairn:studio-location', url: location.href } satisfies StudioToDshMessage, parentOrigin);
   };
-  window.addEventListener('message', event => {
+  window.addEventListener('message', (event: MessageEvent<DshToStudioMessage>) => {
     if (event.source !== window.parent || event.origin === 'null') return;
     if (event.data?.type === 'cairn:studio-connect') {
       parentOrigin = event.origin;
@@ -68,6 +68,7 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, keepa
 }
 
 export const entryPath = (kind: Kind, key = 'index') => `/entities/${kind}/${encodeURIComponent(key)}`;
+export const switchWorkspace = (input: WorkspaceSwitchInput) => api<{ directory: string; workspaceId: string }>('/workspace/switch', 'POST', input);
 export const getEntry = <K extends Kind>(kind: K, key?: string) => api<Entry<K>>(entryPath(kind, key));
 export function saveEntry<K extends Kind>(entry: SaveEntry<K>) {
   const { kind, key, data, body, baseRevision, revision } = entry as SaveEntry<Kind> & { revision?: string };
@@ -90,3 +91,4 @@ export async function importSingleMedia(file: File) {
   if (failed.length) throw new Error(failed[0].message);
   return imported[0].entry.data;
 }
+import type { DshToStudioMessage, StudioToDshMessage } from '@cairn/shared/frame-messages';

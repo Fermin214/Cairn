@@ -1,7 +1,7 @@
 ---
 import type { Locale } from '@cairn/shared';
 import { translated } from '../lib/i18n.ts';
-const { locale, route = '' } = Astro.props as { locale: Locale; route?: string };
+const { locale, route = '', studioCanvas } = Astro.props as { locale: Locale; route?: string; studioCanvas: boolean };
 const label = (zh: string, en: string) => translated(locale, zh, en);
 ---
 <style is:inline>
@@ -116,7 +116,7 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
   html.cairn-picking [data-cairn-field]:is(:hover, :focus-visible),
   html.cairn-picking [data-cairn-selected] { outline: 2px solid var(--accent); outline-offset: 5px; }
 </style>
-<div class="cairn-selection" role="toolbar" {...({ focusgroup: 'toolbar wrap' } as Record<string, string>)} aria-label={label('页面选区工具条', 'Page selection toolbar')}>
+<div class="cairn-selection" data-locale={locale} data-route={route} data-studio-canvas={studioCanvas ? '1' : undefined} role="toolbar" {...({ focusgroup: 'toolbar wrap' } as Record<string, string>)} aria-label={label('页面选区工具条', 'Page selection toolbar')}>
   <button type="button" id="cairnPick" aria-pressed="false">{label('点选内容', 'Select content')}</button>
   <span id="cairnPickSep" class="cairn-sep" aria-hidden="true" hidden></span>
   <span id="cairnPickedLabel" class="cairn-picked-label" hidden></span>
@@ -124,183 +124,13 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
   <span id="cairnShareFeedback" class="cairn-share-feedback" aria-hidden="true" hidden>{label('已交给助手', 'Shared')}</span>
   <p id="cairnSelectionStatus" role="status" class="cairn-selection-sr"></p>
 </div>
-<script is:inline type="module">
-  const events = new EventSource('/__cairn_events');
-  events.addEventListener('selection-cleared', event => {
-    window.dispatchEvent(new CustomEvent('cairn:selection-cleared', { detail: JSON.parse(event.data) }));
-  });
-  const scrollKey = 'cairn-preview-scroll';
-  const stored = sessionStorage.getItem(scrollKey);
-  if (stored) {
-    sessionStorage.removeItem(scrollKey);
-    const { url, x, y } = JSON.parse(stored);
-    if (url === location.href) {
-      await document.fonts.ready;
-      requestAnimationFrame(() => scrollTo(x, y));
-    }
+<script>
+  import { initStudioCanvas } from './studio-canvas.ts';
+  import { initEditSelection } from './edit-selection.ts';
+
+  const bar = document.querySelector<HTMLElement>('.cairn-selection');
+  if (bar) {
+    if (bar.dataset.studioCanvas === '1') initStudioCanvas();
+    initEditSelection(bar);
   }
-  const scrollTarget = Number(sessionStorage.getItem('cairn-pending-scroll') ?? new URLSearchParams(location.hash.slice(1)).get('cairn-scroll'));
-  if (Number.isFinite(scrollTarget) && scrollTarget > 0) {
-    sessionStorage.removeItem('cairn-pending-scroll');
-    await document.fonts.ready;
-    requestAnimationFrame(() => scrollTo(0, scrollTarget));
-  }
-  if (!document.documentElement.classList.contains('cairn-canvas')) {
-    let reloading = false;
-    const reloadKeepingScroll = () => {
-      if (reloading) return;
-      reloading = true;
-      sessionStorage.setItem(scrollKey, JSON.stringify({ url: location.href, x: scrollX, y: scrollY }));
-      location.reload();
-    };
-    events.addEventListener('content-changed', reloadKeepingScroll);
-  } else events.addEventListener('content-changed', () => window.dispatchEvent(new Event('cairn:content-changed')));
-</script>
-<script is:inline define:vars={{ pageMeta: { locale, route }, messages: {
-  sep: locale === 'en' ? ': ' : '：',
-  picked: label('已选中', 'Selected'),
-  shareVerb: label('交给助手', 'Share'),
-  shared: label('已交给助手', 'Shared'),
-  cleared: label('已清除分享的选区', 'Shared selection cleared'),
-  failed: label('选区未送达，请刷新预览后重试。', 'Could not deliver selection. Refresh the preview and try again.'),
-} }}>
-  const bar = document.querySelector('.cairn-selection');
-  const pick = document.querySelector('#cairnPick');
-  const pickSep = document.querySelector('#cairnPickSep');
-  const pickedLabel = document.querySelector('#cairnPickedLabel');
-  const share = document.querySelector('#cairnShare');
-  const feedback = document.querySelector('#cairnShareFeedback');
-  const status = document.querySelector('#cairnSelectionStatus');
-  const fields = [...document.querySelectorAll('[data-cairn-field]')];
-  let composing = false;
-  document.addEventListener('compositionstart', () => { composing = true; }, true);
-  document.addEventListener('compositionend', () => { composing = false; }, true);
-
-  if (!('focusGroup' in HTMLElement.prototype) && bar) {
-    const controls = () => [...bar.querySelectorAll('button, a')].filter(el => !el.hidden && !el.closest('[hidden]'));
-    bar.addEventListener('keydown', event => {
-      const items = controls();
-      const index = items.indexOf(document.activeElement);
-      if (index < 0) return;
-      const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : event.key === 'Home' ? -index : event.key === 'End' ? items.length - 1 - index : 0;
-      if (!step && event.key !== 'Home' && event.key !== 'End') return;
-      event.preventDefault();
-      items[(index + step + items.length) % items.length]?.focus();
-    });
-  }
-
-  const hashParams = new URLSearchParams(location.hash.slice(1));
-  const pendingScroll = hashParams.get('cairn-scroll');
-  if (pendingScroll) sessionStorage.setItem('cairn-pending-scroll', pendingScroll);
-  let key = hashParams.get('cairn-session');
-  if (key) {
-    sessionStorage.setItem('cairn-session', key);
-    history.replaceState(null, '', location.pathname + location.search);
-  } else {
-    key = sessionStorage.getItem('cairn-session') || 'local';
-    if (key !== 'local') sessionStorage.setItem('cairn-session', key);
-    if (pendingScroll) history.replaceState(null, '', location.pathname + location.search);
-  }
-  const canShare = key !== 'sidebar';
-
-  function labelForLocale(entry, fallback) {
-    if (!entry) return '';
-    if (typeof entry === 'string') return entry;
-    return entry.labels?.[pageMeta.locale] || entry.label || fallback || '';
-  }
-
-  let feedbackTimer;
-  const handleExternalClear = detail => {
-    if (!detail?.session || detail.session === key) {
-      feedback.hidden = true;
-      status.textContent = messages.cleared;
-    }
-  };
-  window.addEventListener('cairn:selection-cleared', event => handleExternalClear(event.detail));
-  window.addEventListener('message', event => {
-    if (event.data?.type === 'cairn:selection-cleared') handleExternalClear(event.data);
-  });
-
-  const send = data => fetch('/__cairn_selection', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ session: key, route: pageMeta.route, locale: pageMeta.locale, scrollY: Math.round(scrollY), ...data }),
-  });
-
-  if (!document.documentElement.classList.contains('cairn-canvas')) {
-    let navTimer;
-    const reportNav = () => {
-      clearTimeout(navTimer);
-      navTimer = setTimeout(() => { void send({}).catch(() => {}); }, 250);
-    };
-    window.addEventListener('scroll', reportNav, { passive: true });
-    reportNav();
-  }
-
-  let selected;
-  function toggle(active) {
-    pick.setAttribute('aria-pressed', String(active));
-    document.documentElement.classList.toggle('cairn-picking', active);
-    if (active) feedback.hidden = true;
-    for (const field of fields) if (field.tagName !== 'A') {
-      if (active) field.tabIndex = 0;
-      else field.removeAttribute('tabindex');
-    }
-    if (!active) {
-      selected?.removeAttribute('data-cairn-selected');
-      selected = undefined;
-      pickSep.hidden = true;
-      pickedLabel.hidden = true;
-      pickedLabel.textContent = '';
-      pickedLabel.removeAttribute('title');
-      share.hidden = true;
-    }
-  }
-
-  pick.addEventListener('click', () => toggle(pick.getAttribute('aria-pressed') === 'false'));
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && pick.getAttribute('aria-pressed') === 'true') { toggle(false); pick.focus(); }
-    if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('[data-cairn-field]:not(a)') && pick.getAttribute('aria-pressed') === 'true') {
-      event.preventDefault(); event.target.click();
-    }
-  });
-  document.addEventListener('click', event => {
-    const field = event.target.closest?.('[data-cairn-field]');
-    if (!field || pick.getAttribute('aria-pressed') !== 'true') return;
-    event.preventDefault(); event.stopPropagation();
-    selected?.removeAttribute('data-cairn-selected');
-    selected = field;
-    selected.setAttribute('data-cairn-selected', '');
-    const parsed = JSON.parse(field.dataset.cairnField);
-    const label = labelForLocale(parsed, field.textContent?.trim().slice(0, 24) || messages.picked);
-    pickSep.hidden = false;
-    pickedLabel.textContent = label;
-    pickedLabel.title = label;
-    pickedLabel.hidden = false;
-    share.textContent = messages.shareVerb;
-    share.hidden = !canShare;
-    status.textContent = `${messages.picked} ${label}`;
-    if (canShare) share.focus({ preventScroll: true });
-  }, true);
-  share.addEventListener('click', async () => {
-    if (!canShare || composing) return;
-    const field = selected;
-    if (!field) return;
-    try {
-      if (selected !== field) return;
-      const payload = JSON.parse(field.dataset.cairnField);
-      const response = await send({ target: payload.target, excerpt: field.textContent?.trim().slice(0, 300) || '' });
-      if (response.ok) {
-        const label = labelForLocale(payload, field.textContent?.trim().slice(0, 24) || '');
-        feedback.hidden = false;
-        clearTimeout(feedbackTimer);
-        feedbackTimer = setTimeout(() => { feedback.hidden = true; }, 1200);
-        status.textContent = `${messages.shared}${messages.sep}${label}`;
-        toggle(false);
-        pick.focus({ preventScroll: true });
-      } else {
-        status.textContent = messages.failed;
-      }
-    } catch { status.textContent = messages.failed; }
-  });
 </script>

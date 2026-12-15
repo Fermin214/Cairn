@@ -4,7 +4,7 @@ import { z } from 'zod';
 export const themeModes = ['light', 'dark'] as const;
 export const themeKeys = ['bg', 'surface', 'ink', 'ink-secondary', 'ink-muted', 'ink-faint', 'accent'] as const;
 export type ColorMode = typeof themeModes[number];
-export type ThemeColors = Record<typeof themeKeys[number], string>;
+type ThemeColors = Record<typeof themeKeys[number], string>;
 const rgb = converter('rgb');
 const oklch = converter('oklch');
 const color = z.string().refine(value => !!parse(value), '请输入有效的 CSS 颜色');

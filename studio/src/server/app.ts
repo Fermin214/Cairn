@@ -19,7 +19,7 @@ import type { CloudflareAccount } from '../contracts.ts';
 import { StudioError } from './fs-utils.ts';
 import { privateDirectory } from './local-settings.ts';
 import { hasFfmpeg } from './media.ts';
-import type { ImportFile } from './obsidian.ts';
+import type { ImportFile } from './migration.ts';
 import { validationMessage } from './validation.ts';
 import { initializeWorkspace, inspectWorkspace, pickDirectory, saveWorkspaceDirectory, switchInput, workspaceInput } from './workspace.ts';
 
@@ -119,9 +119,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
     if (origin && origin !== `http://${host}`) throw new StudioError(403, '请求须来自工作台');
     if (request.headers.authorization !== undefined) {
       if (!connection || request.headers.authorization !== `Bearer ${connection.token}` ||
-        !request.routeOptions.config?.assistant ||
-        (request.method === 'DELETE' && request.routeOptions.url === '/api/entities/:kind/:key' &&
-          (request.params as { kind?: string })?.kind === 'media')) {
+        !request.routeOptions.config?.assistant) {
         throw new StudioError(403, '助手无权调用此接口，或站点连接已失效');
       }
       return;
@@ -184,16 +182,14 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.put<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key', assistant, request => core.save(request.params.kind, request.params.key, request.body));
   app.post<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key/rename', assistant, request => core.rename(request.params.kind, request.params.key, request.body));
   app.patch('/api/home', assistant, request => core.saveHome(request.body));
-  app.delete<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key', assistant, request => core.delete(request.params.kind, request.params.key, request.body));
+  app.delete<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key', assistant, request => core.delete(request.params.kind, request.params.key));
   app.put<{ Params: { kind: string } }>('/api/order/:kind', assistant, request => core.reorder(request.params.kind, request.body));
   app.get('/api/media/referenced', assistant, () => core.referencedMedia());
   app.get<{ Params: { id: string } }>('/api/media/:id/locations', assistant, request => core.mediaLocations(request.params.id));
   app.post('/api/media/remove-local', assistant, request => core.removeLocalMedia(request.body));
   app.get('/api/media/remote', () => core.remoteMedia());
   app.delete('/api/media/remote', request => core.deleteRemoteMedia(request.body));
-  app.get<{ Params: { id: string } }>('/api/media/:id/references', assistant, request => core.mediaReferences(request.params.id));
   app.post('/api/media/import', assistant, request => request.isMultipart() ? core.importMedia(mediaUploads(request)) : core.importMediaFile(request.body));
-  app.post('/api/obsidian/import', assistant, async request => core.importObsidian(await uploaded(request)));
   app.get('/api/obsidian/paths', assistant, () => core.notePaths());
   app.post('/api/obsidian/scan', assistant, async request => {
     if (!request.isMultipart()) return core.scanNotes(request.body);
@@ -218,15 +214,12 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.get('/api/preferences', assistant, () => core.preferences());
   app.put('/api/preferences', assistant, request => core.savePreferences(request.body));
   app.get('/api/settings', () => core.settings());
-  app.put('/api/settings', request => core.saveSettings(request.body));
   app.put('/api/settings/obsidian', request => core.saveObsidianSetting(request.body));
   app.patch('/api/settings/site', request => core.saveSiteSettings(request.body));
   app.patch('/api/settings/service', request => core.saveServiceSettings(request.body));
-  app.put('/api/settings/all', request => core.saveAllSettings(request.body));
   app.post('/api/categories/reassign', assistant, request => core.reassignCategories(request.body));
   app.post('/api/integrations/test', request => core.testIntegration(request.body));
   app.get('/api/appearance', assistant, () => core.appearance());
-  app.put('/api/appearance', assistant, request => core.saveAppearance(request.body));
   app.patch('/api/appearance', assistant, request => core.patchAppearance(request.body));
   app.post('/api/appearance/sample', assistant, request => core.sampleColors(request.body));
   app.post('/api/publish/plan', assistant, request => core.publishPlan(request.body));

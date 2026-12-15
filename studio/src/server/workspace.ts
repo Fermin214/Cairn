@@ -3,15 +3,18 @@ import { relative } from 'node:path';
 import { contentDirectory, exampleContentDirectory, siteSchema } from '@cairn/shared';
 import { z } from 'zod';
 import { collections } from '../contracts.ts';
+import type { WorkspaceSwitchInput } from '../contracts.ts';
 import { readText, StudioError, writeJson } from './fs-utils.ts';
 import { ContentStore } from './store.ts';
 import { runFile } from './media.ts';
 
 const directoryInput = z.string().trim().min(1, '请填写内容目录');
 export const workspaceInput = z.object({ directory: directoryInput });
-export const switchInput = workspaceInput.extend({ site: siteSchema.pick({ name: true, url: true, bilingual: true }) });
+export const switchInput = workspaceInput.extend({
+  site: siteSchema.pick({ name: true, url: true, bilingual: true }),
+}) satisfies z.ZodType<WorkspaceSwitchInput, WorkspaceSwitchInput>;
 const ignorableWorkspaceEntries = new Set([
-  '.git', '.gitignore', '.gitattributes', '.ds_store', 'thumbs.db', 'desktop.ini', 'readme.md', 'license', 'license.md',
+  '.cairn', '.git', '.gitignore', '.gitattributes', '.ds_store', 'thumbs.db', 'desktop.ini', 'readme.md', 'license', 'license.md',
 ]);
 
 export function inspectWorkspace(directory: string) {

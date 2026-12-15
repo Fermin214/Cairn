@@ -22,7 +22,7 @@ function newGame(order: number): Entry<'games'> {
 
 function GameEditor({ initial, close }: { initial: Entry<'games'>; close(): void }) {
   const prepare = (entry: Entry<'games'>) => ({ ...entry, data: { ...entry.data, title: optionalText(entry.data.title) ?? {}, note: optionalText(entry.data.note) ?? {}, gotyQuote: optionalText(entry.data.gotyQuote) } });
-  const pending = useAutosave(initial, value => initial.saved ? prepare(value) : undefined);
+  const pending = useAutosave({ initial, prepare: value => initial.saved ? prepare(value) : undefined });
   const { entry, setEntry } = pending;
   const { bilingual } = useStudio();
   const [locale, language] = useLanguageChoice(bilingual);

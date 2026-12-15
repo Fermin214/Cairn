@@ -91,8 +91,7 @@ export function App() {
   const clearSwitchHint = useCallback(() => setSwitchHint(undefined), []);
   const [routePath] = route.split('?');
   const [section, entryKey] = routePath.split('/');
-  const mediaTab = section === 'media';
-  const view = mediaTab ? 'gallery' : items.find(item => item.id === section)?.id ?? 'overview';
+  const view = items.find(item => item.id === section)?.id ?? 'overview';
   const [overview, setOverview] = useState<Overview>();
   const [revision, setRevision] = useState(0);
   const [drawer, setDrawer] = useState(false);
@@ -272,7 +271,7 @@ export function App() {
     </>;
   }
 
-  return <Studio.Provider value={{ overview, bilingual, entryKey, mediaTab, revision, switchHint, clearSwitchHint, guardNavigation, flushEdits, setSectionDraft, setSavedBilingual,
+  return <Studio.Provider value={{ overview, bilingual, entryKey, revision, switchHint, clearSwitchHint, guardNavigation, flushEdits, setSectionDraft, setSavedBilingual,
     refresh, reloadWorkspace, navigate, notify, notifyUndo }}>
     <aside className="sidebar">{navigation()}</aside>
     <header className="mobile-bar"><Button className="icon-button" aria-label="打开导航" aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={22} /></Button>

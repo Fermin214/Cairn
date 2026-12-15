@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { WorkspaceChoice } from '../../contracts.ts';
-import { api } from '../api.ts';
+import { api, switchWorkspace } from '../api.ts';
 import { useStudio } from '../context.ts';
 import { Button, Check, Modal, TextField } from './ui.tsx';
 
@@ -29,8 +29,8 @@ export function WorkspaceDialog({ title, close }: { title: string; close(): void
         else if (selection.directory !== choice?.directory) setSite({ name: '', url: '', bilingual: true });
         setChoice(selection);
         setStep(1);
-      } else {
-        const { workspaceId } = await api<{ workspaceId: string }>('/workspace/switch', 'POST', { directory: choice?.directory, site });
+      } else if (choice) {
+        const { workspaceId } = await switchWorkspace({ directory: choice.directory, site });
         await reloadWorkspace(workspaceId);
         close();
       }

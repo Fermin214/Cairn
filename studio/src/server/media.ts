@@ -168,23 +168,6 @@ export class MediaLibrary {
     for (const item of selected.filter(item => item.data.kind !== 'video' && !removed.includes(item.key))) remove(item);
     return { removed, kept };
   }
-
-  async remove(key: string, r2?: LocalSettings['r2'], referencesRemovedOnline = false) {
-    const entry = this.store.get('media', key);
-    if (!entry) throw new StudioError(404, '媒体不存在');
-    const references = this.store.mediaReferences(entry.data.id);
-    if (references.length) throw new StudioError(400, `媒体仍被引用\n${references.join('\n')}`);
-    const media = entry.data;
-    if (media.objectKey) {
-      if (publishedMediaUsage(this.store, media.objectKey)) throw new StudioError(409, '已上线版本仍在使用这项媒体。请先发布移除引用的版本。');
-      if (!r2) throw new StudioError(400, '请先在设置中启用 R2');
-      if (!referencesRemovedOnline) throw new StudioError(400, '请确认线上已移除引用，再删除 R2 媒体');
-      const client = this.makeR2(r2);
-      try { await client.send(new DeleteObjectCommand({ Bucket: r2.bucket, Key: media.objectKey })); }
-      finally { client.destroy(); }
-    }
-    this.removeLocal(key, media);
-  }
 }
 
 export function mediaKey(media: Media, digest: string) {

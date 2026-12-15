@@ -13,7 +13,7 @@ const fieldNames: Record<string, string> = {
   sections: '栏目设置', navPosition: '导航位置',
   email: '联系邮箱', title: '标题', subtitle: '副标题', note: '短评', gotyQuote: '年度寄语', label: '名称', text: '正文', body: '正文',
   slug: '自定义链接', category: '分类', articleCategories: '文章分类', albumCategories: '影集分类', date: '日期', year: '年份',
-  whispers: '耳语', social: '社交外链', footer: '页脚链接', icon: '平台', id: '条目标识', keys: '要发布的内容',
+  whispers: '耳语', social: '社交外链', footer: '页脚链接', icon: '平台', id: '条目标识',
   websiteId: 'Umami 网站标识', scriptUrl: '统计脚本地址', umamiToken: 'Umami 访问令牌', mode: '统计模式',
   server: 'Artalk 服务地址', site: '站点标识', worker: '站点标识', baseUrl: '服务地址', token: '访问令牌', tag: '导入标签',
   publicBaseUrl: '公开媒体域名', accountId: '账户标识', bucket: '存储桶', accessKeyId: '访问密钥标识', secretAccessKey: '访问密钥',
@@ -51,10 +51,9 @@ export function validationMessage(error: unknown, directory: string) {
   const source = error instanceof ContentValidationError ? relative(directory, error.source).split(sep).join('/') : '';
   function translate(issue: z.core.$ZodIssue, parent: PropertyKey[] = []): string[] {
     const path = [...parent, ...issue.path];
-    if (issue.code === 'invalid_union' && issue.errors.some(errors => errors.length)) {
-      const choices = issue.errors.filter(errors => errors.length);
-      const closest = choices.find(errors => !errors.some(item => item.path.at(-1) === 'status')) ?? choices[0];
-      return closest.flatMap(item => translate(item, path));
+    if (issue.code === 'invalid_union') {
+      const choices = issue.errors.find(errors => errors.length);
+      if (choices) return choices.flatMap(item => translate(item, path));
     }
     const field = path.findLast(key => typeof key === 'string' && Object.hasOwn(fieldNames, key));
     const name = typeof field === 'string' ? fieldNames[field] : '内容';

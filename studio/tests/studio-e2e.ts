@@ -1832,6 +1832,15 @@ try {
   await button(switcher, '保存并切换').click();
   await setup.waitForURL('**/#overview');
   assert((await readFile(envFile, 'utf8')).includes(moved));
+  const restored = join(temp, '已恢复的 内容站');
+  await rename(moved, restored);
+  await mkdir(join(moved, '.cairn'), { recursive: true });
+  await setup.reload();
+  await setup.getByRole('heading', { name: '这个文件夹还没有站点配置' }).waitFor();
+  await button(setup, '在此目录初始化站点').click();
+  await setup.locator('.mobile-bar').getByText('我的站点', { exact: true }).waitFor();
+  await setup.getByRole('heading', { name: '概览', exact: true }).waitFor();
+  assert.equal(JSON.parse(await readFile(join(moved, 'site.json'), 'utf8')).name, '我的站点');
   await setup.context().close();
   assert.deepEqual(errors, [], '浏览器控制台错误');
 } catch (error) {

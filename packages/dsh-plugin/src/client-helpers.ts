@@ -7,14 +7,7 @@ export type DshSidebarRight = {
 export type CairnViewState = { route?: string; locale?: 'zh' | 'en'; scrollY?: number } | null;
 export type CairnSelectionRef = { target?: Record<string, unknown> } | null;
 
-export function openCairn(sidebarRight: Pick<DshSidebarRight, 'openTab'>, rawUrl: string) {
-  let url: URL;
-  try { url = new URL(rawUrl); } catch { throw new Error('请填写 Cairn 本机预览地址'); }
-  if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(url.hostname)) {
-    throw new Error('请填写 Cairn 本机预览地址');
-  }
-  sidebarRight.openTab('browser', { params: { url: url.href } });
-}
+export type CairnToolEvent = { sessionId: string; action: string; seq: number };
 
 export function mapPreviewToStudioHash(route = '') {
   const clean = route.replace(/^\/+|\/+$/g, '').replace(/^en(?:\/|$)/, '');

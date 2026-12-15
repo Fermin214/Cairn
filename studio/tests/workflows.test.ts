@@ -401,7 +401,7 @@ it('Obsidian 导入自动生成日期短别名，支持手填改名并统一重�
   expect(first?.body?.zh).toContain('/writing/second-note/#');
 });
 
-it('合并重复前景对比度告警、收紧紧凑首页间距并兼容旧首页配置', () => {
+it('合并重复前景对比度告警并应用首页布局配置', () => {
   const merged = validateTheme({ version: 1, colors: { light: { accent: '#c9a96e' } } }).issues;
   const accentIssues = merged.filter(issue => issue.mode === 'light' && issue.use === 'accent');
   expect(accentIssues).toHaveLength(1);
@@ -410,8 +410,8 @@ it('合并重复前景对比度告警、收紧紧凑首页间距并兼容旧首�
   expect(css).toContain('.home-hero:not(.home-name-card)');
   expect(css).toContain('.home-shelf-section');
   expect(css).not.toContain('.main-wrap');
-  const legacyManual = siteSchema.parse({ name: '松间', home: { mode: 'manual', blocks: [{ key: 'intro' }, { key: 'gallery', limit: 3 }] } });
-  expect(resolveHomeConfig(legacyManual)).toEqual({ cardOnly: false, showNow: false, blocks: [{ key: 'gallery', limit: 3 }] });
+  const manual = siteSchema.parse({ name: '松间', home: { mode: 'manual', showNow: false, blocks: [{ key: 'gallery', limit: 3 }] } });
+  expect(resolveHomeConfig(manual)).toEqual({ cardOnly: false, showNow: false, blocks: [{ key: 'gallery', limit: 3 }] });
   const defaultSite = siteSchema.parse({ name: '松间' });
   expect(resolveHomeConfig(defaultSite)).toEqual({
     cardOnly: false,

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { parseEnv } from 'node:util';
 import { DeleteObjectCommand, HeadBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { exampleContentDirectory, bundleMediaPath, markdownMedia, parseMarkdownFile, writeBundleFile, loadAllContent, loadContent, repositoryRoot, splitMarkdown } from '@cairn/shared';
+import { exampleContentDirectory, bundleMediaPath, markdownMedia, parseMarkdownFile, writeBundleFile, loadAllContent, loadContent, repositoryRoot, splitMarkdown, missingMarkdownImages } from '@cairn/shared';
 import exifr from 'exifr';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,7 +18,6 @@ import { readSettings, saveSettings } from '../src/server/local-settings.ts';
 import { callApi, connectionFor } from '../src/server/connection.ts';
 import { hasFfmpeg, MediaLibrary, mediaFile, runFile } from '../src/server/media.ts';
 import { ObsidianMigration } from '../src/server/migration.ts';
-import { importObsidian } from '../src/server/obsidian.ts';
 import { overviewStats } from '../src/server/insights.ts';
 import { validate } from '../src/server/publish.ts';
 import { Preview } from '../src/server/preview.ts';
@@ -117,7 +116,7 @@ describe('本机 API 与内容文件', () => {
       expect(await callApi(original, 'GET', '/api/connection')).toMatchObject({ id: hash(directory) });
       expect((await app.inject({ method: 'PUT', url: '/api/preferences', headers, payload: { raw: '## 翻译\n- 保留 Cairn\n' } })).statusCode).toBe(200);
       for (const [method, url] of [['GET', '/api/settings'], ['POST', '/api/publish'],
-        ['DELETE', '/api/media/remote'], ['DELETE', '/api/entities/media/pine'], ['POST', '/api/workspace/switch'], ['POST', '/local/cairn']] as const) {
+        ['DELETE', '/api/media/remote'], ['POST', '/api/workspace/switch'], ['POST', '/local/cairn']] as const) {
         expect((await app.inject({ method, url, headers })).statusCode).toBe(url.startsWith('/local/') ? 404 : 403);
       }
       const switchTo = (from: string, to: string) => app.inject({ method: 'POST', url: '/api/workspace/switch',
@@ -190,6 +189,7 @@ describe('本机 API 与内容文件', () => {
     const original = '# 配置\r\nCAIRN_CONTENT_DIR=old\r\nCAIRN_STUDIO_PORT=4322\r\n';
     writeFileSync(envFile, original);
     const next = join(directory, '新站 内容 #1');
+    mkdirSync(join(next, '.cairn'), { recursive: true });
     const app = await createApp({ directory: exampleContentDirectory, envFile, ffmpeg: false });
     const before = workspaceHeaders(exampleContentDirectory);
     let headers = before;
@@ -254,7 +254,7 @@ describe('本机 API 与内容文件', () => {
       const headers = workspaceHeaders(directory, '127.0.0.1:4322');
       expect((await app.inject({ url: '/api/overview', headers })).statusCode).toBe(200);
       expect((await app.inject({ url: '/api/overview', headers: { host: 'elsewhere.example' } })).statusCode).toBe(403);
-      const put = { method: 'PUT', url: '/api/settings', payload: {} } as const;
+      const put = { method: 'PUT', url: '/api/settings/obsidian', payload: {} } as const;
       expect((await app.inject({ ...put, headers: { host: headers.host } })).statusCode).toBe(403);
       expect((await app.inject({ ...put, headers: { host: headers.host, origin: headers.origin } })).statusCode).toBe(412);
       expect((await app.inject({ ...put, headers: { ...headers, origin: 'https://elsewhere.example' } })).statusCode).toBe(403);
@@ -329,8 +329,8 @@ describe('本机 API 与内容文件', () => {
       const site = store.get('site', 'index')!;
       const patched = await app.inject({ url: '/api/settings/site', method: 'PATCH', headers, payload: { bilingual: false } });
       expect(patched.json().data).toMatchObject({ url: site.data.url, bilingual: false });
-      const invalidEmail = await app.inject({ url: '/api/settings/all', method: 'PUT', headers,
-        payload: { site: { data: { ...site.data, email: 'bad' } }, local: {} } });
+      const invalidEmail = await app.inject({ url: '/api/home', method: 'PATCH', headers,
+        payload: { changes: [{ field: 'email', value: 'bad' }] } });
       expect(invalidEmail.json().message).toBe('请输入有效的邮箱地址');
       const invalidSource = await app.inject({ url: '/api/settings/obsidian', method: 'PUT', headers, payload: { obsidianDirectory: 123 } });
       expect(invalidSource.json().message).toBe('请填写Obsidian 仓库目录');
@@ -405,18 +405,17 @@ describe('本机 API 与内容文件', () => {
       rmSync(vault, { recursive: true });
       expect((await save(vault)).json().message).toBe(message);
 
-      const site = store.get('site', 'index')!;
-      const updated = await app.inject({ url: '/api/settings/all', method: 'PUT', headers, payload: {
-        site: { data: { ...site.data, name: '搬家后的站点' } }, local: { obsidianDirectory: vault },
-      } });
+      const updated = await app.inject({ url: '/api/settings/site', method: 'PATCH', headers, payload: { name: '搬家后的站点' } });
       expect(updated.statusCode).toBe(200);
       expect(store.site().name).toBe('搬家后的站点');
       expect(readSettings(directory).obsidianDirectory).toBe(vault);
 
-      const plain = await postFiles(app, 'obsidian/import', [{ name: '手记.md', bytes: Buffer.from(`---\ncategory: ${store.site().articleCategories[0].id}\n---\n# 手记\n\n只有正文`) }]);
+      const plain = await postFiles(app, 'obsidian/scan', [{ name: '手记.md', bytes: Buffer.from(`---\ncategory: ${store.site().articleCategories[0].id}\n---\n# 手记\n\n只有正文`) }]);
       expect(plain.statusCode).toBe(200);
-      expect(plain.json()[0]).toMatchObject({ entry: { body: { zh: expect.stringContaining('只有正文') } }, missing: [] });
-      const attached = await postFiles(app, 'obsidian/import', [{ name: '照片.md', bytes: Buffer.from('![[照片.png]]') }]);
+      const imported = await app.inject({ url: '/api/obsidian/apply', method: 'POST', headers, payload: { id: plain.json().id, rows: [{ path: '手记.md' }] } });
+      expect(imported.statusCode).toBe(200);
+      expect(store.get('articles', imported.json()[0].id)?.body?.zh).toContain('只有正文');
+      const attached = await postFiles(app, 'obsidian/scan', [{ name: '照片.md', bytes: Buffer.from('![[照片.png]]') }]);
       expect(attached.statusCode).toBe(400);
       expect(attached.json().message).toBe(message);
     } finally { await app.close(); }
@@ -538,30 +537,8 @@ describe('本机 API 与内容文件', () => {
     expect(overviewStats([entry, album], new Map([[album.key, '2020-01-05']]), now).months).toHaveLength(36);
   });
 
-  it('本机集成写入失败时恢复原站点文件，修复目录后可直接重试', async () => {
-    const path = join(directory, 'site.json');
-    const original = readFileSync(path, 'utf8').replaceAll('\n', '\r\n');
-    writeFileSync(path, original);
-    const site = store.get('site', 'index')!;
-    const settingsPath = join(directory, '.cairn', 'local-settings.json');
-    mkdirSync(settingsPath, { recursive: true });
-    const app = await createApp({ directory, ffmpeg: false });
-    try {
-      const save = () => app.inject({ method: 'PUT', url: '/api/settings/all', headers: workspaceHeaders(), payload: {
-        site: { data: { ...site.data, name: '保存后的站点' } }, local: { umamiToken: 'settings-fixture-token' },
-      } });
-      expect((await save()).statusCode).toBe(500);
-      expect(readFileSync(path, 'utf8')).toBe(original);
-      expect(store.get('site', 'index')).toEqual(site);
-      rmSync(settingsPath, { recursive: true });
-      expect((await save()).statusCode).toBe(200);
-      expect(store.get('site', 'index')?.data.name).toBe('保存后的站点');
-    } finally { await app.close(); }
-  });
-
   it('脉搏请求独立降级，连接测试执行真实协议并保持 Token 在本机', async () => {
     const websiteId = 'd84237be-37cb-4095-a4bc-fdde3350193f';
-    const site = store.get('site', 'index')!;
     const config: LocalSettings = { r2, umamiToken: 'fixture-token', moerise: { enabled: true, baseUrl: 'https://moerise.test', token: 'fixture', tag: '公开' },
       translation: { baseUrl: 'https://translation.test/v1', apiKey: '', model: 'fixture' } };
     const umami = { mode: 'cloud' as const, websiteId };
@@ -587,8 +564,8 @@ describe('本机 API 与内容文件', () => {
     const app = await createApp({ directory, ffmpeg: false, fetcher, makeR2 });
     try {
       const headers = workspaceHeaders();
-      const save = await app.inject({ method: 'PUT', url: '/api/settings/all', headers, payload: {
-        site: { data: { ...site.data, artalk: { server: 'https://artalk.test/api/' }, umami } }, local: config,
+      const save = await app.inject({ method: 'PATCH', url: '/api/settings/service', headers, payload: {
+        site: { artalk: { server: 'https://artalk.test/api/' }, umami }, local: config,
       } });
       expect(save.statusCode).toBe(200);
       expect(readFileSync(join(directory, 'site.json'), 'utf8')).not.toContain(config.umamiToken);
@@ -714,27 +691,27 @@ describe('本地媒体与 Obsidian', () => {
     expect(row.images!.find(item => item.id === clip.id)).toMatchObject({ state: 'matched', source: 'attachments', video: true });
   });
 
-  it('目录导入改写本地图，保留 YAML 并列出缺图；删除扫描草稿和关于页', async () => {
+  it('目录导入改写本地图，保留 YAML 并列出缺图，保护仍被引用的媒体', async () => {
     const image = await png();
-    const [imported] = await importObsidian([
+    const migration = new ObsidianMigration(library, {}, { files: [
       { name: '笔记/文章.md', bytes: Buffer.from(`---\r\ntags: [归档]\r\ncategory: CATEGORY\r\n---\r\n# 新文章\r\n\r\n![[图 一.png|一帧]]\r\n![相对](<图 一.png> "窗外")\r\n![[原图/图 一.png]]\r\n![[未选.png]]`.replace('CATEGORY', store.site().articleCategories[0].id)) },
       { name: '笔记/图 一.png', bytes: image },
       { name: '归档/原图/图 一.png', bytes: image },
-    ], library);
-    if (!('entry' in imported)) throw new Error(imported.error);
-    expect(imported.missing).toEqual(['图 一.png', '未选.png']);
-    expect(parseMarkdownFile(readFileSync(store.path(`articles/${imported.entry.key}/index.md`), 'utf8')).fields.tags).toEqual(['归档']);
-    const ids = [...new Set(markdownMedia(imported.entry.body!.zh!).filter(({ src }) => src.startsWith('../../assets/'))
+    ] });
+    const [result] = await migration.apply(migration.rows.map(({ path }) => ({ path })));
+    const imported = store.get('articles', result.id)!;
+    expect(missingMarkdownImages(imported.body?.zh ?? '').map(image => image.name)).toEqual(['图 一.png', '未选.png']);
+    expect(parseMarkdownFile(readFileSync(store.path(`articles/${imported.key}/index.md`), 'utf8')).fields.tags).toEqual(['归档']);
+    const ids = [...new Set(markdownMedia(imported.body!.zh!).filter(({ src }) => src.startsWith('../../assets/'))
       .map(({ src }) => store.list('media').find(({ data }) => bundleMediaPath(data.file) === src)!.key))];
     expect(ids).toHaveLength(1);
-    expect(imported.entry.body?.zh).toContain(`![一帧](${bundleMediaPath(store.get('media', ids[0])!.data.file)})`);
-    expect(imported.entry.body?.zh).toContain(`![相对](${bundleMediaPath(store.get('media', ids[0])!.data.file)} "窗外")`);
+    expect(imported.body?.zh).toContain(`![一帧](${bundleMediaPath(store.get('media', ids[0])!.data.file)})`);
+    expect(imported.body?.zh).toContain(`![相对](${bundleMediaPath(store.get('media', ids[0])!.data.file)} "窗外")`);
     const media = store.get('media', ids[0])!;
     store.save('about', 'index', { data: null, body: { zh: `![照片](${bundleMediaPath(media.data.file)})` } });
-    await expect(library.remove(media.key)).rejects.toThrow('关于页');
-    await expect(library.remove(media.key)).rejects.toThrow('文章 · 《新文章》');
+    expect(library.removeBatch([media.key]).kept[0].references).toEqual(expect.arrayContaining(['关于页', '文章 · 《新文章》']));
     const spare = await library.image(await sharp(await png()).flop().negate().png().toBuffer());
-    await library.remove(spare.key);
+    expect(library.removeBatch([spare.key]).removed).toEqual([spare.key]);
     expect(store.get('media', spare.key)).toBeUndefined();
   });
 
@@ -751,16 +728,17 @@ describe('本地媒体与 Obsidian', () => {
     writeFileSync(note, `---\ntags: [旅行]\n---\n${markdown}`);
     writeFileSync(join(vault, '川边.md'), '# 川边\n\n别处的正文。\n\n![[近景.png]]');
     writeFileSync(join(vault, '近景.png'), await sharp(await png()).resize(24).png().toBuffer());
-    const [result] = await importObsidian([{ name: '川边.md', bytes: Buffer.from(`---\ncategory: ${store.site().articleCategories[0].id}\n---\n${markdown}`.replaceAll('\n', '\r\n')) }], library, { obsidianDirectory: vault });
-    if (!('entry' in result)) throw new Error(result.error);
-    expect(result.missing).toEqual(['远景.png']);
-    expect(result.entry.data).toMatchObject({ title: { zh: '川边' }, description: {} });
-    expect(splitMarkdown(result.entry.body!.zh!).markdownText).toMatch(/^先在河边走了一段。/);
-    const ids = markdownMedia(result.entry.body!.zh!).filter(({ src }) => src.startsWith('../../assets/')).map(({ src }) => store.list('media').find(({ data }) => bundleMediaPath(data.file) === src)!.key);
+    const migration = new ObsidianMigration(library, { obsidianDirectory: vault }, { files: [{ name: '川边.md', bytes: Buffer.from(`---\ncategory: ${store.site().articleCategories[0].id}\n---\n${markdown}`.replaceAll('\n', '\r\n')) }] });
+    const [result] = await migration.apply(migration.rows.map(({ path }) => ({ path })));
+    const entry = store.get('articles', result.id)!;
+    expect(missingMarkdownImages(entry.body?.zh ?? '').map(image => image.name)).toEqual(['远景.png']);
+    expect(entry.data).toMatchObject({ title: { zh: '川边' }, description: {} });
+    expect(splitMarkdown(entry.body!.zh!).markdownText).toMatch(/^先在河边走了一段。/);
+    const ids = markdownMedia(entry.body!.zh!).filter(({ src }) => src.startsWith('../../assets/')).map(({ src }) => store.list('media').find(({ data }) => bundleMediaPath(data.file) === src)!.key);
     expect(ids).toHaveLength(3);
     expect(store.get('media', ids[0])?.data.width).toBe(32);
-    expect(result.entry.body?.zh).toContain(`![](${bundleMediaPath(store.get('media', ids[0])!.data.file)})`);
-    expect(result.entry.body?.zh).toContain('cairn-missing:');
+    expect(entry.body?.zh).toContain(`![](${bundleMediaPath(store.get('media', ids[0])!.data.file)})`);
+    expect(entry.body?.zh).toContain('cairn-missing:');
   });
 
   it('多篇同名笔记正文仍相同时，将相对附件列为缺图', async () => {
@@ -773,25 +751,26 @@ describe('本地媒体与 Obsidian', () => {
       writeFileSync(join(path, '手记.md'), body);
       writeFileSync(join(path, '照片.png'), bytes);
     }
-    const [result] = await importObsidian([{ name: '手记.md', bytes: Buffer.from(`---\ncategory: ${store.site().articleCategories[0].id}\n---\n${body}`) }], library, { obsidianDirectory: vault });
-    if (!('entry' in result)) throw new Error(result.error);
-    expect(result.missing).toEqual(['照片.png']);
-    expect(result.entry.body?.zh).toContain('cairn-missing:');
+    const migration = new ObsidianMigration(library, { obsidianDirectory: vault }, { files: [{ name: '手记.md', bytes: Buffer.from(`---\ncategory: ${store.site().articleCategories[0].id}\n---\n${body}`) }] });
+    const [result] = await migration.apply(migration.rows.map(({ path }) => ({ path })));
+    const entry = store.get('articles', result.id)!;
+    expect(missingMarkdownImages(entry.body?.zh ?? '').map(image => image.name)).toEqual(['照片.png']);
+    expect(entry.body?.zh).toContain('cairn-missing:');
   });
 
   it('保留 Obsidian 笔记嵌入，坏图进入缺图清单，后续笔记继续导入', async () => {
     const body = '# 导入\n\n![[另一篇笔记.md]]\n\n![[坏图.png]]\n\n![[可用.png]]';
-    const imported = await importObsidian([
+    const migration = new ObsidianMigration(library, {}, { files: [
       { name: '导入.md', bytes: Buffer.from(`---\ncategory: ${store.site().articleCategories[0].id}\n---\n${body}`) },
       { name: '另一篇笔记.md', bytes: Buffer.from(`---\ncategory: ${store.site().articleCategories[0].id}\n---\n# 另一篇\n\n正文`) },
       { name: '坏图.png', bytes: Buffer.from('bad image') },
       { name: '可用.png', bytes: await png() },
-    ], library);
+    ] });
+    const imported = await migration.apply(migration.rows.map(({ path }) => ({ path })));
     expect(imported).toHaveLength(2);
-    const note = imported.find(item => item.path === '导入.md')!;
-    if (!('entry' in note)) throw new Error(note.error);
-    expect(note.missing).toEqual(['坏图.png']);
-    expect(note.entry.body?.zh).toMatch(/!\[\[另一篇笔记\.md\]\][\s\S]*!\[\]\(cairn-missing:[^)]+\)[\s\S]*!\[\]\(\.\.\/\.\.\/assets\/media-/);
+    const note = store.get('articles', imported.find(item => item.path === '导入.md')!.id)!;
+    expect(missingMarkdownImages(note.body?.zh ?? '').map(image => image.name)).toEqual(['坏图.png']);
+    expect(note.body?.zh).toMatch(/!\[\[另一篇笔记\.md\]\][\s\S]*!\[\]\(cairn-missing:[^)]+\)[\s\S]*!\[\]\(\.\.\/\.\.\/assets\/media-/);
   });
 
   it('多标签不推断分类，指定分类后沿用扫描结果导入', async () => {
@@ -803,42 +782,6 @@ describe('本地媒体与 Obsidian', () => {
     const [result] = await migration.apply([{ path: '观察.md', category }]);
     expect(store.get('articles', result.id)?.data.category).toBe(category);
     expect(await migration.apply([{ path: '观察.md', category }])).toEqual([]);
-  });
-
-  it('R2 媒体删除需要确认线上已去引用，本地仍有引用时拒绝', async () => {
-    const media = store.save('media', 'remote-photo', { data: {
-      id: 'remote-photo', kind: 'image', file: 'remote-photo.webp', width: 10, height: 10,
-      url: 'https://media.example/media/remote-photo.webp', objectKey: 'media/remote-photo.webp',
-    } });
-    saveSettings(directory, { r2 });
-    const send = vi.spyOn(S3Client.prototype, 'send').mockResolvedValue(undefined);
-    const app = await createApp({ directory, ffmpeg: false });
-    const headers = workspaceHeaders();
-    const reference = draftArticle('remote-photo-reference', '![图片](../../assets/remote-photo.webp)');
-    const remove = (referencesRemovedOnline?: boolean) => app.inject({ method: 'DELETE', url: '/api/entities/media/remote-photo', headers,
-      payload: { referencesRemovedOnline } });
-    try {
-      const references = await app.inject({ url: '/api/media/remote-photo/references', headers });
-      expect(references.json()).toEqual(['文章 · 《草稿文章》']);
-      expect((await remove(true)).json().message).toContain('媒体仍被引用');
-      store.remove('articles', reference.key);
-      expect((await remove()).json().message).toContain('确认线上已移除引用');
-      const receipt = { accountId: 'a'.repeat(32), worker: 'other-worker', versionId: 'fixture',
-        url: 'https://test.example', publishedAt: '2026-12-13', items: {}, remoteObjectKeys: [media.data.objectKey] };
-      const lastTarget = `${'b'.repeat(32)}:current-worker`;
-      const otherTarget = `${receipt.accountId}:${receipt.worker}`;
-      const publication = store.path('.cairn/publication.json');
-      writeJson(publication, { lastTarget, targets: { [otherTarget]: receipt, [lastTarget]: { ...receipt, remoteObjectKeys: [] } } });
-      const blocked = await remove(true);
-      expect(blocked.statusCode).toBe(409);
-      expect(blocked.json().message).toContain('已上线版本');
-      writeJson(publication, { lastTarget, targets: { [lastTarget]: { ...receipt, remoteObjectKeys: [] } } });
-      expect(send).not.toHaveBeenCalled();
-      expect(store.get('media', media.key)).toBeDefined();
-      expect((await remove(true)).statusCode).toBe(200);
-      expect(send).toHaveBeenCalledWith(expect.any(DeleteObjectCommand));
-      expect(store.get('media', media.key)).toBeUndefined();
-    } finally { send.mockRestore(); await app.close(); }
   });
 
   it('清理 R2 只删除线上对象并保留本地文件和媒体记录', async () => {

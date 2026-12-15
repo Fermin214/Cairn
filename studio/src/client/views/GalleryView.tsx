@@ -4,7 +4,7 @@ import type { Album, Locale } from '@cairn/shared';
 import { albumFramesFromMarkdown, bundleMediaPath, markdownBodies, markdownMedia, mediaReferenceFile } from '@cairn/shared/markdown';
 import type { Entry, MediaListEntry, MediaReference, RemoteMedia } from '../../contracts.ts';
 import { entryPath, api, importSingleMedia, mediaUrl } from '../api.ts';
-import { useData, useEntries, useEntryOrder, useEntrySelection, useStudio } from '../context.ts';
+import { useData, useEntries, useEntryOrder, useStudio } from '../context.ts';
 import { CategoryDialog, categoryOptions } from '../components/CategoryDialog.tsx';
 import { CoverFrame } from '../components/CoverFrame.tsx';
 import { DeleteButton, DraftCheck, Publication, RowDraft } from '../components/EntryControls.tsx';
@@ -134,8 +134,7 @@ function RemoteCleanup({ close }: { close(): void }) {
 function MediaView({ media }: { media?: MediaListEntry[] }) {
   const { notify, notifyUndo, refresh, overview } = useStudio();
   const [filter, setFilter] = useState<typeof mediaFilters[number][0]>('all');
-  const { mediaTab } = useStudio();
-  const [selected, setSelected] = useEntrySelection(mediaTab ? media : undefined);
+  const [selected, setSelected] = useState<Entry<'media'>>();
   const [progress, setProgress] = useState<string>();
   const [over, setOver] = useState(false);
   const used = useData<string[]>('/media/referenced');
@@ -218,8 +217,8 @@ function MediaView({ media }: { media?: MediaListEntry[] }) {
 }
 
 export function GalleryView() {
-  const { mediaTab, overview, entryKey, navigate, bilingual } = useStudio();
-  const [tab, setTab] = useState<'albums' | 'media'>(mediaTab ? 'media' : 'albums');
+  const { overview, entryKey, navigate, bilingual } = useStudio();
+  const [tab, setTab] = useState<'albums' | 'media'>('albums');
   const [filter, setFilter] = useState('all');
   const [manage, setManage] = useState(false);
   const site = useData<Entry<'site'>>(entryPath('site'));
@@ -235,7 +234,7 @@ export function GalleryView() {
   const activeFilter = labels.has(filter) ? filter : 'all';
   const filtered = ordered && ordered.filter(({ data }) => activeFilter === 'all' || data.category === activeFilter).sort((a, b) => a.data.order - b.data.order || a.key.localeCompare(b.key));
   const open = (entry: Entry<'gallery'>) => navigate(`gallery/${encodeURIComponent(entry.key)}`);
-  if (!mediaTab && edit && site) return <AlbumWriting key={edit.key} initial={edit}
+  if (edit && site) return <AlbumWriting key={edit.key} initial={edit}
     site={site} albums={albums ?? []} media={media} />;
   return <>
     <Header title={overview?.sections?.gallery?.label?.zh ?? '相册'} beside={<Tabs label="媒体内容" items={[[ 'albums', '影集'], ['media', '媒体库']]} value={tab} onChange={setTab} />} actions={tab === 'albums' && <>

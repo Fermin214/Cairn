@@ -10,7 +10,6 @@ export interface StudioContext {
   overview?: Overview;
   bilingual: boolean;
   entryKey?: string;
-  mediaTab: boolean;
   revision: number;
   switchHint?: SwitchHint;
   clearSwitchHint(): void;
@@ -52,8 +51,7 @@ export function invalidateData(workspaceId: string, kind: WorkspaceEvent['kind']
     const [, group, entity] = path.split('/');
     const affected = kind === 'workspace' || group === 'entities' && (entity === kind || kind === 'site' && (entity === 'articles' || entity === 'gallery')) ||
       group === 'media' && kind !== 'theme' && kind !== 'preferences' ||
-      kind === 'preferences' && group === 'preferences' || kind === 'theme' && group === 'appearance' ||
-      kind === 'articles' && group === 'writing';
+      kind === 'preferences' && group === 'preferences' || kind === 'theme' && group === 'appearance';
     if (!affected) continue;
     resource.request = undefined;
     if (resource.listeners.size) revalidate(workspaceId, resource, path, notify);

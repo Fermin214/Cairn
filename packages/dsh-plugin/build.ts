@@ -1,7 +1,9 @@
 import { build } from 'esbuild';
 import { basename, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const root = import.meta.dirname;
+const invokedDirectly = process.argv[1] === fileURLToPath(import.meta.url);
 const checking = process.argv.includes('--check');
 
 const ALLOWED_CLIENT_EXTERNALS = new Set([
@@ -48,9 +50,9 @@ if (badInputs.length || badImports.length) {
 }
 
 const rawClientCode = new TextDecoder().decode(browser.outputFiles[0].contents);
-const wrappedClientCode = `window.__ModuleLoader__.load({id:"cairn-dsh-plugin",factory:require=>{var module={exports:{}};var exports=module.exports;\n${rawClientCode}\nreturn module.exports}});\n`;
+export const wrappedClientCode = `window.__ModuleLoader__.load({id:"cairn-dsh-plugin",factory:require=>{var module={exports:{}};var exports=module.exports;\n${rawClientCode}\nreturn module.exports}});\n`;
 
-if (!checking) {
+if (invokedDirectly && !checking) {
   const { mkdirSync, writeFileSync } = await import('node:fs');
   mkdirSync(resolve(root, 'dist'), { recursive: true });
   writeFileSync(resolve(root, 'dist', 'client.js'), wrappedClientCode);
@@ -65,4 +67,4 @@ if (!checking) {
     external: ['@deepseek-ai/dsh-tools', '@deepseek-ai/schemastery', '@deepseek-ai/cordis'],
   });
 }
-console.log('DSH Client purity gate passed');
+if (invokedDirectly) console.log('DSH Client purity gate passed');

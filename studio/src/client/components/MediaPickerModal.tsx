@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Film, Image } from 'lucide-react';
 import type { Media } from '@cairn/shared';
 import type { MediaListEntry } from '../../contracts.ts';
-import { api, assetUrl, importMedia, mediaImportMessage, mediaUrl } from '../api.ts';
+import { assetUrl, importMedia, mediaImportMessage, mediaUrl } from '../api.ts';
 import { useData, useStudio } from '../context.ts';
 import { Button, Files, Modal } from './ui.tsx';
 

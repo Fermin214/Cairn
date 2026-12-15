@@ -2,14 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { posix, relative, resolve, sep } from 'node:path';
 import { parseDocument } from 'yaml';
-import { articleSchema, bundleMediaPath, decodeImagePath, imageFilePath, imageReferencePath, localImageReferencePath, markdownReferences, missingImageName, missingImageUrl, missingMarkdownImages, markdownPlainText, parseMarkdown, splitMarkdown, videoFilePath } from '@cairn/shared';
+import { articleSchema, bundleMediaPath, decodeImagePath, imageFilePath, imageReferencePath, localImageReferencePath, markdownReferences, missingImageName, missingImageUrl, markdownPlainText, parseMarkdown, splitMarkdown, videoFilePath } from '@cairn/shared';
 import type { Locale, Media, Reference } from '@cairn/shared';
 import type { LocalSettings, ObsidianImageMatch, ObsidianScanRow } from '../contracts.ts';
 import { assertInsideRoot, hash, identifier, lf, StudioError } from './fs-utils.ts';
 import { obsidianVaultRoot } from './local-settings.ts';
-import type { ImportFile } from './obsidian.ts';
 import type { MediaLibrary } from './media.ts';
-export const normalizedPath = (path: string) => posix.normalize(path.replaceAll('\\', '/'));
+export interface ImportFile { name: string; bytes: Buffer }
+
+const normalizedPath = (path: string) => posix.normalize(path.replaceAll('\\', '/'));
 const scopedPath = (path: string) => !!path && path !== '.' && !path.startsWith('/') && !path.split('/').some(part => part.startsWith('.') || part === 'node_modules') && !/[:\0]/.test(path);
 
 export const portablePath = scopedPath;
@@ -403,23 +404,4 @@ export class ObsidianMigration {
       return results;
     } finally { this.busy = false; }
   }
-}
-
-export function vaultFile(root: string, source: string) {
-  const path = source.replaceAll('\\', '/');
-  if (!scopedPath(path) || !/\.md$/i.test(path)) throw new StudioError(400, '请选择目录内的 Markdown 稿件');
-  try { return assertInsideRoot(root, realpathSync(assertInsideRoot(root, path))); }
-  catch { throw new StudioError(404, `找不到原稿 ${source}`); }
-}
-
-export async function importObsidian(files: ImportFile[], library: MediaLibrary, settings: LocalSettings = {}) {
-  const migration = new ObsidianMigration(library, settings, { files });
-  const results = await migration.apply(migration.rows.map(({ path }) => ({ path })));
-  return results.map(result => {
-    if (result.error) return result;
-    const row = migration.rows.find(item => item.path === result.path)!;
-    const entry = library.store.get('articles', result.id)!;
-    const missing = missingMarkdownImages(entry.body?.[row.locale] ?? '').map(image => image.name);
-    return { ...result, entry, missing };
-  });
 }

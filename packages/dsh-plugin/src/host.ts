@@ -9,6 +9,7 @@ import Schema from '@deepseek-ai/schemastery';
 import { discoverCairnSetup, readPluginOverride, siteIdOf, writePluginOverride } from './discover.ts';
 import { ConnectionRejected, disconnected, isReadOnlyRequest, LocalStudio } from './lifecycle.ts';
 import type { ApiRequest, Connection } from './lifecycle.ts';
+import type { CairnToolEvent } from './client-helpers.ts';
 
 export const inject = ['tools'];
 export const name = 'cairn';
@@ -46,6 +47,9 @@ class CairnError extends Error {
 const pluginPackageRoot = resolve(import.meta.dirname, '..');
 
 export function apply(ctx: Context, initialConfig: Configuration = {}) {
+  const eventStreams = new Set<ReadableStreamDefaultController<Uint8Array>>();
+  const encoder = new TextEncoder();
+  let seq = 0;
   let config: Configuration = { ...initialConfig };
   let generation = 0;
   let setupError: string | undefined;
@@ -189,6 +193,9 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
       const { kind, id: key, ...data } = (args.args ?? {}) as Record<string, unknown>;
       const supported: readonly string[] | undefined = args.action === 'list' ? collections : args.action === 'get' ? getKinds : undefined;
       if (supported && !supported.some(value => value === kind)) throw new Error(`${args.action} 支持的 kind：${supported.join('、')}`);
+      const event: CairnToolEvent = { sessionId: id, action: args.action, seq: ++seq };
+      const message = encoder.encode(`data: ${JSON.stringify(event)}\n\n`);
+      for (const stream of eventStreams) stream.enqueue(message);
       const run = (method: ApiRequest['method'], path: string, body?: unknown) => callStudio(session, { method, path, body });
       const route = () => {
         if (typeof kind !== 'string' || !kind) throw new Error('请提供 args.kind。');
@@ -240,6 +247,30 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
   }));
 
   ctx.inject(['connection'], scope => {
+    scope.effect(() => {
+      const unregisterEvents = scope.connection.fetch.register({
+        path: '/api/cairn/events',
+        methods: ['GET'],
+        requestBody: 'buffered',
+        async fetch() {
+          let stream: ReadableStreamDefaultController<Uint8Array>;
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              stream = controller;
+              eventStreams.add(stream);
+            },
+            cancel() { eventStreams.delete(stream); },
+          });
+          return new Response(body, { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' } });
+        },
+      });
+      return () => {
+        unregisterEvents();
+        for (const stream of eventStreams) stream.close();
+        eventStreams.clear();
+      };
+    }, 'cairn: /api/cairn/events');
+
     scope.effect(() => scope.connection.fetch.register({
       path: '/api/cairn',
       methods: ['GET', 'POST'],
