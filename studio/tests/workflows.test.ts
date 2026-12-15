@@ -419,3 +419,22 @@ it('合并重复前景对比度告警并应用首页布局配置', () => {
     blocks: [{ key: 'writing', limit: 5 }, { key: 'games', limit: 4 }, { key: 'gallery', limit: 2 }],
   });
 });
+
+it('一次性转换旧首页布局，保留栏目和近况设置', () => {
+  const path = join(root, 'site.json');
+  const blocks = [{ key: 'gallery', limit: 3 }, { key: 'writing', limit: 2 }];
+  const site = { name: '松间', author: { zh: '主人' } };
+  for (const [home, showNow] of [
+    [{ mode: 'manual', blocks: [{ key: 'intro' }, ...blocks], showNow: true }, true],
+    [{ mode: 'manual', blocks: [{ key: 'intro' }, { key: 'now' }, ...blocks], showNow: false }, false],
+    [{ mode: 'manual', blocks: [{ key: 'intro' }, { key: 'now' }, ...blocks] }, true],
+    [{ mode: 'manual', blocks: [{ key: 'intro' }, ...blocks] }, false],
+  ] as const) {
+    writeJson(path, { ...site, home });
+    execFileSync(process.execPath, [join(repositoryRoot, 'scripts', 'migrate-home-layout.ts'), root]);
+    expect(readJson(path)).toEqual({ ...site, home: { mode: 'manual', blocks, showNow } });
+    for (const saved of [new ContentStore(root).site(), loadContent(root).site]) {
+      expect(resolveHomeConfig(saved)).toEqual({ cardOnly: false, showNow, blocks });
+    }
+  }
+});

@@ -50,6 +50,7 @@ npm exec -- cf deploy ./site/dist --profile cairn --dry-run
 
 ## 旧站升级与无 AI 运行
 
+- **V1 预发布版首页配置**：如果用过旧工作台编辑首页结构，在 Cairn 程序目录运行一次 `node scripts/migrate-home-layout.ts "D:\Sites\松间"`，把示例路径换成你的内容目录。脚本保留栏目顺序、条数和近况的显示状态。完成后可打开工作台或构建公开站。
 - **内容目录**：文章、影集和单页使用 Page Bundle。每篇以 `index.md` 保存主稿及 YAML 元数据，英文译稿为同目录下的 `index.en.md`。正文中的站内媒体写作 `../../assets/<文件名>`。使用旧版 `meta.json`、`zh.md`、`en.md` 格式的内容目录，需要先转换 Markdown 和媒体元数据再打开。
 - **无 AI 运行**：不配置翻译密钥、不安装 DSH 插件、不调用 `skills/cairn/SKILL.md` 时，仍可在工作台直接完成写作、外观调试、个人偏好手写编辑与静默发布全流程。
 

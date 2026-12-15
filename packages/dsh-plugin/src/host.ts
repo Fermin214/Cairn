@@ -47,7 +47,7 @@ class CairnError extends Error {
 const pluginPackageRoot = resolve(import.meta.dirname, '..');
 
 export function apply(ctx: Context, initialConfig: Configuration = {}) {
-  const eventStreams = new Set<ReadableStreamDefaultController<Uint8Array>>();
+  const eventStreams = new Map<ReadableStreamDefaultController<Uint8Array>, () => void>();
   const encoder = new TextEncoder();
   let seq = 0;
   let config: Configuration = { ...initialConfig };
@@ -193,9 +193,11 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
       const { kind, id: key, ...data } = (args.args ?? {}) as Record<string, unknown>;
       const supported: readonly string[] | undefined = args.action === 'list' ? collections : args.action === 'get' ? getKinds : undefined;
       if (supported && !supported.some(value => value === kind)) throw new Error(`${args.action} 支持的 kind：${supported.join('、')}`);
-      const event: CairnToolEvent = { sessionId: id, action: args.action, seq: ++seq };
-      const message = encoder.encode(`data: ${JSON.stringify(event)}\n\n`);
-      for (const stream of eventStreams) stream.enqueue(message);
+      if (args.action !== 'preview' || !data.stop) {
+        const event: CairnToolEvent = { sessionId: id, action: args.action, seq: ++seq };
+        const message = encoder.encode(`data: ${JSON.stringify(event)}\n\n`);
+        for (const stream of eventStreams.keys()) stream.enqueue(message);
+      }
       const run = (method: ApiRequest['method'], path: string, body?: unknown) => callStudio(session, { method, path, body });
       const route = () => {
         if (typeof kind !== 'string' || !kind) throw new Error('请提供 args.kind。');
@@ -252,22 +254,28 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
         path: '/api/cairn/events',
         methods: ['GET'],
         requestBody: 'buffered',
-        async fetch() {
+        async fetch({ signal }) {
           let stream: ReadableStreamDefaultController<Uint8Array>;
+          const remove = () => {
+            eventStreams.delete(stream);
+            signal.removeEventListener('abort', close);
+          };
+          const close = () => { remove(); stream.close(); };
           const body = new ReadableStream<Uint8Array>({
             start(controller) {
               stream = controller;
-              eventStreams.add(stream);
+              if (signal.aborted) { stream.close(); return; }
+              eventStreams.set(stream, close);
+              signal.addEventListener('abort', close, { once: true });
             },
-            cancel() { eventStreams.delete(stream); },
+            cancel: remove,
           });
           return new Response(body, { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' } });
         },
       });
       return () => {
         unregisterEvents();
-        for (const stream of eventStreams) stream.close();
-        eventStreams.clear();
+        for (const close of eventStreams.values()) close();
       };
     }, 'cairn: /api/cairn/events');
 

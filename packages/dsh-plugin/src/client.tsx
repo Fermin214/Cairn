@@ -526,13 +526,13 @@ export function apply(ctx: ClientContext) {
   };
 
   ctx.effect(() => {
-    const opened = new Set<string>();
     const events = new EventSource(`${apiRoute()}/events`);
     events.onmessage = ({ data }: MessageEvent<string>) => {
       const { sessionId, action } = JSON.parse(data) as CairnToolEvent;
       if (sessionId !== currentSession()) return;
-      if (opened.has(sessionId) && action !== 'preview') return;
-      opened.add(sessionId);
+      const openedKey = `cairn:opened:${sessionId}`;
+      if (action !== 'preview' && sessionStorage.getItem(openedKey)) return;
+      sessionStorage.setItem(openedKey, '1');
       openCairnPreview();
     };
     return () => events.close();

@@ -155,6 +155,7 @@ test('client mounts the header and right pane and opens once per foreground sess
     }
     close() { this.closed = true; }
   }
+  const stored = new Map<string, string>();
   const sandbox = {
     window: {
       __ModuleLoader__: {
@@ -163,23 +164,30 @@ test('client mounts the header and right pane and opens once per foreground sess
     },
     globalThis: {} as Record<string, unknown>,
     EventSource: ToolEvents,
+    sessionStorage: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+    },
     URL,
   };
-  sandbox.globalThis = sandbox;
-  vm.runInNewContext(wrappedClientCode, sandbox);
-  assert.equal(registered?.id, 'cairn-dsh-plugin');
-
   const jsx = (type: unknown, props: unknown) => ({ type, props });
   const seed = {
     react: { useCallback: (fn: unknown) => fn, useEffect: () => {}, useRef: (v: unknown) => ({ current: v }), useState: (v: unknown) => [v, () => {}] },
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: Symbol('Fragment') },
     '@deepseek-ai/dsh-client-ui-primitives': { Button: () => null, Input: () => null, Modal: () => null, Tag: () => null },
   };
-  const exportsObj = registered!.factory(name => {
-    if (!(name in seed)) throw new Error(`disallowed module: ${name}`);
-    return seed[name as keyof typeof seed];
-  });
-  assert.equal(typeof exportsObj.apply, 'function');
+  const loadClient = () => {
+    const page = { ...sandbox };
+    page.globalThis = page;
+    vm.runInNewContext(wrappedClientCode, page);
+    assert.equal(registered?.id, 'cairn-dsh-plugin');
+    const exportsObj = registered!.factory(name => {
+      if (!(name in seed)) throw new Error(`disallowed module: ${name}`);
+      return seed[name as keyof typeof seed];
+    });
+    assert.equal(typeof exportsObj.apply, 'function');
+    return exportsObj.apply as (ctx: unknown) => void;
+  };
 
   const registeredSlots: string[] = [];
   const registeredTabs: string[] = [];
@@ -225,7 +233,7 @@ test('client mounts the header and right pane and opens once per foreground sess
       register: (cmd: { id: string; defaults: Record<string, { code: string; modifiers: string[] }> }) => { registeredShortcuts.push(cmd); return () => {}; },
     },
   };
-  (exportsObj.apply as (ctx: unknown) => void)(mockCtx);
+  loadClient()(mockCtx);
   assert(registeredSlots.includes('conversation.session.header.utilities'));
   assert(registeredSlots.includes('sidebar.right.pane.tab'));
   assert(!registeredSlots.includes('sidebar.panellist'));
@@ -244,6 +252,11 @@ test('client mounts the header and right pane and opens once per foreground sess
   assert.deepEqual(openedTabs, ['cairn']);
   openedTabs.pop();
   send('chat-session', 'list');
+  assert.deepEqual(openedTabs, []);
+  for (const cleanup of cleanups.splice(0)) cleanup();
+  assert(events!.closed);
+  loadClient()(mockCtx);
+  send('chat-session', 'status');
   assert.deepEqual(openedTabs, []);
   send('chat-session', 'preview');
   assert.deepEqual(openedTabs, ['cairn']);
@@ -298,20 +311,23 @@ test('host streams tool events and an invalid settings save pauses writes until 
       method: 'POST', body: JSON.stringify({ action, sessionId: 'chat-session', ...data }),
     }));
     assert.equal((await request('preview')).status, 200);
-    assert.equal((await request('save-setup', { contentDirectory: join(home, 'typo') })).status, 400);
-    assert.deepEqual(readPluginOverride(home), { contentDirectory: site });
     const exec = { agent: { session: { id: 'chat-session' } } };
-    const rule = { subaction: 'save', raw: '## 翻译\n- 保留小标题\n' };
-    const response = await endpoints.get('/api/cairn/events')!.fetch(new Request('http://127.0.0.1/api/cairn/events'));
+    const abort = new AbortController();
+    const response = await endpoints.get('/api/cairn/events')!.fetch(new Request('http://127.0.0.1/api/cairn/events', { signal: abort.signal }));
     assert.equal(response.headers.get('Content-Type'), 'text/event-stream');
     const events = response.body!.getReader();
+    await tool.execute({ action: 'preview', args: { stop: true } }, exec);
+    assert.equal((await request('save-setup', { contentDirectory: join(home, 'typo') })).status, 400);
+    assert.deepEqual(readPluginOverride(home), { contentDirectory: site });
+    const rule = { subaction: 'save', raw: '## 翻译\n- 保留小标题\n' };
     await assert.rejects(tool.execute({ action: 'preferences', args: rule }, exec), /修正并保存/);
     assert.equal(new TextDecoder().decode((await events.read()).value), 'data: {"sessionId":"chat-session","action":"preferences","seq":1}\n\n');
-    await events.cancel();
+    abort.abort();
+    assert.equal((await events.read()).done, true);
     await tool.execute({ action: 'preferences' }, exec);
     assert.equal((await request('save-setup', { contentDirectory: site })).status, 200);
     await tool.execute({ action: 'preferences', args: rule }, exec);
-    assert.deepEqual(calls, ['GET /api/connection', 'POST /api/preview', 'GET /api/preferences', 'PUT /api/preferences']);
+    assert.deepEqual(calls, ['GET /api/connection', 'POST /api/preview', 'DELETE /api/preview', 'GET /api/preferences', 'PUT /api/preferences']);
   } finally {
     if (previousHome === undefined) delete process.env[homeVar];
     else process.env[homeVar] = previousHome;
