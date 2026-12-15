@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -31,6 +32,13 @@ let captureCount = 0;
 const account = { id: '0123456789abcdef'.repeat(2), name: '测试账号' };
 const worker = 'fixture-site';
 const deployment = '19cf36aa-4536-4afb-8947-84498b449a26';
+
+async function replaceFixture(path: string, text: string) {
+  const staged = join(temp, randomUUID());
+  await writeFile(staged, text);
+  await rename(staged, path);
+}
+
 async function publishDialog(page: Page) {
   await button(page, '发布').click();
   const dialog = page.getByRole('dialog');
@@ -354,7 +362,7 @@ try {
     await page.context().close();
   }
 
-  await writeFile(englishArticle, articleEnglishSource);
+  await replaceFixture(englishArticle, articleEnglishSource);
   const page = await open({ viewport: { width: 1440, height: 900 }, colorScheme: 'light', permissions: ['clipboard-read', 'clipboard-write'] });
   await view(page, 'overview');
   await page.locator('.overview-counts').waitFor();
@@ -578,15 +586,17 @@ try {
 
   const siteFile = join(directory, 'site.json');
   const originalSite = await readFile(siteFile, 'utf8');
-  await writeFile(siteFile, JSON.stringify({ ...JSON.parse(originalSite), artalk: { server: 'https://comments.test' },
+  await replaceFixture(siteFile, JSON.stringify({ ...JSON.parse(originalSite), artalk: { server: 'https://comments.test' },
     umami: { mode: 'self-hosted', websiteId: 'd84237be-37cb-4095-a4bc-fdde3350193f', scriptUrl: 'https://analytics.test/script.js' } }));
   const missingArticle = join(directory, 'articles/preview-missing-image');
+  const stagedArticle = join(temp, 'preview-missing-image');
   const missingPhoto = join(directory, 'media/preview-missing-image.json');
-  await mkdir(missingArticle);
+  await mkdir(stagedArticle);
   const missingData = { ...articleData, title: { zh: '松林小径', en: 'Pine trail' }, status: 'draft' };
-  await writeFile(join(missingArticle, 'index.md'), writeBundleFile(missingData, 'zh', '松林小径。\n\n![松林](../../assets/preview-missing-image.jpg)\n\n回程时下了雨。'));
-  await writeFile(join(missingArticle, 'index.en.md'), writeBundleFile(missingData, 'en', 'A pine trail.\n\n![Pine trail](../../assets/preview-missing-image.jpg)\n\nIt rained on the way back.'));
-  await writeFile(missingPhoto, JSON.stringify({ id: 'preview-missing-image', file: 'preview-missing-image.jpg', kind: 'image', width: 600, height: 400 }));
+  await writeFile(join(stagedArticle, 'index.md'), writeBundleFile(missingData, 'zh', '松林小径。\n\n![松林](../../assets/preview-missing-image.jpg)\n\n回程时下了雨。'));
+  await writeFile(join(stagedArticle, 'index.en.md'), writeBundleFile(missingData, 'en', 'A pine trail.\n\n![Pine trail](../../assets/preview-missing-image.jpg)\n\nIt rained on the way back.'));
+  await replaceFixture(missingPhoto, JSON.stringify({ id: 'preview-missing-image', file: 'preview-missing-image.jpg', kind: 'image', width: 600, height: 400 }));
+  await rename(stagedArticle, missingArticle);
   const previewRequests: string[] = [];
   await page.context().route(/https:\/\/(comments|analytics)\.test\//, route => {
     previewRequests.push(route.request().url());
@@ -637,8 +647,8 @@ try {
   await capture(draftPreview, '1920-dark-review-missing-media');
   assert.deepEqual(previewRequests, []);
   await draftPreview.close();
-  await writeFile(siteFile, originalSite);
-  await rm(missingArticle, { recursive: true });
+  await replaceFixture(siteFile, originalSite);
+  await rename(missingArticle, stagedArticle);
   await rm(missingPhoto);
 
   await title.fill('单篇发布测试');
@@ -718,7 +728,7 @@ try {
   assert((await readFile(article, 'utf8')).includes(table));
   await page.locator('.content-row').filter({ hasText: '在安静的网页里慢慢阅读' }).click();
   await page.route('**/api/entities/articles/quiet-web-reading', async route => {
-    if (route.request().method() === 'PUT') await writeFile(article, articleFile('外部修改'));
+    if (route.request().method() === 'PUT') await replaceFixture(article, articleFile('外部修改'));
     await route.continue();
   });
   await body.press('Control+End');
@@ -879,7 +889,7 @@ try {
 
 
   await cp(join(examples, 'assets/alley.jpg'), join(directory, 'assets/spare-photo.jpg'));
-  await writeFile(join(directory, 'media/spare-photo.json'), JSON.stringify({ id: 'spare-photo', kind: 'image', file: 'spare-photo.jpg', width: 1200, height: 900 }));
+  await replaceFixture(join(directory, 'media/spare-photo.json'), JSON.stringify({ id: 'spare-photo', kind: 'image', file: 'spare-photo.jpg', width: 1200, height: 900 }));
   await view(page, 'gallery');
   await page.locator('.album-card').first().hover();
   await capture(page, '1440-gallery-hover');
@@ -1443,7 +1453,7 @@ try {
 
   const mobile = await open({ viewport: { width: 390, height: 844 }, colorScheme: 'light', isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
   const projectEnglish = join(projectsFile, 'index.en.md');
-  await writeFile(projectEnglish, `${await readFile(projectEnglish, 'utf8')}\n\nTool notes.\n`);
+  await replaceFixture(projectEnglish, `${await readFile(projectEnglish, 'utf8')}\n\nTool notes.\n`);
   await view(mobile, 'overview');
   await mobile.locator('.overview-counts').waitFor();
   assert.equal(await mobile.getByRole('checkbox').count(), 0);
@@ -1600,7 +1610,7 @@ try {
   store.save('site', 'index', { data: { ...finalSite, hero: { ...finalSite.hero,
     dark: { mediaId: 'observatory', x: 37, y: 65, alt: { zh: '夜空', en: 'Night sky' } } } } });
   const finalArticle = store.get('articles', 'quiet-web-reading')!;
-  await writeFile(article, writeBundleFile(finalArticle.data, 'zh', `${finalArticle.body?.zh ?? ''}\n\n最后一段只准备中文。`, await readFile(article, 'utf8')));
+  await replaceFixture(article, writeBundleFile(finalArticle.data, 'zh', `${finalArticle.body?.zh ?? ''}\n\n最后一段只准备中文。`, await readFile(article, 'utf8')));
   store.save('site', 'index', { data: { ...store.site(), bilingual: true } });
   for (const [width, height] of [[2560, 1440], [1920, 1080], [1440, 900], [390, 844]]) {
     for (const colorScheme of ['light', 'dark'] as const) {
