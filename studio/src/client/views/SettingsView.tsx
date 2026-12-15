@@ -71,7 +71,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
   const unapplied = JSON.stringify(services(data, config)) !== JSON.stringify(services(base.site.data, base.local));
   const autoDirty = autoFields.some(key => JSON.stringify(data[key]) !== JSON.stringify(base.site.data[key]));
   const dirty = unapplied || autoDirty;
-  const autosave = useAutosaveTask(data, autoDirty, save, 650);
+  const autosave = useAutosaveTask(data, data !== initial.data, save, 650);
   const update = (value: Partial<Site>) => setData(current => ({ ...current, ...value }));
   const updateSection = (key: Section, change: NonNullable<Site['sections']>[Section]) =>
     update({ sections: { ...data.sections, [key]: { ...data.sections?.[key], ...change } } });

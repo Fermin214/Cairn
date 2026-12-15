@@ -173,6 +173,11 @@ describe('source boundaries', () => {
   });
 
   it('keeps the shared browser entry and Studio client free of Node imports', () => {
+    const manifest = 'packages/shared/package.json';
+    const { exports }: { exports: Record<string, string> } = JSON.parse(readFileSync(join(root, manifest), 'utf8'));
+    const sharedEntries = new Map(Object.entries(exports).map(([subpath, target]) => [
+      subpath === '.' ? '@cairn/shared' : `@cairn/shared${subpath.slice(1)}`, localImport(manifest, target),
+    ]));
     const checked = new Set<string>();
     function visit(path: string) {
       if (checked.has(path)) return;
@@ -181,9 +186,12 @@ describe('source boundaries', () => {
       const { imports, usesProcess } = dependencies(path);
       expect(usesProcess, path).toBe(false);
       expect(imports.filter(specifier => isBuiltin(specifier) || specifier.startsWith('node:') || specifier === '@cairn/shared/node'), path).toEqual([]);
-      for (const specifier of imports.filter(specifier => specifier.startsWith('.'))) visit(localImport(path, specifier));
+      for (const specifier of imports) {
+        const dependency = specifier.startsWith('.') ? localImport(path, specifier) : sharedEntries.get(specifier);
+        if (dependency) visit(dependency);
+      }
     }
-    visit('packages/shared/src/index.ts');
+    visit(sharedEntries.get('@cairn/shared')!);
     for (const path of files('studio/src/client', ['.ts', '.tsx'])) visit(path);
     const config = JSON.parse(readFileSync(join(root, 'studio/tsconfig.client.json'), 'utf8'));
     expect(config.compilerOptions.types).toEqual(['vite/client']);

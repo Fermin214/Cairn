@@ -44,7 +44,7 @@ const primaryNav = Object.values(SECTIONS).map(section => section.key).filter(se
   const vis = sectionVisibility(site, section);
   return hasChannelContent[section] && vis.nav && vis.navPosition === 'header';
 });
-const footerPages = (['projects', 'about'] as const).filter(section => {
+const footerPages = Object.values(SECTIONS).map(section => section.key).filter(section => {
   const vis = sectionVisibility(site, section);
   return hasChannelContent[section] && vis.nav && vis.navPosition === 'footer';
 });

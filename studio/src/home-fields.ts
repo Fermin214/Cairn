@@ -1,4 +1,11 @@
+import { locales } from '@cairn/shared/schemas';
+import { HOME_COPY_FIELDS, SECTIONS } from '@cairn/shared/sections';
 import type { Site } from '@cairn/shared';
+
+const sections = Object.values(SECTIONS);
+const sectionPaths = sections.map(({ key }) => `sections.${key}` as const);
+const sectionLabels = sectionPaths.map(path => `${path}.label` as const);
+const copyPaths = HOME_COPY_FIELDS.map(key => `copy.${key}` as const);
 
 export const homeFields = [
   'name',
@@ -8,32 +15,10 @@ export const homeFields = [
   'greeting.en',
   'description.zh',
   'description.en',
-  'copy.homeRecentWriting.zh',
-  'copy.homeRecentWriting.en',
-  'copy.homeRecentGames.zh',
-  'copy.homeRecentGames.en',
-  'copy.homeFeaturedAlbums.zh',
-  'copy.homeFeaturedAlbums.en',
-  'sections.writing.nav',
-  'sections.games.nav',
-  'sections.gallery.nav',
-  'sections.notes.nav',
-  'sections.projects.nav',
-  'sections.about.nav',
-  'sections.projects.navPosition',
-  'sections.about.navPosition',
-  'sections.writing.label.zh',
-  'sections.writing.label.en',
-  'sections.games.label.zh',
-  'sections.games.label.en',
-  'sections.gallery.label.zh',
-  'sections.gallery.label.en',
-  'sections.notes.label.zh',
-  'sections.notes.label.en',
-  'sections.projects.label.zh',
-  'sections.projects.label.en',
-  'sections.about.label.zh',
-  'sections.about.label.en',
+  ...copyPaths.flatMap(path => locales.map(locale => `${path}.${locale}` as const)),
+  ...sectionPaths.map(path => `${path}.nav` as const),
+  ...sections.filter(({ movable }) => movable).map(({ key }) => `sections.${key}.navPosition` as const),
+  ...sectionLabels.flatMap(path => locales.map(locale => `${path}.${locale}` as const)),
   'avatarMediaId',
   'hero',
   'hero.size',
@@ -48,24 +33,12 @@ type HomeField = typeof homeFields[number];
 
 const pruneWhenEmpty = new Set([
   'copy',
-  'copy.homeRecentWriting',
-  'copy.homeRecentGames',
-  'copy.homeFeaturedAlbums',
+  ...copyPaths,
   'hero',
   'copyright',
   'sections',
-  'sections.writing',
-  'sections.games',
-  'sections.gallery',
-  'sections.notes',
-  'sections.projects',
-  'sections.about',
-  'sections.writing.label',
-  'sections.games.label',
-  'sections.gallery.label',
-  'sections.notes.label',
-  'sections.projects.label',
-  'sections.about.label',
+  ...sectionPaths,
+  ...sectionLabels,
 ]);
 
 export function canonicalJson(value: unknown): string {

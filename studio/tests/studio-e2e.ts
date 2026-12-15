@@ -1343,6 +1343,20 @@ try {
   await field(page, '文章显示预计阅读时间').check();
   await readingTimeSaved;
 
+  const siteName = field(page, '站点名称');
+  const savedName = await siteName.inputValue();
+  const temporaryName = `${savedName}（临时）`;
+  await page.route('**/api/settings/site', async route => {
+    if (route.request().method() === 'PATCH' && route.request().postDataJSON().name === temporaryName) await siteName.fill(savedName);
+    await route.continue();
+  });
+  const restoredName = page.waitForResponse(response => response.url().endsWith('/api/settings/site') &&
+    response.request().method() === 'PATCH' && response.ok() && response.request().postDataJSON().name === savedName);
+  await siteName.fill(temporaryName);
+  await restoredName;
+  await page.unroute('**/api/settings/site');
+  assert.equal(store.site().name, savedName);
+
   for (const [kind, key, title, category] of [['articles', 'article-draft', '未完成的文章', 'game'],
     ['gallery', 'album-draft', '未完成的影集', 'photo']] as const) {
     const media = `${key}-image`;
@@ -1757,9 +1771,6 @@ try {
   await switchCheck.goto(`${address}/?siteRoute=&locale=zh`);
   await canvas(switchCheck).getByRole('textbox', { name: '首屏问候' }).waitFor({ timeout: 20_000 });
   const canvasUrl = await switchCheck.locator('iframe[title="网站编辑预览"]').getAttribute('src');
-  const stream = await fetch(new URL('/__cairn_events', canvasUrl!), { signal: AbortSignal.timeout(5000) });
-  const events = stream.body!.getReader();
-  assert.match(new TextDecoder().decode((await events.read()).value), /: cairn/);
   await switchCheck.context().close();
 
   const firstNote = store.save('notes', 'dsh-switch-first', { data: {
@@ -1809,8 +1820,11 @@ try {
   assert.equal(store.get('notes', secondNote.key)?.data.text.zh, '切回工作台前的最后一笔。');
   await embedded.context().close();
 
-  await app.close();
-  assert.equal((await events.read()).done, true);
+  const stream = await fetch(new URL('/__cairn_events', canvasUrl!), { signal: AbortSignal.timeout(5000) });
+  const events = stream.body!.getReader();
+  assert.match(new TextDecoder().decode((await events.read()).value), /: cairn/);
+  events.releaseLock();
+  await Promise.all([app.close(), stream.body!.pipeTo(new WritableStream())]);
   app = undefined;
 
   const envFile = join(temp, 'studio.env');
