@@ -595,12 +595,21 @@ export function articles(browser: Browser) {
     await missing.waitFor({ state: 'hidden' });
     assert.equal(await field(page, '正文').locator('img[src^="/api/assets/media-"]').count(), 2);
     await button(page, '文章').click();
-    await page.locator('.content-row').filter({ hasText: '散步手记' }).hover();
-    await button(page, '删除散步手记').click();
-    await page.getByRole('dialog', { name: '删除「散步手记」？' }).waitFor();
+    const importedRow = page.locator('.row-with-delete').filter({ hasText: '散步手记' });
+    const deleteImported = button(importedRow, '删除散步手记');
+    const deleteDialog = page.getByRole('dialog', { name: '删除「散步手记」？' });
+    await importedRow.hover();
+    await deleteImported.click();
+    await deleteDialog.waitFor();
     await checkLayout(page, '1440-row-delete');
-    await button(page.getByRole('dialog'), '删除').click();
-    await page.locator('.content-row').filter({ hasText: '散步手记' }).waitFor({ state: 'hidden' });
+    await page.mouse.move(0, 0);
+    await button(deleteDialog, '取消').click();
+    await deleteDialog.waitFor({ state: 'hidden' });
+    await importedRow.hover();
+    await deleteImported.click();
+    await page.mouse.move(0, 0);
+    await button(deleteDialog, '删除').click();
+    await importedRow.waitFor({ state: 'hidden' });
     await page.context().close();
 
     for (const colorScheme of ['light', 'dark'] as const) {

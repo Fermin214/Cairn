@@ -759,6 +759,7 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
   }
   .row-with-delete:is(:hover, :focus-within) > .content-row > .row-meta { visibility: hidden; }
   .row-with-delete:is(:hover, :focus-within) > .row-actions { pointer-events: auto; }
+  .row-with-delete > .row-actions > dialog:modal { pointer-events: auto; }
 }
 
 :root { --form-label-gap: 5px; --form-field-gap: 17px; --form-section-gap: 34px; }

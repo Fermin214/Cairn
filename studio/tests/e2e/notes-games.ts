@@ -266,6 +266,7 @@ export function notesGames(browser: Browser) {
     await view(page, 'games');
     await gameRow.hover();
     await button(page, '删除星际拓荒测试').click();
+    await page.mouse.move(0, 0);
     await button(page.getByRole('dialog', { name: '删除「星际拓荒测试」？' }), '删除').click();
     await page.getByText('星际拓荒测试', { exact: true }).waitFor({ state: 'hidden' });
     await page.context().close();
