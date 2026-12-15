@@ -430,6 +430,7 @@ try {
   assert.equal((await folders()).length, before.length + 1);
   await title.fill('第二稿');
   const body = field(page, '正文');
+  const uploadPreview = body.locator('.upload-preview img[src^="blob:"]');
   await body.fill('开始落笔。');
   assert.equal(await page.locator('.milkdown-block-handle').count(), 0);
   const finalWrite = page.waitForResponse(response => response.request().method() === 'PUT' && response.request().postDataJSON().data.title.zh === '第二稿');
@@ -551,9 +552,11 @@ try {
       await rejected;
       await route.fulfill({ status: 422, json: { message: '无法读取图片' } });
     }, { times: 1 });
+    const failedUpload = page.waitForRequest('**/api/media/import');
     await body.press('Control+End');
     await body.press('Control+v');
-    await page.getByText('正在上传…', { exact: true }).waitFor();
+    await failedUpload;
+    await uploadPreview.waitFor();
     const opened = label === '预览' ? page.waitForEvent('popup') : undefined;
     await button(page, label).click();
     const tab = await opened;
@@ -595,7 +598,7 @@ try {
   await body.press('Enter');
   await body.press('Control+v');
   await pasteRequest;
-  await page.getByText('正在上传…', { exact: true }).waitFor();
+  await uploadPreview.waitFor();
   const openDraft = page.waitForEvent('popup');
   await button(page, '预览').click();
   const draftPreview = await openDraft;
@@ -699,9 +702,10 @@ try {
   await page.route('**/api/media/import', async route => { await slowImage; await route.continue(); }, { times: 1 });
   await body.evaluate((element, data) => element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })), image);
   await imageRequest;
+  await uploadPreview.waitFor();
   await button(page, '文章').click();
   assert(await body.isVisible());
-  assert.equal(await page.locator('.save-state').innerText(), '保存中…');
+  await page.locator('.save-state[data-saving]').filter({ hasText: /^保存中…$/ }).waitFor();
   releaseImage();
   await button(page, '写新文章').waitFor();
   assert.match(await readFile(article, 'utf8'), /!\[[^\]]*\]\(\.\.\/\.\.\/assets\/media-/);
@@ -878,7 +882,7 @@ try {
   await page.locator('.media-tile').first().waitFor();
   assert.deepEqual((await page.locator('.media-month h2').allTextContents()).slice(-2), ['2024 年 11 月', '2024 年 10 月']);
   await button(page.getByRole('group', { name: '筛选媒体' }), '视频').click();
-  assert.equal(await page.locator('.media-month').count(), 1);
+  assert.equal(await button(page.locator('.media-grid'), '视频').count(), ffmpeg ? 2 : 1);
   const unused = page.getByRole('checkbox', { name: /^未使用 / });
   await unused.check();
   await page.getByText('没有匹配的媒体').waitFor();
@@ -949,7 +953,7 @@ try {
   await albumChooser.setFiles({ name: '松林补图.jpg', mimeType: 'image/jpeg', buffer: picture });
   await albumBody.locator('img[src^="/api/assets/"][alt=""]').nth(11).waitFor();
   await button(page.getByRole('toolbar', { name: '正文格式' }), '从媒体库选择').click();
-  await button(picker, '视频').click();
+  await button(picker, '视频').filter({ has: page.locator('img[src="/api/media/outer-wilds/file"]') }).click();
   await button(picker, '图片').first().click();
   await capture(page, '1440-album-picker');
   await button(picker, '插入 2 项').click();
@@ -1243,12 +1247,16 @@ try {
   await page.route('**/api/media/import', async route => { await slowNoteImage; await route.continue(); }, { times: 1 });
   const noteImageRequest = page.waitForRequest('**/api/media/import');
   const noteImageResponse = page.waitForResponse(response => response.url().endsWith('/api/media/import') && response.ok());
-  await inlineNote.dispatchEvent('drop', { dataTransfer: await uploadEvent(page, picture, '动态配图.jpg') });
+  const replacementPicture = await readFile(join(examples, 'assets', 'alley.jpg'));
+  await inlineNote.dispatchEvent('drop', { dataTransfer: await uploadEvent(page, replacementPicture, '动态配图.jpg') });
   await noteImageRequest;
+  await inlineNote.locator('.composer-image img[src^="blob:"]').waitFor();
   await noteRows.filter({ hasText: '用于导入的散步记录。' }).click();
+  assert.equal(await field(inlineNote, '动态内容').inputValue(), '把今天的星光收好。');
   releaseNoteImage();
   const { imported: [{ entry: { data: noteImage } }] }: MediaImportResult = await (await noteImageResponse).json();
   await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('.composer-inline textarea')?.value === '用于导入的散步记录。');
+  assert.notEqual(noteImage.id, savedNote?.data.image?.mediaId);
   assert.equal(store.get('notes', savedNote!.key)?.data.image?.mediaId, noteImage.id);
 
   await view(page, 'projects');
