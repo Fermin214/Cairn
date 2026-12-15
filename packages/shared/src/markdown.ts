@@ -224,10 +224,18 @@ export function imageReferencePath(target: string) {
   return (path.startsWith('/') ? '/' : '') + segments.join('/');
 }
 
-export function localImageReferencePath(target: string) {
+export function localImageReferencePath(target: string, note = '') {
   const path = imageReferencePath(target);
-  if (path && !path.startsWith('/') && !/[:\0]/.test(path) &&
-    !path.split('/').some(part => part.startsWith('.') || part === 'node_modules')) return path;
+  if (!path || path.startsWith('/') || /[:\0]/.test(path)) return;
+  const parts = note.split('/').slice(0, -1);
+  for (const part of path.split('/')) {
+    if (part === '..') {
+      if (!parts.length) return;
+      parts.pop();
+    } else if (part.startsWith('.') || part === 'node_modules') return;
+    else parts.push(part);
+  }
+  return parts.join('/') || undefined;
 }
 
 export function obsidianImage(path: string) {

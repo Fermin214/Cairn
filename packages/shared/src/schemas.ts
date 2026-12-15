@@ -138,7 +138,7 @@ export const articleSchema = z.object({
   slug: id,
   category: categoryId,
   date,
-  status: publication,
+  status: publication.default('draft'),
   title: translations,
   description: translations.default({}),
   subtitle: localized.optional(),
@@ -170,7 +170,7 @@ const frame = z.object({
 export const albumSchema = z.object({
   id,
   slug: id.refine(value => value !== 'all', 'all is reserved for the photostream'),
-  status: publication,
+  status: publication.default('draft'),
   category: categoryId,
   title: translations,
   subtitle: localized.optional(),

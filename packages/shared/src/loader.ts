@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
-  albumSchema, articleSchema, gameSchema, locales, mediaSchema,
+  albumSchema, articleSchema, gameSchema, locales, localize, mediaSchema,
   noteSchema, nowSchema, siteSchema,
 } from './schemas.ts';
 import type { Locale, Media } from './schemas.ts';
@@ -147,6 +147,25 @@ export type DraftEntry = { kind: 'articles' | 'gallery'; slug: string };
 
 export function loadContent(directory = contentDirectory(), { draft, preview = false }: { draft?: DraftEntry; preview?: boolean } = {}) {
   const { site, now, articles, games, gallery, notes, projects, media, about } = loadAllContent(directory);
+  const visible = <T extends { status: string }>(entries: T[]) =>
+    entries.filter(entry => entry.status === 'published');
+  if (!preview) {
+    const missing = (id: string, label: string, fields: (false | string)[]) => {
+      const names = fields.filter(Boolean).join('、');
+      return names ? [`${label}（${id}）缺少${names}，请补全或勾为草稿`] : [];
+    };
+    const issues = [
+      ...([[articles, '未命名文章'], [gallery, '未命名影集']] as const).flatMap(([entries, fallback]) =>
+        entries.filter(entry => entry.status === 'published').flatMap(entry => missing(entry.id, localize(entry.title, 'zh') || fallback, [
+          !localize(entry.title, 'zh') && '标题', !Object.values(entry.body).some(text => text.trim()) && '正文',
+        ]))),
+      ...visible(games).flatMap(entry => missing(entry.id, localize(entry.title, 'zh') || '未命名游戏', [
+        !localize(entry.title, 'zh') && '名称', !localize(entry.note, 'zh') && '短评',
+      ])),
+      ...visible(notes).flatMap(entry => missing(entry.id, '无内容动态', [!localize(entry.text, 'zh') && '内容'])),
+    ];
+    if (issues.length) throw Object.assign(new Error(issues.join('\n')), { statusCode: 400 });
+  }
   const articleIds = unique(articles, entry => entry.id, 'articles');
   const gameIds = unique(games, entry => entry.id, 'games');
   unique(media, entry => entry.id, 'media');
@@ -156,8 +175,6 @@ export function loadContent(directory = contentDirectory(), { draft, preview = f
     unique<{ id: string }>(entries, entry => entry.id, name);
   }
 
-  const visible = <T extends { status: string }>(entries: T[]) =>
-    entries.filter(entry => entry.status === 'published');
   const byDate = (a: { date: string }, b: { date: string }) => b.date.localeCompare(a.date);
   const visibleSection = (section: Section) => sectionVisibility(site, section).public;
   const visibleArticles = visibleSection('writing') ? visible(articles) : [];

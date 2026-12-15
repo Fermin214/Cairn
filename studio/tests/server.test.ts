@@ -11,6 +11,7 @@ import type { LocalSettings, MediaImportResult, Overview } from '../src/contract
 import { workspaceHeader } from '../src/contracts.ts';
 import { createApp } from '../src/server/app.ts';
 import { cfError } from '../src/server/cloudflare.ts';
+import { CairnCore } from '../src/server/core.ts';
 import { importMoerise, moeriseNotes, translate } from '../src/server/external.ts';
 import { assertInsideRoot, hash, withEditLock, writeJson } from '../src/server/fs-utils.ts';
 import { readSettings, saveSettings } from '../src/server/local-settings.ts';
@@ -493,7 +494,7 @@ describe('本机 API 与内容文件', () => {
     } finally { await app.close(); }
   });
 
-  it('公开稿可先存正文，概览和发布预检阻止发布未完成内容', async () => {
+  it('公开稿可先存正文，正式内容加载、命令校验和发布预检阻止未完成内容', async () => {
     const data = { slug: 'raw-draft', category: 'essay', status: 'published', date: '2026-12-10', title: {}, description: {} };
     const app = await createApp({ directory, ffmpeg: false });
     const headers = workspaceHeaders();
@@ -504,6 +505,8 @@ describe('本机 API 与内容文件', () => {
     try {
       expect((await save(data, { zh: '山水，a quiet day。\n\n![图](cairn-missing:missing.png)' })).statusCode).toBe(200);
       const message = '未命名文章（raw-draft）缺少标题，请补全或勾为草稿';
+      expect(() => loadContent(directory)).toThrow(message);
+      expect(() => new CairnCore(directory).validate()).toThrow(message);
       expect((await plan()).issues).toContain(message);
       expect((await app.inject({ url: '/api/overview', headers })).json().issues).toContain(message);
       expect(store.previewContent().articles.find(item => item.slug === 'raw-draft')).toMatchObject({
@@ -679,12 +682,12 @@ describe('本地媒体与 Obsidian', () => {
       return { stdout: '', stderr: '' };
     });
     const note = (name: string, body: string) => ({ name, bytes: Buffer.from(`---\ncategory: essay\n---\n\n${body}`) });
-    const files = [note('录像.md', '![[短 录屏.mov]]\n\n[回放](<短 录屏.mov>)'),
-      note('遗失.md', '![[缺失.webm]]'), { name: '短 录屏.mov', bytes: Buffer.alloc(26 * 1024 * 1024) }];
+    const files = [note('notes/录像.md', '![[短 录屏.mov]]\n\n[回放](<../attachments/短 录屏.mov>)'),
+      note('遗失.md', '![[缺失.webm]]'), { name: 'attachments/短 录屏.mov', bytes: Buffer.alloc(26 * 1024 * 1024) }];
     const withoutFfmpeg = new ObsidianMigration(library, {}, { files });
-    expect(withoutFfmpeg.rows.find(row => row.path === '录像.md')?.images?.[0]?.warning).toMatch(/FFmpeg.*25 MiB/);
+    expect(withoutFfmpeg.rows.find(row => row.path === 'notes/录像.md')?.images?.[1]?.warning).toMatch(/FFmpeg.*25 MiB/);
     const migration = new ObsidianMigration(new MediaLibrary(store, true, run as unknown as typeof runFile), {}, { files });
-    const [imported, missingVideo] = await migration.apply([{ path: '录像.md' }, { path: '遗失.md' }]);
+    const [imported, missingVideo] = await migration.apply([{ path: 'notes/录像.md' }, { path: '遗失.md' }]);
     expect(missingVideo.error).toContain('未匹配到视频「缺失.webm」');
     expect(imported.error).toBeUndefined();
     const video = store.list('media').find(item => item.data.kind === 'video' && item.data.duration === 4.1)!;
@@ -697,6 +700,18 @@ describe('本地媒体与 Obsidian', () => {
     const drafts = new ObsidianMigration(library, {}, { files: [note('备忘.md', '正文。')] });
     const [draft] = await drafts.apply([{ path: '备忘.md' }], false, true);
     expect(store.get('articles', draft.id)?.data.status).toBe('draft');
+  });
+
+  it('Obsidian 手选带片段的视频附件并识别越界引用', () => {
+    const path = 'notes/录像.md';
+    const migration = new ObsidianMigration(library, {}, { files: [{ name: path,
+      bytes: Buffer.from('[回放](clip.mp4#t=3)\n\n[越界](../../clip.mp4)') }] });
+    const row = migration.rows[0];
+    const clip = row.images!.find(item => item.name === 'clip.mp4')!;
+    expect(clip).toMatchObject({ name: 'clip.mp4', video: true, state: 'missing' });
+    expect(row.images!.find(item => item.name === '../../clip.mp4')?.state).toBe('outside');
+    migration.addAttachments([{ name: 'clip.mp4', bytes: Buffer.from('video') }], { path, reference: clip.id });
+    expect(row.images!.find(item => item.id === clip.id)).toMatchObject({ state: 'matched', source: 'attachments', video: true });
   });
 
   it('目录导入改写本地图，保留 YAML 并列出缺图；删除扫描草稿和关于页', async () => {

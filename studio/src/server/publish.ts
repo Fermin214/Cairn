@@ -16,7 +16,7 @@ import { hash, readText, StudioError, writeJson } from './fs-utils.ts';
 import { readSettings } from './local-settings.ts';
 import { mediaFile, mediaKey, r2Client, type MediaLibrary } from './media.ts';
 import { publishError, recordPublish } from './publish-log.ts';
-import { ContentStore, markdownBody, revisionSchema } from './store.ts';
+import { ContentStore, revisionSchema } from './store.ts';
 import { validateThemeFile } from './theme-colors.ts';
 import { validationMessage } from './validation.ts';
 
@@ -57,17 +57,6 @@ export function validate(store: ContentStore) {
 }
 
 function publicInput(store: ContentStore, freeze = false) {
-  const issues = (['articles', 'gallery', 'games', 'notes'] as const).flatMap(kind => store.list(kind)).flatMap(entry => {
-    if (entry.data.status === 'draft') return [];
-    const missing = entry.kind === 'articles' || entry.kind === 'gallery' ? [
-      !localize(entry.data.title, 'zh') && '标题',
-      !Object.values(entry.body ?? {}).some(text => markdownBody(text).trim()) && '正文',
-    ] : entry.kind === 'games' ? [!localize(entry.data.title, 'zh') && '名称', !localize(entry.data.note, 'zh') && '短评']
-      : [!localize(entry.data.text, 'zh') && '内容'];
-    const fields = missing.filter(Boolean).join('、');
-    return fields ? [`${describeChange(entry).label}（${entry.key}）缺少${fields}，请补全或勾为草稿`] : [];
-  });
-  if (issues.length) throw new StudioError(400, issues.join('\n'));
   const content = loadContent(store.root);
   validateThemeFile(store.root);
   const items: Record<string, string> = {};

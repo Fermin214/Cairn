@@ -201,6 +201,7 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
     if (key !== 'local') sessionStorage.setItem('cairn-session', key);
     if (pendingScroll) history.replaceState(null, '', location.pathname + location.search);
   }
+  const canShare = key !== 'sidebar';
 
   function labelForLocale(entry, fallback) {
     if (!entry) return '';
@@ -277,12 +278,12 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
     pickedLabel.title = label;
     pickedLabel.hidden = false;
     share.textContent = messages.shareVerb;
-    share.hidden = false;
+    share.hidden = !canShare;
     status.textContent = `${messages.picked} ${label}`;
-    share.focus({ preventScroll: true });
+    if (canShare) share.focus({ preventScroll: true });
   }, true);
   share.addEventListener('click', async () => {
-    if (composing) return;
+    if (!canShare || composing) return;
     const field = selected;
     if (!field) return;
     try {

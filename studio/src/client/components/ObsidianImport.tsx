@@ -53,10 +53,12 @@ async function selectedFiles(files: LocalFile[], selected: string[]) {
   for (const { file, path } of notes) {
     for (const ref of markdownReferences(splitMarkdown(await file.text()).markdownText)) {
       if (ref.kind !== 'image') continue;
+      const nearby = localImageReferencePath(ref.target, path);
+      if (!nearby) continue;
+      exact.add(nearby.toLowerCase());
       const image = localImageReferencePath(ref.target)?.toLowerCase();
       if (!image) continue;
       exact.add(image);
-      exact.add(path.slice(0, path.lastIndexOf('/') + 1).toLowerCase() + image);
       if (!image.includes('/')) names.add(image);
     }
   }

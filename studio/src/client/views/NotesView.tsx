@@ -3,14 +3,14 @@ import { ImagePlus, Trash2, X } from 'lucide-react';
 import type { Note } from '@cairn/shared';
 import type { Entry, MoeriseNote } from '../../contracts.ts';
 import { api, entryPath, importSingleMedia } from '../api.ts';
-import { useData, useDataState, useEntries, useEntrySelection, useStudio } from '../context.ts';
+import { useData, useDataState, useEntries, useEntrySelection, useNavigationGuard, useStudio } from '../context.ts';
 import { DateField } from '../components/DateField.tsx';
 import { DraftCheck, Publication, RowDraft } from '../components/EntryControls.tsx';
 import { imageFiles, MediaPickerModal, MediaThumb } from '../components/MediaPickerModal.tsx';
 import { Button, Check, Header, Language, Localized, newKey, optionalText, SaveConflict, SaveState, showText, today, TranslateButton, useLanguageChoice } from '../components/ui.tsx';
 import { useAutosave } from '../components/useAutosave.ts';
-import { useNavigationGuard } from '../context.ts';
 import { useEntryAction } from '../components/useEntryAction.ts';
+import { useWritingUploads } from '../components/useWritingUploads.ts';
 
 function newNote(): Entry<'notes'> {
   const key = newKey('note');
@@ -31,27 +31,28 @@ function NoteEditor({ initial, close, quick = false }: { initial: Entry<'notes'>
   const [picker, setPicker] = useState(false);
   const [preview, setPreview] = useState<string>();
   const fileInput = useRef<HTMLInputElement>(null);
-  const uploading = !!preview;
+  const { busy: uploading, track, finish } = useWritingUploads();
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
   const action = useEntryAction();
   const { data } = entry;
   const update = (value: Partial<Note>) => setEntry(previous => ({ ...previous, data: { ...previous.data, ...value } }));
   const empty = data.status === 'published' && !optionalText(data.text) && !data.image;
+  const flush = async (leaving = false) => await finish() && pending.flush(leaving);
   const save = async () => {
-    if (!quick) { if (!uploading && await pending.flush()) close(); return; }
+    if (!quick) { if (await flush()) close(); return; }
     if (empty || action.busy || uploading) return;
     void action.save<'notes'>(prepare(entry), () => setEntry(() => newNote()));
   };
-  useNavigationGuard(leaving => quick ? Promise.resolve(true) : pending.flush(leaving));
+  useNavigationGuard(leaving => quick ? Promise.resolve(true) : flush(leaving));
   const image = data.image && media?.find(({ data: item }) => item.id === data.image?.mediaId)?.data;
   const setImage = (mediaId: string) => setEntry(previous => ({ ...previous, data: { ...previous.data,
     image: { mediaId, title: previous.data.image?.title ?? {} } } }));
-  async function uploadImage(file: File) {
+  function uploadImage(file: File) {
     if (uploading) return;
     setPreview(URL.createObjectURL(file));
-    try { const item = await importSingleMedia(file); setImage(item.id); refresh(); }
-    catch (error) { notify((error as Error).message, true); }
-    finally { setPreview(undefined); }
+    track(importSingleMedia(file).then(item => { setImage(item.id); refresh(); return true; })
+      .catch(error => { notify((error as Error).message, true); return false; })
+      .finally(() => setPreview(undefined)));
   }
   return <section className={`quick-composer${quick ? '' : ' composer-inline'}`}
     onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={event => {
@@ -122,7 +123,7 @@ function MoeriseImport({ back }: { back(): void }) {
 export function NotesView() {
   const [notes, setNotes] = useDataState<Entry<'notes'>[]>('/entities/notes');
   const media = useEntries('media');
-  const { overview, notify, notifyUndo, refresh } = useStudio();
+  const { overview, notify, notifyUndo, refresh, flushEdits } = useStudio();
   const [entry, setEntry] = useEntrySelection(notes);
   const [importing, setImporting] = useState(false);
   const [quick] = useState(newNote);
@@ -142,13 +143,15 @@ export function NotesView() {
   if (importing) return <MoeriseImport back={() => setImporting(false)} />;
   const shown = notes?.filter(({ key }) => !hidden.includes(key)).sort((a, b) => b.data.date.localeCompare(a.data.date));
   return <>
-    <Header title={overview?.sections?.notes?.label?.zh ?? '动态'} actions={overview?.moerise && <Button onClick={() => setImporting(true)}>从 Moerise 导入</Button>} />
+    <Header title={overview?.sections?.notes?.label?.zh ?? '动态'} actions={overview?.moerise && <Button onClick={async () => {
+      if (!entry || await flushEdits()) setImporting(true);
+    }}>从 Moerise 导入</Button>} />
     <NoteEditor initial={quick} close={() => {}} quick />
     {shown && <div className="list-bar meta">{shown.length} 条</div>}
     <ul className="rows content-rows">{shown?.map(item => <li key={item.key}>{entry?.key === item.key
       ? <NoteEditor key={item.key} initial={entry} close={() => setEntry(undefined)} />
-      : <div className="row-with-delete"><button type="button" className="content-row split" onClick={() => {
-      setEntry(entry?.key === item.key ? undefined : item);
+      : <div className="row-with-delete"><button type="button" className="content-row split" onClick={async () => {
+      if (!entry || await flushEdits()) setEntry(item);
     }}><span className="row-with-image note-row">
         {item.data.image && <MediaThumb media={media?.find(entry => entry.data.id === item.data.image?.mediaId)?.data} />}
         <span>{showText(item.data.text)}</span></span><span className="row-meta"><span>{item.data.date}</span><Publication status={item.data.status} /></span>

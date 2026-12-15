@@ -65,9 +65,12 @@ function fileIndex(values: Map<string, Buffer | string>, root?: string, prefix =
   }
   return {
     named: (path: string) => names.get(pathKey(posix.basename(path))) ?? [],
-    match(note: string, image: string) {
-      const nearby = posix.join(posix.dirname(note), image);
-      return exact.get(pathKey(nearby)) ?? exact.get(pathKey(image)) ?? (!image.includes('/') ? names.get(pathKey(image)) : undefined) ?? [];
+    match(note: string, target: string) {
+      const nearby = localImageReferencePath(target, note);
+      if (!nearby) return [];
+      const image = localImageReferencePath(target);
+      return exact.get(pathKey(nearby)) ?? (image ? exact.get(pathKey(image)) : undefined) ??
+        (image && !imageReferencePath(target).includes('/') ? names.get(pathKey(image)) : undefined) ?? [];
     },
   };
 }
@@ -234,16 +237,16 @@ export class ObsidianMigration {
       for (const match of note.references) {
         const { ref } = match;
         if (ref.kind !== 'image') continue;
-        const raw = localImageReferencePath(ref.target);
-        const image: ObsidianImageMatch = { id: ref.start, line: ref.line, name: raw ?? imageReferencePath(ref.target), alt: ref.label, state: 'missing' };
+        const raw = imageReferencePath(ref.target);
+        const image: ObsidianImageMatch = { id: ref.start, line: ref.line, name: raw, alt: ref.label, state: 'missing' };
         if (videoFilePath(image.name)) image.video = true;
         match.image = image;
         match.asset = undefined;
         images.push(image);
-        if (!raw) { image.state = 'outside'; continue; }
+        if (!localImageReferencePath(ref.target, row.path)) { image.state = 'outside'; continue; }
         const chosen = this.attachmentChoices.get(row.path)?.get(ref.start);
-        const supplied = explicit.match(row.path, raw);
-        const batch = this.sourceIndex.match(row.path, raw);
+        const supplied = explicit.match(row.path, ref.target);
+        const batch = this.sourceIndex.match(row.path, ref.target);
         let found = chosen ? [chosen] : batch.length === 1 || batch.length > 1 && supplied.length !== 1 ? batch : supplied;
         if (found.length) image.source = chosen || found === supplied ? 'attachments' : this.root === 'vault' ? 'vault' : 'batch';
         if (!found.length && this.root === 'upload' && this.vaultRoot) {
@@ -258,7 +261,7 @@ export class ObsidianMigration {
             });
             if (candidates.length === 1) confirmed = candidates[0].path;
           }
-          found = confirmed ? vault.match(confirmed, raw) : raw.includes('/') ? vault.match('', raw) : [];
+          found = confirmed ? vault.match(confirmed, ref.target) : raw.includes('/') ? vault.match('', ref.target) : [];
           if (found.length) image.source = 'vault';
           if (!confirmed && found.length === 1) image.state = 'suggested';
         }
@@ -283,9 +286,9 @@ export class ObsidianMigration {
     if (choice) {
       const match = this.notes.get(choice.path)?.references.find(({ ref }) => ref.kind === 'image' && ref.start === choice.reference);
       if (!match || files.length !== 1) throw new StudioError(400, '请选择要替换的图片');
-      if (!localImageReferencePath(match.ref.target)) throw new StudioError(400, '此媒体引用超出可导入范围，请在正文中替换');
+      if (match.image?.state === 'outside') throw new StudioError(400, '此媒体引用超出可导入范围，请在正文中替换');
       const file = files[0];
-      if (videoFilePath(match.ref.target) !== videoFilePath(file.name)) throw new StudioError(400, '请选择与引用类型相同的文件');
+      if (Boolean(match.image?.video) !== videoFilePath(file.name)) throw new StudioError(400, '请选择与引用类型相同的文件');
       const selections = this.attachmentChoices.get(choice.path) ?? new Map<number, Asset>();
       selections.set(choice.reference, { path: file.name, bytes: () => file.bytes, size: () => file.bytes.length });
       this.attachmentChoices.set(choice.path, selections);
