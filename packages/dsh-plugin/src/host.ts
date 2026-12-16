@@ -200,8 +200,8 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
     'games-add': ['批量新增游戏。每行提交完整游戏数据。', { rows: [{ id: 'peak', title: { en: 'PEAK' }, year: 2026, note: {} }] }],
     'games-update': ['按 ID 局部更新游戏。每行提交 id、changes 和可选的 baseRevision。', { rows: [{ id: 'peak', changes: { featured: true } }] }],
     'import-media': ['导入本机媒体。path 为单文件，paths 为批量路径。接受完整路径或绑定库相对路径。', { paths: ['附件/封面.jpg'] }],
-    import: ['用 source 指定本次稿件目录。paths 或 rows 选稿，传 apply: true 才写入。可加 category 和 draft。', { source: 'C:\\稿件', paths: ['旅行.md'] }],
-    'import-notes': ['省略参数列出绑定库笔记。传 paths 或 rows 扫描，可加 source 指定目录。写入须显式传 apply: true，rows 可覆盖 category、date 和 slug。', { paths: ['文章/旅行.md'] }],
+    import: ['用 source 指定本次稿件目录。paths 或 rows 选稿，传 apply: true 才写入。执行已确认的清单时保留 rows 每行的 revision。可加 category 和 draft。', { source: 'C:\\稿件', paths: ['旅行.md'] }],
+    'import-notes': ['省略参数列出绑定库笔记。传 paths 或 rows 扫描，可加 source 指定目录。写入须显式传 apply: true，保留扫描返回的 revision，rows 可覆盖 category、date 和 slug。', { paths: ['文章/旅行.md'] }],
     'publish-plan': ['查看紧凑发布清单，可选传 worker 和 accountId 指定目标。传 full: true 可查看全部明细。', {}],
     preview: ['打开或刷新本机预览。', { route: 'en/writing/hello-world', refresh: true }],
     selection: ['读取作者主动分享的页面选区，也可传 clear 清除。', {}],
@@ -281,7 +281,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
           const rows = data.rows as { path: string }[] | undefined;
           const scan = await run('POST', '/obsidian/scan', { paths: data.paths ?? rows?.map(row => row.path) }) as { id: string };
           result = data.apply === true ? await run('POST', '/obsidian/apply', { id: scan.id, rows, acceptSuggestions: data.acceptSuggestions, draft: data.draft })
-            : { ...scan, applied: false, message: '仅扫描，未执行导入。传入 rows 和 apply: true 才会写入。' };
+            : { ...scan, applied: false, message: '仅扫描，未执行导入。传入选中的 rows（保留 revision）和 apply: true 才会写入。' };
           break;
         }
         case 'publish-plan': result = await run('POST', '/publish/plan', { ...data, full: data.full === true }); break;

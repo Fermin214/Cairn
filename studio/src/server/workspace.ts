@@ -1,6 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { relative } from 'node:path';
-import { contentDirectory, exampleContentDirectory } from '@cairn/shared/node';
+import { contentDirectory } from '@cairn/shared/node';
 import { siteSchema } from '@cairn/shared';
 import { z } from 'zod';
 import { collections } from '@cairn/shared';
@@ -53,8 +52,6 @@ export function saveWorkspaceDirectory(envFile: string, directory: string) {
     : `${text}${text && !text.endsWith('\n') ? newline : ''}${setting}${newline}`;
   writeFileSync(envFile, updated, { mode: 0o600 });
 }
-
-export const isExampleWorkspace = (directory: string) => relative(exampleContentDirectory, directory) === '';
 
 type RunPicker = (file: string, args: string[], options: { windowsHide: boolean; encoding: 'utf8' }) => Promise<{ stdout: string }>;
 

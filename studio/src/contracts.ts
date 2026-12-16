@@ -182,7 +182,7 @@ export type ObsidianImageMatch = { id: number; line: number; name: string; alt: 
   cover?: boolean; video?: boolean; warning?: string;
   state: 'matched' | 'suggested' | 'missing' | 'ambiguous' | 'outside'; source?: 'batch' | 'attachments' | 'vault'; preview?: boolean };
 export type ObsidianScanRow = {
-  path: string; id: string; title: string; slug: string; autoSlug?: string; previousPath?: string; date: string; dateIssue?: string; category?: string;
+  path: string; id: string; revision: string; title: string; slug: string; autoSlug?: string; previousPath?: string; date: string; dateIssue?: string; category?: string;
   sourceCategory?: string; blocked?: boolean; images?: ObsidianImageMatch[]; state: 'ready' | 'existing' | 'review'; issues: string[]; locale: Locale;
 };
 export type ObsidianScan = { id: string; rows: ObsidianScanRow[]; missingPaths?: string[] };

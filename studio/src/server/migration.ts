@@ -3,6 +3,7 @@ import { closeSync, openSync, readFileSync, readSync, readdirSync, realpathSync,
 import { posix, relative, resolve, sep } from 'node:path';
 import { parseDocument } from 'yaml';
 import { articleSchema, bundleMediaPath, decodeImagePath, imageFilePath, imageReferencePath, localImageReferencePath, markdownReferences, mediaReferenceFile, missingImageName, missingImageUrl, markdownPlainText, parseMarkdown, splitMarkdown } from '@cairn/shared';
+import { obsidianAttachmentReference, obsidianCoverTarget } from '@cairn/shared/markdown';
 import type { Locale, Media, Reference } from '@cairn/shared';
 import type { LocalSettings, ObsidianImageMatch, ObsidianScanRow } from '../contracts.ts';
 import { assertInsideRoot, hash, identifier, lf, StudioError } from './fs-utils.ts';
@@ -108,12 +109,12 @@ export function directoryImportFiles(directory: string, selected?: string[]) {
     const references = new Set([path]);
     sources.set(path, references);
     const { markdownText, metadata } = noteSource(readFileSync(assertInsideRoot(directory, realpathSync(file)), 'utf8'));
-    const cover = coverTarget(metadata.cover);
+    const cover = obsidianCoverTarget(metadata.cover);
     if (cover && !externalCover(cover)) {
       for (const asset of index.match(path, cover)) references.add(asset.path);
     }
     for (const ref of markdownReferences(markdownText)) {
-      if (ref.kind === 'image' || ref.kind === 'embed' && !posix.extname(imageReferencePath(ref.target))) {
+      if (obsidianAttachmentReference(ref)) {
         for (const asset of index.match(path, ref.target)) references.add(asset.path);
       } else if (ref.kind === 'link') {
         const [raw] = decodeImagePath(ref.target).split('#');
@@ -135,10 +136,6 @@ function outerFolder(paths: string[]) {
 }
 
 function text(value: unknown) { return typeof value === 'string' ? value.trim() : ''; }
-function coverTarget(value: unknown) {
-  const target = text(value);
-  return target.match(/^!?\[\[([^\]|]+)(?:\|[^\]]*)?\]\]$/)?.[1].trim() ?? target;
-}
 const externalCover = (target: string) => /^(?:https?:\/\/|\/\/)/i.test(target);
 function localized(value: unknown, locale: Locale) {
   return typeof value === 'object' && value ? text((value as Record<string, unknown>)[locale]) : text(value);
@@ -175,13 +172,13 @@ export function replaceReference(body: string, ref: Reference, url?: string) {
 
 type MigrationInput = { paths?: string[] } & ({ files: ImportFile[]; directoryUpload?: boolean; ambiguousNames?: string[] } |
   { directory: string } | { files?: never; directory?: never });
-type Match = { ref: Reference; asset?: Asset; revision?: string; url?: string; image?: ObsidianImageMatch; cover?: boolean; targetPath?: string };
+type Match = { ref: Reference; asset?: Asset; revision?: string; url?: string; image?: ObsidianImageMatch; cover?: boolean; siteCover?: string; targetPath?: string };
 
 export class ObsidianMigration {
   readonly id = randomUUID();
   readonly rows: ObsidianScanRow[] = [];
   readonly missingPaths: string[] = [];
-  private notes = new Map<string, { fullBody: string; frontmatter: string; body: string; metadata: Record<string, unknown>; references: Match[];
+  private notes = new Map<string, { digest: string; fullBody: string; frontmatter: string; body: string; metadata: Record<string, unknown>; references: Match[];
     file?: string; revision?: string }>();
   private busy = false;
   private readonly root: 'upload' | 'vault';
@@ -192,6 +189,7 @@ export class ObsidianMigration {
   private readonly attachmentChoices = new Map<string, Map<number, Asset>>();
   private readonly importedMedia = new Map<string, Media>();
   private readonly r2Enabled: boolean;
+  private readonly targetRevision: string;
   private readonly appliedCategories = new Map<string, string>();
 
   private readonly library: MediaLibrary;
@@ -203,6 +201,7 @@ export class ObsidianMigration {
     const articles = store.list('articles');
     const slugs = new Map(articles.map(({ data }) => [data.slug, data.id]));
     const categories = store.site().articleCategories;
+    this.targetRevision = this.importTargetRevision();
     const directory = 'directory' in input && input.directory ? realpathSync(input.directory) : undefined;
     const files = 'files' in input ? input.files : undefined;
     this.root = files || directory ? 'upload' : 'vault';
@@ -257,24 +256,21 @@ export class ObsidianMigration {
       if (!category && sourceCategory) issues.push(`原分类：${sourceCategory}`);
       if (this.rows.some(row => row.id === id && row.locale === locale)) issues.push('来源 ID 与同语言稿件重复');
       const state = issues.length ? 'review' : 'ready';
-      this.rows.push({ path, id, title, slug, autoSlug, date, dateIssue, category, blocked: invalid || privateNote(metadata),
+      this.rows.push({ path, id, revision: '', title, slug, autoSlug, date, dateIssue, category, blocked: invalid || privateNote(metadata),
         previousPath: oldPath(metadata.previousPath ?? metadata.permalink ?? metadata.oldPath ?? metadata.url), sourceCategory: sourceCategory || undefined, state, issues, locale });
-      this.notes.set(path, { frontmatter, fullBody: markdownText, body, metadata, references: [], file, revision });
+      this.notes.set(path, { digest: hash(original), frontmatter, fullBody: markdownText, body, metadata, references: [], file, revision });
     }
     const targets = new Map(this.rows.map(row => [row.path, row] as const));
     const ambiguousNames = new Set('ambiguousNames' in input ? input.ambiguousNames : undefined);
     for (const row of this.rows) {
       const note = this.notes.get(row.path)!;
-      const cover = coverTarget(note.metadata.cover);
+      const cover = obsidianCoverTarget(note.metadata.cover);
       if (cover) {
-        const file = mediaReferenceFile(cover, `articles/${row.slug}`);
-        const registered = file && store.list('media').some(({ data }) => data.file === file && data.kind !== 'video');
-        const local = file && imageFilePath(file) && statSync(store.path(`assets/${file}`), { throwIfNoEntry: false })?.isFile();
-        const url = externalCover(cover) ? cover : (registered || local) && file ? bundleMediaPath(file) : undefined;
-        note.references.push({ ref: { kind: 'image', start: -1, end: -1, line: 1, label: '', target: cover }, cover: true, url });
+        note.references.push({ ref: { kind: 'image', start: -1, end: -1, line: 1, label: '', target: cover },
+          cover: true, url: externalCover(cover) ? cover : undefined });
       }
       for (const ref of markdownReferences(note.body)) {
-        if (ref.kind === 'image' || ref.kind === 'embed' && !posix.extname(imageReferencePath(ref.target)) && this.sourceIndex.match(row.path, ref.target).length) {
+        if (obsidianAttachmentReference(ref) && (ref.kind === 'image' || this.sourceIndex.match(row.path, ref.target).length)) {
           note.references.push({ ref: { ...ref, kind: 'image' } }); continue;
         }
         const [raw, ...fragment] = decodeImagePath(ref.target).split('#');
@@ -300,8 +296,16 @@ export class ObsidianMigration {
 
   private readonly applied = new Set<string>();
 
+  private importTargetRevision() {
+    const { store } = this.library;
+    const { articleCategories, bilingual } = store.site();
+    return hash(JSON.stringify([store.root, articleCategories, bilingual]));
+  }
+
   private matchImages() {
+    const { store } = this.library;
     const explicit = fileIndex(this.shelf, undefined, outerFolder([...this.shelf.keys()]));
+    const digests = new Map<Asset, string>();
     for (const row of this.rows) {
       if (this.applied.has(row.path)) continue;
       const note = this.notes.get(row.path)!;
@@ -316,14 +320,15 @@ export class ObsidianMigration {
         if (videoExtension(image.name)) image.video = true;
         match.image = image;
         match.asset = undefined;
-        images.push(image);
-        if (!localImageReferencePath(ref.target, row.path)) { image.state = 'outside'; continue; }
+        match.siteCover = undefined;
+        match.revision = undefined;
+        const localReference = localImageReferencePath(ref.target, row.path);
         const chosen = this.attachmentChoices.get(row.path)?.get(ref.start);
         const supplied = explicit.match(row.path, ref.target);
         const batch = this.sourceIndex.match(row.path, ref.target);
         let found = chosen ? [chosen] : batch.length === 1 || batch.length > 1 && supplied.length !== 1 ? batch : supplied;
         if (found.length) image.source = chosen || found === supplied ? 'attachments' : this.root === 'vault' ? 'vault' : 'batch';
-        if (!found.length && this.root === 'upload' && this.vaultRoot) {
+        if (!found.length && localReference && this.root === 'upload' && this.vaultRoot) {
           const root = obsidianVaultRoot(this.vaultRoot);
           const vault = this.vaultIndex ??= fileIndex(vaultFiles(root), root);
           if (!checked) {
@@ -339,6 +344,19 @@ export class ObsidianMigration {
           if (found.length) image.source = 'vault';
           if (!confirmed && found.length === 1) image.state = 'suggested';
         }
+        if (!found.length && match.cover) {
+          const file = mediaReferenceFile(ref.target);
+          const registered = file && store.list('media').some(({ data }) => data.file === file && data.kind !== 'video');
+          const revision = file ? sourceRevision(store.path(`assets/${file}`)) : undefined;
+          if (file && (registered || imageFilePath(file) && revision)) {
+            match.siteCover = file;
+            match.revision = revision;
+            match.image = undefined;
+            continue;
+          }
+        }
+        images.push(image);
+        if (!localReference) { image.state = 'outside'; continue; }
         if (found.length > 1) image.state = 'ambiguous';
         if (found.length === 1) {
           match.asset = found[0];
@@ -354,6 +372,12 @@ export class ObsidianMigration {
         }
       }
       row.images = images;
+      const references = note.references.filter(match => match.image || match.siteCover);
+      const attachments = references.map(({ asset, image, siteCover, revision }) => {
+        if (asset && !digests.has(asset)) digests.set(asset, hash(asset.bytes()));
+        return [asset?.path, asset && digests.get(asset), image?.state, siteCover, siteCover && revision];
+      });
+      row.revision = hash(JSON.stringify([this.targetRevision, row.path, note.digest, attachments]));
     }
   }
 
@@ -378,7 +402,7 @@ export class ObsidianMigration {
     return { name: match.asset.path, bytes: match.asset.bytes() };
   }
 
-  async apply(items: { path: string; category?: string; date?: string; slug?: string }[], commit: (write: () => void) => Promise<void>, acceptSuggestions = false, draft = false) {
+  async apply(items: { path: string; revision?: string; category?: string; date?: string; slug?: string }[], commit: (write: () => void) => Promise<void>, acceptSuggestions = false, draft = false) {
     if (this.busy) throw new StudioError(409, '正在写入这批稿件');
     this.busy = true;
     const store = this.library.store;
@@ -387,7 +411,15 @@ export class ObsidianMigration {
     const existingArticles = store.list('articles');
     for (const item of items) {
       const row = this.rows.find(candidate => candidate.path === item.path);
-      if (!row || !item.slug) continue;
+      if (!row) {
+        results.push({ path: item.path, id: '', error: item.revision ? '原稿已移除，请重新扫描' : '找不到所选 Markdown 文件' });
+        continue;
+      }
+      if (item.revision && item.revision !== row.revision) {
+        results.push({ path: row.path, id: row.id, error: '原稿、附件或目标站点已变化，请重新扫描' });
+        continue;
+      }
+      if (!item.slug) continue;
       const cleaned = item.slug.trim().toLowerCase();
       if (!identifier.safeParse(cleaned).success) {
         results.push({ path: item.path, id: row.id, error: '网址别名只能包含小写字母、数字和横杠 -' });
@@ -403,11 +435,7 @@ export class ObsidianMigration {
     const slugOwners = new Map<string, string>();
     for (const item of items) {
       const row = this.rows.find(candidate => candidate.path === item.path);
-      if (!row) {
-        results.push({ path: item.path, id: '', error: '找不到所选 Markdown 文件' });
-        continue;
-      }
-      if (results.some(result => result.path === item.path)) continue;
+      if (!row || results.some(result => result.path === item.path)) continue;
       const chosenSlug = finalSlugFor(row);
       const owner = slugOwners.get(chosenSlug);
       if (owner && owner !== row.id) {
@@ -417,7 +445,7 @@ export class ObsidianMigration {
       }
     }
     const rowByPath = new Map(this.rows.map(row => [row.path, row] as const));
-    const selectedPaths = new Set(items.map(item => item.path));
+    const selectedPaths = new Set(items.filter(item => !results.some(result => result.path === item.path)).map(item => item.path));
     try {
       for (const item of items) {
         if (results.some(result => result.path === item.path)) continue;
@@ -433,6 +461,9 @@ export class ObsidianMigration {
           const warnings: string[] = [];
           for (const match of note.references) {
             const { asset, image } = match;
+            if (match.siteCover && sourceRevision(store.path(`assets/${match.siteCover}`)) !== match.revision) {
+              throw new StudioError(409, '站点封面已修改，请重新扫描');
+            }
             let digest;
             let save;
             if (asset && image && !(match.cover && image.video) && (image.state === 'matched' || acceptSuggestions && image.state === 'suggested')) {
@@ -449,6 +480,7 @@ export class ObsidianMigration {
             references.push({ match, digest, save });
           }
           await commit(() => {
+            if (this.importTargetRevision() !== this.targetRevision) throw new StudioError(409, '目标站点导入设置已变化，请重新扫描');
             const entry = store.get('articles', resolvedSlug);
             if (entry && (entry.body?.[row.locale] || !this.appliedCategories.has(row.id))) throw new StudioError(409, '网址已被使用，请更换别名');
             const category = item.category ?? entry?.data.category ?? row.category;
@@ -460,7 +492,7 @@ export class ObsidianMigration {
             let cover = entry?.data.cover;
             for (const { match, digest, save } of references) {
               const { ref, url, image, targetPath } = match;
-              let target = url;
+              let target = match.siteCover ? bundleMediaPath(match.siteCover) : url;
               if (targetPath && rowByPath.has(targetPath)) {
                 const destRow = rowByPath.get(targetPath)!;
                 if (!selectedPaths.has(targetPath) && !store.get('articles', finalSlugFor(destRow))) {

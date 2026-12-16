@@ -13,7 +13,7 @@ import { kinds, markdownBody } from './store.ts';
 import type { ContentStore } from './store.ts';
 import { validateThemeFile } from './appearance.ts';
 import { validationMessage } from './validation.ts';
-import { isExampleWorkspace } from './workspace.ts';
+import { isExampleWorkspace } from './workspace-paths.ts';
 
 function contentCounts(entries: Entry[]) {
   return {

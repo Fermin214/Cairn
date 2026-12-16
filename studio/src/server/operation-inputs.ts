@@ -19,7 +19,8 @@ export const appearanceInput = z.object({
 
 const notePath = z.string().min(1).overwrite(path => path.replaceAll('\\', '/'));
 export const notePaths = z.array(notePath);
-const noteRows = z.array(z.object({ path: notePath, category: z.string().optional(), date: z.iso.date().optional(), slug: z.string().optional() }));
+const noteRows = z.array(z.object({ path: notePath, revision: revisionSchema.optional(), category: z.string().optional(),
+  date: z.iso.date().optional(), slug: z.string().optional() }));
 export const importSelection = z.object({ paths: notePaths.optional(), rows: noteRows.optional(), acceptSuggestions: z.boolean().optional() });
 export const nowAddInput = nowSchema.element.partial({ id: true }).strict();
 export const mediaFileInput = z.object({ path: z.string().min(1) });

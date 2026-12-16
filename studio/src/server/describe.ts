@@ -68,6 +68,7 @@ const topics = {
       { signature: 'cairn import [--source DIRECTORY] [--select JSON] [--input JSON] [--apply] [--draft] [--category ID]',
         input: importSelection, example: { rows: [{ path: '文章/旅行.md', category: 'essay', date: '2026-12-16', slug: 'trip' }] },
         constraints: ['--source 可指定本次目录，省略时使用已绑定的库。paths 或 --select 接受相对路径数组，rows 可逐篇覆盖分类、日期和 slug。',
+          '确认扫描清单后，请在 --input 的 rows 中保留每行 revision。原稿、附件或目标站点发生变化时，该稿单独报告冲突。',
           '只有 --apply 写入。默认纳入下次发布，--draft 存为草稿。扫描列出封面和其他附件的匹配问题。'] },
       { signature: 'cairn import-notes [--source DIRECTORY] [--input JSON] [--apply] [--draft]', input: importSelection,
         example: { paths: ['文章/旅行.md'] }, constraints: ['无参数时列出已绑定库中的笔记。有选择时沿用 import 的选稿规则。'] },
@@ -104,7 +105,7 @@ const topics = {
         constraints: ['离线读取本地清单，可指定 accountId 和 worker。默认压缩普通变化并保留所有异常。加 --full 查询全部。'] },
       { signature: 'cairn publish login [--device]', constraints: ['在交互终端完成 Cloudflare 授权。'] },
       { signature: 'cairn publish run [--input JSON] [--worker NAME] [--account NAME]', input: publishTarget,
-        constraints: ['发布必须由作者在交互终端完成确认。'] },
+        constraints: ['发布必须由作者在交互终端完成确认。使用 --input - 时从管道读取 JSON，从交互终端读取确认。'] },
     ],
   },
 } satisfies Record<string, Topic>;

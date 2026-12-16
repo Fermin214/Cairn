@@ -4,11 +4,13 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
+import { isatty, ReadStream } from 'node:tty';
 import { fileURLToPath } from 'node:url';
 import { inspect, parseArgs } from 'node:util';
 import type { Connection } from './connection.ts';
 import type { CairnCore } from './core.ts';
 import type { ContentStore } from './store.ts';
+import { exampleWorkspaceHint, isExampleWorkspace } from './workspace-paths.ts';
 
 const repositoryRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const help = `Cairn Studio
@@ -20,7 +22,7 @@ const help = `Cairn Studio
   import | import-notes [--source 目录] [--input JSON] [--apply] [--select JSON] [--category 分类] [--draft]
   preview [--route 路径] [--refresh|--stop] | selection [--clear]
   preferences [get] | preferences save --input JSON
-  publish login [--device] | publish plan [--input JSON] [--full] | publish run [--worker 名称] [--account 名称]
+  publish login [--device] | publish plan [--input JSON] [--full] | publish run [--input JSON] [--worker 名称] [--account 名称]
   JSON 参数接受内联 JSON、@文件路径或 -（标准输入）
   通用参数 --dir 目录、--json，预览和选区可加 --session ID`;
 
@@ -45,11 +47,10 @@ async function activeConnection(core: CairnCore, stopping: boolean) {
 }
 
 async function startService(store: ContentStore): Promise<Connection> {
-  const { isExampleWorkspace } = await import('./workspace.ts');
   const { StudioError } = await import('./fs-utils.ts');
   const { privateDirectory } = await import('./local-settings.ts');
   const { connectionFor } = await import('./connection.ts');
-  if (isExampleWorkspace(store.root)) throw new StudioError(403, '先用 init 建站，或用 --dir 打开自己的站点');
+  if (isExampleWorkspace(store.root)) throw new StudioError(403, exampleWorkspaceHint);
   store.site();
   const log = openSync(join(privateDirectory(store.root), 'studio.log'), 'a', 0o600);
   const child = spawn(process.execPath, [join(repositoryRoot, 'studio', 'start.ts'), 'serve', '--dir', store.root], {
@@ -64,6 +65,15 @@ async function startService(store: ContentStore): Promise<Connection> {
   }
   if (child.exitCode === null) child.kill();
   throw new StudioError(503, '本机预览服务启动失败，请查看内容目录 .cairn/studio.log');
+}
+
+function openConfirmationTerminal() {
+  let fd: number | undefined;
+  try {
+    fd = openSync(process.platform === 'win32' ? 'CONIN$' : '/dev/tty', 'r');
+    if (isatty(fd)) return new ReadStream(fd);
+  } catch {}
+  if (fd !== undefined) closeSync(fd);
 }
 
 export async function runCli(args: string[]) {
@@ -243,7 +253,7 @@ export async function runCli(args: string[]) {
             return { ...row, category: chosen?.category ?? values.category ?? row.category, date: chosen?.date ?? row.date,
               slug: chosen?.slug ?? row.slug, status: values.draft ? 'draft' : 'published' };
           });
-          output({ ...scan, rows, applied: false, message: '仅扫描，未执行导入。加 --apply 才会写入。' });
+          output({ ...scan, rows, applied: false, message: '仅扫描，未执行导入。将选中的 rows 连同 revision 传给 --input，并加 --apply 写入。' });
           break;
         }
         const rows = typed.rows?.filter(row => !selected || selected.includes(row.path)).map(row => ({ ...row, category: row.category ?? values.category })) ??
@@ -254,7 +264,10 @@ export async function runCli(args: string[]) {
         const results = await run('POST', '/obsidian/apply', () => core.applyNotes(body), body);
         const pending = typed.rows ? [] : scan.rows.filter(row => row.dateIssue && !row.blocked && row.state !== 'existing' && !changed.has(row.path))
           .map(row => ({ path: row.path, id: row.id, error: row.dateIssue, warnings: undefined }));
-        const report = [...results, ...pending, ...[...missing].map(path => ({ path, error: '找不到所选 Markdown 文件', warnings: undefined })),
+        const checked = new Set(typed.rows?.filter(row => row.revision).map(row => row.path));
+        const report = [...results, ...pending, ...[...missing].map(path => ({
+          path, error: checked.has(path) ? '原稿已移除，请重新扫描' : '找不到所选 Markdown 文件', warnings: undefined,
+        })),
           ...[...changed].map(path => ({ path, error: '原稿或附件已修改，请重新扫描', warnings: undefined }))];
         output(values.json ? { results: report } : report.map(row => [`${row.path}：${row.error ?? '已导入'}`, ...(row.warnings ?? [])].join('；')).join('\n') || '没有需要导入的笔记');
         break;
@@ -272,35 +285,42 @@ export async function runCli(args: string[]) {
         let plan = await run('POST', '/publish/plan', () => core.publishPlan(body), body);
         if (operand === 'plan') { output(values.full ? plan : summarizePublishPlan(plan)); break; }
         write();
-        if (!process.stdin.isTTY) throw new StudioError(403, '请在交互终端确认发布');
-        let target = plan.target;
-        if (!target || values.worker || values.account) {
-          const accounts = await core.cloudflare.listAccounts().catch(error => {
-            const message = error instanceof StudioError && [401, 403].includes(error.statusCode)
-              ? `${error.message} 请运行 cairn publish login。` : '无法读取 Cloudflare 账号，请检查网络后重试。';
-            throw new PublishCheckError(message, plan);
-          });
-          const account = values.account ? accounts.find(item => item.name === values.account || item.id === values.account)
-            : accounts.find(item => item.id === plan.target?.accountId) ?? (accounts.length === 1 ? accounts[0] : undefined);
-          if (!account) throw new StudioError(400, `请用 --account 选择 Cloudflare 账号：${accounts.map(item => item.name).join('、')}`);
-          target = { accountId: account.id, worker: values.worker ?? plan.target?.worker ?? 'cairn' };
-        }
-        plan = await core.preparePublish(target);
-        if (plan.issues.length) throw new StudioError(400, plan.issues.join('\n'));
-        const verification = plan.verification!;
-        if (verification.state === 'unavailable') {
-          throw new PublishCheckError(verification.authorize ? `${verification.message} 请运行 cairn publish login。` : verification.message, plan);
-        }
-        console.error(inspect(plan, { depth: null, colors: false, maxArrayLength: Infinity }));
-        const replace = verification.state === 'replace';
-        const action = replace ? '将替换已有 Worker' : verification.state === 'new' ? '将在此账号新建站点' : '将更新此站点';
-        const terminal = createInterface({ input: process.stdin, output: process.stderr });
+        const pipedTerminal = process.stdin.isTTY ? undefined : openConfirmationTerminal();
+        const confirmation = pipedTerminal ?? (process.stdin.isTTY ? process.stdin : undefined);
+        if (!confirmation) throw new StudioError(403, '请在交互终端确认发布');
         try {
-          const answer = await terminal.question(replace ? `${action}。确认后请输入 Worker 名称：` : `${action}。确认发布？[y/N] `);
-          if (replace ? answer.trim() !== target.worker : answer.trim().toLowerCase() !== 'y') throw new StudioError(400, '已取消发布');
-        } finally { terminal.close(); }
-        const request = { ...target, expectedDigest: plan.contentDigest, expectedConfirmation: verification.confirmation, confirmOverwrite: replace };
-        output(await core.publish(request));
+          let target = plan.target;
+          if (!target || values.worker || values.account) {
+            const accounts = await core.cloudflare.listAccounts().catch(error => {
+              const message = error instanceof StudioError && [401, 403].includes(error.statusCode)
+                ? `${error.message} 请运行 cairn publish login。` : '无法读取 Cloudflare 账号，请检查网络后重试。';
+              throw new PublishCheckError(message, plan);
+            });
+            const account = values.account ? accounts.find(item => item.name === values.account || item.id === values.account)
+              : accounts.find(item => item.id === plan.target?.accountId) ?? (accounts.length === 1 ? accounts[0] : undefined);
+            if (!account) throw new StudioError(400, `请用 --account 选择 Cloudflare 账号：${accounts.map(item => item.name).join('、')}`);
+            target = { accountId: account.id, worker: values.worker ?? plan.target?.worker ?? 'cairn' };
+          }
+          plan = await core.preparePublish(target);
+          if (plan.issues.length) throw new StudioError(400, plan.issues.join('\n'));
+          const verification = plan.verification!;
+          if (verification.state === 'unavailable') {
+            throw new PublishCheckError(verification.authorize ? `${verification.message} 请运行 cairn publish login。` : verification.message, plan);
+          }
+          console.error(inspect(plan, { depth: null, colors: false, maxArrayLength: Infinity }));
+          const replace = verification.state === 'replace';
+          const action = replace ? '将替换已有 Worker' : verification.state === 'new' ? '将在此账号新建站点' : '将更新此站点';
+          const terminal = createInterface({ input: confirmation, output: process.stderr });
+          try {
+            terminal.setPrompt(replace ? `${action}。确认后请输入 Worker 名称：` : `${action}。确认发布？[y/N] `);
+            terminal.prompt();
+            const { value } = await terminal[Symbol.asyncIterator]().next();
+            const answer = value?.trim();
+            if (replace ? answer !== target.worker : answer?.toLowerCase() !== 'y') throw new StudioError(400, '已取消发布');
+          } finally { terminal.close(); }
+          const request = { ...target, expectedDigest: plan.contentDigest, expectedConfirmation: verification.confirmation, confirmOverwrite: replace };
+          output(await core.publish(request));
+        } finally { pipedTerminal?.destroy(); }
         break;
       }
       case 'selection':

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import type { EditTarget } from '@cairn/shared/operations';
 import { WritingPaper } from '../src/client/components/WritingPaper.tsx';
+import { selectedFiles } from '../src/client/components/ObsidianImport.tsx';
 import { runNavigationGuards, Studio } from '../src/client/context.ts';
 import { scrollInspectorAnchor } from '../src/client/views/home-helpers.ts';
 
@@ -10,6 +11,18 @@ vi.mock('../src/client/components/editor-loader.ts', () => ({
   editor: { MarkdownEditor: ({ value }: { value: string }) => createElement('div', null, value) },
   preloadMarkdownEditor: vi.fn(),
 }));
+
+it.each(['', '旧稿/'])('工作台上传选稿引用的独立封面与无扩展名附件，路径前缀=%s', async prefix => {
+  const local = (path: string, content = '') => ({ path: prefix + path, file: new File([content], path) });
+  const note = local('稿件.md', '---\ncover: "[[封面 图片.png]]"\n---\n正文\n\n![[无后缀]]');
+  const other = local('另稿.md', '---\ncover: "[[无扩展名封面]]"\n---\n另一篇正文');
+  const cover = local('封面 图片.png');
+  const extensionless = local('无后缀');
+  const extensionlessCover = local('无扩展名封面');
+  const unselected = local('未选.md', '---\ncover: unused.png\n---\n未选');
+  const files = [note, other, cover, extensionless, extensionlessCover, unselected, local('unused.png'), local('不相关')];
+  expect(await selectedFiles(files, [note.path, other.path])).toEqual([note, other, cover, extensionless, extensionlessCover]);
+});
 
 it('awaits the active editor save before applying a new selection and stops on failure', async () => {
   let completeSave!: (allowed: boolean) => void;

@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { hasFfmpeg } from './ffmpeg.ts';
+import { exampleWorkspaceHint, isExampleWorkspace } from './workspace-paths.ts';
 
 export async function doctor(repositoryRoot: string, directory: string, video: boolean) {
   const manifest = JSON.parse(readFileSync(join(repositoryRoot, 'package.json'), 'utf8'));
@@ -29,6 +30,7 @@ export async function doctor(repositoryRoot: string, directory: string, video: b
     } catch {}
   }
   const siteReady = !!siteConfig;
+  const example = isExampleWorkspace(directory);
   const buildReady = supported && siteReady && !astro.length;
   const publicUrl = URL.parse(process.env.CAIRN_SITE_URL || siteConfig?.url || '');
   const publicUrlConfigured = !!publicUrl && ['http:', 'https:'].includes(publicUrl.protocol);
@@ -36,8 +38,8 @@ export async function doctor(repositoryRoot: string, directory: string, video: b
   return {
     environment: { node: process.version, required, supported, platform: process.platform, arch: process.arch,
       envFileFound: existsSync(join(repositoryRoot, '.env')), missingDependencies: [...astro, ...studio] },
-    site: { directory, directoryFound, siteFound, configReadable: siteReady, example: directory === join(repositoryRoot, 'examples', 'content') },
-    preview: { available: buildReady && !studio.length, engineBuilt: entry },
+    site: { directory, directoryFound, siteFound, configReadable: siteReady, example },
+    preview: { available: !example && buildReady && !studio.length, engineBuilt: entry, ...(example && { remedy: exampleWorkspaceHint }) },
     build: { available: buildReady && publicUrlConfigured, publicUrlConfigured },
     ...(video && { video: { ffmpeg, remedy: ffmpeg ? undefined : '请安装 FFmpeg 并加入 PATH。' } }),
     remedies: [!supported && `请安装 Node.js ${required}。`,

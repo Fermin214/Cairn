@@ -340,15 +340,18 @@ test('host streams tool events and an invalid settings save pauses writes until 
     const endpoints = new Map<string, { fetch(request: Request): Promise<Response> }>();
     let tool!: { execute(args: unknown, ctx: unknown): Promise<unknown> };
     const calls: string[] = [];
+    const revision = 'd'.repeat(64);
     globalThis.fetch = async (url, init) => {
       const path = new URL(String(url)).pathname;
       assert.equal(new Headers(init?.headers).get('authorization'), `Bearer ${'0'.repeat(64)}`);
       calls.push(`${init?.method} ${path}`);
       if (path === '/api/connection') return Response.json({ id: siteIdOf(site), name: '站点' });
       if (path === '/api/preview' && init?.method === 'DELETE') return Response.json({ stopped: true });
-      if (path === '/api/obsidian/scan') return Response.json({ id: 'scan', rows: JSON.parse(init?.body as string).paths.map((path: string) => ({ path })) });
+      if (path === '/api/obsidian/scan') return Response.json({ id: 'scan', rows: JSON.parse(init?.body as string).paths.map((path: string) => ({ path, revision })) });
       if (path === '/api/obsidian/apply') {
-        assert.equal(JSON.parse(init?.body as string).id, 'scan');
+        const body = JSON.parse(init?.body as string);
+        assert.equal(body.id, 'scan');
+        assert.equal(body.rows[0].revision, revision);
         return Response.json([{ path: '旅行.md', id: 'trip' }]);
       }
       return Response.json({});
@@ -385,12 +388,12 @@ test('host streams tool events and an invalid settings save pauses writes until 
     const rows = [{ path: '旅行.md', category: 'essay' }];
     for (const flag of [{}, { apply: false }, { apply: 'true' }]) {
       const scan = JSON.parse(await tool.execute({ action: 'import-notes', args: { rows, ...flag } }, exec) as string);
-      assert.deepEqual(scan.rows, [{ path: '旅行.md' }]);
+      assert.deepEqual(scan.rows, [{ path: '旅行.md', revision }]);
       assert.equal(scan.applied, false);
       assert.match(scan.message, /未执行导入.*apply: true/);
     }
     assert(!calls.includes('POST /api/obsidian/apply'));
-    const report = await tool.execute({ action: 'import-notes', args: { rows, apply: true } }, exec);
+    const report = await tool.execute({ action: 'import-notes', args: { rows: rows.map(row => ({ ...row, revision })), apply: true } }, exec);
     assert.deepEqual(JSON.parse(report as string), [{ path: '旅行.md', id: 'trip' }]);
     assert.deepEqual(calls.slice(-2), ['POST /api/obsidian/scan', 'POST /api/obsidian/apply']);
   } finally {
@@ -439,6 +442,8 @@ test('host routes Agent operations and keeps directory import read-only without 
         source: `--source=${source}`, directory: site, applied: apply === true, input: { paths },
       });
     }
+    const rows = [{ path: paths[0], revision: 'd'.repeat(64) }];
+    assert.deepEqual((await run('import', { source, rows, apply: true })).input, { rows });
     await assert.rejects(run('import', { source, apply: true }), /指定要导入的稿件/);
     const text = { zh: '近况', en: 'Now' };
     const add = [{ id: 'peak', title: { en: 'PEAK' }, year: 2026, note: {} }];

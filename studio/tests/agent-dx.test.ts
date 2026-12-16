@@ -1,9 +1,12 @@
 import { execFile } from 'node:child_process';
+import * as fs from 'node:fs';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { repositoryRoot } from '@cairn/shared/node';
+import { Readable } from 'node:stream';
+import * as tty from 'node:tty';
+import { exampleContentDirectory, repositoryRoot } from '@cairn/shared/node';
 import sharp from 'sharp';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createApp } from '../src/server/app.ts';
@@ -18,6 +21,9 @@ import { summarizePublishPlan } from '../src/server/publish.ts';
 import { ContentStore } from '../src/server/store.ts';
 import { initializeWorkspace } from '../src/server/workspace.ts';
 
+vi.mock('node:fs', { spy: true });
+vi.mock('node:tty', { spy: true });
+
 let root: string;
 let store: ContentStore;
 const picture = () => sharp({ create: { width: 4, height: 3, channels: 3, background: '#427055' } });
@@ -29,9 +35,9 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-function cli(args: string[], stdin?: unknown, nodeOptions: string[] = []) {
+function cli(args: string[], stdin?: unknown, nodeOptions: string[] = [], directory = store.root) {
   return new Promise<{ code: number | string; data: any }>((resolve, reject) => {
-    const child = execFile(process.execPath, [...nodeOptions, entry, ...args, '--dir', store.root, '--json'], { cwd: root, windowsHide: true },
+    const child = execFile(process.execPath, [...nodeOptions, entry, ...args, '--dir', directory, '--json'], { cwd: root, windowsHide: true },
       (error, stdout, stderr) => {
         try { resolve({ code: error?.code ?? 0, data: JSON.parse(stdout) }); }
         catch { reject(new Error(`${stdout}\n${stderr}`)); }
@@ -54,6 +60,13 @@ it('help、doctor 和 describe 在禁止加载重依赖时仍能工作', async (
     preview: { available: expect.any(Boolean), engineBuilt: expect.any(Boolean) },
     build: { publicUrlConfigured: true }, video: { ffmpeg: expect.any(Boolean) },
   } });
+  const example = await cli(['doctor'], undefined, flags, exampleContentDirectory);
+  expect(example).toMatchObject({ code: 0, data: { site: { example: true }, preview: {
+    available: false, remedy: '先用 init 建站，或用 --dir 打开自己的站点',
+  } } });
+  expect(await cli(['preview'], undefined, [], exampleContentDirectory)).toMatchObject({
+    code: 1, data: { error: { code: 403, message: example.data.preview.remedy } },
+  });
   expect(await cli(['describe', 'games'], undefined, flags)).toMatchObject({ code: 0, data: {
     topic: 'games', commands: [{ inputSchema: { type: 'array' } }, { inputSchema: { type: 'array' } }],
   } });
@@ -151,10 +164,14 @@ it.each([false, true])('选稿封面在工作台连接=%s 时随稿导入并反�
     '文稿/同名.md': '---\ncover: duplicate.png\n---\n同名封面',
     '文稿/越界.md': '---\ncover: ../../outside.jpg\n---\n越界封面',
     '文稿/外链.md': '---\ncover: https://example.test/cover.jpg\n---\n保留外链',
+    '文稿/专题/来源优先.md': '---\ncover: ../../assets/photo.png\n---\n使用原稿图片',
+    '文稿/站内.md': '---\ncover: /assets/photo.png\n---\n复用站内图片',
     '未选.md': '---\ncover: 附件/未选.png\n---\n未选正文',
   };
   const png = await picture().png().toBuffer();
-  for (const [name, contents] of [...Object.entries(files), ...['附件/封面 图片', '附件/未选.png', '一/duplicate.png', '二/duplicate.png'].map(name => [name, png] as const)]) {
+  const different = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#704255' } }).png().toBuffer();
+  writeFileSync(store.path('assets/photo.png'), different);
+  for (const [name, contents] of [...Object.entries(files), ...['附件/封面 图片', '附件/未选.png', '一/duplicate.png', '二/duplicate.png', 'assets/photo.png'].map(name => [name, png] as const)]) {
     mkdirSync(dirname(join(source, name)), { recursive: true });
     writeFileSync(join(source, name), contents);
   }
@@ -171,19 +188,69 @@ it.each([false, true])('选稿封面在工作台连接=%s 时随稿导入并反�
       expect(scan.rows.find((row: { path: string }) => row.path === `文稿/${name}.md`).images)
         .toContainEqual(expect.objectContaining({ cover: true, state }));
     }
+    expect(scan.rows.find((row: { path: string }) => row.path === '文稿/专题/来源优先.md').images)
+      .toContainEqual(expect.objectContaining({ cover: true, state: 'matched' }));
     expect(store.list('articles')).toHaveLength(0);
     expect(store.list('media')).toHaveLength(0);
     const { data: applied } = await cli([...args, '--apply'], { rows });
     expect(applied.results.map((row: { warnings?: string[] }) => row.warnings?.[0])).toEqual([
-      undefined, expect.stringContaining('找不到图片'), expect.stringContaining('同名'), expect.stringContaining('超出来源目录'), undefined,
+      undefined, expect.stringContaining('找不到图片'), expect.stringContaining('同名'), expect.stringContaining('超出来源目录'),
+      undefined, undefined, undefined,
     ]);
     const article = store.get('articles', 'article-0')!;
     expect(article.data.cover).toMatch(/^\.\.\/\.\.\/assets\/media-.*\.webp$/);
     expect(article.body?.zh).toContain(article.data.cover);
     expect(store.get('articles', 'article-4')!.data.cover).toBe('https://example.test/cover.jpg');
-    expect(store.list('articles')).toHaveLength(5);
+    expect(store.get('articles', 'article-5')!.data.cover).toBe(article.data.cover);
+    expect(store.get('articles', 'article-6')!.data.cover).toBe('../../assets/photo.png');
+    expect(store.list('articles')).toHaveLength(7);
     expect(store.list('media')).toHaveLength(1);
   } finally { await app?.close(); }
+});
+
+it.each([false, true])('CLI 确认清单用逐稿版本发现改动，连接工作台=%s', async connected => {
+  const source = join(root, '旧稿');
+  mkdirSync(source);
+  const cover = join(source, 'cover.png');
+  writeFileSync(cover, await picture().png().toBuffer());
+  const note = '---\ncategory: essay\n---\n';
+  writeFileSync(join(source, '原稿.md'), `${note}旧正文`);
+  writeFileSync(join(source, '封面.md'), '---\ncategory: essay\ncover: cover.png\n---\n封面原稿');
+  writeFileSync(join(source, '保留.md'), `${note}保留原稿\n\n[[原稿]]`);
+  writeFileSync(join(source, '移除.md'), `${note}移除原稿`);
+  const app = connected ? await createApp({ directory: store.root, ffmpeg: false, localOwner: 'studio' }) : undefined;
+  try {
+    await app?.listen({ host: '127.0.0.1', port: 0 });
+    const args = ['import', '--source', source, '--input', '-'];
+    const { data: scan } = await cli(args, { paths: ['原稿.md', '封面.md', '保留.md', '移除.md'] });
+    expect(scan.rows).toHaveLength(4);
+    expect(scan.rows.every((row: { revision: string }) => /^[a-f0-9]{64}$/.test(row.revision))).toBe(true);
+    writeFileSync(join(source, '原稿.md'), `${note}新正文`);
+    writeFileSync(cover, await picture().resize(2, 2).png().toBuffer());
+    rmSync(join(source, '移除.md'));
+    const { data: applied } = await cli([...args, '--apply'], { rows: scan.rows });
+    const byPath = Object.fromEntries(applied.results.map((row: { path: string; error?: string }) => [row.path, row.error]));
+    expect(byPath).toEqual({
+      '原稿.md': expect.stringContaining('已变化'), '封面.md': expect.stringContaining('已变化'),
+      '保留.md': undefined, '移除.md': expect.stringContaining('已移除'),
+    });
+    expect(store.list('articles')).toHaveLength(1);
+    expect(store.list('articles')[0].body?.zh).not.toContain('/writing/');
+    expect(store.list('media')).toHaveLength(0);
+  } finally { await app?.close(); }
+});
+
+it('确认扫描后改变目标站点的导入设置会按稿报告冲突', async () => {
+  const source = join(root, '旧稿');
+  mkdirSync(source);
+  writeFileSync(join(source, '稿件.md'), '---\ncategory: essay\n---\n正文');
+  const args = ['import', '--source', source, '--input', '-'];
+  const { data: scan } = await cli(args, { paths: ['稿件.md'] });
+  store.writeJson('site.json', { ...store.site(), bilingual: false });
+  expect(await cli([...args, '--apply'], { rows: scan.rows })).toMatchObject({ code: 0, data: {
+    results: [{ path: '稿件.md', error: expect.stringContaining('目标站点已变化') }],
+  } });
+  expect(store.list('articles')).toHaveLength(0);
 });
 
 it('选稿后修改所依赖的封面会返回冲突', async () => {
@@ -215,6 +282,50 @@ it('发布摘要截掉 221 项中间的普通变化并完整保留异常，--ful
     expect(JSON.parse(output.mock.lastCall![0])).toEqual(plan);
     expect(plan.changes).toHaveLength(221);
   } finally { output.mockRestore(); publish.mockRestore(); }
+});
+
+it('publish run 从管道读取目标，且只接受独立终端确认', async () => {
+  const target = { accountId: 'a'.repeat(32), worker: 'cairn' };
+  const plan = { target, defaultUrl: true, contentDigest: 'digest', changes: [], issues: [] };
+  const prepare = vi.spyOn(CairnCore.prototype, 'preparePublish')
+    .mockResolvedValue({ ...plan, verification: { state: 'replace', confirmation: 'checked' } });
+  const id = '00000000-0000-4000-8000-000000000001';
+  const publish = vi.spyOn(CairnCore.prototype, 'publish').mockResolvedValue({ id, url: 'https://example.test', versionId: 'mock' });
+  vi.spyOn(CairnCore.prototype, 'publishPlan').mockReturnValue(plan);
+  const stdout = vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  const stdin = vi.spyOn(process, 'stdin', 'get');
+  const realFs = await vi.importActual<typeof fs>('node:fs');
+  const open = vi.spyOn(fs, 'openSync');
+  const terminalPath = process.platform === 'win32' ? 'CONIN$' : '/dev/tty';
+  let hasTerminal = false;
+  open.mockImplementation((path, flags, mode) => {
+    if (path !== terminalPath) return realFs.openSync(path, flags, mode);
+    if (hasTerminal) return 100;
+    throw new Error('无控制终端');
+  });
+  vi.spyOn(tty, 'isatty').mockReturnValue(true);
+  const terminal = vi.spyOn(tty, 'ReadStream');
+  const exitCode = process.exitCode;
+  const run = async () => {
+    process.exitCode = undefined;
+    stdin.mockReturnValue(Readable.from([JSON.stringify(target)]) as NodeJS.ReadStream & { fd: 0 });
+    await runCli(['publish', 'run', '--input', '-', '--dir', store.root, '--json']);
+    return JSON.parse(stdout.mock.lastCall![0]);
+  };
+  try {
+    expect(await run()).toMatchObject({ error: { code: 403 } });
+    expect(prepare).not.toHaveBeenCalled();
+    hasTerminal = true;
+    terminal.mockImplementation(function () { return Readable.from(['y\n']) as unknown as tty.ReadStream; });
+    expect(await run()).toMatchObject({ error: { message: '已取消发布' } });
+    expect(publish).not.toHaveBeenCalled();
+    terminal.mockImplementation(function () { return Readable.from(['cairn\n']) as unknown as tty.ReadStream; });
+    expect(await run()).toMatchObject({ id });
+    expect(prepare).toHaveBeenCalledWith(target);
+    expect(publish).toHaveBeenCalledExactlyOnceWith({ ...target, expectedDigest: 'digest', expectedConfirmation: 'checked', confirmOverwrite: true });
+  } finally { process.exitCode = exitCode; vi.restoreAllMocks(); }
 });
 
 it('preview --stop 保留停止结果，并结构化输出 shutdown 的 403 和 503', async () => {

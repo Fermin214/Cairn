@@ -248,6 +248,15 @@ export function localImageReferencePath(target: string, note = '') {
   return parts.join('/') || undefined;
 }
 
+export function obsidianCoverTarget(value: unknown) {
+  const target = typeof value === 'string' ? value.trim() : '';
+  return target.match(/^!?\[\[([^\]|]+)(?:\|[^\]]*)?\]\]$/)?.[1].trim() ?? target;
+}
+
+export function obsidianAttachmentReference(ref: Reference) {
+  return ref.kind === 'image' || ref.kind === 'embed' && !imageReferencePath(ref.target).split('/').at(-1)!.includes('.');
+}
+
 export function obsidianImage(path: string) {
   if (/^(?:[\w+-]+:|\/\/|#)/i.test(path)) return;
   const decoded = imageReferencePath(path);

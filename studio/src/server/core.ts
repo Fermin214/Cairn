@@ -25,7 +25,7 @@ import { appearanceInput, batchItems, gameAddInput, gameUpdateInput, importSelec
   preferencesInput, publishTarget, renameInput, reorderInput, revisionSchema, saveSchema } from './operation-inputs.ts';
 import { publishLog } from './publish-log.ts';
 import { ContentStore, kinds } from './store.ts';
-import { isExampleWorkspace } from './workspace.ts';
+import { isExampleWorkspace } from './workspace-paths.ts';
 
 export type CoreOptions = {
   ffmpeg: boolean;
@@ -385,6 +385,7 @@ export class CairnCore {
     if (this.migration?.id !== input.id) throw new StudioError(409, '导入清单已更新，请重新扫描');
     const batch = this.migration;
     const result = await batch.apply(input.rows, write => withEditLock(store.root, () => {
+      store.invalidate('site.json');
       store.invalidate('articles');
       store.invalidate('media');
       return write();
