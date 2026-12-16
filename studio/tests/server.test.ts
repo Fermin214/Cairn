@@ -208,7 +208,8 @@ describe('本机 API 与内容文件', () => {
       expect(stop).not.toHaveBeenCalled();
       disconnect = true;
       await expect(cli('second')).rejects.toMatchObject({ code: 1, stdout: `${JSON.stringify({
-        error: { code: 503, message: 'Cairn 连接中断，无法确认清理是否完成' },
+        stopped: true, shutdown: null,
+        error: { code: 503, message: 'Cairn 连接中断，无法确认工作台进程是否已关闭' },
       })}\n` });
       disconnect = false;
       await callApi(connection, 'POST', '/api/preview', { session: 'second' });

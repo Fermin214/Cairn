@@ -228,11 +228,13 @@ it.each([false, true])('CLI 确认清单用逐稿版本发现改动，连接工�
     writeFileSync(join(source, '原稿.md'), `${note}新正文`);
     writeFileSync(cover, await picture().resize(2, 2).png().toBuffer());
     rmSync(join(source, '移除.md'));
-    const { data: applied } = await cli([...args, '--apply'], { rows: scan.rows });
+    writeFileSync(join(root, 'scan.json'), JSON.stringify(scan));
+    const { data: applied } = await cli(['import', '--source', source, '--input', '@scan.json', '--apply']);
     const byPath = Object.fromEntries(applied.results.map((row: { path: string; error?: string }) => [row.path, row.error]));
     expect(byPath).toEqual({
-      '原稿.md': expect.stringContaining('已变化'), '封面.md': expect.stringContaining('已变化'),
-      '保留.md': undefined, '移除.md': expect.stringContaining('已移除'),
+      '原稿.md': '原稿、附件或目标站点已变化，请重新扫描',
+      '封面.md': '原稿、附件或目标站点已变化，请重新扫描',
+      '保留.md': undefined, '移除.md': '原稿已移除，请重新扫描',
     });
     expect(store.list('articles')).toHaveLength(1);
     expect(store.list('articles')[0].body?.zh).not.toContain('/writing/');
@@ -240,17 +242,22 @@ it.each([false, true])('CLI 确认清单用逐稿版本发现改动，连接工�
   } finally { await app?.close(); }
 });
 
-it('确认扫描后改变目标站点的导入设置会按稿报告冲突', async () => {
+it.each([false, true])('确认扫描后改变目标站点的导入设置会按稿报告冲突，连接工作台=%s', async connected => {
   const source = join(root, '旧稿');
   mkdirSync(source);
   writeFileSync(join(source, '稿件.md'), '---\ncategory: essay\n---\n正文');
-  const args = ['import', '--source', source, '--input', '-'];
-  const { data: scan } = await cli(args, { paths: ['稿件.md'] });
-  store.writeJson('site.json', { ...store.site(), bilingual: false });
-  expect(await cli([...args, '--apply'], { rows: scan.rows })).toMatchObject({ code: 0, data: {
-    results: [{ path: '稿件.md', error: expect.stringContaining('目标站点已变化') }],
-  } });
-  expect(store.list('articles')).toHaveLength(0);
+  const app = connected ? await createApp({ directory: store.root, ffmpeg: false, localOwner: 'studio' }) : undefined;
+  try {
+    await app?.listen({ host: '127.0.0.1', port: 0 });
+    const args = ['import', '--source', source, '--input'];
+    const { data: scan } = await cli([...args, '-'], { paths: ['稿件.md'] });
+    writeFileSync(join(root, 'scan.json'), JSON.stringify(scan));
+    store.writeJson('site.json', { ...store.site(), bilingual: false });
+    expect(await cli([...args, '@scan.json', '--apply'])).toMatchObject({ code: 0, data: {
+      results: [{ path: '稿件.md', error: '原稿、附件或目标站点已变化，请重新扫描' }],
+    } });
+    expect(store.list('articles')).toHaveLength(0);
+  } finally { await app?.close(); }
 });
 
 it('选稿后修改所依赖的封面会返回冲突', async () => {
@@ -345,5 +352,10 @@ it('preview --stop 保留停止结果，并结构化输出 shutdown 的 403 和 
     for (status of [403, 503]) {
       expect(await cli(['preview', '--stop'])).toEqual({ code: 1, data: { stopped: true, shutdown: null, error: { code: status, message: '工作台正在关闭' } } });
     }
-  } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close(error => error ? reject(error) : resolve());
+      server.closeAllConnections();
+    });
+  }
 });
