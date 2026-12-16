@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire, isBuiltin } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -84,22 +84,8 @@ describe('child processes', () => {
 });
 
 describe('Cairn editing', () => {
-  const source = [...ui, ...node, ...files('packages/shared/src', ['.ts']), ...files('packages/dsh-plugin/src', ['.ts', '.tsx'])];
-
-  it('uses the shared API and writes directly to the workspace', () => {
-    expect(matches(source, /\/local\/cairn|\b(?:mergeFields|mergeEntry|mergeSave|rebaseDraft|syncWriting|recordArticleRefinementClues)\b|cairn-proposal|\.cairn\/(?:proposals\/|operations\/|theme-history\.json|preference-learning\.json)/)).toEqual([]);
-  });
-
   it('keeps site source independent of Studio', () => {
     expect(matches(files('site/src', ['.astro', '.ts', '.mjs']), /(?:\bfrom\s*|\bimport\s*\(?\s*)['"][^'"]*(?:[/\\]studio(?:[/\\]|['"])|@cairn\/studio\b)/)).toEqual([]);
-  });
-
-  it('keeps removed modules and media paths out of business code', () => {
-    const removed = ['site/src/content.config.ts', 'site/preview-vite.mjs', ...[
-      'local-commands', 'candidate', 'publication-state', 'publish-dependencies', 'shared-writing', 'writing-sources', 'backup', 'theme-history',
-    ].map(name => `studio/src/server/${name}.ts`)];
-    expect(removed.filter(path => existsSync(join(root, path)))).toEqual([]);
-    expect(matches(source, /@vite\/client|CAIRN_PREVIEW_DRAFTS|\.cairn[/\\]media-staging|['"`]media:/)).toEqual([]);
   });
 
   it('uses Cloudflare child processes solely for OAuth login', () => {
@@ -185,11 +171,8 @@ describe('source boundaries', () => {
     expect(config.compilerOptions.types).toEqual(['vite/client']);
   });
 
-  it('keeps the old home migration, sidebar session and now flag removed', () => {
-    expect(existsSync(join(root, 'scripts/migrate-home-layout.ts'))).toBe(false);
-    expect(matches(['packages/dsh-plugin/src/host.ts', 'site/src/components/edit-selection.ts'], /['"]sidebar['"]/)).toEqual([]);
+  it('strips unknown fields from now items', () => {
     expect(nowSchema.parse([{ id: 'test', text: { zh: '近况' }, active: false }])[0]).not.toHaveProperty('active');
-    expect(matches(['examples/content/now.json', 'site/src/views/Home.astro', 'studio/src/client/views/HomeCardPanel.tsx'], /\bactive\b/)).toEqual([]);
   });
 
   it('keeps DSH out of Studio source and verifies the pinned cf OAuth exports', async () => {

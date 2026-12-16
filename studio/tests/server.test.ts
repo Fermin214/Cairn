@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -14,7 +15,7 @@ import { createApp } from '../src/server/app.ts';
 import { cfError } from '../src/server/cloudflare.ts';
 import { CairnCore } from '../src/server/core.ts';
 import { prepareMoerise, moeriseNotes, translate } from '../src/server/external.ts';
-import { assertInsideRoot, hash, writeJson } from '../src/server/fs-utils.ts';
+import { assertInsideRoot, hasActivePublishLock, hash, publishLockFile, writeJson } from '../src/server/fs-utils.ts';
 import { readSettings, saveSettings } from '../src/server/local-settings.ts';
 import { callApi, connectionFor } from '../src/server/connection.ts';
 import { hasFfmpeg, MediaLibrary, mediaFile, runFile } from '../src/server/media.ts';
@@ -131,6 +132,40 @@ describe('本机 API 与内容文件', () => {
       expect((await switchTo(other, directory)).statusCode).toBe(200);
       await expect(callApi(original, 'GET', '/api/connection')).rejects.toMatchObject({ statusCode: 403 });
       expect(await callApi(connectionFor(store)!, 'GET', '/api/connection')).toMatchObject({ id: hash(directory) });
+    } finally { await app.close(); }
+  });
+
+  it('外部发布锁阻止切站，空闲的 CLI 预览仍可关闭', async () => {
+    const app = await createApp({ directory, localOwner: 'cli', ffmpeg: false, accounts: async () => [] });
+    try {
+      await app.listen({ host: '127.0.0.1', port: 0 });
+      writeJson(store.path(publishLockFile), { pid: process.pid, createdAt: Date.now(), token: 'live' });
+      expect(hasActivePublishLock(directory)).toBe(true);
+      const switched = await app.inject({ method: 'POST', url: '/api/workspace/switch', headers: workspaceHeaders(),
+        payload: { directory: join(directory, '另一站'), site: { name: '另一站', url: '', bilingual: false } } });
+      expect(switched.statusCode).toBe(409);
+      const closed = await app.inject({ method: 'POST', url: '/api/shutdown',
+        headers: { authorization: `Bearer ${connectionFor(store)!.token}` } });
+      expect(closed.statusCode).toBe(200);
+      expect(closed.json()).toEqual({ shutdown: true });
+      expect(hasActivePublishLock(directory)).toBe(true);
+    } finally { await app.close(); }
+  });
+
+  it('回收已退出进程的发布锁后允许切站', async () => {
+    const app = await createApp({ directory, ffmpeg: false, accounts: async () => [] });
+    const lock = store.path(publishLockFile);
+    const pid = Number(execFileSync(process.execPath, ['-p', 'process.pid'], { encoding: 'utf8' }));
+    const stale = { pid, createdAt: Date.now(), token: 'exited' };
+    try {
+      writeJson(lock, stale);
+      expect(hasActivePublishLock(directory)).toBe(false);
+      expect(existsSync(lock)).toBe(false);
+      writeJson(lock, stale);
+      const switched = await app.inject({ method: 'POST', url: '/api/workspace/switch', headers: workspaceHeaders(),
+        payload: { directory: join(directory, '另一站'), site: { name: '另一站', url: '', bilingual: false } } });
+      expect(switched.statusCode).toBe(200);
+      expect(existsSync(lock)).toBe(false);
     } finally { await app.close(); }
   });
 

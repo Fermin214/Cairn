@@ -64,7 +64,7 @@ export class ContentStore {
   }
 
   invalidate(file?: string): WorkspaceEvent['kind'] | undefined {
-    if (!this.cached) return;
+    if (!this.cached || file?.endsWith('.tmp')) return;
     const [top, name] = file?.split('/') ?? [];
     if (file === '.cairn/preferences.md') return 'preferences';
     if (file === '.cairn/publication.json') {
@@ -232,14 +232,19 @@ export class ContentStore {
     return this.get(kind, key)!;
   }
 
-  addRedirects(redirects: Record<string, string>) {
-    if (!Object.keys(redirects).length) return;
-    const path = this.path('redirects.json');
-    const table = existsSync(path) ? z.record(z.string(), z.string()).parse(readJson(path)) : {};
+  private mergedRedirects(redirects: Record<string, string>) {
+    const before = readText(this.path('redirects.json'));
+    const table = before === undefined ? {} : z.record(z.string(), z.string()).parse(JSON.parse(before.replace(/^\uFEFF/, '')));
     for (const [source, target] of Object.entries(table)) if (redirects[target]) table[source] = redirects[target];
     Object.assign(table, redirects);
     for (const from of Object.keys(table)) if (from === table[from]) delete table[from];
-    this.writeJson('redirects.json', table);
+    return { file: 'redirects.json', value: table, before };
+  }
+
+  addRedirects(redirects: Record<string, string>) {
+    if (!Object.keys(redirects).length) return;
+    const { file, value } = this.mergedRedirects(redirects);
+    this.writeJson(file, value);
   }
 
   rename(kind: 'articles' | 'gallery', key: string, slug: string, baseRevision?: string) {
@@ -250,16 +255,37 @@ export class ContentStore {
     schemas[kind].parse({ ...entry.data, id: slug, slug });
     const from = contentPath(kind, key);
     const to = contentPath(kind, slug);
-    if (existsSync(this.path(to))) throw new StudioError(400, '自定义链接已被使用，请换一个');
+    const source = this.path(from);
+    const target = this.path(to);
+    if (existsSync(target)) throw new StudioError(400, '自定义链接已被使用，请换一个');
     const games = kind === 'articles' ? this.list('games').filter(game => game.data.postId === key) : [];
     const now = kind === 'articles' ? this.get('now', 'index')!.data : [];
     const route = kind === 'articles' ? 'writing' : 'gallery';
-    this.addRedirects(Object.fromEntries(['', '/en'].map(prefix => [`${prefix}/${route}/${key}/`, `${prefix}/${route}/${slug}/`])));
-    renameSync(this.path(from), this.path(to));
+    const redirects = this.mergedRedirects(Object.fromEntries(['', '/en'].map(prefix => [`${prefix}/${route}/${key}/`, `${prefix}/${route}/${slug}/`])));
+    const changes: { file: string; value: unknown; before: string | undefined }[] = [redirects, ...games.map(game => {
+      const file = contentPath('games', game.key);
+      return { file, before: readText(this.path(file)), value: { ...game.data, postId: slug } };
+    })];
+    if (now.some(item => item.postId === key)) {
+      changes.push({ file: 'now.json', before: readText(this.path('now.json')), value: now.map(item => item.postId === key ? { ...item, postId: slug } : item) });
+    }
+    renameSync(source, target);
+    let written = 0;
+    try {
+      for (const { file, value } of changes) {
+        this.writeJson(file, value);
+        written++;
+      }
+    } catch (error) {
+      renameSync(target, source);
+      for (const { file, before } of changes.slice(0, written).reverse()) {
+        if (before === undefined) this.removeFile(file);
+        else this.writeText(file, before);
+      }
+      throw error;
+    }
     this.invalidate(from);
     this.invalidate(to);
-    for (const game of games) this.save('games', game.key, { data: { ...game.data, postId: slug } });
-    if (now.some(item => item.postId === key)) this.save('now', 'index', { data: now.map(item => item.postId === key ? { ...item, postId: slug } : item) });
     return this.get(kind, slug)!;
   }
 
