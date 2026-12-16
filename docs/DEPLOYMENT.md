@@ -61,7 +61,9 @@ Cairn 通过浏览器或设备码授权，将授权保存在本机的 `cairn` �
 
 如果目标账号不在当前授权的账号列表中，在浏览器切换到有权限的 Cloudflare 登录用户，再运行 `cairn publish login` 重新授权。也可以用 `--device`，在登录了正确用户的浏览器中完成授权，再回到工作台重新打开发布窗口。
 
-发布成功后，内容目录的 `.cairn/publication.json` 记录部署目标、版本和网址，供下次计算变更及判断线上仍在使用的 R2 媒体。需要在本地验证构建和部署配置时，可执行 dry run。
+发布成功后，内容目录的 `.cairn/publication.json` 记录部署目标、版本和网址，供下次计算变更及判断线上仍在使用的 R2 媒体。
+
+可在程序目录执行 dry run 验证构建和部署配置。如果「站点公开网址（选填）」留空，先在当前 PowerShell 设置 `$env:CAIRN_SITE_URL = 'https://my-cairn-site.my-team.workers.dev'`，将示例替换为发布回执中的完整网址。
 
 ```powershell
 npm run build

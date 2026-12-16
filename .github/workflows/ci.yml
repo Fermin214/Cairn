@@ -35,7 +35,11 @@ jobs:
         with:
           node-version: '24.22.2'
           cache: npm
-          cache-dependency-path: packages/dsh-plugin/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            packages/dsh-plugin/package-lock.json
+      - run: npm ci
+        working-directory: .
       - run: npm ci
       - run: npm run build
       - run: npm run check
@@ -64,6 +68,9 @@ jobs:
             const { execFileSync } = require('node:child_process');
             for (const command of ['doctor', 'describe']) {
               const output = execFileSync(process.execPath, ['studio/start.ts', command, '--json'], { encoding: 'utf8' });
-              JSON.parse(output);
+              const result = JSON.parse(output);
+              if (command === 'doctor' && result.site?.configReadable !== true) {
+                throw new Error('doctor could not read the example site configuration');
+              }
             }
           "
