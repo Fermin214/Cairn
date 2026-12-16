@@ -7,6 +7,7 @@ export interface RenderOptions {
   siteUrl: string;
   previewMode: boolean;
   studioCanvas: boolean;
+  editSelection?: boolean;
   allowDraftRoute?: string;
 }
 

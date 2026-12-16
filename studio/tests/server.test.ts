@@ -10,6 +10,7 @@ import exifr from 'exifr';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalSettings, MediaImportResult, Overview } from '../src/contracts.ts';
+import * as siteEngine from '@cairn/site/engine';
 import { workspaceHeader } from '../src/contracts.ts';
 import { createApp } from '../src/server/app.ts';
 import { cfError } from '../src/server/cloudflare.ts';
@@ -217,6 +218,30 @@ describe('本机 API 与内容文件', () => {
       expect(JSON.parse(idle.stdout)).toEqual({ stopped: true, shutdown: true });
       expect(stop).toHaveBeenCalled();
     } finally { await app.close(); start.mockRestore(); stop.mockRestore(); }
+  });
+
+  it.each(['studio', 'cli', 'plugin'] as const)('预览根据启动方式或显式会话启用点选内容（%s）', async localOwner => {
+    const engine = vi.spyOn(siteEngine, 'ensureSiteEngine').mockResolvedValue({
+      render: async (_request, { previewMode, studioCanvas, editSelection }) => Response.json({ previewMode, studioCanvas, editSelection }),
+    });
+    const app = await createApp({ directory, localOwner, ffmpeg: false });
+    try {
+      const started = await app.inject({ method: 'POST', url: '/api/preview', headers: workspaceHeaders(), payload: {} });
+      expect(started.statusCode).toBe(200);
+      const { url } = started.json<{ url: string }>();
+      for (const [query, studioCanvas, editSelection] of [
+        ['', false, localOwner !== 'studio'],
+        ['?cairn-session=local', false, localOwner !== 'studio'],
+        ['?cairn-session=assistant', false, true],
+        ['?cairn-studio=http://127.0.0.1:3000&cairn-session=assistant', true, false],
+      ] as const) {
+        const response = await fetch(new URL(query, url));
+        expect(await response.json()).toEqual({ previewMode: true, studioCanvas, editSelection });
+      }
+    } finally {
+      await app.close();
+      engine.mockRestore();
+    }
   });
 
   it('关停回执等待连接登记和预览资源清理完成', async () => {

@@ -766,8 +766,9 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
   .sorted-content-row { grid-template-columns: auto minmax(0, 1fr); }
   .row-with-delete:has(> .check) { grid-template-columns: minmax(24px, auto) minmax(0, 1fr); }
   .row-with-delete > .content-row { flex-direction: row; align-items: center; }
-  .row-with-delete > .content-row > :first-child { min-inline-size: 0; }
-  .row-with-delete > .content-row > .row-meta { max-inline-size: 40%; justify-content: flex-end; }
+  .row-with-delete > .content-row > :first-child { flex: 1; min-inline-size: 0; }
+  .row-with-delete > .content-row > .row-meta { flex: none; flex-wrap: nowrap; max-inline-size: 40%; justify-content: flex-end; }
+  .row-with-delete > .content-row > .row-meta > .row-category { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row-with-delete > .row-actions {
     position: absolute;
     inset-inline-end: 0;

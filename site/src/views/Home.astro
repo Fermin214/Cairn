@@ -52,7 +52,7 @@ const siteField = (field: 'greeting' | 'description', text: Site['description'])
   <div class:list={['home-hero-grid', { 'without-portrait': !hero || nameCard }]}>
     <div class="hero-copy">
       {showGreeting && <h1 class="hero-greeting" {...siteField('greeting', site.greeting)}>{greeting}</h1>}
-      {(description.html || studioCanvas) && <div class="hero-description" data-single-line={description.singleLine || undefined}
+      {(description.html || studioCanvas) && <div class="hero-description"
         data-rich={description.rich || undefined} {...siteField('description', descriptions)} set:html={description.html} />}
       {showNow && <div class="now-signal-row" id="nowSignalRow" {...(now.length ? editable({ kind: 'now', locale }) : {})}>
         {now.map((item, index) => {

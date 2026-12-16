@@ -6,10 +6,10 @@ it('首页介绍按换行分段，仅渲染加粗、删除线和安全链接', (
   expect(parseIntroMarkdown(source)).toEqual({
     html: '<p><strong>松间一笔</strong></p><p><del>旧话</del> <a href="/writing/">文章</a></p>'
       + '<p><a href="mailto:mail@example.test">来信</a> <a href="https://example.test/?a=1&amp;b=2">站点</a> <a href="http://example.test/">旧站</a></p>',
-    singleLine: false, rich: true,
+    rich: true,
   });
   expect(stripIntroMarkdown(source)).toBe('松间一笔 旧话 文章 来信 站点 旧站');
-  expect(parseIntroMarkdown('只有一行')).toMatchObject({ singleLine: true, rich: false });
+  expect(parseIntroMarkdown('只有一行')).toMatchObject({ rich: false });
 });
 
 it('首页介绍将原始 HTML 和非白名单链接按文本显示', () => {

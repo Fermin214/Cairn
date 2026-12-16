@@ -100,10 +100,9 @@ export function initStudioCanvas() {
         if (text) delete field.dataset.cairnEmpty;
         else field.dataset.cairnEmpty = '1';
         if (intro) {
-          const { html, rich, singleLine } = parseIntroMarkdown(text);
+          const { html, rich } = parseIntroMarkdown(text);
           field.dataset.cairnRaw = input.value;
           field.toggleAttribute('data-rich', rich);
-          field.toggleAttribute('data-single-line', singleLine);
           intro.innerHTML = html;
           intro.hidden = !html || document.activeElement === input;
         }
@@ -197,7 +196,6 @@ export function initStudioCanvas() {
       if (raw !== undefined) field.textContent = raw;
       delete field.dataset.cairnEmpty;
       field.removeAttribute('data-rich');
-      field.removeAttribute('data-single-line');
     }
     for (const el of clone.querySelectorAll<HTMLElement>('[data-cairn-canvas-panel]')) delete el.dataset.cairnCanvasPanel;
     for (const el of clone.querySelectorAll<HTMLElement>('[data-cairn-hero-bound]')) delete el.dataset.cairnHeroBound;

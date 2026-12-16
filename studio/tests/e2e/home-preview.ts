@@ -80,11 +80,16 @@ export function homePreview(browser: Browser) {
     assert(previewResponse.ok(), await previewResponse.text());
     const preview = await previewTab;
     await preview.getByRole('heading', { name: /欢迎来到 Cairn/ }).waitFor({ timeout: 30_000 });
-    assert.equal(await preview.locator('[data-cairn-inline], .cairn-canvas-pencil, .draft-mark').count(), 0);
+    assert.equal(await preview.locator('[data-cairn-inline], .cairn-canvas-pencil, .draft-mark, .cairn-selection').count(), 0);
     await preview.locator('#langToggle').click();
     await preview.getByRole('heading', { name: /welcome to Cairn/ }).waitFor();
     await preview.close();
-    await button(page, '打开预览').waitFor();
+    const reopenedTab = observe(page.waitForEvent('popup'));
+    await button(page, '打开预览').click();
+    const reopened = await reopenedTab;
+    await reopened.getByRole('heading', { name: /欢迎来到 Cairn/ }).waitFor();
+    assert.equal(await reopened.locator('.cairn-selection').count(), 0);
+    await reopened.close();
     await button(page, '停止预览').click();
     await page.getByText('已停止预览', { exact: true }).waitFor();
 
@@ -126,6 +131,15 @@ export function homePreview(browser: Browser) {
       if (key === 'description') {
         await inline.blur();
         await canvas(page).locator('.hero-description del').filter({ hasText: '介绍从画布写回名片。' }).waitFor();
+        const nextParagraph = `${fromCanvas}\n续写。`;
+        const returnSaved = waitForCopy('description.zh', nextParagraph);
+        await cardInput.fill(nextParagraph);
+        await cardInput.press('Control+End');
+        await cardInput.press('Enter');
+        await returnSaved;
+        await page.locator('.save-state').filter({ hasText: '已保存' }).waitFor();
+        assert.equal(await cardInput.inputValue(), `${nextParagraph}\n`);
+        assert.equal(await cardInput.evaluate((input: HTMLTextAreaElement) => input.selectionStart), nextParagraph.length + 1);
       }
     }
     await field(page, '近况').first().fill('最近在读《山与海》');
@@ -337,7 +351,7 @@ export function homePreview(browser: Browser) {
       await atomicWriteFile(join(directory, 'games', `${key}.json`), JSON.stringify({ ...game.data, note: {}, gotyQuote: undefined }));
     }
     const previewStart = await fetch(`${address}/api/preview`, {
-      method: 'POST', headers: stageEHeaders, body: JSON.stringify({}),
+      method: 'POST', headers: stageEHeaders, body: JSON.stringify({ session: 'stage-e' }),
     });
     assert(previewStart.ok);
     const { url: stageEPreviewUrl } = await previewStart.json() as { url: string };
@@ -423,7 +437,7 @@ export function homePreview(browser: Browser) {
     await canvas(switchCheck).getByRole('textbox', { name: '开场' }).waitFor({ timeout: 20_000 });
     const reopenedPreview = await switchCheck.request.post(`${address}/api/preview`, { headers: sameOrigin, data: {} });
     const selection = await open({ viewport: { width: 1440, height: 900 } });
-    await selection.goto(new URL('writing/forest-notes/', (await reopenedPreview.json()).url).href);
+    await selection.goto(new URL('writing/forest-notes/?cairn-session=foreground', (await reopenedPreview.json()).url).href);
     await selection.locator('#cairnPick').click();
     const prose = selection.locator('.prose');
     assert.equal(await prose.getAttribute('lang'), 'en');

@@ -27,6 +27,11 @@ const years = Map.groupBy(content.games, game => game.year);
   })}
 </> : <EmptyState message={copy(locale).emptyListMsg} />}
 <script>
+  import { rememberGameReturnPosition, restoreReturnPosition } from '../lib/return-position.ts';
+
+  document.addEventListener('click', rememberGameReturnPosition);
+  void restoreReturnPosition();
+
   class GameNoteCard extends HTMLElement {
     private observer?: ResizeObserver;
 

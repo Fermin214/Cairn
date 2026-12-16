@@ -28,7 +28,7 @@ interface Props {
   errorPage?: boolean;
 }
 const { locale, route, title, description, fallback, errorPage } = Astro.props;
-const { content, siteUrl, previewMode, studioCanvas, page } = currentRequest();
+const { content, siteUrl, previewMode, studioCanvas, editSelection, page } = currentRequest();
 const { site, sections } = content;
 const lang = locale === 'zh' ? 'zh-CN' : 'en';
 const alternate = otherLocale(locale);
@@ -141,13 +141,17 @@ const draftLink = page?.post?.status === 'draft' || page?.album?.status === 'dra
       </div>
     </footer>
     {studioCanvas && <StudioCanvas />}
-    {previewMode && <EditSelection locale={locale} route={route} studioCanvas={studioCanvas} />}
+    {previewMode && <EditSelection locale={locale} route={route} studioCanvas={studioCanvas} enabled={editSelection} />}
   </body>
 </html>
 <script>
   import { formatCopyrightYear } from '@cairn/shared';
+  import { clearReturnRequest } from '../lib/return-position.ts';
 
   const root = document.documentElement;
+  document.querySelector('.site-header')?.addEventListener('click', event => {
+    if (event.target instanceof Element && event.target.closest('.nav-link, .brand-btn')) clearReturnRequest();
+  });
   const toggle = document.querySelector<HTMLButtonElement>('#themeToggle')!;
   const system = matchMedia('(prefers-color-scheme: dark)');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');

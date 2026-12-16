@@ -16,6 +16,7 @@ import type { ImportFile } from './migration.ts';
 import { importNotePath, ObsidianMigration, portablePath, vaultFiles } from './migration.ts';
 import { readPreferences, savePreferences } from './preferences.ts';
 import { CloudflareClient } from './cloudflare.ts';
+import type { Connection } from './connection.ts';
 import { appearance, colorsFromHero, saveAppearance, validateThemeFile } from './appearance.ts';
 import { linkedWorks, overview, siteStatus } from './overview.ts';
 import { readTarget, studioKeyForRoute } from './selection.ts';
@@ -31,6 +32,7 @@ import { isExampleWorkspace } from './workspace-paths.ts';
 export type CoreOptions = {
   ffmpeg: boolean;
   configuredDirectory?: boolean;
+  localOwner?: Connection['owner'];
   fetcher?: typeof fetch;
   makeR2?: typeof r2Client;
   cloudflare?: CloudflareClient;
@@ -43,7 +45,7 @@ export class CairnCore {
   readonly store: ContentStore;
   readonly workspaceId: string;
   readonly library: MediaLibrary;
-  readonly preview = new Preview();
+  readonly preview: Preview;
   readonly cloudflare: CloudflareClient;
   readonly sessions = new Set<string>();
   readonly usingExampleContent: boolean;
@@ -57,6 +59,7 @@ export class CairnCore {
     this.store = new ContentStore(directory);
     this.workspaceId = hash(this.store.root);
     this.library = new MediaLibrary(this.store, options.ffmpeg, undefined, options.makeR2);
+    this.preview = new Preview(options.localOwner === 'plugin' || options.localOwner === 'cli');
     this.usingExampleContent = !options.configuredDirectory && isExampleWorkspace(this.store.root);
     this.options = options;
     this.fetcher = options.fetcher ?? fetch;

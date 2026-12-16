@@ -52,7 +52,7 @@ async function* mediaUploads(request: FastifyRequest) {
 }
 
 export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'> & {
-  directory: string; clientDirectory?: string; envFile?: string; localOwner?: Connection['owner']; ffmpeg?: boolean;
+  directory: string; clientDirectory?: string; envFile?: string; ffmpeg?: boolean;
   accounts?: () => Promise<CloudflareAccount[]>; authorize?: ConstructorParameters<typeof CloudflareAuthorization>[1];
 }) {
   const accounts = options.accounts ?? (() => core.cloudflare.listAccounts());

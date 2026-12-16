@@ -38,7 +38,7 @@ export function parseIntroMarkdown(text: string) {
     }
     return `<p>${content}${escapeHtml(line.slice(offset))}</p>`;
   }).join('');
-  return { html, singleLine: paragraphs.length > 0 && !rich, rich };
+  return { html, rich };
 }
 
 export function stripIntroMarkdown(text: string) {

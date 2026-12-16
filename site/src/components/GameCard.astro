@@ -9,6 +9,7 @@ const { game, locale, home, featured } = Astro.props;
 const t = copy(locale);
 const title = localize(game.title, locale);
 const note = localize(game.note, locale);
+const notePreview = note.replace(/\s*\r?\n\s*/g, ' ').trim();
 const quote = game.gotyQuote && localize(game.gotyQuote, locale);
 const cover = imageFor(game.coverMediaId);
 const post = articleFor(game.postId);
@@ -42,7 +43,7 @@ const selection = editable({ kind: 'games', id: game.id });
       {featured && <div class="goty-kicker"><span class="tabular">{game.year}</span><span>{t.gotyBadge}</span></div>}
       <CoverLink class={featured ? 'goty-title' : 'game-title'} href={cardUrl} data-open-game-note={note && !articleUrl ? '' : undefined}>{title}</CoverLink>
       {featured && quote && <p class="goty-quote">{quote}</p>}
-      {note && <p class="game-note" id={noteId}><a {...excerptAttrs} data-open-game-note>{note}</a></p>}
+      {note && <p class="game-note" id={noteId}><a {...excerptAttrs} data-open-game-note>{notePreview}</a></p>}
     </div>
     {note && <dialog class="game-note-dialog" id={dialogId} aria-labelledby={`${dialogId}-title`}>
       <div class="game-note-paper">
