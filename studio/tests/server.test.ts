@@ -18,7 +18,8 @@ import { prepareMoerise, moeriseNotes, translate } from '../src/server/external.
 import { assertInsideRoot, hasActivePublishLock, hash, publishLockFile, writeJson } from '../src/server/fs-utils.ts';
 import { readSettings, saveSettings } from '../src/server/local-settings.ts';
 import { callApi, connectionFor } from '../src/server/connection.ts';
-import { hasFfmpeg, MediaLibrary, mediaFile, runFile } from '../src/server/media.ts';
+import { hasFfmpeg, runFile } from '../src/server/ffmpeg.ts';
+import { MediaLibrary, mediaFile } from '../src/server/media.ts';
 import { ObsidianMigration } from '../src/server/migration.ts';
 import { overviewStats } from '../src/server/insights.ts';
 import { validate } from '../src/server/publish.ts';

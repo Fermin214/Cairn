@@ -1,11 +1,11 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
 import { z } from 'zod';
-import { collections, mediaReferenceFile, operationId, siteSchema, themeSchema, themeModes } from '@cairn/shared';
+import { collections, gameSchema, mediaReferenceFile, operationId, resolveHomeConfig, siteSchema, themeModes } from '@cairn/shared';
 import { localMediaPath } from '@cairn/shared/node';
 import { sessionSchema } from '@cairn/shared/operations';
 import type { Entry, MediaImportResult, Overview, PublishProgress, WorkspaceEvent } from '../contracts.ts';
-import { homeFields, setHomeField } from '../home-fields.ts';
+import { canonicalJson, homeFields, setHomeField } from '../home-fields.ts';
 import { assertInsideRoot, hash, StudioError, withEditLock } from './fs-utils.ts';
 import { prepareMoerise, moeriseConfigured, moeriseNotes, translate } from './external.ts';
 import { integrations, sitePulse, testIntegration } from './insights.ts';
@@ -21,9 +21,10 @@ import { readTarget, studioKeyForRoute } from './selection.ts';
 import { validationMessage } from './validation.ts';
 import { Preview } from './preview.ts';
 import { executePublish, planPublish, preparePublish, publishInput, validate } from './publish.ts';
-import { publishTarget } from './receipt.ts';
+import { appearanceInput, batchItems, gameAddInput, gameUpdateInput, importSelection, mediaBatchItem, mediaFileInput, notePaths, nowAddInput,
+  preferencesInput, publishTarget, renameInput, reorderInput, revisionSchema, saveSchema } from './operation-inputs.ts';
 import { publishLog } from './publish-log.ts';
-import { ContentStore, kinds, revisionSchema, saveSchema } from './store.ts';
+import { ContentStore, kinds } from './store.ts';
 import { isExampleWorkspace } from './workspace.ts';
 
 export type CoreOptions = {
@@ -35,6 +36,7 @@ export type CoreOptions = {
   build?: Parameters<typeof executePublish>[5];
   changed?: (store: ContentStore, change: Omit<WorkspaceEvent, 'workspaceId' | 'at' | 'version'>) => void;
 };
+type MediaSource = { name: string; bytes(): Promise<Buffer> };
 
 export class CairnCore {
   readonly store: ContentStore;
@@ -118,7 +120,7 @@ export class CairnCore {
 
   async rename(kindValue: string, key: string, body: unknown) {
     const kind = z.enum(['articles', 'gallery']).parse(kindValue);
-    const { slug, baseRevision } = z.object({ slug: z.string(), baseRevision: revisionSchema.optional() }).parse(body);
+    const { slug, baseRevision } = renameInput.parse(body);
     const saved = await withEditLock(this.store.root, () => this.store.rename(kind, key, slug, baseRevision));
     await this.notifyChange('workspace');
     return saved;
@@ -139,6 +141,78 @@ export class CairnCore {
     return saved;
   }
 
+  async addNow(body: unknown) {
+    if (this.usingExampleContent) throw new StudioError(403, '请先建立自己的站点');
+    const { store } = this;
+    const { id, ...fields } = nowAddInput.parse(body);
+    const result = await withEditLock(store.root, () => {
+      const current = new ContentStore(store.root);
+      const { cardOnly, showNow } = resolveHomeConfig(current.site());
+      const existing = current.get('now', 'index')!.data;
+      const sameContent = ({ id: _id, ...item }: typeof existing[number]) => canonicalJson(item) === canonicalJson(fields);
+      const key = id ?? `now-${hash(canonicalJson(fields)).slice(0, 24)}`;
+      const sameId = existing.find(item => item.id === key);
+      if (sameId && !sameContent(sameId)) throw new StudioError(409, '这条近况的 ID 已在使用');
+      const match = sameId ?? (!id ? existing.find(sameContent) : undefined);
+      const idToReport = match?.id ?? key;
+      if (!match) {
+        if (fields.gameId && !current.get('games', fields.gameId)) throw new StudioError(404, '关联游戏不存在');
+        if (fields.postId && !current.get('articles', fields.postId)) throw new StudioError(404, '关联文章不存在');
+        store.save('now', 'index', { data: [...existing, { ...fields, id: key }] });
+      }
+      const visible = !cardOnly && showNow && fields.status === 'published';
+      const route = '/#nowSignalRow';
+      return { id: idToReport, created: !match, visible, preview: { route, url: this.preview.url && new URL(route, this.preview.url).href } };
+    });
+    if (result.created) await this.notifyChange('now', result.id);
+    return result;
+  }
+
+  async writeGames(action: 'add' | 'update', body: unknown) {
+    if (this.usingExampleContent) throw new StudioError(403, '请先建立自己的站点');
+    const { store } = this;
+    const items = batchItems.parse(body);
+    let changed = false;
+    const results = await withEditLock(store.root, () => items.map((item, index) => {
+      let id = typeof item === 'object' && item && 'id' in item && typeof item.id === 'string' ? item.id : undefined;
+      try {
+        const input = action === 'add' ? gameAddInput.parse(item) : gameUpdateInput.parse(item);
+        id = input.id;
+        store.invalidate(`games/${id}.json`);
+        const entry = store.get('games', id);
+        let data;
+        let baseRevision;
+        if ('changes' in input) {
+          if (!entry) throw new StudioError(404, '游戏不存在，请先用 games add 新增');
+          baseRevision = input.baseRevision;
+          const { title, note, gotyQuote, ...fields } = input.changes;
+          const merge = (before: typeof entry.data.note | undefined, patch: typeof note) =>
+            Object.fromEntries(Object.entries({ ...before, ...patch }).filter(([, value]) => value != null));
+          const quote = merge(entry.data.gotyQuote, gotyQuote ?? undefined);
+          data = gameSchema.parse({ ...entry.data,
+            ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, value ?? undefined])),
+            title: merge(entry.data.title, title), note: merge(entry.data.note, note),
+            gotyQuote: gotyQuote === null || !Object.keys(quote).length ? undefined : quote });
+        } else data = input;
+        if (entry && canonicalJson(entry.data) === canonicalJson(data)) return { index, id, status: 'skipped', revision: entry.revision };
+        if (action === 'add' && entry) throw new StudioError(409, '游戏 ID 已在使用，请用 games update 更新');
+        if (data.coverMediaId && data.coverMediaId !== entry?.data.coverMediaId) {
+          const cover = store.get('media', data.coverMediaId)?.data;
+          if (!cover || cover.kind === 'video') throw new StudioError(404, '关联封面图片不存在');
+        }
+        if (data.postId && data.postId !== entry?.data.postId && !store.get('articles', data.postId)) throw new StudioError(404, '关联文章不存在');
+        const saved = store.save('games', id, { data, baseRevision });
+        changed = true;
+        return { index, id, status: 'saved', revision: saved.revision };
+      } catch (error) {
+        return { index, id, status: error instanceof StudioError && error.statusCode === 409 ? 'conflict' : 'failed',
+          message: validationMessage(error, store.root) ?? (error as Error).message };
+      }
+    }));
+    if (changed) await this.notifyChange('games');
+    return { results };
+  }
+
   async delete(kindValue: string, key: string) {
     const { store } = this;
     const kind = z.enum(['articles', 'gallery', 'games', 'notes']).parse(kindValue);
@@ -156,7 +230,7 @@ export class CairnCore {
   async reorder(kindValue: string, body: unknown) {
     const { store } = this;
     const kind = z.enum(['games', 'gallery']).parse(kindValue);
-    const result = await withEditLock(store.root, () => store.reorder(kind, z.array(z.string()).min(2).parse(body)));
+    const result = await withEditLock(store.root, () => store.reorder(kind, reorderInput.parse(body)));
     await this.notifyChange(kind);
     return result;
   }
@@ -210,7 +284,10 @@ export class CairnCore {
   }
 
   importMediaFile(body: unknown) {
-    const { path } = z.object({ path: z.string().min(1) }).parse(body);
+    return this.importMedia([this.mediaSource(mediaFileInput.parse(body).path)]);
+  }
+
+  private mediaSource(path: string): MediaSource {
     const relative = path.replaceAll('\\', '/');
     if (!isAbsolute(path) && !portablePath(relative)) throw new StudioError(400, '请提供完整文件路径或已绑定库内的相对路径');
     const root = isAbsolute(path) ? undefined : obsidianVaultRoot(this.settings().obsidianDirectory ?? '');
@@ -219,28 +296,58 @@ export class CairnCore {
     if (!info?.isFile()) throw new StudioError(404, '找不到指定媒体文件');
     if (info.size > 256 * 1024 * 1024) throw new StudioError(400, '文件超过 256 MB');
     const real = root ? assertInsideRoot(root, realpathSync(file)) : file;
-    return this.importMedia([{ name: basename(file), bytes: async () => readFileSync(real) }]);
+    return { name: basename(file), bytes: async () => readFileSync(real) };
   }
 
-  async importMedia(files: AsyncIterable<{ name: string; bytes(): Promise<Buffer> }> | Iterable<{ name: string; bytes(): Promise<Buffer> }>) {
+  private async saveMedia(file: MediaSource) {
     const { store, library } = this;
+    const save = await library.prepareImport(await file.bytes(), file.name);
+    let reused = false;
+    const entry = await withEditLock(store.root, () => {
+      store.invalidate('media');
+      return save(() => { reused = true; });
+    });
+    return { entry, reused };
+  }
+
+  async importMedia(files: AsyncIterable<MediaSource> | Iterable<MediaSource>) {
     const result: MediaImportResult = { imported: [], failed: [] };
+    let changed = false;
     for await (const file of files) {
       const { name } = file;
       try {
-        const save = await library.prepareImport(await file.bytes(), name);
-        result.imported.push({ name, entry: await withEditLock(store.root, () => {
-          store.invalidate('media');
-          return save();
-        }) });
+        const { entry, reused } = await this.saveMedia(file);
+        result.imported.push({ name, entry });
+        changed ||= !reused;
       } catch (error) {
-        const message = error instanceof StudioError ? error.message : validationMessage(error, store.root) ?? '无法导入文件';
+        const message = error instanceof StudioError ? error.message : validationMessage(error, this.store.root) ?? '无法导入文件';
         result.failed.push({ name, message });
       }
     }
     if (!result.imported.length && !result.failed.length) throw new StudioError(400, '请选择文件');
-    if (result.imported.length) await this.notifyChange('media');
+    if (changed) await this.notifyChange('media');
     return result;
+  }
+
+  async importMediaBatch(body: unknown) {
+    if (this.usingExampleContent) throw new StudioError(403, '请先建立自己的站点');
+    const items = batchItems.parse(body);
+    const results = [];
+    let changed = false;
+    for (const [index, item] of items.entries()) {
+      let path;
+      try {
+        const parsed = mediaBatchItem.parse(item);
+        path = typeof parsed === 'string' ? parsed : parsed.path;
+        const { entry, reused } = await this.saveMedia(this.mediaSource(path));
+        changed ||= !reused;
+        results.push({ index, path, status: reused ? 'skipped' : 'imported', id: entry.data.id });
+      } catch (error) {
+        results.push({ index, path, status: 'failed', message: validationMessage(error, this.store.root) ?? (error as Error).message });
+      }
+    }
+    if (changed) await this.notifyChange('media');
+    return { results };
   }
 
   notePaths() {
@@ -248,11 +355,12 @@ export class CairnCore {
   }
 
   scanNotes(body: unknown, files?: ImportFile[], directory?: string) {
-    const { paths, ambiguousNames } = z.object({ paths: z.array(z.string()).optional(), ambiguousNames: z.array(z.string()).optional() }).parse(body ?? {});
+    const { paths, ambiguousNames } = z.object({ paths: notePaths.optional(), ambiguousNames: z.array(z.string()).optional() }).parse(body ?? {});
     const input = files ? { files, paths: paths ?? files.map(file => file.name).filter(importNotePath), directoryUpload: paths !== undefined, ambiguousNames } :
       directory ? { directory, paths } : { paths };
     this.migration = new ObsidianMigration(this.library, this.settings(), input);
-    return { id: this.migration.id, rows: this.migration.rows };
+    const { id, rows, missingPaths } = this.migration;
+    return { id, rows, ...(missingPaths.length && { missingPaths }) };
   }
 
   noteAttachments(query: unknown, files: ImportFile[]) {
@@ -273,7 +381,7 @@ export class CairnCore {
 
   async applyNotes(body: unknown) {
     const { store } = this;
-    const input = z.object({ id: operationId, rows: z.array(z.object({ path: z.string(), category: z.string().optional(), date: z.iso.date().optional(), slug: z.string().optional() })), acceptSuggestions: z.boolean().optional(), draft: z.boolean().optional() }).parse(body);
+    const input = importSelection.extend({ id: operationId, rows: importSelection.shape.rows.unwrap(), draft: z.boolean().optional() }).parse(body);
     if (this.migration?.id !== input.id) throw new StudioError(409, '导入清单已更新，请重新扫描');
     const batch = this.migration;
     const result = await batch.apply(input.rows, write => withEditLock(store.root, () => {
@@ -281,7 +389,7 @@ export class CairnCore {
       store.invalidate('media');
       return write();
     }), input.acceptSuggestions, input.draft);
-    await this.notifyChange('articles', undefined);
+    if (result.some(row => !row.error)) await this.notifyChange('articles');
     return result;
   }
 
@@ -338,7 +446,7 @@ export class CairnCore {
   async savePreferences(body: unknown) {
     const { store } = this;
     if (this.usingExampleContent) throw new StudioError(403, '请先创建自己的站点');
-    const { raw } = z.strictObject({ raw: z.string().max(20_000) }).parse(body);
+    const { raw } = preferencesInput.parse(body);
     const result = await withEditLock(store.root, () => savePreferences(store, raw));
     await this.notifyChange('preferences');
     return result;
@@ -412,13 +520,7 @@ export class CairnCore {
 
   async patchAppearance(body: unknown) {
     const { store } = this;
-    const input = z.object({
-      colors: themeSchema.shape.colors.nullable().optional(),
-      typography: themeSchema.shape.typography.nullable().optional(),
-      density: themeSchema.shape.density.nullable().optional(),
-      customCss: themeSchema.shape.customCss.nullable().optional(),
-      css: z.string().optional(),
-    }).parse(body);
+    const input = appearanceInput.parse(body);
     const saved = await withEditLock(store.root, () => {
       const current = appearance(store);
       const theme = { ...current.theme };

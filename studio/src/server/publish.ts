@@ -17,9 +17,10 @@ import { hash, readText, StudioError, withEditLock, withPublishLock } from './fs
 import { readSettings } from './local-settings.ts';
 import { mediaFile, mediaKey, r2Client, type MediaLibrary } from './media.ts';
 import { publishError, recordPublish } from './publish-log.ts';
-import { ContentStore, revisionSchema } from './store.ts';
+import { ContentStore } from './store.ts';
+import { publishTarget, revisionSchema } from './operation-inputs.ts';
 import { validateThemeFile } from './appearance.ts';
-import { publicationReceipts, publishTarget, writePublicationReceipts } from './receipt.ts';
+import { publicationReceipts, writePublicationReceipts } from './receipt.ts';
 import { validationMessage } from './validation.ts';
 
 const pageLabels = { about: '关于页', projects: '项目页', now: '首页近况', site: '站点配置' } as const;
@@ -140,6 +141,14 @@ export function planPublish(store: ContentStore, requested?: PublishTarget): Pub
   } catch (error) {
     return { ...base, contentDigest: '', changes: [], issues: (validationMessage(error, store.root) ?? (error as Error).message).split('\n') };
   }
+}
+
+export function summarizePublishPlan(plan: PublicationPlan) {
+  const { changes } = plan;
+  const summary = { add: 0, update: 0, remove: 0 };
+  for (const { action } of changes) summary[action]++;
+  const omitted = Math.max(0, changes.length - 12);
+  return { ...plan, summary, omitted, changes: omitted ? [...changes.slice(0, 8), ...changes.slice(-4)] : changes };
 }
 
 async function verifyTarget(cloud: CloudflareClient, target: PublishTarget, contentDigest: string, previousVersion?: string): Promise<PublishVerification> {

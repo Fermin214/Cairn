@@ -18,9 +18,9 @@ import { CloudflareAuthorization } from './cloudflare.ts';
 import type { CloudflareAccount } from '../contracts.ts';
 import { hasActivePublishLock, StudioError } from './fs-utils.ts';
 import { privateDirectory } from './local-settings.ts';
-import { hasFfmpeg } from './media.ts';
+import { hasFfmpeg } from './ffmpeg.ts';
 import type { ImportFile } from './migration.ts';
-import { PublishCheckError } from './publish.ts';
+import { PublishCheckError, summarizePublishPlan } from './publish.ts';
 import { validationMessage } from './validation.ts';
 import { initializeWorkspace, inspectWorkspace, pickDirectory, saveWorkspaceDirectory, switchInput, workspaceInput } from './workspace.ts';
 
@@ -186,6 +186,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
     return { shutdown };
   });
   app.get('/api/status', assistant, () => core.status());
+  app.get('/api/validate', assistant, () => core.validate());
   app.get('/api/target', assistant, request => core.readTarget(JSON.parse(z.object({ target: z.string() }).parse(request.query).target)));
   app.get('/api/overview/pulse', () => core.pulse());
   app.get<{ Params: { kind: string } }>('/api/entities/:kind', assistant, request => core.list(request.params.kind));
@@ -193,6 +194,9 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.put<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key', assistant, request => core.save(request.params.kind, request.params.key, request.body));
   app.post<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key/rename', assistant, request => core.rename(request.params.kind, request.params.key, request.body));
   app.patch('/api/home', assistant, request => core.saveHome(request.body));
+  app.post('/api/now/add', assistant, request => core.addNow(request.body));
+  app.post('/api/games/add', assistant, request => core.writeGames('add', request.body));
+  app.post('/api/games/update', assistant, request => core.writeGames('update', request.body));
   app.delete<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key', assistant, request => core.delete(request.params.kind, request.params.key));
   app.put<{ Params: { kind: string } }>('/api/order/:kind', assistant, request => core.reorder(request.params.kind, request.body));
   app.get('/api/media/referenced', assistant, () => core.referencedMedia());
@@ -201,6 +205,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.get('/api/media/remote', () => core.remoteMedia());
   app.delete('/api/media/remote', request => core.deleteRemoteMedia(request.body));
   app.post('/api/media/import', assistant, request => request.isMultipart() ? core.importMedia(mediaUploads(request)) : core.importMediaFile(request.body));
+  app.post('/api/media/import-batch', assistant, request => core.importMediaBatch(request.body));
   app.get('/api/obsidian/paths', assistant, () => core.notePaths());
   app.post('/api/obsidian/scan', assistant, async request => {
     if (!request.isMultipart()) return core.scanNotes(request.body);
@@ -235,7 +240,11 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.get('/api/appearance', assistant, () => core.appearance());
   app.patch('/api/appearance', assistant, request => core.patchAppearance(request.body));
   app.post('/api/appearance/sample', assistant, request => core.sampleColors(request.body));
-  app.post('/api/publish/plan', assistant, request => core.publishPlan(request.body));
+  app.post('/api/publish/plan', assistant, request => {
+    const { full, ...target } = z.looseObject({ full: z.boolean().optional() }).parse(request.body ?? {});
+    const plan = core.publishPlan(Object.keys(target).length ? target : undefined);
+    return full === false ? summarizePublishPlan(plan) : plan;
+  });
   app.post('/api/publish/confirm', request => core.preparePublish(request.body));
   app.get('/api/publish/status', () => core.publishProgress ?? null);
   app.get<{ Params: { id: string } }>('/api/publish/log/:id', request => core.publishLog(request.params.id));

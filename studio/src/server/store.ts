@@ -9,16 +9,14 @@ import type { Bilingual, Entry, Kind, MediaReference, WorkspaceEvent } from '../
 import type { Collection } from '@cairn/shared';
 import { canonicalJson } from '../home-fields.ts';
 import { assertInsideRoot, hash, identifier, readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
+import type { saveSchema } from './operation-inputs.ts';
 
 const schemas = {
   articles: articleSchema, gallery: albumSchema, games: gameSchema, notes: noteSchema,
   projects: z.null(), media: mediaSchema, now: nowSchema, site: siteSchema, about: z.null(),
 };
-const bodySchema = z.object({ zh: z.string().optional(), en: z.string().optional() });
 const list = (directory: string) => existsSync(directory) ? readdirSync(directory, { withFileTypes: true }) : [];
 export const kinds = z.enum([...collections, 'now', 'site', ...writingPages]);
-export const revisionSchema = z.string().regex(/^[a-f0-9]{64}$/);
-export const saveSchema = z.object({ data: z.unknown(), body: bodySchema.optional(), baseRevision: revisionSchema.optional() });
 const categoryMoves = z.partialRecord(z.enum(['articleCategories', 'albumCategories']), z.record(identifier, identifier));
 export const markdownBody = (text: string) => splitMarkdown(text).markdownText;
 

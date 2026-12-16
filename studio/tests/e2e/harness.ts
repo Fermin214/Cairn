@@ -10,7 +10,7 @@ import type { LocalSettings } from '../../src/contracts.ts';
 import { createApp } from '../../src/server/app.ts';
 import { CloudflareClient } from '../../src/server/cloudflare.ts';
 import { hash } from '../../src/server/fs-utils.ts';
-import { hasFfmpeg } from '../../src/server/media.ts';
+import { hasFfmpeg } from '../../src/server/ffmpeg.ts';
 import { planPublish } from '../../src/server/publish.ts';
 import { ContentStore } from '../../src/server/store.ts';
 

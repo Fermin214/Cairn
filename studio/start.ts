@@ -3,7 +3,6 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ensureSiteEngine, latestMtime } from '@cairn/site/engine';
 
 if (process.argv[2] && !process.argv[2].startsWith('--') || process.argv.includes('--help')) {
   const { runCli } = await import('./src/server/cli.ts');
@@ -11,6 +10,7 @@ if (process.argv[2] && !process.argv[2].startsWith('--') || process.argv.include
 } else await startStudio();
 
 async function startStudio() {
+  const { ensureSiteEngine, latestMtime } = await import('@cairn/site/engine');
   await ensureSiteEngine();
   const repoRoot = fileURLToPath(new URL('..', import.meta.url));
   const entry = new URL('./dist/server/server/index.js', import.meta.url);

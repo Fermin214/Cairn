@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -68,16 +68,38 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
   let resolved: ReturnType<typeof resolveSetup> | undefined;
   const currentSetup = () => resolved ??= resolveSetup();
 
-  function location(setup = currentSetup()) {
-    const { programDirectory, contentDirectory, node } = setup;
+  function program(setup = currentSetup()) {
+    const { programDirectory, node } = setup;
     if (!isAbsolute(programDirectory) || !statSync(programDirectory, { throwIfNoEntry: false })?.isDirectory()) throw new Error('请填写有效的 Cairn 程序目录。');
     const entry = join(programDirectory, 'studio', 'start.ts');
     if (!existsSync(entry)) throw new Error('Cairn 程序目录缺少 studio/start.ts。');
+    return { entry, node };
+  }
+
+  function location(setup = currentSetup()) {
+    const { entry, node } = program(setup);
+    const { contentDirectory } = setup;
     if (!isAbsolute(contentDirectory) || !statSync(contentDirectory, { throwIfNoEntry: false })?.isDirectory()) throw new Error('请填写有效的 Cairn 站点目录。');
     const root = realpathSync(contentDirectory);
     if (!existsSync(join(root, 'site.json'))) throw new Error('Cairn 站点目录缺少 site.json。');
     const site = JSON.parse(readFileSync(join(root, 'site.json'), 'utf8').replace(/^\uFEFF/, '')) as { name: string };
     return { entry, contentDirectory: root, node, expectedSite: siteIdOf(root), name: site.name };
+  }
+
+  function callCli({ entry, node }: ReturnType<typeof program>, args: string[], input?: unknown) {
+    return new Promise<unknown>((resolve, reject) => {
+      const child = execFile(node, [entry, ...args, '--json'], { windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
+        try {
+          const response = JSON.parse(stdout);
+          if (error) reject(new Error(response.error?.message ?? error.message));
+          else resolve(response);
+        } catch {
+          reject(new Error(stderr.trim() || error?.message || 'Cairn CLI 未返回有效 JSON。'));
+        }
+      });
+      child.stdin?.on('error', reject);
+      child.stdin?.end(input === undefined ? undefined : JSON.stringify(input));
+    });
   }
 
   function readConnection(contentDirectory: string): Connection | undefined {
@@ -165,6 +187,8 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
 
   const actions = {
     status: ['读取站名、待发布项和健康问题。', {}],
+    describe: ['按主题查询 Cairn 命令签名、JSON 字段格式、示例和约束。省略 topic 查询主题。', { topic: 'games' }],
+    validate: ['校验全站内容、资源引用和主题配置。', {}],
     list: ['列出指定类别（articles、games、gallery、notes、media）。', { kind: 'articles' }],
     get: ['读取工作稿，单页可省略 id。外观用 kind: appearance。', { kind: 'articles', id: 'hello-world' }],
     read: ['读取选区对应的字段。', { target: { kind: 'site', field: 'greeting', locale: 'zh' } }],
@@ -172,9 +196,13 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
     rename: ['修改文章或影集的 slug，同时保留旧网址跳转。', { kind: 'articles', id: 'old-slug', slug: 'new-slug' }],
     delete: ['删除内容或从本机移除媒体。', { kind: 'notes', id: 'first-note' }],
     reorder: ['按完整 ID 列表排序游戏或影集。', { kind: 'games', ids: ['first-game', 'second-game'] }],
-    'import-media': ['导入作者指定的本机媒体文件，接受完整路径或已绑定 Obsidian 库内的相对路径。', { path: '附件/封面.jpg' }],
-    'import-notes': ['列出已绑定 Obsidian 库中的笔记，传 paths 或 rows 只扫描，传 rows 和 apply: true 才导入。默认纳入下次发布，传 draft: true 导入为草稿。每行可填 path、category、date 和 slug。', { paths: ['文章/旅行.md'] }],
-    'publish-plan': ['查看全站发布清单，可选传 worker 和 accountId 指定目标。', {}],
+    'now-add': ['追加一条首页近况，text 可含 zh 和 en。相同请求可安全重试。', { text: { zh: '刚写完一篇旅行笔记' } }],
+    'games-add': ['批量新增游戏。每行提交完整游戏数据。', { rows: [{ id: 'peak', title: { en: 'PEAK' }, year: 2026, note: {} }] }],
+    'games-update': ['按 ID 局部更新游戏。每行提交 id、changes 和可选的 baseRevision。', { rows: [{ id: 'peak', changes: { featured: true } }] }],
+    'import-media': ['导入本机媒体。path 为单文件，paths 为批量路径。接受完整路径或绑定库相对路径。', { paths: ['附件/封面.jpg'] }],
+    import: ['用 source 指定本次稿件目录。paths 或 rows 选稿，传 apply: true 才写入。可加 category 和 draft。', { source: 'C:\\稿件', paths: ['旅行.md'] }],
+    'import-notes': ['省略参数列出绑定库笔记。传 paths 或 rows 扫描，可加 source 指定目录。写入须显式传 apply: true，rows 可覆盖 category、date 和 slug。', { paths: ['文章/旅行.md'] }],
+    'publish-plan': ['查看紧凑发布清单，可选传 worker 和 accountId 指定目标。传 full: true 可查看全部明细。', {}],
     preview: ['打开或刷新本机预览。', { route: 'en/writing/hello-world', refresh: true }],
     selection: ['读取作者主动分享的页面选区，也可传 clear 清除。', {}],
     preferences: ['读取或直接保存四个分区的 Markdown，保存时传完整 raw。', { subaction: 'get' }],
@@ -207,6 +235,11 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
       let result: unknown;
       switch (args.action) {
         case 'status': result = await run('GET', '/status'); break;
+        case 'describe':
+          if (data.topic !== undefined && (typeof data.topic !== 'string' || data.topic.startsWith('-'))) throw new Error('args.topic 须为主题名称。');
+          result = await callCli(program(), ['describe', ...(data.topic ? [data.topic] : [])]);
+          break;
+        case 'validate': result = await run('GET', '/validate'); break;
         case 'list': result = await run('GET', route()); break;
         case 'get': result = await run('GET', kind === 'appearance' ? '/appearance' : entry()); break;
         case 'read':
@@ -218,10 +251,31 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
         case 'reorder':
           if (kind !== 'games' && kind !== 'gallery') throw new Error('args.kind 须为 games 或 gallery。');
           result = await run('PUT', `/order/${kind}`, data.ids); break;
+        case 'now-add': result = await run('POST', '/now/add', { ...data, ...(key !== undefined && { id: key }) }); break;
+        case 'games-add': result = await run('POST', '/games/add', data.rows); break;
+        case 'games-update': result = await run('POST', '/games/update', data.rows); break;
         case 'import-media':
-          if (typeof data.path !== 'string' || !data.path) throw new Error('请提供 args.path。');
-          result = await run('POST', '/media/import', { path: data.path }); break;
+          if (data.paths !== undefined) result = await run('POST', '/media/import-batch', data.paths);
+          else {
+            if (typeof data.path !== 'string' || !data.path) throw new Error('请提供 args.path 或 args.paths。');
+            result = await run('POST', '/media/import', { path: data.path });
+          }
+          break;
+        case 'import':
         case 'import-notes': {
+          if (data.source !== undefined || args.action === 'import') {
+            if (typeof data.source !== 'string' || !data.source.trim()) throw new Error('请提供 args.source 稿件目录。');
+            if (data.apply === true && !(Array.isArray(data.rows) && data.rows.length || Array.isArray(data.paths) && data.paths.length)) {
+              throw new Error('请用 args.rows 或 args.paths 指定要导入的稿件。');
+            }
+            if (data.apply === true && setupError) throw new Error(`请先修正并保存 Cairn 插件配置。${setupError}`);
+            const target = location();
+            result = await callCli(target, [args.action, '--dir', target.contentDirectory, `--source=${data.source}`, '--input', '-',
+              ...(data.apply === true ? ['--apply'] : []), ...(data.draft === true ? ['--draft'] : []),
+              ...(typeof data.category === 'string' ? [`--category=${data.category}`] : [])],
+            { paths: data.paths, rows: data.rows, acceptSuggestions: data.acceptSuggestions });
+            break;
+          }
           if (data.apply === true && !Array.isArray(data.rows)) throw new Error('请提供要导入的 args.rows。');
           if (!data.paths && !data.rows) { result = await run('GET', '/obsidian/paths'); break; }
           const rows = data.rows as { path: string }[] | undefined;
@@ -230,7 +284,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
             : { ...scan, applied: false, message: '仅扫描，未执行导入。传入 rows 和 apply: true 才会写入。' };
           break;
         }
-        case 'publish-plan': result = await run('POST', '/publish/plan', Object.keys(data).length ? data : undefined); break;
+        case 'publish-plan': result = await run('POST', '/publish/plan', { ...data, full: data.full === true }); break;
         case 'preview': {
           const { stop, ...options } = data;
           result = stop ? await studio.end(session, true) : await run('POST', '/preview', { ...options, session }); break;

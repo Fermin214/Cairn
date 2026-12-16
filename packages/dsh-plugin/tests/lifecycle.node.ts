@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -401,6 +401,68 @@ test('host streams tool events and an invalid settings save pauses writes until 
   }
 });
 
+test('host routes Agent operations and keeps directory import read-only without apply true', async () => {
+  const { apply } = await import('../src/host.ts');
+  const temp = realpathSync(mkdtempSync(join(tmpdir(), 'cairn-dsh-agent-')));
+  const previousFetch = globalThis.fetch;
+  try {
+    const site = join(temp, '本地 站点');
+    const source = join(temp, '旧稿 目录');
+    mkdirSync(join(temp, 'studio'), { recursive: true });
+    mkdirSync(join(site, '.cairn'), { recursive: true });
+    writeFileSync(join(site, 'site.json'), JSON.stringify({ name: '站点' }));
+    writeFileSync(join(site, '.cairn', 'studio-session.json'), JSON.stringify({ ...connection, token: '0'.repeat(64) }));
+    writeFileSync(join(temp, 'studio', 'start.ts'), `
+      import { readFileSync } from 'node:fs';
+      const args = process.argv.slice(2);
+      console.log(JSON.stringify(args[0] === 'describe' ? { topic: args[1] }
+        : { source: args.find(arg => arg.startsWith('--source=')), directory: args[args.indexOf('--dir') + 1],
+          applied: args.includes('--apply'), input: JSON.parse(readFileSync(0, 'utf8')) }));
+    `);
+    const calls: { path: string; body: unknown }[] = [];
+    globalThis.fetch = async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      if (path === '/api/connection') return Response.json({ id: siteIdOf(site), name: '站点' });
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+      calls.push({ path, body });
+      return Response.json({ ok: true });
+    };
+    let tool!: { execute(args: unknown, context: unknown): Promise<string> };
+    apply({ tools: { register(value: typeof tool) { tool = value; return () => {}; } }, on() {}, effect() {}, inject() {} },
+      { programDirectory: temp, contentDirectory: site, node: process.execPath });
+    const run = async (action: string, args?: unknown) =>
+      JSON.parse(await tool.execute({ action, ...(args !== undefined && { args }) }, { agent: { session: { id: 'local' } } }));
+    assert.deepEqual(await run('describe', { topic: 'games' }), { topic: 'games' });
+    const paths = ['选稿.md'];
+    for (const apply of [undefined, false, 'true', true]) {
+      assert.deepEqual(await run('import', { source, paths, ...(apply !== undefined && { apply }) }), {
+        source: `--source=${source}`, directory: site, applied: apply === true, input: { paths },
+      });
+    }
+    await assert.rejects(run('import', { source, apply: true }), /指定要导入的稿件/);
+    const text = { zh: '近况', en: 'Now' };
+    const add = [{ id: 'peak', title: { en: 'PEAK' }, year: 2026, note: {} }];
+    const update = [{ id: 'peak', changes: { featured: true } }];
+    await run('validate');
+    await run('now-add', { id: 'new', text });
+    await run('games-add', { rows: add });
+    await run('games-update', { rows: update });
+    await run('import-media', { paths: ['封面.png'] });
+    await run('publish-plan');
+    await run('publish-plan', { full: true, worker: 'cairn', accountId: 'a'.repeat(32) });
+    assert.deepEqual(calls, [
+      { path: '/api/validate', body: undefined }, { path: '/api/now/add', body: { id: 'new', text } },
+      { path: '/api/games/add', body: add }, { path: '/api/games/update', body: update },
+      { path: '/api/media/import-batch', body: ['封面.png'] },
+      { path: '/api/publish/plan', body: { full: false } },
+      { path: '/api/publish/plan', body: { full: true, worker: 'cairn', accountId: 'a'.repeat(32) } },
+    ]);
+  } finally {
+    globalThis.fetch = previousFetch;
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
 test('built host registers the workbench actions with examples and required argument feedback', async () => {
   const entry = new URL('../dist/host.js', import.meta.url).href;
   const { apply } = await import(entry);
@@ -411,7 +473,8 @@ test('built host registers the workbench actions with examples and required argu
     on() {}, inject() {}, effect() {},
   });
   assert(tool);
-  const actions = ['status', 'list', 'get', 'read', 'save', 'rename', 'delete', 'reorder', 'import-media', 'import-notes', 'publish-plan', 'preview', 'selection', 'preferences'];
+  const actions = ['status', 'describe', 'validate', 'list', 'get', 'read', 'save', 'rename', 'delete', 'reorder', 'now-add',
+    'games-add', 'games-update', 'import-media', 'import', 'import-notes', 'publish-plan', 'preview', 'selection', 'preferences'];
   assert.deepEqual(tool.parameters.properties.action.enum, actions);
   for (const action of actions) assert(tool.description.includes(`"action":"${action}","args":`));
   await assert.rejects(tool.execute({ action: 'preferences', args: { subaction: 'save' } }, { agent: { session: { id: 'fixture' } } }), /args\.raw/);

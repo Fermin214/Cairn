@@ -7,7 +7,7 @@ import { collections } from '@cairn/shared';
 import type { WorkspaceSwitchInput } from '../contracts.ts';
 import { readText, StudioError, writeJson } from './fs-utils.ts';
 import { ContentStore } from './store.ts';
-import { runFile } from './media.ts';
+import { runFile } from './ffmpeg.ts';
 
 const directoryInput = z.string().trim().min(1, '请填写内容目录');
 export const workspaceInput = z.object({ directory: directoryInput });
