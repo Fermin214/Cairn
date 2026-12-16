@@ -8,7 +8,7 @@
 
 ## 快速上手
 
-**自己建站**　安装 Node.js 24.22.2，在仓库点「Code → Download ZIP」下载源码并解压。在解压目录的终端运行 `npm ci`，再运行 `npm run studio`。工作台首次启动会编译并打开示例站。在概览点「选择内容文件夹」，选程序目录之外的空文件夹建站，或打开已有站点。工作台可以独立完成写作、预览和发布，无需 AI 或 Git。
+**自己建站**　安装 Node.js 24 LTS（24.22.0 及以上），在仓库点「Code → Download ZIP」下载源码并解压。在解压目录的终端运行 `npm ci`，再运行 `npm run studio`。工作台首次启动会编译并打开示例站。在概览点「选择内容文件夹」，选程序目录之外的空文件夹建站，或打开已有站点。工作台可以独立完成写作、预览和发布，无需 AI 或 Git。
 
 **交给 Agent**　把仓库地址、站名和需求发给任意能操作本机的 Agent，请它从 [Cairn Skill](skills/cairn/SKILL.md) 开始。Agent 可用 CLI 完成建站和维护。使用 DeepSeek Harness 时，还可安装 [Cairn 插件](packages/dsh-plugin/README.md)，在侧栏预览、点选内容交给助手修改。
 

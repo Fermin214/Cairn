@@ -4,7 +4,7 @@
 
 ## 1. 安装与启动（Windows 为例）
 
-1. 安装 [Node.js](https://nodejs.org/) 24.22.2，安装完成后重新打开 PowerShell。
+1. 安装 [Node.js](https://nodejs.org/) 24 LTS（24.22.0 及以上），安装完成后重新打开 PowerShell。
 2. 在仓库点「Code → Download ZIP」下载源码，解压到可写目录。要固定版本，可以在 Releases 下载相应标签的源码 ZIP，或用 Git 检出指定提交。
 3. 在解压目录打开终端，安装依赖并启动工作台。
 
@@ -150,7 +150,7 @@ jobs:
 
 Cairn 内容目录采用标准扁平与 Page Bundle 结构，方便直接用编辑器或 AI 助手读写：
 
-- `site.json`：站点基本设置、首页区块和主图配置，首页可用 `signature` 保存双语签名。
+- `site.json` 保存站点基本设置、首页区块和主图配置。首页双语介绍用 `description`，按换行分段，支持 `**加粗**`、`~~删除线~~` 和 `[文字](链接)`。
 - `now.json`：首页近况条目及其关联的文章或游戏。
 - `games/` 与 `notes/`：游戏档案与日常动态。游戏的感想 `note` 和游玩日期 `playedAt` 均可选填。
 - `articles/`、`gallery/`、`pages/`：Page Bundle 结构。每篇目录内 `index.md` 存主稿与 YAML 元数据，`index.en.md` 存英文译稿。省略 `status` 默认按已发布处理，显式设置 `status: draft` 暂缓发布。

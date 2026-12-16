@@ -5,7 +5,7 @@ import type { EditTarget } from './operations.ts';
 
 export type DesignPanel = 'card' | 'structure' | 'appearance';
 export type HomeCopyKey = typeof HOME_COPY_FIELDS[number];
-export type CanvasCopyField = 'author' | 'greeting' | 'signature' | 'description' | HomeCopyKey;
+export type CanvasCopyField = 'author' | 'greeting' | 'description' | HomeCopyKey;
 
 export type CanvasToStudioMessage = { locale: Locale } & (
   | { type: 'cairn:ready'; route: string; theme?: string }

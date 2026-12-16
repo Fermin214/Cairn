@@ -50,7 +50,7 @@ function GameEditor({ initial, close }: { initial: Entry<'games'>; close(): void
   };
   const { confirm, prompt } = useLeavePrompt({ title: '游戏尚未保存', busy, save, dirty: !initial.saved && JSON.stringify(data) !== JSON.stringify(initial.data) });
   const leave = async () => { if (initial.saved ? !busy && await pending.flush(true) : await confirm()) close(); };
-  return <><Modal title={entry.saved ? '编辑游戏' : '新增游戏'} close={() => void leave()} closeDisabled={busy} tools={language}>
+  return <><Modal title={entry.saved ? '编辑游戏' : '新增游戏'} close={() => void leave()} closeDisabled={busy} tools={language} className="game-modal">
     <Language.Provider value={locale}>
     <form className="form-stack" {...pending.composition} noValidate onSubmit={event => { event.preventDefault(); void save(); }}>
       <div className="game-identity"><div className="form-stack"><Localized label="名称" value={data.title} onChange={title => update({ title })} />
@@ -63,7 +63,7 @@ function GameEditor({ initial, close }: { initial: Entry<'games'>; close(): void
           {data.playedAt && <Button className="text-button" onClick={() => update({ playedAt: undefined })}>清空日期</Button>}
         </div>
       </div><CoverFrame label="游戏封面" ratio="portrait" value={data.coverMediaId} media={media} onChange={coverMediaId => update({ coverMediaId })} trackUpload={track} /></div>
-      <Localized label="感想" value={data.note} onChange={note => update({ note })} lines={1} translate />
+      <div className="game-editor-note"><Localized label="感想" value={data.note} onChange={note => update({ note })} lines={1} translate /></div>
         <Select label="关联玩后感" value={data.postId ?? ''} onChange={postId => update({ postId: postId || undefined })}
           options={[[ '', '无'], ...(articles ?? []).map(({ data }) => [data.id, showText(data.title)] as const)]} />
       <Check label="标记年度游戏" value={data.goty} onChange={goty => update({ goty })} />

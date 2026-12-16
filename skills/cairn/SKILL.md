@@ -9,14 +9,14 @@ description: 用户要用 Cairn 建个人网站、编辑站点内容与外观、
 
 ## 开始
 
-- 在程序目录先运行 `node studio/start.ts doctor --json`，处理视频时加 `--video`。用 `node studio/start.ts describe --json` 查主题，再用 `node studio/start.ts describe [主题] --json` 查操作签名、字段和示例。`node studio/start.ts --help` 可快速浏览命令。
-- 现有站点显式传 `--dir`，用 `status` 核对站名。新站用 `init --name`，内容放在程序目录之外。尊重用户原稿和语言，缺失的个人信息留空。
+- 在程序目录先运行 `node studio/start.ts doctor --json`，处理视频时加 `--video`。命令、字段和示例以 `node studio/start.ts describe [主题|--all] --json` 为准。常规建站直接使用工作台和 CLI，无需翻阅 `studio/src` 或 `site/src`。
+- 现有站点显式传 `--dir`，用 `status` 核对站名。新站用 `init --name`。首次建站缺少目录或语言等关键信息时合并为一次确认并给出推荐选项，例如程序放 `~/Cairn`、内容放 `~/Documents/<站名>`。尊重用户原稿和语言，缺失的个人信息留空。
 - 有可用的 DSH 插件时，先核对站点和 `cairn_site` 支持的动作，缺少的操作用同站 CLI 完成。CLI 用 `preview --session <ID>` 为本次任务开启独立预览，再用 `selection --session <ID>` 读取作者分享的选区。收尾时用相同的 `--dir` 和会话 ID 执行 `preview --stop --session <ID>`。
 
 ## 修改内容
 
 - JSON 输入优先用 `--input "@文件路径"`（UTF-8，相对路径从调用目录解析）或 `--input -`（标准输入）。PowerShell 中给整个 `@路径` 加引号，即使路径没有空格。
-- 用 `read --target` 读取点选字段。通用编辑先 `get`，再按 `describe content` 用 `save` 和 `baseRevision` 保存，保留无关字段。站点的 `signature` 是独立于简介的可选双语签名。外观查 `describe appearance`，本机私有偏好查 `describe preferences`。
+- 用 `read --target` 读取点选字段。改站点的部分字段优先使用 `site update --input`，DSH 用 `site-update`。通用编辑先 `get`，再按 `describe content` 用 `save` 和 `baseRevision` 保存。首页介绍 `description` 支持分段、加粗、删除线和链接。外观查 `describe appearance`，本机私有偏好查 `describe preferences`。
 - 用 `now add "文字"` 或 `now add --input` 追加单条近况，保留已有条目与首页开关。检查返回的 `id`、`visible` 和 `preview`。
 - 用 `games add --input`、`games update --input` 或 `import-media --input` 按业务分别批量写入。游戏的 `playedAt` 选填，只知道年份时保留 `year` 即可。按逐项结果修正并重试失败项，遇到冲突先重读记录。媒体结果提供来源和媒体 ID。
 - 用 `import --source <目录>` 只读扫描，核对 `rows` 中的分类、日期、网址、草稿状态与附件问题。保留选中行的 `revision`，用 `import --source <目录> --input "@selected.json" --apply` 执行。导入随稿解析 frontmatter 的本地 `cover` 和无后缀图片、视频，视频需 FFmpeg。按需加 `--draft`；DSH 写入同样要显式传 `apply: true`。

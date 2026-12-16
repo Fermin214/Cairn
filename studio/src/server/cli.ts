@@ -14,10 +14,10 @@ import { exampleWorkspaceHint, isExampleWorkspace } from './workspace-paths.ts';
 
 const repositoryRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const help = `Cairn Studio
-  serve | doctor [--video] | describe [主题] | init --name 名称 [--url 网址] [--bilingual] | validate | status
+  serve | doctor [--video] | describe [主题|--all] | init --name 名称 [--url 网址] [--bilingual] | validate | status
   list [类别] | get 类别 [ID] | read --target JSON
   save 类别 [ID] --input JSON | rename 类别 ID --input JSON | delete 类别 ID | reorder 类别 --input JSON
-  now add [文字] [--input JSON] | games add|update --input JSON
+  site update --input JSON | now add [文字] [--input JSON] | games add|update --input JSON
   import-media 文件 | import-media --input JSON
   import | import-notes [--source 目录] [--input JSON] [--apply] [--select JSON] [--category 分类] [--draft]
   preview [--route 路径] [--refresh|--stop] | selection [--clear]
@@ -58,7 +58,7 @@ async function startService(store: ContentStore): Promise<Connection> {
   });
   closeSync(log);
   child.unref();
-  for (let i = 0; i < 100 && child.exitCode === null; i++) {
+  for (let i = 0; i < 600 && child.exitCode === null; i++) {
     const connection = connectionFor(store);
     if (connection && connection.pid === child.pid) return connection;
     await delay(100);
@@ -89,7 +89,7 @@ export async function runCli(args: string[]) {
       stop: { type: 'boolean' }, refresh: { type: 'boolean' }, session: { type: 'string' }, target: { type: 'string' },
       input: { type: 'string' }, route: { type: 'string' }, clear: { type: 'boolean' }, path: { type: 'string' },
       apply: { type: 'boolean' }, draft: { type: 'boolean' }, category: { type: 'string' }, source: { type: 'string' },
-      worker: { type: 'string' }, account: { type: 'string' }, select: { type: 'string' }, full: { type: 'boolean' },
+      worker: { type: 'string' }, account: { type: 'string' }, select: { type: 'string' }, full: { type: 'boolean' }, all: { type: 'boolean' },
     } });
     const [command, operand, id, ...extra] = positionals;
     const output = (result: unknown) => console.log(values.json ? JSON.stringify(result) : typeof result === 'string' ? result : inspect(result, { depth: null, colors: false, maxArrayLength: Infinity }));
@@ -97,7 +97,10 @@ export async function runCli(args: string[]) {
     if (extra.length || id && !['get', 'save', 'rename', 'delete', 'now'].includes(command)) throw new Error('参数过多，请查看 --help');
     if (command === 'describe') {
       const { describe } = await import('./describe.ts');
-      output(describe(operand));
+      if (operand && values.all) throw new Error('请选择一个主题或使用 describe --all');
+      const result = describe(operand, values.all);
+      if (values.json) console.log(JSON.stringify(result, null, 2));
+      else output(result);
       return;
     }
     if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -110,7 +113,9 @@ export async function runCli(args: string[]) {
     if (command === 'serve') {
       process.env.CAIRN_CONTENT_DIR = root;
       const { ensureSiteEngine } = await import('@cairn/site/engine');
+      const { ensureStudioClient } = await import('./build-studio.ts');
       await ensureSiteEngine();
+      ensureStudioClient(repositoryRoot);
       await import('./index.ts');
       return;
     }
@@ -199,6 +204,12 @@ export async function runCli(args: string[]) {
         write();
         const body = id === undefined ? await input() : { text: { zh: id } };
         output(await run('POST', '/now/add', () => core.addNow(body), body)); break;
+      }
+      case 'site': {
+        if (operand !== 'update') throw new StudioError(400, '请用 site update --input JSON');
+        write();
+        const body = await input();
+        output(await run('POST', '/site/update', () => core.updateSite(body), body)); break;
       }
       case 'games': {
         if (operand !== 'add' && operand !== 'update') throw new StudioError(400, '请选择 games add 或 games update');

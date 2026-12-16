@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Monitor, PanelRightClose, PanelRightOpen, Smartphone, X } from 'lucide-react';
 import { HOME_COPY_FIELDS } from '@cairn/shared/sections';
 import { resolveHomeConfig } from '@cairn/shared/schemas';
+import { introDescription } from '@cairn/shared/text';
 import { mapPreviewToStudioHash, parsePublicRoute } from '@cairn/shared/routes';
 import type { EditTarget } from '@cairn/shared/operations';
 import type { Locale, Site } from '@cairn/shared';
@@ -23,7 +24,7 @@ import { isNowRowIncomplete, prepareNow, scrollInspectorAnchor, useHomeRows } fr
 import type { HomeConfigPatch } from './home-helpers.ts';
 type DeviceMode = 'desktop' | 'mobile';
 type DesktopPref = { open: boolean; panel: DesignPanel };
-const cardCopyFields = ['greeting', 'signature', 'description'];
+const cardCopyFields = ['greeting', 'description'];
 function prefKey(workspaceId: string) {
   return `cairn-design-panel:${workspaceId}`;
 }
@@ -77,12 +78,13 @@ function isHomePathname(pathname: string) {
 }
 
 async function saveHome(entry: Entry<'site'>, previous: Entry<'site'>, baseRevision?: string) {
+  const stored = { ...previous.data, description: introDescription(previous.data) };
   const changes = homeFields.flatMap(field => {
-    const before = homeFieldValue(previous.data, field);
+    const before = homeFieldValue(stored, field);
     const value = homeFieldValue(entry.data, field);
     return canonicalJson(before) === canonicalJson(value) ? [] : [{ field, value }];
   });
-  if (!changes.length && baseRevision) return previous;
+  if (!changes.length && baseRevision && !previous.data.signature) return previous;
   return api<Entry<'site'>>('/home', 'PATCH', { changes, baseRevision });
 }
 
@@ -367,8 +369,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
       type: 'cairn:sync-copy',
       values: {
         greeting: data.greeting[lang] ?? '',
-        signature: data.signature?.[lang] ?? '',
-        description: data.description[lang] ?? '',
+        description: introDescription(data)[lang] ?? '',
         author: data.author[lang] ?? '',
         ...Object.fromEntries(HOME_COPY_FIELDS.map(key => [key, data.copy?.[key]?.[lang] ?? ''])),
       },
@@ -410,7 +411,10 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     if (message.type === 'cairn:copy' && typeof message.value === 'string') {
       const language = message.locale;
       const field = message.field;
-      if (field === 'author' || field === 'greeting' || field === 'signature' || field === 'description') {
+      if (field === 'description') {
+        site.setEntry(previous => ({ ...previous, data: { ...previous.data, signature: undefined,
+          description: { ...introDescription(previous.data), [language]: message.value } } }));
+      } else if (field === 'author' || field === 'greeting') {
         site.setEntry(previous => ({ ...previous, data: { ...previous.data, [field]: { ...previous.data[field], [language]: message.value } } }));
       } else {
         site.setEntry(previous => ({

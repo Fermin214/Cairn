@@ -2,15 +2,27 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import type { EditTarget } from '@cairn/shared/operations';
+import { parseIntroMarkdown } from '@cairn/shared/text';
 import { WritingPaper } from '../src/client/components/WritingPaper.tsx';
 import { selectedFiles } from '../src/client/components/ObsidianImport.tsx';
 import { runNavigationGuards, Studio } from '../src/client/context.ts';
-import { scrollInspectorAnchor } from '../src/client/views/home-helpers.ts';
+import { formatIntroSelection, scrollInspectorAnchor } from '../src/client/views/home-helpers.ts';
 
 vi.mock('../src/client/components/editor-loader.ts', () => ({
   editor: { MarkdownEditor: ({ value }: { value: string }) => createElement('div', null, value) },
   preloadMarkdownEditor: vi.fn(),
 }));
+
+it('介绍的跨段加粗和删除线可以渲染，链接只格式化单段', () => {
+  const selection = '第一段\n\n第二段';
+  const bold = formatIntroSelection(selection, '**', '**');
+  const deleted = formatIntroSelection(selection, '~~', '~~');
+  expect(bold).toBe('**第一段**\n\n**第二段**');
+  expect(parseIntroMarkdown(bold!).html).toBe('<p><strong>第一段</strong></p><p><strong>第二段</strong></p>');
+  expect(parseIntroMarkdown(deleted!).html).toBe('<p><del>第一段</del></p><p><del>第二段</del></p>');
+  expect(formatIntroSelection(selection, '[', '](https://)')).toBeUndefined();
+  expect(formatIntroSelection('第一段', '[', '](https://)')).toBe('[第一段](https://)');
+});
 
 it.each(['', '旧稿/'])('工作台上传选稿引用的独立封面与无扩展名附件，路径前缀=%s', async prefix => {
   const local = (path: string, content = '') => ({ path: prefix + path, file: new File([content], path) });

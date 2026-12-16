@@ -4,7 +4,7 @@ import { ContentValidationError } from '@cairn/shared';
 
 const fieldNames: Record<string, string> = {
   name: '站点名称', url: '网址', bilingual: '英文版开关', showReadTime: '阅读时间开关',
-  author: '作者署名', greeting: '首屏问候', signature: '首页签名', description: '简介',
+  author: '作者署名', greeting: '开场', description: '介绍',
   copy: '页面文案', homeRecentWriting: '最近文章标题', homeRecentGames: '近期游戏标题',
   homeFeaturedAlbums: '精选影集标题', gamesTitle: '游戏页标题',
   hero: '昼夜主图',

@@ -1,5 +1,5 @@
 ---
-import { localize, resolveHomeConfig, signalParts } from '@cairn/shared';
+import { introDescription, localize, parseIntroMarkdown, resolveHomeConfig, signalParts } from '@cairn/shared';
 import type { Locale, Site } from '@cairn/shared';
 import PostRow from '../components/PostRow.astro';
 import GameCard from '../components/GameCard.astro';
@@ -37,23 +37,23 @@ const homeGames = (games.some(game => game.featured) ? games.filter(game => game
 const homeAlbums = (gallery.some(album => album.featured) ? gallery.filter(album => album.featured) : gallery).slice(0, count('gallery', 2));
 const hasExplicitGreeting = !!(site.greeting.zh?.trim() || site.greeting.en?.trim());
 const greeting = localize(site.greeting, locale) || site.name;
-const signature = localize(site.signature ?? {}, locale);
-const description = localize(site.description, locale);
-const showGreeting = studioCanvas || hasExplicitGreeting || !!signature || !!description || !!hero || contentBlocks.length > 0 || showNow || site.social.length > 0 || !!site.email;
+const descriptions = introDescription(site);
+const description = parseIntroMarkdown(localize(descriptions, locale));
+const showGreeting = studioCanvas || hasExplicitGreeting || !!description.html || !!hero || contentBlocks.length > 0 || showNow || site.social.length > 0 || !!site.email;
 const other = locale === 'zh' ? 'en' : 'zh';
-const siteField = (field: 'greeting' | 'signature' | 'description') => ({
-  ...(studioCanvas ? { 'data-cairn-inline': field, 'data-cairn-raw': site[field]?.[locale] ?? '',
-    'data-cairn-fallback': site[field]?.[other] ?? (field === 'greeting' ? site.name : undefined) } : {}),
-  ...editable({ kind: 'site', field, locale }, site[field]?.[locale] ? locale : site[field]?.[other] ? other : locale),
+const siteField = (field: 'greeting' | 'description', text: Site['description']) => ({
+  ...(studioCanvas ? { 'data-cairn-inline': field, 'data-cairn-raw': text[locale] ?? '',
+    'data-cairn-fallback': text[other] ?? (field === 'greeting' ? site.name : undefined) } : {}),
+  ...editable({ kind: 'site', field, locale }, text[locale] ? locale : text[other] ? other : locale),
 });
 ---
 <div class="home-blocks">
 <div data-home-block="intro" class:list={['home-hero', { 'home-name-card': nameCard }]}>
   <div class:list={['home-hero-grid', { 'without-portrait': !hero || nameCard }]}>
     <div class="hero-copy">
-      {showGreeting && <h1 class="hero-greeting" {...siteField('greeting')}>{greeting}</h1>}
-      {(signature || studioCanvas) && <p class="hero-signature" {...siteField('signature')}>{signature}</p>}
-      {(description || studioCanvas) && <p class="hero-description" data-multiline={description.includes('\n') || undefined} {...siteField('description')}>{description}</p>}
+      {showGreeting && <h1 class="hero-greeting" {...siteField('greeting', site.greeting)}>{greeting}</h1>}
+      {(description.html || studioCanvas) && <div class="hero-description" data-single-line={description.singleLine || undefined}
+        data-rich={description.rich || undefined} {...siteField('description', descriptions)} set:html={description.html} />}
       {showNow && <div class="now-signal-row" id="nowSignalRow" {...(now.length ? editable({ kind: 'now', locale }) : {})}>
         {now.map((item, index) => {
           const game = games.find(game => game.id === item.gameId);
@@ -116,17 +116,6 @@ const siteField = (field: 'greeting' | 'signature' | 'description') => ({
     const cleanups: (() => void)[] = [() => ac.abort()];
 
     const frame = document.querySelector<HTMLElement>('.hero-portrait-wrap[data-hero-light]');
-    const description = document.querySelector<HTMLElement>('.hero-description');
-    if (frame && description) {
-      const observer = new ResizeObserver(() => {
-        const lines = description.querySelector('textarea') ?? description;
-        const style = getComputedStyle(lines);
-        const textHeight = lines.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-        description.toggleAttribute('data-multiline', textHeight > parseFloat(style.lineHeight) + 1);
-      });
-      observer.observe(description);
-      cleanups.push(() => observer.disconnect());
-    }
     const portraitImage = frame?.querySelector<HTMLImageElement>('img.hero-portrait');
     if (frame && portraitImage) {
       const updatePortrait = () => {

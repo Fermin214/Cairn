@@ -194,6 +194,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.put<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key', assistant, request => core.save(request.params.kind, request.params.key, request.body));
   app.post<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key/rename', assistant, request => core.rename(request.params.kind, request.params.key, request.body));
   app.patch('/api/home', assistant, request => core.saveHome(request.body));
+  app.post('/api/site/update', assistant, request => core.updateSite(request.body));
   app.post('/api/now/add', assistant, request => core.addNow(request.body));
   app.post('/api/games/add', assistant, request => core.writeGames('add', request.body));
   app.post('/api/games/update', assistant, request => core.writeGames('update', request.body));

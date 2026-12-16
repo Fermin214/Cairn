@@ -27,7 +27,6 @@ const browser = await build({
   platform: 'browser',
   format: 'cjs',
   jsx: 'automatic',
-  loader: { '.svg': 'text' },
   plugins: [{
     name: 'dsh-client-primitives',
     setup(builder) {
@@ -41,7 +40,7 @@ const browser = await build({
 });
 
 const badInputs = Object.keys(browser.metafile.inputs).filter(inputPath => {
-  if (inputPath === 'icon.svg' || ALLOWED_SHARED_CLIENT_INPUTS.has(resolve(root, inputPath))) return false;
+  if (ALLOWED_SHARED_CLIENT_INPUTS.has(resolve(root, inputPath))) return false;
   const rel = relative(resolve(root, 'src'), resolve(root, inputPath)).replaceAll('\\', '/');
   return rel.startsWith('..') || !basename(rel).startsWith('client');
 });

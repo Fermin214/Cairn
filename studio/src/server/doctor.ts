@@ -20,6 +20,7 @@ export async function doctor(repositoryRoot: string, directory: string, video: b
   const astro = missing('site', ['astro/package.json', '@cairn/shared/node']);
   const studio = missing('studio', ['fastify', '@fastify/static', '@fastify/multipart', 'sharp', 'zod', 'cf/package.json']);
   const entry = existsSync(join(repositoryRoot, 'site', 'dist-ssr', 'server', 'entry.mjs'));
+  const studioBuilt = statSync(join(repositoryRoot, 'studio', 'dist', 'client', 'index.html'), { throwIfNoEntry: false })?.isFile() ?? false;
   const directoryFound = statSync(directory, { throwIfNoEntry: false })?.isDirectory() ?? false;
   const siteFound = directoryFound && (statSync(join(directory, 'site.json'), { throwIfNoEntry: false })?.isFile() ?? false);
   let siteConfig: { url?: string } | undefined;
@@ -39,13 +40,14 @@ export async function doctor(repositoryRoot: string, directory: string, video: b
     environment: { node: process.version, required, supported, platform: process.platform, arch: process.arch,
       envFileFound: existsSync(join(repositoryRoot, '.env')), missingDependencies: [...astro, ...studio] },
     site: { directory, directoryFound, siteFound, configReadable: siteReady, example },
-    preview: { available: !example && buildReady && !studio.length, engineBuilt: entry, ...(example && { remedy: exampleWorkspaceHint }) },
+    preview: { available: !example && buildReady && !studio.length, engineBuilt: entry, studioBuilt, ...(example && { remedy: exampleWorkspaceHint }) },
     build: { available: buildReady && publicUrlConfigured, publicUrlConfigured },
     ...(video && { video: { ffmpeg, remedy: ffmpeg ? undefined : '请安装 FFmpeg 并加入 PATH。' } }),
     remedies: [!supported && `请安装 Node.js ${required}。`,
       !!(astro.length || studio.length) && '请在 Cairn 程序目录运行 npm ci。',
       !siteFound && '请用 --dir 指向已有站点，或先运行 cairn init。',
       siteFound && !siteReady && '请检查 site.json 中的 JSON 和站名。',
+      !studioBuilt && '工作台前端尚未构建，首次预览时会自动构建。',
       siteReady && !publicUrlConfigured && '构建公开站需设置有效的公开网址。'].filter(Boolean),
   };
 }

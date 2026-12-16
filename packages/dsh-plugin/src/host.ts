@@ -149,7 +149,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
       });
       let failure: Error | undefined;
       child.on('error', error => { failure = error; });
-      for (let i = 0; i < 100 && !failure && child.exitCode === null; i++) {
+      for (let i = 0; i < 600 && !failure && child.exitCode === null; i++) {
         const connection = readConnection(contentDirectory);
         if (connection && connection.pid === child.pid) {
           try { await checkSite(connection, target); child.unref(); return connection; }
@@ -187,16 +187,17 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
 
   const actions = {
     status: ['读取站名、待发布项和健康问题。', {}],
-    describe: ['按主题查询 Cairn 命令签名、JSON 字段格式、示例和约束。省略 topic 查询主题。', { topic: 'games' }],
+    describe: ['按主题查询 Cairn 命令签名、JSON 字段格式、示例和约束。省略 topic 查询主题，传 all: true 读取全部契约。', { topic: 'games' }],
     validate: ['校验全站内容、资源引用和主题配置。', {}],
     list: ['列出指定类别（articles、games、gallery、notes、media）。', { kind: 'articles' }],
     get: ['读取工作稿，单页可省略 id。外观用 kind: appearance。', { kind: 'articles', id: 'hello-world' }],
-    read: ['读取选区对应的字段。首页签名 signature 与站点简介 description 分开。', { target: { kind: 'site', field: 'signature', locale: 'zh' } }],
+    read: ['读取选区对应的字段。首页介绍 description 支持加粗、删除线和链接。', { target: { kind: 'site', field: 'description', locale: 'zh' } }],
     save: ['直接保存工作稿。data 是完整结构化内容，body 可传 zh/en Markdown；外观用 kind: appearance 和 colors、typography、density、customCss 或 css。', { kind: 'notes', id: 'first-note', data: { id: 'first-note', text: { zh: '一条动态' }, date: '2026-12-14', status: 'draft' } }],
     rename: ['修改文章或影集的 slug，同时保留旧网址跳转。', { kind: 'articles', id: 'old-slug', slug: 'new-slug' }],
     delete: ['删除内容或从本机移除媒体。', { kind: 'notes', id: 'first-note' }],
     reorder: ['按 ID 列表排序。游戏限同日或同年未填游玩日期的组。', { kind: 'games', ids: ['first-game', 'second-game'] }],
     'now-add': ['追加一条首页近况，text 可含 zh 和 en。相同请求可安全重试。', { text: { zh: '刚写完一篇旅行笔记' } }],
+    'site-update': ['局部更新站点设置。copy 按文案键和语言合并。省略的字段和翻译保持原值，null 可清空可选字段或单个翻译。可传 baseRevision。', { changes: { description: { zh: '**写点日常。**' } } }],
     'games-add': ['批量新增游戏。playedAt 为选填的游玩日期（YYYY-MM-DD），须与年份一致。note 为双语感想。', { rows: [{ id: 'peak', title: { en: 'PEAK' }, year: 2026, playedAt: '2026-12-16', note: {} }] }],
     'games-update': ['按 ID 局部更新游戏。仅修改 playedAt 时同步年份，传 null 清空游玩日期。', { rows: [{ id: 'peak', changes: { playedAt: null } }] }],
     'import-media': ['导入本机媒体。path 为单文件，paths 为批量路径。接受完整路径或绑定库相对路径。', { paths: ['附件/封面.jpg'] }],
@@ -237,7 +238,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
         case 'status': result = await run('GET', '/status'); break;
         case 'describe':
           if (data.topic !== undefined && (typeof data.topic !== 'string' || data.topic.startsWith('-'))) throw new Error('args.topic 须为主题名称。');
-          result = await callCli(program(), ['describe', ...(data.topic ? [data.topic] : [])]);
+          result = await callCli(program(), ['describe', ...(data.topic ? [data.topic] : []), ...(data.all === true ? ['--all'] : [])]);
           break;
         case 'validate': result = await run('GET', '/validate'); break;
         case 'list': result = await run('GET', route()); break;
@@ -252,6 +253,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
           if (kind !== 'games' && kind !== 'gallery') throw new Error('args.kind 须为 games 或 gallery。');
           result = await run('PUT', `/order/${kind}`, data.ids); break;
         case 'now-add': result = await run('POST', '/now/add', { ...data, ...(key !== undefined && { id: key }) }); break;
+        case 'site-update': result = await run('POST', '/site/update', data); break;
         case 'games-add': result = await run('POST', '/games/add', data.rows); break;
         case 'games-update': result = await run('POST', '/games/update', data.rows); break;
         case 'import-media':

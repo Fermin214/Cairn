@@ -1,22 +1,25 @@
 import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import * as tty from 'node:tty';
 import { exampleContentDirectory, loadContent, repositoryRoot } from '@cairn/shared/node';
+import { exportSite } from '@cairn/site/engine';
 import sharp from 'sharp';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createApp } from '../src/server/app.ts';
+import { ensureStudioClient } from '../src/server/build-studio.ts';
 import { runCli } from '../src/server/cli.ts';
-import { connectionFile } from '../src/server/connection.ts';
+import { connectionFile, connectionFor } from '../src/server/connection.ts';
 import { CairnCore } from '../src/server/core.ts';
 import { describe } from '../src/server/describe.ts';
+import { doctor } from '../src/server/doctor.ts';
 import { hash } from '../src/server/fs-utils.ts';
 import { MediaLibrary, videoExtension } from '../src/server/media.ts';
-import { gameAddInput, gameUpdateInput, importSelection, mediaBatchItem, nowAddInput } from '../src/server/operation-inputs.ts';
+import { gameAddInput, gameUpdateInput, importSelection, mediaBatchItem, nowAddInput, siteUpdateInput } from '../src/server/operation-inputs.ts';
 import { summarizePublishPlan } from '../src/server/publish.ts';
 import { ContentStore } from '../src/server/store.ts';
 import { initializeWorkspace } from '../src/server/workspace.ts';
@@ -57,7 +60,7 @@ it('help、doctor 和 describe 在禁止加载重依赖时仍能工作', async (
   expect(await cli(['--help'], undefined, flags)).toMatchObject({ code: 0, data: expect.stringContaining('describe') });
   expect(await cli(['doctor', '--video'], undefined, flags)).toMatchObject({ code: 0, data: {
     environment: { node: process.version, required: expect.any(String) }, site: { directory: store.root, siteFound: true },
-    preview: { available: expect.any(Boolean), engineBuilt: expect.any(Boolean) },
+    preview: { available: expect.any(Boolean), engineBuilt: expect.any(Boolean), studioBuilt: expect.any(Boolean) },
     build: { publicUrlConfigured: true }, video: { ffmpeg: expect.any(Boolean) },
   } });
   const example = await cli(['doctor'], undefined, flags, exampleContentDirectory);
@@ -84,22 +87,99 @@ it('describe 的操作示例通过实际写入解析器', () => {
   expect(gameAddInput.parse(add[0]).status).toBe('published');
   expect(gameAddInput.parse(add[0]).playedAt).toBe('2026-12-16');
   expect(gameUpdateInput.parse(update[0]).changes).toHaveProperty('note.zh');
-  expect(examples('content')[0]).toEqual({ kind: 'site', field: 'signature', locale: 'zh' });
+  const [target, , siteUpdate] = examples('content');
+  expect(target).toEqual({ kind: 'site', field: 'description', locale: 'zh' });
+  expect(siteUpdateInput.parse(siteUpdate)).toHaveProperty('changes.description.zh');
   for (const example of examples('import')) expect(importSelection.safeParse(example).success).toBe(true);
   for (const example of examples('import-media')[0] as unknown[]) expect(mediaBatchItem.safeParse(example).success).toBe(true);
   expect(nowAddInput.parse(examples('now')[0]).text.en).toBeTruthy();
 });
 
-it('首页签名独立保存、点选读取和清空，旧主图尺寸可忽略', async () => {
-  store.writeJson('site.json', { ...store.site(), description: { zh: '站点简介' }, hero: { size: 'large' }, heroSize: 'large' });
+it('首页介绍兼容旧签名，点选统一读取，保存后清空旧签名', async () => {
+  store.writeJson('site.json', { ...store.site(), description: { zh: '站点简介' },
+    signature: { zh: '松间一笔', en: 'Among the pines' }, hero: { size: 'large' }, heroSize: 'large' });
   const core = new CairnCore(store.root);
-  await core.saveHome({ changes: [{ field: 'signature.zh', value: '松间一笔' }, { field: 'signature.en', value: 'Among the pines' }] });
-  expect(core.readTarget({ kind: 'site', field: 'signature', locale: 'en' }).value).toBe('Among the pines');
-  expect(store.site()).toMatchObject({ description: { zh: '站点简介' }, signature: { zh: '松间一笔' } });
+  expect(core.readTarget({ kind: 'site', field: 'description', locale: 'zh' }).value).toBe('**松间一笔**\n站点简介');
+  expect(core.readTarget({ kind: 'site', field: 'description', locale: 'en' }).value).toBe('**Among the pines**\n站点简介');
+  await core.saveHome({ changes: [{ field: 'description.zh', value: '**松间一笔**\n新介绍' }] });
+  expect(store.site().description).toEqual({ zh: '**松间一笔**\n新介绍', en: '**Among the pines**\n站点简介' });
+  expect(store.site()).not.toHaveProperty('signature');
   expect(store.site()).not.toHaveProperty('heroSize');
   expect(store.site().hero).not.toHaveProperty('size');
-  await core.saveHome({ changes: [{ field: 'signature.zh', value: '' }, { field: 'signature.en', value: null }] });
-  expect(store.site()).not.toHaveProperty('signature');
+});
+
+it('site update 合并顶层与双语字段，校验修订并清空指定值', async () => {
+  store.writeJson('site.json', { ...store.site(), bilingual: false, showReadTime: false,
+    description: { zh: '旧介绍', en: 'English intro' }, signature: { zh: '松间一笔' }, email: 'author@example.test',
+    copy: { homeRecentWriting: { zh: '最近文章', en: 'Recent Writing' }, gamesTitle: { zh: '游戏记录' } } });
+  const baseRevision = store.get('site', 'index')!.revision;
+  const args = ['site', 'update', '--input', '-'];
+  expect(await cli(args, { changes: { greeting: { zh: '你好' } }, baseRevision })).toMatchObject({ code: 0, data: {
+    data: { name: '松间', bilingual: false, showReadTime: false, email: 'author@example.test', greeting: { zh: '你好' } },
+  } });
+  const app = await createApp({ directory: store.root, ffmpeg: false, localOwner: 'studio' });
+  try {
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    expect(await cli(args, { description: { en: null }, email: null, copy: { homeRecentWriting: { zh: '新文章' } } })).toMatchObject({ code: 0, data: {
+      data: { greeting: { zh: '你好' }, description: { zh: '**松间一笔**\n旧介绍' } },
+    } });
+    expect(store.site().description).toEqual({ zh: '**松间一笔**\n旧介绍' });
+    expect(store.site().copy).toEqual({ homeRecentWriting: { zh: '新文章', en: 'Recent Writing' }, gamesTitle: { zh: '游戏记录' } });
+    const core = new CairnCore(store.root);
+    await core.updateSite({ copy: { homeRecentWriting: { en: null }, gamesTitle: { zh: null } } });
+    expect(store.site().copy).toEqual({ homeRecentWriting: { zh: '新文章' } });
+    await core.updateSite({ copy: null });
+    expect(store.site()).not.toHaveProperty('copy');
+    expect(store.site()).not.toHaveProperty('email');
+    expect(store.site()).not.toHaveProperty('signature');
+    const { token } = connectionFor(store)!;
+    const update = (payload: object) => app.inject({ method: 'POST', url: '/api/site/update',
+      headers: { host: 'localhost', authorization: `Bearer ${token}` }, payload });
+    expect((await update({ changes: { name: '新站名' }, baseRevision })).statusCode).toBe(409);
+    expect(store.site().name).toBe('松间');
+    expect((await update({ name: null })).statusCode).toBe(400);
+  } finally { await app.close(); }
+});
+
+it('describe --all 输出全部主题的可读 JSON 和预览地址说明', async () => {
+  const { stdout } = await new Promise<{ stdout: string }>((resolve, reject) => {
+    execFile(process.execPath, [entry, 'describe', '--all', '--json'], { cwd: root }, (error, stdout) =>
+      error ? reject(error) : resolve({ stdout }));
+  });
+  expect(stdout).toContain('\n  "topics": [');
+  const overview = describe();
+  const result = JSON.parse(stdout);
+  if (!('topics' in overview)) throw new Error('缺少主题目录');
+  expect(result.topics.map((topic: { topic: string }) => topic.topic)).toEqual(overview.topics.map(topic => topic.topic));
+  expect(result.topics).toContainEqual(expect.objectContaining({ topic: 'preview', commands: expect.arrayContaining([
+    expect.objectContaining({ constraints: expect.arrayContaining([expect.stringContaining('url 和工作台 studioUrl')]) }),
+  ]) }));
+});
+
+it('ensureStudioClient 只在前端产物缺失或旧于源码时构建，doctor 报告产物状态', async () => {
+  const studio = join(root, 'studio');
+  const html = join(studio, 'dist', 'client', 'index.html');
+  const vite = join(root, 'node_modules', 'vite', 'bin', 'vite.js');
+  mkdirSync(dirname(vite), { recursive: true });
+  mkdirSync(join(root, 'packages', 'shared', 'src'), { recursive: true });
+  mkdirSync(join(studio, 'src', 'client'), { recursive: true });
+  writeFileSync(join(root, 'package.json'), '{"engines":{"node":"^24.22.0"}}');
+  writeFileSync(vite, `const fs = require('node:fs');
+    fs.mkdirSync('dist/client', { recursive: true });
+    fs.appendFileSync('dist/client/index.html', process.argv[2]);`);
+  expect((await doctor(root, store.root, false)).preview.studioBuilt).toBe(false);
+  ensureStudioClient(root);
+  expect((await doctor(root, store.root, false)).preview.studioBuilt).toBe(true);
+  ensureStudioClient(root);
+  expect(readFileSync(html, 'utf8')).toBe('build');
+  utimesSync(html, 1, 1);
+  ensureStudioClient(root);
+  expect(readFileSync(html, 'utf8')).toBe('buildbuild');
+});
+
+it('构建缺少公开主站域名时提示 CAIRN_SITE_URL', async () => {
+  store.writeJson('site.json', { ...store.site(), url: '' });
+  await expect(exportSite(store.root, join(root, 'dist'))).rejects.toThrow('本地验证也可临时设置环境变量 CAIRN_SITE_URL');
 });
 
 it('now add 接受 UTF-8 @文件、stdin 和内联 JSON，双语追加可幂等重试', async () => {

@@ -5,7 +5,7 @@ import { HOME_COPY_FIELDS, SLUG_PATTERN } from './sections.ts';
 const targetId = z.string().regex(SLUG_PATTERN);
 const localeField = z.enum(locales).optional();
 export const targetSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('site'), field: z.enum(['author', 'greeting', 'signature', 'description', 'copyright', 'hero', 'social', 'footer', 'sections', ...HOME_COPY_FIELDS]), locale: localeField }),
+  z.strictObject({ kind: z.literal('site'), field: z.enum(['author', 'greeting', 'description', 'copyright', 'hero', 'social', 'footer', 'sections', ...HOME_COPY_FIELDS]), locale: localeField }),
   z.strictObject({ kind: z.literal('now'), id: targetId.optional(), locale: localeField }),
   z.strictObject({ kind: z.literal('articles'), id: targetId, field: z.enum(['title', 'subtitle', 'description', 'body']).optional(), locale: localeField }),
   z.strictObject({ kind: z.literal('games'), id: targetId }),
@@ -21,8 +21,7 @@ export const sessionSchema = z.string().regex(/^[a-z0-9-]{1,100}$/);
 const siteLabels: Record<Extract<EditTarget, { kind: 'site' }>['field'], { zh: string; en: string }> = {
   author: { zh: '署名', en: 'Author' },
   greeting: { zh: '首页问候语', en: 'Home greeting' },
-  signature: { zh: '首页签名', en: 'Home signature' },
-  description: { zh: '站点简介', en: 'Site description' },
+  description: { zh: '首页介绍', en: 'Home introduction' },
   copyright: { zh: '页脚年份', en: 'Footer year' },
   hero: { zh: '首页主图', en: 'Home portrait' },
   social: { zh: '社交外链与邮箱', en: 'Social links and email' },

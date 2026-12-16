@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { collections, gameSchema, mediaReferenceFile, operationId, resolveHomeConfig, siteSchema, themeModes } from '@cairn/shared';
 import { localMediaPath } from '@cairn/shared/node';
 import { sessionSchema } from '@cairn/shared/operations';
+import { introDescription } from '@cairn/shared/text';
 import type { Entry, MediaImportResult, Overview, PublishProgress, WorkspaceEvent } from '../contracts.ts';
 import { canonicalJson, homeFields, setHomeField } from '../home-fields.ts';
 import { assertInsideRoot, hash, StudioError, withEditLock } from './fs-utils.ts';
@@ -22,7 +23,7 @@ import { validationMessage } from './validation.ts';
 import { Preview } from './preview.ts';
 import { executePublish, planPublish, preparePublish, publishInput, validate } from './publish.ts';
 import { appearanceInput, batchItems, gameAddInput, gameUpdateInput, importSelection, mediaBatchItem, mediaFileInput, notePaths, nowAddInput,
-  preferencesInput, publishTarget, renameInput, reorderInput, revisionSchema, saveSchema } from './operation-inputs.ts';
+  preferencesInput, publishTarget, renameInput, reorderInput, revisionSchema, saveSchema, siteUpdateInput } from './operation-inputs.ts';
 import { publishLog } from './publish-log.ts';
 import { ContentStore, kinds } from './store.ts';
 import { isExampleWorkspace } from './workspace-paths.ts';
@@ -126,6 +127,36 @@ export class CairnCore {
     return saved;
   }
 
+  async updateSite(body: unknown) {
+    if (this.usingExampleContent) throw new StudioError(403, '请先建立自己的站点');
+    const { store } = this;
+    const input = siteUpdateInput.parse(body);
+    const { changes, baseRevision } = 'changes' in input ? input : { changes: input };
+    const { author, copy, greeting, description, ...fields } = changes;
+    const saved = await withEditLock(store.root, () => {
+      const current = new ContentStore(store.root).site();
+      const merge = (before: typeof current.description, patch: typeof description) => patch === null ? {}
+        : Object.fromEntries(Object.entries({ ...before, ...patch }).filter(([, value]) => value !== null));
+      const nextCopy = { ...current.copy };
+      for (const key of Object.keys(copy ?? {}) as (keyof typeof nextCopy)[]) {
+        const text = merge(nextCopy[key] ?? {}, copy?.[key]);
+        if (text.zh || text.en) nextCopy[key] = text;
+        else delete nextCopy[key];
+      }
+      const data = {
+        ...current,
+        ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, value ?? undefined])),
+        author: merge(current.author, author),
+        greeting: merge(current.greeting, greeting),
+        ...(copy !== undefined && { copy: copy === null ? undefined : nextCopy }),
+        ...(description !== undefined && { description: merge(introDescription(current), description), signature: undefined }),
+      };
+      return store.save('site', 'index', { data, baseRevision });
+    });
+    await this.notifyChange('site', 'index', saved.revision);
+    return saved;
+  }
+
   async saveHome(body: unknown) {
     const { store } = this;
     const { changes, baseRevision } = z.strictObject({
@@ -134,6 +165,8 @@ export class CairnCore {
     const saved = await withEditLock(store.root, () => {
       store.checkRevision('site', 'index', baseRevision);
       const site = new ContentStore(store.root).site();
+      if (site.signature) site.description = introDescription(site);
+      delete site.signature;
       for (const { field, value } of changes) setHomeField(site, field, value);
       return store.save('site', 'index', { data: site });
     });

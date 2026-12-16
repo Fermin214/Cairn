@@ -2,6 +2,7 @@ import type { CanvasCopyField, CanvasToStudioMessage, StudioToCanvasMessage } fr
 import type { Locale } from '@cairn/shared';
 import { formatCopyrightYear, HOME_COPY_FIELDS, homeContentBlocks } from '@cairn/shared';
 import { parsePublicRoute } from '@cairn/shared/routes';
+import { parseIntroMarkdown } from '@cairn/shared/text';
 
 export function initStudioCanvas() {
   const params = new URLSearchParams(location.search);
@@ -49,17 +50,15 @@ export function initStudioCanvas() {
 
   const translate = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const ariaLabels: Record<CanvasCopyField, string> = {
-    greeting: translate('首屏问候', 'Greeting'),
-    signature: translate('签名', 'Signature'),
-    description: translate('站点简介', 'Site description'),
+    greeting: translate('开场', 'Greeting'),
+    description: translate('介绍', 'Introduction'),
     author: translate('作者署名', 'Author name'),
     homeRecentWriting: translate('最近文章标题', 'Recent writing title'),
     homeRecentGames: translate('近期游戏标题', 'Recent games title'),
     homeFeaturedAlbums: translate('精选影集标题', 'Featured albums title'),
   };
   const placeholders: Partial<Record<CanvasCopyField, string>> & { description: string } = {
-    greeting: translate('写一句首屏问候', 'Write a greeting'),
-    signature: translate('写一句签名', 'Write a signature'),
+    greeting: translate('写一句开场', 'Write a greeting'),
     description: translate('写几句自我介绍', 'Write a short introduction'),
     author: translate('作者署名', 'Author name'),
   };
@@ -88,40 +87,56 @@ export function initStudioCanvas() {
       input.value = rawValue;
       const fallback = field.dataset.cairnFallback;
       input.placeholder = fallback ?? (rawValue ? placeholders[key] ?? fallbackText : fallbackText || placeholders[key] || '');
+      const intro = key === 'description' ? document.createElement('div') : undefined;
+      if (intro) {
+        intro.className = 'cairn-intro-render';
+        intro.inert = true;
+        input.placeholder = placeholders.description;
+      }
       let composing = false;
       let previous = input.value;
-      const syncEmpty = () => {
-        if (input.value.trim() || fallback) delete field.dataset.cairnEmpty;
+      const syncDisplay = () => {
+        const text = input.value.trim() || fallback || '';
+        if (text) delete field.dataset.cairnEmpty;
         else field.dataset.cairnEmpty = '1';
+        if (intro) {
+          const { html, rich, singleLine } = parseIntroMarkdown(text);
+          field.dataset.cairnRaw = input.value;
+          field.toggleAttribute('data-rich', rich);
+          field.toggleAttribute('data-single-line', singleLine);
+          intro.innerHTML = html;
+          intro.hidden = !html || document.activeElement === input;
+        }
       };
-      syncEmpty();
       const edit = () => {
         if (composing || previous === input.value) return;
         previous = input.value;
         changedAt = performance.now();
         inlineSyncAt = changedAt;
-        syncEmpty();
+        syncDisplay();
         send({ type: 'cairn:copy', locale, field: key, value: input.value });
       };
       input.addEventListener('focus', () => {
+        if (intro) intro.hidden = true;
         clearTimeout(timer);
         send({ type: 'cairn:focus-panel', locale, panel: isSectionHeading ? 'structure' : 'card', anchor: isSectionHeading ? 'home' : key });
       });
       input.addEventListener('compositionstart', () => { composing = true; });
       input.addEventListener('compositionend', () => { composing = false; edit(); });
       input.addEventListener('input', edit);
-      input.addEventListener('blur', () => { composing = false; edit(); align(); });
+      input.addEventListener('blur', () => { composing = false; edit(); syncDisplay(); align(); });
       input.addEventListener('keydown', event => {
         if (!event.isComposing && event.key === 'Enter' && key !== 'description') { event.preventDefault(); input.blur(); }
       });
-      field.replaceChildren(input);
+      field.replaceChildren(...(intro ? [intro, input] : [input]));
+      syncDisplay();
       inputs.set(key, input);
       fieldState.set(key, {
         setSynced: nextVal => {
           previous = nextVal;
           if (document.activeElement !== input) {
             input.value = nextVal;
-            syncEmpty();
+            syncDisplay();
           }
         },
       });
@@ -132,7 +147,8 @@ export function initStudioCanvas() {
     for (const old of document.querySelectorAll('.cairn-canvas-pencil')) old.remove();
     const pencils = [
       ['.nav-group', 'structure', 'nav', translate('编辑导航', 'Edit navigation')],
-      ['.footer-links, .hero-socials', 'card', 'links', translate('编辑链接', 'Edit links')],
+      ['.footer-links', 'card', 'footer', translate('编辑链接', 'Edit links')],
+      ['.hero-socials', 'card', 'links', translate('编辑链接', 'Edit links')],
       ['.hero-portrait-wrap', 'card', 'hero', translate('编辑主图', 'Edit portrait')],
       ['.now-signal-row', 'card', 'now', translate('编辑近况', 'Edit updates')],
       ['.home-section-head, .home-shelf-head', 'structure', 'home', translate('编辑首页组合', 'Edit home layout')],
@@ -177,9 +193,11 @@ export function initStudioCanvas() {
     for (const pencil of clone.querySelectorAll('.cairn-canvas-pencil')) pencil.remove();
     for (const field of clone.querySelectorAll<HTMLElement>('[data-cairn-inline]')) {
       const input = field.querySelector<HTMLTextAreaElement>('textarea.cairn-canvas-copy');
-      if (input) field.textContent = input.value;
+      const raw = input?.value ?? field.dataset.cairnRaw;
+      if (raw !== undefined) field.textContent = raw;
       delete field.dataset.cairnEmpty;
-      field.removeAttribute('data-multiline');
+      field.removeAttribute('data-rich');
+      field.removeAttribute('data-single-line');
     }
     for (const el of clone.querySelectorAll<HTMLElement>('[data-cairn-canvas-panel]')) delete el.dataset.cairnCanvasPanel;
     for (const el of clone.querySelectorAll<HTMLElement>('[data-cairn-hero-bound]')) delete el.dataset.cairnHeroBound;
@@ -221,14 +239,8 @@ export function initStudioCanvas() {
         nextChildren.forEach((nextChild, idx) => {
           const key = nextChild.dataset.homeBlock;
           const existing = curMap.get(key);
-          const nextClone = nextChild.cloneNode(true) as HTMLElement;
-          for (const field of nextClone.querySelectorAll<HTMLElement>('[data-cairn-inline]')) {
-            const raw = field.dataset.cairnRaw;
-            if (raw !== undefined) field.textContent = raw;
-            field.removeAttribute('data-multiline');
-          }
           let targetNode = existing;
-          if (!existing || normalizeForCompare(existing) !== nextClone.innerHTML || existing.className !== nextChild.className) {
+          if (!existing || normalizeForCompare(existing) !== normalizeForCompare(nextChild) || existing.className !== nextChild.className) {
             const imported = document.importNode(nextChild, true);
             if (existing) existing.replaceWith(imported);
             else curBlocks.appendChild(imported);
@@ -248,12 +260,7 @@ export function initStudioCanvas() {
         const nextEl = doc.querySelector<HTMLElement>(selector);
         if (!currentEl || !nextEl) continue;
         if (selector === 'main.main-wrap' && patchHomeBlocks(currentEl, nextEl)) continue;
-        const nextClone = nextEl.cloneNode(true) as HTMLElement;
-        for (const field of nextClone.querySelectorAll<HTMLElement>('[data-cairn-inline]')) {
-          const raw = field.dataset.cairnRaw;
-          if (raw !== undefined) field.textContent = raw;
-        }
-        if (normalizeForCompare(currentEl) !== nextClone.innerHTML) {
+        if (normalizeForCompare(currentEl) !== normalizeForCompare(nextEl)) {
           currentEl.replaceWith(document.importNode(nextEl, true));
           domChanged = true;
         }

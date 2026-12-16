@@ -60,7 +60,7 @@ export function workspace(browser: Browser) {
     assert.equal(await setup.getByRole('checkbox', { name: /^未使用 / }).count(), 0);
     await assert.rejects(() => fetch(oldPreviewUrl));
     await view(setup, 'home');
-    await canvas(setup).getByRole('textbox', { name: '首屏问候' }).waitFor({ timeout: 30_000 });
+    await canvas(setup).getByRole('textbox', { name: '开场' }).waitFor({ timeout: 30_000 });
     await capture(setup, '390-light-home-empty');
     assert((await readFile(envFile, 'utf8')).includes(newDirectory));
     const oldWrite = observe(stale.waitForResponse(response => response.request().method() === 'PUT' && response.status() === 412));

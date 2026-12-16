@@ -13,8 +13,6 @@ export const homeFields = [
   'author.en',
   'greeting.zh',
   'greeting.en',
-  'signature.zh',
-  'signature.en',
   'description.zh',
   'description.en',
   ...copyPaths.flatMap(path => locales.map(locale => `${path}.${locale}` as const)),
@@ -33,7 +31,6 @@ export const homeFields = [
 type HomeField = typeof homeFields[number];
 
 const pruneWhenEmpty = new Set([
-  'signature',
   'copy',
   ...copyPaths,
   'hero',

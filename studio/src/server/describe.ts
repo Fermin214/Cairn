@@ -3,7 +3,7 @@ import { albumSchema, articleSchema, gameSchema, noteSchema, nowSchema, siteSche
 import { targetSchema } from '@cairn/shared/operations';
 import { collections, writingPages } from '@cairn/shared/sections';
 import { appearanceInput, gameAddInput, gameUpdateInput, importSelection, mediaBatchItem, nowAddInput,
-  preferencesInput, publishTarget, renameInput, reorderInput, saveSchema } from './operation-inputs.ts';
+  preferencesInput, publishTarget, renameInput, reorderInput, saveSchema, siteUpdateInput } from './operation-inputs.ts';
 
 type Command = { signature: string; constraints: string[]; input?: z.ZodType; example?: unknown };
 type Topic = { title: string; commands: Command[]; fields?: Record<string, z.ZodType> };
@@ -22,18 +22,22 @@ const topics = {
     commands: [
       { signature: 'cairn list [KIND]', constraints: [`可用类别为 ${collections.join('、')}。`] },
       { signature: 'cairn get KIND [ID]', constraints: [`单页 ${['site', 'now', ...writingPages, 'appearance'].join('、')} 省略 ID。文章和影集用当前 slug。`] },
-      { signature: 'cairn read --target JSON', input: targetSchema, example: { kind: 'site', field: 'signature', locale: 'zh' },
+      { signature: 'cairn read --target JSON', input: targetSchema, example: { kind: 'site', field: 'description', locale: 'zh' },
         constraints: ['按目标读取指定字段。--input 与 --target 等价。'] },
       { signature: 'cairn save KIND [ID] --input JSON', input: saveSchema,
         example: { data: { id: 'first-note', text: { zh: '一条动态' }, date: '2026-12-16', status: 'draft' } },
         constraints: ['data 使用对应的完整内容结构，about 和 projects 用 null。body 保留未提供的语言正文。baseRevision 使用 get 返回的 revision。', '可用类别不含 media，appearance 单独见 appearance 主题。'] },
+      { signature: 'cairn site update --input JSON', input: siteUpdateInput,
+        example: { changes: { greeting: { zh: '你好，我是小林。' }, description: { zh: '**在这里写些东西。**\n[我的文章](/writing/)' } } },
+        constraints: ['接受 { changes, baseRevision? } 或扁平字段补丁。双语字段按语言合并，copy 按文案键和语言合并，其他提供的字段整项替换。',
+          'null 清空可选字段或单个翻译。baseRevision 可取自 get site。description 按换行分段，支持加粗、删除线和链接。'] },
       { signature: 'cairn rename articles|gallery ID --input JSON', input: renameInput, example: { slug: 'new-slug' },
         constraints: ['修改 slug 并保留旧网址跳转。'] },
       { signature: 'cairn delete articles|gallery|games|notes|media ID', constraints: ['删除作品或移除本机媒体，仍被引用时先处理引用。'] },
       { signature: 'cairn reorder games|gallery --input JSON', input: reorderInput, example: ['first', 'second'],
         constraints: ['游戏只能在同日或同年未填日期的组内排序。影集传完整 ID 顺序。'] },
     ],
-    fields: { articles: articleSchema, gallery: albumSchema, games: gameSchema, notes: noteSchema, site: siteSchema, now: nowSchema },
+    fields: { articles: articleSchema, gallery: albumSchema, games: gameSchema, notes: noteSchema, site: siteSchema.omit({ signature: true }), now: nowSchema },
   },
   now: {
     title: '追加首页近况',
@@ -85,7 +89,9 @@ const topics = {
   preview: {
     title: '本机预览和作者分享的页面选区',
     commands: [
-      { signature: 'cairn preview [--route PATH] [--refresh|--stop] [--session ID]', constraints: ['缺省会话为 local。--stop 只清理当前会话，可能保留正被其他会话使用的工作台。'] },
+      { signature: 'cairn preview [--route PATH] [--refresh|--stop] [--session ID]',
+        constraints: ['同时启动本机公开站预览和工作台，按需构建前端，返回预览 url 和工作台 studioUrl。',
+          '缺省会话为 local。--stop 只清理当前会话，可能保留正被其他会话使用的工作台。'] },
       { signature: 'cairn selection [--clear] [--session ID]', constraints: ['读取作者主动分享给当前会话的选区。'] },
     ],
   },
@@ -116,16 +122,18 @@ const aliases = {
   'import-notes': 'import', 'import-media': 'media', 'publish-plan': 'publish',
 } as const;
 
-export function describe(topic?: string) {
-  const common = { signature: 'cairn describe [topic]', options: ['--dir DIRECTORY', '--json'],
+export function describe(topic?: string, all = false) {
+  const common = { signature: 'cairn describe [topic|--all]', options: ['--dir DIRECTORY', '--json'],
     input: 'JSON 参数接受内联 JSON、@UTF-8 文件或 -（stdin）。文件路径相对于调用目录。' };
+  const schema = (input: z.ZodType) => z.toJSONSchema(input, { io: 'input', unrepresentable: 'any' });
+  const contract = (key: string, { title, commands, fields }: Topic) => ({
+    topic: key, title,
+    commands: commands.map(({ input, ...command }) => ({ ...command, inputSchema: input && schema(input) })),
+    fields: fields && Object.fromEntries(Object.entries(fields).map(([kind, input]) => [kind, schema(input)])),
+  });
+  if (all) return { ...common, topics: Object.entries(topics).map(([key, value]) => contract(key, value)) };
   if (!topic || topic === 'overview') return { ...common, topics: Object.entries(topics).map(([topic, { title }]) => ({ topic, title, query: `cairn describe ${topic}` })) };
   const key = (Object.hasOwn(aliases, topic) ? aliases[topic as keyof typeof aliases] : topic) as keyof typeof topics;
   if (!Object.hasOwn(topics, key)) throw new Error(`未知主题 ${topic}。请用 cairn describe 列出主题。`);
-  const { title, commands, fields }: Topic = topics[key];
-  const schema = (input: z.ZodType) => z.toJSONSchema(input, { io: 'input', unrepresentable: 'any' });
-  return { ...common, topic: key, title,
-    commands: commands.map(({ input, ...command }) => ({ ...command, inputSchema: input && schema(input) })),
-    fields: fields && Object.fromEntries(Object.entries(fields).map(([kind, input]) => [kind, schema(input)])),
-  };
+  return { ...common, ...contract(key, topics[key]) };
 }

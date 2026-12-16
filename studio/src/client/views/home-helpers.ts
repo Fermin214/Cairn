@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { HOME_COPY_FIELDS } from '@cairn/shared/sections';
 import { siteSchema } from '@cairn/shared/schemas';
+import { introDescription } from '@cairn/shared/text';
 import type { resolveHomeConfig } from '@cairn/shared/schemas';
 import type { NowItem, Site } from '@cairn/shared';
 import type { HomeCopyKey } from '@cairn/shared/frame-messages';
@@ -50,6 +51,11 @@ const homeCopyLabels: Record<HomeCopyKey, readonly [string, string]> = {
   homeFeaturedAlbums: ['精选影集', 'Featured Albums'],
 };
 export const homeCopy = HOME_COPY_FIELDS.map(key => [key, ...homeCopyLabels[key]] as const);
+
+export function formatIntroSelection(text: string, before: string, after: string) {
+  if (before === '[') return /[\r\n]/.test(text) ? undefined : `${before}${text}${after}`;
+  return text.replace(/[^\r\n]+/g, line => line.trim() ? `${before}${line}${after}` : line);
+}
 
 export function isSocialRowEmpty(link: Site['social'][number]) {
   return !link.url.trim() && !optionalText(link.label);
@@ -146,8 +152,8 @@ function prepareHome(entry: Entry<'site'>, previous: Entry<'site'>, { social: so
       sections,
       author: optionalText(data.author) ?? {},
       greeting: optionalText(data.greeting) ?? {},
-      signature: optionalText(data.signature),
-      description: optionalText(data.description) ?? {},
+      signature: undefined,
+      description: optionalText(introDescription(data)) ?? {},
       email: emailValid ? rawEmail : previous.data.email,
       whispers,
       social,

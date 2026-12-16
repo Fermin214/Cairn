@@ -49,7 +49,7 @@ const xml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt
 export async function exportSite(directory: string, dist: string, url?: string) {
   const content = loadContent(directory);
   const siteUrl = url || content.site.url;
-  if (!siteUrl) throw new Error('site.json：请先设置公开主站域名');
+  if (!siteUrl) throw new Error('site.json：请先设置公开主站域名（本地验证也可临时设置环境变量 CAIRN_SITE_URL）');
   const engine = await ensureSiteEngine();
   const { pages, feeds, assets } = publicRoutes(content);
   const publicUrl = (path: string) => new URL(path, siteUrl).href;

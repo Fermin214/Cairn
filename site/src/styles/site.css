@@ -24,7 +24,7 @@
     --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-    --text-hero: clamp(2.75rem, 2.3rem + 0.7vw, 3rem);
+    --text-hero: clamp(2.5rem, 2.2rem + 0.55vw, 2.75rem);
     --text-page: 32px;
     --text-section: 22px;
     --text-body: 18px;
@@ -273,27 +273,12 @@ input, textarea {
 .home-col {
   width: 100%;
   min-width: 0;
-  max-width: 760px;
+  max-width: 840px;
   margin: 0 auto;
-}
-
-.home-page .header-inner {
-  max-width: 808px;
 }
 
 .home-page .main-wrap {
   padding: 0 24px 64px;
-}
-
-@media (min-width: 861px) {
-  .home-page .brand-btn {
-    position: relative;
-  }
-
-  .home-page .brand-avatar {
-    position: absolute;
-    inset-inline-end: calc(100% + 10px);
-  }
 }
 
 .reading-col {
@@ -340,28 +325,27 @@ input, textarea {
 }
 
 .home-hero {
-  --home-hero-top: clamp(96px, 16vh, 210px);
-  --home-hero-bottom: clamp(64px, 11vh, 140px);
+  min-height: clamp(480px, calc(75vh * var(--home-hero-density, 1)), 1020px);
+  padding: 48px 0 56px;
+  margin-bottom: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding-top: calc(var(--home-hero-top) * var(--home-hero-density, 1));
-  margin-bottom: calc(var(--home-hero-bottom) * var(--home-hero-density, 1));
 }
 
 .home-hero-grid {
-  --hero-portrait-size: 240px;
+  --hero-portrait-size: 296px;
   width: 100%;
-  max-width: 760px;
+  max-width: 840px;
   margin: 0 auto;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 276px;
+  grid-template-columns: minmax(0, 1fr) var(--hero-portrait-size);
   align-items: center;
-  gap: 48px;
+  gap: 64px;
 }
 
-.home-hero-grid:has(.hero-signature:not(:empty, [data-cairn-empty]), .hero-description[data-multiline]:not([data-cairn-empty]), .now-signal-row:not([hidden]), .hero-socials) {
-  --hero-portrait-size: 276px;
+.home-hero-grid:has(.hero-description[data-rich], .now-signal-row:not([hidden]), .hero-socials) {
+  --hero-portrait-size: 316px;
 }
 
 .hero-copy {
@@ -374,36 +358,62 @@ input, textarea {
   font-size: var(--text-hero);
   font-weight: 500;
   letter-spacing: 0.02em;
-  line-height: 1.22;
-  color: var(--ink);
-}
-
-.hero-signature {
-  margin-top: 12px;
-  font-size: var(--text-body);
-  font-weight: 500;
-  line-height: 1.55;
+  line-height: 1.24;
   color: var(--ink);
 }
 
 .hero-description {
-  margin-top: 12px;
-  font-size: var(--text-body);
-  line-height: 1.75;
-  color: var(--ink-secondary);
-  white-space: pre-line;
+  margin-top: 16px;
+  font-size: calc(var(--text-ui) + 1px);
+  line-height: 1.82;
+  color: var(--ink-muted);
 }
 
-.hero-copy :is(.hero-greeting, .hero-signature, .hero-description) {
+.hero-description p + p {
+  margin-top: 10px;
+}
+
+.hero-description[data-single-line] {
+  font-size: var(--text-body);
+  color: var(--ink-secondary);
+}
+
+.hero-description strong {
+  font-size: var(--text-body);
+  font-weight: 500;
+  color: var(--ink);
+  line-height: 1.6;
+}
+
+.hero-description del {
+  color: var(--ink-faint);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+.hero-description a {
+  color: var(--ink-secondary);
+  text-decoration: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
+  padding-bottom: 1px;
+  transition: color 0.18s ease, border-color 0.18s ease;
+}
+
+.hero-description a:is(:hover, :focus-visible) {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+
+.hero-copy :is(.hero-greeting, .hero-description) {
   overflow-wrap: anywhere;
 }
 
 .hero-copy :is(.now-signal-row, .hero-socials) {
-  margin-top: 22px;
+  margin-top: 24px;
 }
 
 .now-signal-row + .hero-socials {
-  margin-top: 14px;
+  margin-top: 16px;
 }
 
 .now-signal-row {
@@ -559,7 +569,7 @@ a.signal-highlight:hover {
   aspect-ratio: 1 / 1;
   border-radius: var(--radius-lg);
   overflow: hidden;
-  border: 1px solid var(--ink-ghost);
+  border: 1px solid color-mix(in srgb, var(--ink) 7%, transparent);
   background-color: var(--surface);
   transition: transform 0.38s var(--ease-out);
 }
@@ -766,8 +776,8 @@ a.signal-highlight:hover {
   grid-template-columns: 128px minmax(0, 1fr);
   align-items: center;
   gap: 20px;
-  min-height: 112px;
-  padding: 14px 0;
+  min-height: 98px;
+  padding: 15px 0;
   text-align: left;
 }
 
@@ -860,16 +870,18 @@ a.signal-highlight:hover {
 .post-thumb {
   width: auto;
   height: auto;
-  max-width: 104px;
-  max-height: 72px;
+  max-width: 96px;
+  max-height: 66px;
   justify-self: end;
   border-radius: var(--radius-xs);
   object-fit: contain;
   object-position: right center;
+  outline: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
+  outline-offset: -1px;
 }
 
 .post-thumb[data-portrait] {
-  max-height: 84px;
+  max-height: 68px;
 }
 
 .filter-bar {
@@ -992,7 +1004,7 @@ a.signal-highlight:hover {
 .game-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 36px 26px;
+  gap: 60px 32px;
 }
 
 .game-item {
@@ -1024,10 +1036,11 @@ a.signal-highlight:hover {
 
 .game-title {
   font-family: var(--font-serif);
-  font-size: var(--text-body);
+  font-size: calc(var(--text-body) - 1.5px);
   font-weight: 500;
+  letter-spacing: 0.015em;
   color: var(--ink);
-  line-height: 1.35;
+  line-height: 1.4;
   transition: color 0.18s ease;
 }
 
@@ -1037,9 +1050,9 @@ a.signal-highlight:hover {
 
 .game-note {
   font-size: var(--text-ui);
-  color: var(--ink-muted);
-  margin-top: 7px;
-  line-height: 1.55;
+  color: var(--ink-faint);
+  margin-top: 6px;
+  line-height: 1.65;
   white-space: pre-line;
   scroll-margin-top: 132px;
 }
@@ -1852,7 +1865,7 @@ p.missing-media { padding: 12px; text-align: center; }
 }
 
 .home-page .footer-row {
-  max-width: 760px;
+  max-width: 840px;
 }
 
 .footer-brand {
@@ -1941,13 +1954,9 @@ p.missing-media { padding: 12px; text-align: center; }
 }
 
 @media (max-width: 860px) {
-  .home-page .brand-avatar {
-    order: 1;
-  }
-
   .home-hero {
-    --home-hero-top: 44px;
-    --home-hero-bottom: 64px;
+    min-height: 0;
+    padding: 44px 0 64px;
   }
   .home-hero-grid {
     grid-template-columns: 1fr;
@@ -1962,6 +1971,7 @@ p.missing-media { padding: 12px; text-align: center; }
   }
   .game-grid {
     grid-template-columns: repeat(3, 1fr);
+    gap: 44px 22px;
   }
 }
 
@@ -2082,7 +2092,7 @@ p.missing-media { padding: 12px; text-align: center; }
   }
   .game-grid {
     grid-template-columns: repeat(2, 1fr);
-    gap: 22px 14px;
+    gap: 34px 16px;
   }
   .album-grid {
     grid-template-columns: 1fr;

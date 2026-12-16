@@ -13,7 +13,7 @@ const host = '127.0.0.1';
 const studio = join(repositoryRoot, 'studio');
 const app = await createApp({ directory: contentDirectory(), envFile, configuredDirectory: !!process.env.CAIRN_CONTENT_DIR?.trim(),
   localOwner: serve ? process.env.CAIRN_SERVICE_OWNER === 'plugin' ? 'plugin' : 'cli' : 'studio',
-  clientDirectory: mode || (serve && !existsSync(join(studio, 'dist', 'client', 'index.html'))) ? undefined : join(studio, 'dist', 'client') });
+  clientDirectory: mode ? undefined : join(studio, 'dist', 'client') });
 await app.listen({ host, port: mode || serve ? 0 : port });
 let closeClient: (() => Promise<void>) | undefined;
 if (mode) {

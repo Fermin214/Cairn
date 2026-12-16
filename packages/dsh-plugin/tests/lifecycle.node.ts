@@ -259,14 +259,13 @@ test('client mounts the header and right pane and opens once per foreground sess
           const button = tooltip.props.children as Element;
           const icon = button.props.children as Element;
           assert.equal(icon.type, 'svg');
+          assert.equal(icon.props.width, '16');
+          assert.equal(icon.props.height, '16');
           assert.equal(icon.props.viewBox, '0 0 16 16');
+          assert.equal(icon.props.stroke, 'currentColor');
           assert.equal(icon.props.strokeWidth, '1');
           const paths = icon.props.children as Element[];
-          assert.equal(paths.length, 2);
-          for (const path of paths) {
-            assert.equal(path.type, 'path');
-            assert.equal(path.props.vectorEffect, 'non-scaling-stroke');
-          }
+          assert.deepEqual(Array.from(paths, path => path.type), ['path', 'path', 'path']);
         }
         return () => {};
       },
@@ -418,7 +417,7 @@ test('host routes Agent operations and keeps directory import read-only without 
     writeFileSync(join(temp, 'studio', 'start.ts'), `
       import { readFileSync } from 'node:fs';
       const args = process.argv.slice(2);
-      console.log(JSON.stringify(args[0] === 'describe' ? { topic: args[1] }
+      console.log(JSON.stringify(args[0] === 'describe' ? args.includes('--all') ? { all: true } : { topic: args[1] }
         : { source: args.find(arg => arg.startsWith('--source=')), directory: args[args.indexOf('--dir') + 1],
           applied: args.includes('--apply'), input: JSON.parse(readFileSync(0, 'utf8')) }));
     `);
@@ -436,6 +435,7 @@ test('host routes Agent operations and keeps directory import read-only without 
     const run = async (action: string, args?: unknown) =>
       JSON.parse(await tool.execute({ action, ...(args !== undefined && { args }) }, { agent: { session: { id: 'local' } } }));
     assert.deepEqual(await run('describe', { topic: 'games' }), { topic: 'games' });
+    assert.deepEqual(await run('describe', { all: true }), { all: true });
     const paths = ['选稿.md'];
     for (const apply of [undefined, false, 'true', true]) {
       assert.deepEqual(await run('import', { source, paths, ...(apply !== undefined && { apply }) }), {
@@ -446,10 +446,12 @@ test('host routes Agent operations and keeps directory import read-only without 
     assert.deepEqual((await run('import', { source, rows, apply: true })).input, { rows });
     await assert.rejects(run('import', { source, apply: true }), /指定要导入的稿件/);
     const text = { zh: '近况', en: 'Now' };
+    const siteUpdate = { changes: { description: { zh: '**介绍**' } }, baseRevision: 'a'.repeat(64) };
     const add = [{ id: 'peak', title: { en: 'PEAK' }, year: 2026, note: {} }];
     const update = [{ id: 'peak', changes: { featured: true } }];
     await run('validate');
     await run('now-add', { id: 'new', text });
+    await run('site-update', siteUpdate);
     await run('games-add', { rows: add });
     await run('games-update', { rows: update });
     await run('import-media', { paths: ['封面.png'] });
@@ -457,6 +459,7 @@ test('host routes Agent operations and keeps directory import read-only without 
     await run('publish-plan', { full: true, worker: 'cairn', accountId: 'a'.repeat(32) });
     assert.deepEqual(calls, [
       { path: '/api/validate', body: undefined }, { path: '/api/now/add', body: { id: 'new', text } },
+      { path: '/api/site/update', body: siteUpdate },
       { path: '/api/games/add', body: add }, { path: '/api/games/update', body: update },
       { path: '/api/media/import-batch', body: ['封面.png'] },
       { path: '/api/publish/plan', body: { full: false } },
@@ -478,7 +481,7 @@ test('built host registers the workbench actions with examples and required argu
     on() {}, inject() {}, effect() {},
   });
   assert(tool);
-  const actions = ['status', 'describe', 'validate', 'list', 'get', 'read', 'save', 'rename', 'delete', 'reorder', 'now-add',
+  const actions = ['status', 'describe', 'validate', 'list', 'get', 'read', 'save', 'rename', 'delete', 'reorder', 'now-add', 'site-update',
     'games-add', 'games-update', 'import-media', 'import', 'import-notes', 'publish-plan', 'preview', 'selection', 'preferences'];
   assert.deepEqual(tool.parameters.properties.action.enum, actions);
   for (const action of actions) assert(tool.description.includes(`"action":"${action}","args":`));
