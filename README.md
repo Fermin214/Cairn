@@ -2,71 +2,54 @@
 
 面向单人创作者的双语静态个人网站与本地写作工作台。
 
-*A calm, bilingual static personal website paired with a local writing studio — plain Markdown source, zero server maintenance.*
-
 示例主站：[hifermin.com](https://hifermin.com)
-
-## 用 AI 建站
-
-把本仓库地址和你的需求直接发给能操作本机文件的 AI 助手（例如「帮我建一个叫松间的中文个人站，导入我选的几篇旧文章并打开本机预览」）。让助手从 [Cairn Skill](skills/cairn/SKILL.md) 开始，按 [建站与部署指南](docs/DEPLOYMENT.md) 安装和启动。使用 DeepSeek Harness 时，还可安装 [Cairn 插件](packages/dsh-plugin/README.md)，在聊天侧栏直接预览页面并点选内容交给助手修改。
 
 ![公开站首页](docs/images/site-home.jpg)
 
-![公开站游戏档案](docs/images/site-games.jpg)
-
-![公开站相册](docs/images/site-gallery.jpg)
-
-![本地写作工作台](docs/images/studio-writing.jpg)
-
-![中英双语对照写作](docs/images/studio-compare.jpg)
-
----
-
-## 这是什么
-
-Cairn 由两部分组成：
-
-- **公开静态站（`site/`）**：基于 Astro 7 生成纯静态页面，无后端数据库、无服务器运维，可直接免费托管在 Cloudflare Workers Static Assets。内置**文章、游戏、影集、动态、项目、关于**六个频道与首页近况，支持纯中文或中英双语、浅色/深色主题、RSS 与 Sitemap。
-- **本地工作台（`studio/`）**：只在自己电脑上运行，用完即关，公网不留后台入口。提供所见即所得 Markdown 写作、中英双语对照、Obsidian 选稿与目录导入、自动压缩 WebP 图片与 1080p 视频、本机预览，以及核对全站变更后直接发布到 Cloudflare。
-
-你的文章、照片和站点配置全部以纯文本 Markdown 和 JSON 保存在独立的内容文件夹里，与程序代码彻底分开，升级程序不会覆盖个人数据。
-
-## 主要特性
-
-- **统一写作与媒体处理**：文章、影集、项目、关于共用同一套稿纸编辑器，图片和视频直接拖入正文；影集自动提取正文照片生成照片流与照片墙。
-- **Obsidian 友好**：可绑定本地仓库选稿，也可直接选择笔记文件或整棵目录树批量导入，自动解析并压缩本地配图与视频；缺图稿可先存草稿并在正文原位补图。
-- **按需扩展，零强制依赖**：媒体默认随站打包，也可托管至 Cloudflare R2；评论（Artalk）、访问统计（Umami）、AI 英文翻译与 [Moerise](https://moerise.hifermin.com)（我的另一个开源笔记工具）动态导入均为可选开关，不配置不影响正常建站与发布。
-- **本地独立可用**：所有建站、写作、外观调整与发布流程都可以在工作台内直接完成，不强制依赖 AI 助手或 Git。
-
 ## 快速上手
 
-本机需要 **Node.js 24+**（克隆仓库需要 Git；需要在工作台处理视频时再可选安装 FFmpeg）。
+**自己建站**　安装 Node.js 24 LTS（24.22.0 及以上），在仓库点「Code → Download ZIP」下载源码并解压。在解压目录的终端运行 `npm ci`，再运行 `npm run studio`。工作台首次启动会编译并打开示例站。在概览点「选择内容文件夹」，选程序目录之外的空文件夹建站，或打开已有站点。工作台可以独立完成写作、预览和发布，无需 AI 或 Git。
+
+**交给 Agent**　把仓库地址、站名和需求发给任意能操作本机的 Agent，请它从 [Cairn Skill](skills/cairn/SKILL.md) 开始。Agent 可用 CLI 完成建站和维护。使用 DeepSeek Harness 时，还可安装 [Cairn 插件](packages/dsh-plugin/README.md)，在侧栏预览、点选内容交给助手修改。
+
+在程序目录运行以下轻量命令，查询安装状态、操作签名和输入示例。它们无需先构建工作台或站点。
 
 ```bash
-git clone https://github.com/Fermin214/Cairn.git
-cd Cairn
-npm ci
-npm link
+node studio/start.ts doctor --json
+node studio/start.ts describe --json
+node studio/start.ts describe games --json
+node studio/start.ts --help
 ```
 
-安装完成后，以后在任意终端目录直接输入一行命令，就能启动工作台并自动打开浏览器：
+## 公开静态站
 
-```bash
-cairn
-```
+使用 Astro 7 生成静态页面，可托管在 Cloudflare Workers Static Assets。内置文章、游戏、影集、动态、项目和关于六个频道，首页可展示近况。支持纯中文或中英双语、浅色与深色主题、RSS 与 Sitemap。
 
-首次运行会自动编译站点引擎和工作台，并打开内置示例站，方便直接体验写作、相册、双语对照与本机预览。准备建立自己的网站时，点概览里的「选择内容文件夹」即可开始。
+**阅读体验**　文章支持正文图片、代码和目录，可按需显示预计阅读时间。
 
-> 不想注册全局命令，也可以直接在仓库目录内运行 `npm run studio`。
+![公开站文章阅读页](docs/images/site-reading.jpg)
+
+**游戏记录**　按游玩年份陈列游戏封面和感想，可补写年度寄语，也可关联完整的玩后感文章。
+
+![公开站游戏记录墙](docs/images/site-games.jpg)
+
+## 本地写作工作台
+
+工作台在自己的电脑上运行，支持所见即所得的 Markdown 编辑和中英双语对照。图片和视频可直接拖入正文，自动压缩为 WebP 图片和最高 1080p 的视频。可以从 Obsidian 仓库选稿，也可以批量导入笔记目录和配图。影集可从正文提取照片，生成照片流与照片墙。
+
+![工作台文章写作页](docs/images/studio-writing.jpg)
+
+在网站设计里边改首页、配色和排版边看效果。发布前可核对全站变更，再从工作台发布到 Cloudflare。
+
+![工作台网站设计实时画布](docs/images/studio-design.jpg)
+
+文稿、照片、站点配置和自定义样式都保存在独立的内容文件夹。换机时复制这个文件夹，升级程序后在工作台重新打开即可。
+
+**按需扩展**　媒体默认随站打包，也可托管至 Cloudflare R2。评论（Artalk）、访问统计（Umami）、AI 英文翻译和 [Moerise](https://moerise.hifermin.com) 动态导入可按需启用。
 
 ## 建站与部署
 
-完整指南见 **[建站与部署指南](docs/DEPLOYMENT.md)**，涵盖：
-
-1. 在 Windows 安装 Node 24 与全局 `cairn` 命令（含命令行与 AI 助手用法）
-2. 建立独立内容目录，在本地预览空站名片或已有稿件
-3. 从工作台一键直发到 Cloudflare，或接入 GitHub Actions 从私有内容仓部署
-4. 私有备份与换机恢复，以及按需配置 Obsidian、R2、Artalk、Umami、英文翻译与 Moerise
+安装、全局 `cairn` 命令、Cloudflare 发布与域名绑定、备份换机和可选服务的步骤见 [建站与部署指南](docs/DEPLOYMENT.md)。
 
 ## 目录结构
 

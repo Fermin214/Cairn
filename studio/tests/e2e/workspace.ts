@@ -60,7 +60,7 @@ export function workspace(browser: Browser) {
     assert.equal(await setup.getByRole('checkbox', { name: /^未使用 / }).count(), 0);
     await assert.rejects(() => fetch(oldPreviewUrl));
     await view(setup, 'home');
-    await canvas(setup).getByRole('textbox', { name: '首屏问候' }).waitFor({ timeout: 30_000 });
+    await canvas(setup).getByRole('textbox', { name: '开场' }).waitFor({ timeout: 30_000 });
     await capture(setup, '390-light-home-empty');
     assert((await readFile(envFile, 'utf8')).includes(newDirectory));
     const oldWrite = observe(stale.waitForResponse(response => response.request().method() === 'PUT' && response.status() === 412));
@@ -93,15 +93,27 @@ export function workspace(browser: Browser) {
     await field(switcher, '本地路径').fill(moved);
     await button(switcher, '下一步').click();
     assert.equal(await field(switcher, '站点名称').inputValue(), '松间手记');
-    await button(switcher, '保存并切换').click();
-    await setup.waitForURL('**/#overview');
+    const [reopened] = await Promise.all([
+      setup.waitForResponse(response => response.url().endsWith('/api/workspace/switch')),
+      button(switcher, '保存并切换').click(),
+    ]);
+    assert(reopened.ok(), await reopened.text());
+    assert.equal((await reopened.json()).directory, moved);
+    await switcher.waitFor({ state: 'hidden' });
+    await setup.locator('.mobile-bar').getByText('松间手记', { exact: true }).waitFor();
+    await setup.locator('.creation-rhythm > span').first().waitFor();
+    assert.equal(await setup.evaluate(() => location.hash), '#overview');
     assert((await readFile(envFile, 'utf8')).includes(moved));
     const restored = join(temp, '已恢复的 内容站');
     await rename(moved, restored);
     await mkdir(join(moved, '.cairn'), { recursive: true });
     await setup.reload();
     await setup.getByRole('heading', { name: '这个文件夹还没有站点配置' }).waitFor();
-    await button(setup, '在此目录初始化站点').click();
+    const [initialized] = await Promise.all([
+      setup.waitForResponse(response => response.url().endsWith('/api/workspace/switch')),
+      button(setup, '在此目录初始化站点').click(),
+    ]);
+    assert(initialized.ok(), await initialized.text());
     await setup.locator('.mobile-bar').getByText('我的站点', { exact: true }).waitFor();
     await setup.getByRole('heading', { name: '概览', exact: true }).waitFor();
     assert.equal(JSON.parse(await readFile(join(moved, 'site.json'), 'utf8')).name, '我的站点');

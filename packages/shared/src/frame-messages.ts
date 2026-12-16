@@ -1,4 +1,4 @@
-import type { HeroSize, Locale, Site } from './schemas.ts';
+import type { Locale, Site } from './schemas.ts';
 import type { HOME_COPY_FIELDS, HomeContentBlock, Section } from './sections.ts';
 import type { ColorMode } from './theme.ts';
 import type { EditTarget } from './operations.ts';
@@ -11,6 +11,7 @@ export type CanvasToStudioMessage = { locale: Locale } & (
   | { type: 'cairn:ready'; route: string; theme?: string }
   | { type: 'cairn:panel' | 'cairn:focus-panel'; panel: DesignPanel; anchor: string }
   | { type: 'cairn:copy'; field: CanvasCopyField; value: string }
+  | { type: 'cairn:save' }
 );
 
 export type StudioToCanvasMessage =
@@ -20,7 +21,6 @@ export type StudioToCanvasMessage =
   | { type: 'cairn:focus-field'; field: string }
   | { type: 'cairn:sync-copy'; values: Partial<Record<CanvasCopyField, string>> }
   | { type: 'cairn:hero-position'; x: number; y: number }
-  | { type: 'cairn:hero-size'; size: HeroSize }
   | { type: 'cairn:copyright'; copyright: NonNullable<Site['copyright']> }
   | { type: 'cairn:home-layout'; order: HomeContentBlock[]; cardOnly: boolean; showNow: boolean }
   | { type: 'cairn:nav'; items: { section: Section; visibleInHeader: boolean; label: string }[] };

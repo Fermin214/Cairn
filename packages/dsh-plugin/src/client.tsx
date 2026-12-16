@@ -1,5 +1,4 @@
 import { Button, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client';
-import cairnSvg from '../icon.svg';
 import { CairnActivationDialog, CairnConfigPanel } from './client-config.tsx';
 import { apiRoute, callCairnApi } from './client-helpers.ts';
 import type { CairnSelection, CairnStatusReply, CairnToolEvent, DshSidebarRight } from './client-helpers.ts';
@@ -10,7 +9,6 @@ export const CAIRN_ROW_CONFIG_KEY = 'cairn-dsh-plugin#cairn';
 export const CAIRN_TAB_ID = 'cairn-dsh-plugin/preview';
 export const CAIRN_TAB_KIND = 'cairn';
 const workbenchTitle = 'Cairn 工作台';
-const cairnPaths = [...cairnSvg.matchAll(/<path d="([^"]+)"/g)].map(([, path]) => path);
 
 type QuoteSummary = {
   label: string;
@@ -69,7 +67,9 @@ function CairnHeaderButton({ open }: { open: () => void }) {
       style={{ flexShrink: 0, width: 28, minWidth: 28, height: 28, padding: 0 }}>
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1"
         strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        {cairnPaths.map(path => <path key={path} d={path} vectorEffect="non-scaling-stroke" />)}
+        <path d="M4.5 5.9 10.5 1 8.6 7 4.5 5.9 6.1 8.1" />
+        <path d="M9.2 5.4 11.5 6.1 3.1 9.2 8.9 10.5 11.5 6.1 M3.1 9.2 5.1 12" />
+        <path d="M10.1 8.8 12.6 9.6 1.4 13.7 9.3 15 14.6 13 12.6 9.6 9.3 15" />
       </svg>
     </Button>
   </Tooltip>;

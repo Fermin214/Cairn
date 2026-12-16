@@ -136,7 +136,7 @@ export function themeCss(theme: Theme, options?: { strict?: boolean }) {
   return themeModes.map(mode => `[data-theme="${mode}"]{${Object.entries(colors[mode]).map(([key, value]) => `--${key}:${value}`).join(';')}}`).join('\n')
     + (theme.typography === 'sans' ? ':root{--font-serif:var(--font-sans)}' : '')
     + (theme.density === 'compact'
-      ? '.home-hero:not(.home-name-card){min-height:44vh;padding-block:28px 24px;margin-bottom:44px}.home-shelf-section{margin-top:40px}@media (max-width:860px){.home-hero:not(.home-name-card){min-height:auto;margin-bottom:32px}.home-shelf-section{margin-top:32px}}'
+      ? '.home-hero:not(.home-name-card){--home-hero-density:.75}.home-shelf-section{margin-top:40px}@media (max-width:860px){.home-shelf-section{margin-top:32px}}'
       : '');
 }
 

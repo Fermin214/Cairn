@@ -8,7 +8,7 @@ import { Button } from './ui.tsx';
 
 export function CoverFrame({ label, value, fallback, fallbackNote, onChange, media, ratio = 'landscape', trackUpload, primaryText, byFile = false }: {
   label: string; value?: string; fallback?: string; fallbackNote?: string; onChange(value?: string): void; media?: Entry<'media'>[];
-  ratio?: 'landscape' | 'portrait' | 'square'; trackUpload?(task: Promise<boolean>): void;
+  ratio?: 'auto' | 'landscape' | 'portrait' | 'square'; trackUpload?(task: Promise<boolean>): void;
   primaryText?: string; byFile?: boolean;
 }) {
   const [open, setOpen] = useState(false);

@@ -1,15 +1,14 @@
-import { SLUG_PATTERN } from '@cairn/shared';
 import { execFile } from 'node:child_process';
 import { openAsBlob, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { repositoryRoot } from '@cairn/shared/node';
-import { z } from 'zod';
 import { createBLAKE3 } from 'hash-wasm';
 import { lookup } from 'mrmime';
 import type { CloudflareAccount, CloudflareLogin } from '../contracts.ts';
 import { StudioError } from './fs-utils.ts';
+import { accountIdSchema, workerSchema } from './operation-inputs.ts';
 
 const require = createRequire(import.meta.url);
 const cfRoot = dirname(require.resolve('cf/package.json'));
@@ -17,8 +16,6 @@ export const cfEntrypoint = join(cfRoot, 'bin', 'cf');
 export const cfOAuthModule = pathToFileURL(join(cfRoot, 'dist', 'oauth-C_B_KG1W.mjs')).href;
 const cfProfile = 'cairn';
 const cfScopes = ['account:read', 'workers_scripts:write'];
-export const accountIdSchema = z.string().regex(/^[a-f\d]{32}$/i);
-export const workerSchema = z.string().regex(SLUG_PATTERN).max(63);
 const subdomainHelp = '这个 Cloudflare 账号还没有开通 workers.dev。到 Cloudflare 控制台的「Compute → Workers & Pages」设置子域名，再回来重试。';
 
 export function cfError(error: unknown) {
@@ -98,7 +95,13 @@ export class CloudflareAuthorization {
   }
 }
 
-async function oauthToken() {
+let pendingOAuthToken: Promise<string> | undefined;
+
+function oauthToken() {
+  return pendingOAuthToken ??= readOAuthToken().finally(() => { pendingOAuthToken = undefined; });
+}
+
+async function readOAuthToken() {
   const oauth = await import(cfOAuthModule) as {
     _: (profile: string) => void;
     p: () => { oauth_token?: string } | undefined;
@@ -154,15 +157,24 @@ export class CloudflareClient {
     return result.subdomain;
   }
 
-  async getLatestDeployment(accountId: string, worker: string) {
-    type Deployment = { versions: { version_id: string; percentage: number }[] };
-    const result = await this.request<{ deployments: Deployment[] } | Deployment[] | undefined>(`${scriptPath(accountId, worker)}/deployments`, { optional: true });
-    const versions = (Array.isArray(result) ? result : result?.deployments)?.[0]?.versions;
-    if (!versions?.length) return undefined;
-    return versions.length === 1 && versions[0].percentage === 100 ? versionId(versions[0].version_id) : 'split';
+  async inspectWorker(accountId: string, worker: string) {
+    const scripts = await this.request<{ id: string; created_on?: string }[]>(`/accounts/${accountId}/workers/scripts`, { retry: false });
+    const script = scripts.find(item => item.id === worker);
+    if (!script) return;
+    return { createdOn: script.created_on, ...await this.getLatestDeployment(accountId, worker) };
   }
 
-  async deployStaticAssets(accountId: string, worker: string, files: ReadonlyMap<string, string>, first: boolean) {
+  private async getLatestDeployment(accountId: string, worker: string) {
+    type Deployment = { id: string; versions: { version_id: string; percentage: number }[] };
+    const result = await this.request<{ deployments: Deployment[] } | Deployment[]>(`${scriptPath(accountId, worker)}/deployments`, { retry: false });
+    const [deployment] = Array.isArray(result) ? result : result.deployments;
+    if (!deployment || !deployment.versions.length) return { version: undefined };
+    const versions = deployment.versions;
+    return versions.length === 1 && versions[0].percentage === 100 ? { version: versionId(versions[0].version_id) }
+      : { version: 'split', deploymentId: deployment.id };
+  }
+
+  async deployStaticAssets(accountId: string, worker: string, files: ReadonlyMap<string, string>, beforeDeploy: () => Promise<boolean>) {
     const script = scriptPath(accountId, worker);
     const hasher = await createBLAKE3();
     const manifest: Record<string, { hash: string; size: number }> = {};
@@ -208,6 +220,7 @@ export class CloudflareClient {
     metadata.set('metadata', JSON.stringify({ compatibility_date: '2026-12-10', assets: { jwt, config: {
       html_handling: 'force-trailing-slash', not_found_handling: '404-page', _redirects: redirects && readFileSync(redirects, 'utf8'),
     } } }));
+    const first = await beforeDeploy();
     const deployed = await this.request<{ deployment_id: string }>(script, { init: { method: 'PUT', body: metadata }, retry: false });
     if (first) await this.request(`${script}/subdomain`, { init: { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled: true, previews_enabled: false }) } });

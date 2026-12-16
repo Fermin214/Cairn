@@ -4,7 +4,7 @@
 
 ## 构建与安装
 
-在 `packages/dsh-plugin` 运行：
+先在 Cairn 仓库根目录运行 `npm ci`，安装共享源码所需的依赖。再进入 `packages/dsh-plugin`，运行以下命令。
 
 ```bash
 npm ci

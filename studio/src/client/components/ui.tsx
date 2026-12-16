@@ -4,7 +4,7 @@ import { Languages, X } from 'lucide-react';
 import type { Locale } from '@cairn/shared';
 import type { Bilingual } from '../../contracts.ts';
 import { api } from '../api.ts';
-import type { SaveStatus } from './useAutosave.ts';
+import { manualSaveEvent, type SaveStatus } from './useAutosave.ts';
 import { useStudio } from '../context.ts';
 
 export const showText = (value?: Bilingual) => value?.zh || value?.en || '';
@@ -153,17 +153,38 @@ export function Files({ label, accept, multiple = true, onFiles, disabled }: {
 }
 
 export function SaveState({ status, retry }: { status: SaveStatus; retry(): void }) {
-  const editing = status === 'saving' || status === 'pending';
-  const [recent, setRecent] = useState(false);
+  const [message, setMessage] = useState<'saving' | 'saved'>();
+  const confirmSave = useRef(false);
   useEffect(() => {
-    if (editing) { setRecent(true); return; }
-    if (status === 'error') { setRecent(false); return; }
-    const timer = setTimeout(() => setRecent(false), 2000);
-    return () => clearTimeout(timer);
-  }, [editing, status]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function showSaved() {
+      confirmSave.current = false;
+      clearTimeout(timer);
+      setMessage('saved');
+      timer = setTimeout(() => setMessage(undefined), 1500);
+    }
+    if (status === 'saved' && confirmSave.current) showSaved();
+    else {
+      setMessage(undefined);
+      if (status === 'error') confirmSave.current = false;
+      if (status === 'saving') timer = setTimeout(() => {
+        confirmSave.current = true;
+        setMessage('saving');
+      }, 1000);
+    }
+    const manualSave = () => {
+      if (status === 'saved') showSaved();
+      else confirmSave.current = true;
+    };
+    window.addEventListener(manualSaveEvent, manualSave);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener(manualSaveEvent, manualSave);
+    };
+  }, [status]);
   if (status === 'error') return <span className="save-state" role="alert">保存失败 <Button className="text-button" onClick={retry}>重试</Button></span>;
-  if (!editing && !recent) return null;
-  return <span role="status" className="save-state" data-saving={editing || undefined}>{editing ? '保存中…' : '已保存'}</span>;
+  if (status !== message) return null;
+  return <span role="status" className="save-state" data-saving={status === 'saving' || undefined}>{status === 'saving' ? '保存中…' : '已保存'}</span>;
 }
 
 export function SaveConflict({ conflict, reload, overwrite }: { conflict: boolean; reload(): Promise<void>; overwrite(): Promise<boolean> }) {

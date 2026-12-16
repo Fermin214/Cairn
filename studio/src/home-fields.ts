@@ -21,7 +21,6 @@ export const homeFields = [
   ...sectionLabels.flatMap(path => locales.map(locale => `${path}.${locale}` as const)),
   'avatarMediaId',
   'hero',
-  'hero.size',
   'copyright',
   'home',
   'whispers',
@@ -93,7 +92,7 @@ export function setHomeField(site: Site, field: HomeField, value: unknown) {
   node[leaf] = value;
   if (field === 'hero' && value && typeof value === 'object' && !Array.isArray(value)) {
     const hero = value as Record<string, unknown>;
-    if (!hero.light && !hero.dark && (!hero.size || hero.size === 'standard')) delete node[leaf];
+    if (!hero.light && !hero.dark) delete node[leaf];
   }
   if (field === 'copyright' && value && typeof value === 'object' && !Array.isArray(value)) {
     const copyright = value as Record<string, unknown>;

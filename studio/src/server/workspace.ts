@@ -1,13 +1,12 @@
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { relative } from 'node:path';
-import { contentDirectory, exampleContentDirectory } from '@cairn/shared/node';
+import { contentDirectory } from '@cairn/shared/node';
 import { siteSchema } from '@cairn/shared';
 import { z } from 'zod';
 import { collections } from '@cairn/shared';
 import type { WorkspaceSwitchInput } from '../contracts.ts';
 import { readText, StudioError, writeJson } from './fs-utils.ts';
 import { ContentStore } from './store.ts';
-import { runFile } from './media.ts';
+import { runFile } from './ffmpeg.ts';
 
 const directoryInput = z.string().trim().min(1, '请填写内容目录');
 export const workspaceInput = z.object({ directory: directoryInput });
@@ -53,8 +52,6 @@ export function saveWorkspaceDirectory(envFile: string, directory: string) {
     : `${text}${text && !text.endsWith('\n') ? newline : ''}${setting}${newline}`;
   writeFileSync(envFile, updated, { mode: 0o600 });
 }
-
-export const isExampleWorkspace = (directory: string) => relative(exampleContentDirectory, directory) === '';
 
 type RunPicker = (file: string, args: string[], options: { windowsHide: boolean; encoding: 'utf8' }) => Promise<{ stdout: string }>;
 

@@ -6,7 +6,8 @@ import '@fontsource-variable/newsreader/opsz-italic.css';
 import '@fontsource-variable/noto-serif-sc';
 import '@fontsource/jetbrains-mono/latin-400.css';
 import '../styles/site.css';
-import { formatCopyrightYear, localize, sectionVisibility, SECTIONS } from '@cairn/shared';
+import defaultFavicon from './cairn-favicon.png?inline';
+import { formatCopyrightYear, introDescription, localize, sectionVisibility, SECTIONS, stripIntroMarkdown } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
 import { imageFor, mediaUrl, sectionLabel } from '../lib/content.ts';
 import { href, otherLocale, translated } from '../lib/i18n.ts';
@@ -27,7 +28,7 @@ interface Props {
   errorPage?: boolean;
 }
 const { locale, route, title, description, fallback, errorPage } = Astro.props;
-const { content, siteUrl, previewMode, studioCanvas, page } = currentRequest();
+const { content, siteUrl, previewMode, studioCanvas, editSelection, page } = currentRequest();
 const { site, sections } = content;
 const lang = locale === 'zh' ? 'zh-CN' : 'en';
 const alternate = otherLocale(locale);
@@ -75,9 +76,10 @@ const draftLink = page?.post?.status === 'draft' || page?.album?.status === 'dra
     </script>
     <style id="cairn-appearance" is:inline set:html={content.appearance}></style>
     <title>{title ? `${title} · ${site.name}` : site.name}</title>
-    <meta name="description" content={description || localize(site.description, locale) || site.name} />
+    <meta name="description" content={description || stripIntroMarkdown(localize(introDescription(site), locale)) || site.name} />
     <meta name="author" content={author} />
-    {avatar && <link rel="icon" href={mediaUrl(avatar)} />}
+    {avatar ? <link rel="icon" href={mediaUrl(avatar)} />
+      : <link rel="icon" type="image/png" href={defaultFavicon} />}
     {!errorPage && <>
       <link rel="canonical" href={new URL(href(site.bilingual && fallback ? alternate : locale, route), siteUrl)} />
       <link rel="alternate" hreflang={lang} href={new URL(href(locale, route), siteUrl)} />
@@ -88,7 +90,7 @@ const draftLink = page?.post?.status === 'draft' || page?.album?.status === 'dra
       src={analytics.mode === 'cloud' ? 'https://cloud.umami.is/script.js' : analytics.scriptUrl}
       data-website-id={analytics.websiteId}></script>}
   </head>
-  <body>
+  <body class:list={{ 'home-page': route === '' && !errorPage }}>
     <header class="site-header">
       <div class="header-inner">
         <a class="brand-btn" href={href(locale)} aria-label={translated(locale, '返回首页', 'Home')}>
@@ -139,13 +141,17 @@ const draftLink = page?.post?.status === 'draft' || page?.album?.status === 'dra
       </div>
     </footer>
     {studioCanvas && <StudioCanvas />}
-    {previewMode && <EditSelection locale={locale} route={route} studioCanvas={studioCanvas} />}
+    {previewMode && <EditSelection locale={locale} route={route} studioCanvas={studioCanvas} enabled={editSelection} />}
   </body>
 </html>
 <script>
   import { formatCopyrightYear } from '@cairn/shared';
+  import { clearReturnRequest } from '../lib/return-position.ts';
 
   const root = document.documentElement;
+  document.querySelector('.site-header')?.addEventListener('click', event => {
+    if (event.target instanceof Element && event.target.closest('.nav-link, .brand-btn')) clearReturnRequest();
+  });
   const toggle = document.querySelector<HTMLButtonElement>('#themeToggle')!;
   const system = matchMedia('(prefers-color-scheme: dark)');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');

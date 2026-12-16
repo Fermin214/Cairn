@@ -24,7 +24,3 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
     footer?: ReactNode;
   }): ReactPortal | null;
 }
-declare module '*.svg' {
-  const svg: string;
-  export default svg;
-}

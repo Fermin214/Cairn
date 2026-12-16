@@ -26,11 +26,16 @@ type SelectionData = z.infer<typeof selectionSchema> & { shareId: number };
 type PendingSelection = { data: SelectionData; expires: number; claimedBy?: string; consumedBy?: string };
 
 export class Preview {
+  private readonly assistantPreview: boolean;
   private server?: ReturnType<typeof Fastify>;
   private selections = new Map<string, PendingSelection>();
   private shareId = 0;
   private viewStates = new Map<string, { route?: string; locale?: 'zh' | 'en'; scrollY?: number }>();
   private eventClients = new Set<ServerResponse>();
+
+  constructor(assistantPreview = false) {
+    this.assistantPreview = assistantPreview;
+  }
 
   private pending(session: string) {
     const selection = this.selections.get(session);
@@ -144,8 +149,10 @@ export class Preview {
       const allowDraftRoute = draft && requestedDraft && (!requestedDraft.startsWith('/en/') || content.site.bilingual)
         ? requestedDraft : undefined;
       const studioCanvas = /^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/.test(url.searchParams.get('cairn-studio') ?? '');
+      const session = url.searchParams.get('cairn-session');
+      const editSelection = !studioCanvas && (this.assistantPreview || !!session && session !== 'local');
       const response = await engine.render(new Request(url), { content, siteUrl: content.site.url || url.origin,
-        previewMode: true, studioCanvas, allowDraftRoute });
+        previewMode: true, studioCanvas, editSelection, allowDraftRoute });
       return reply.send(response);
     });
     try {

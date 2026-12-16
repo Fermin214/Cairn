@@ -2,14 +2,61 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import type { EditTarget } from '@cairn/shared/operations';
+import { siteSchema } from '@cairn/shared/schemas';
+import { parseIntroMarkdown } from '@cairn/shared/text';
+import type { Entry } from '../src/contracts.ts';
 import { WritingPaper } from '../src/client/components/WritingPaper.tsx';
+import { selectedFiles } from '../src/client/components/ObsidianImport.tsx';
+import { savedDraft } from '../src/client/components/useAutosave.ts';
 import { runNavigationGuards, Studio } from '../src/client/context.ts';
-import { scrollInspectorAnchor } from '../src/client/views/home-helpers.ts';
+import { formatIntroSelection, scrollInspectorAnchor } from '../src/client/views/home-helpers.ts';
 
 vi.mock('../src/client/components/editor-loader.ts', () => ({
   editor: { MarkdownEditor: ({ value }: { value: string }) => createElement('div', null, value) },
   preloadMarkdownEditor: vi.fn(),
 }));
+
+it('介绍的跨段加粗和删除线可以渲染，链接只格式化单段', () => {
+  const selection = '第一段\n\n第二段';
+  const bold = formatIntroSelection(selection, '**', '**');
+  const deleted = formatIntroSelection(selection, '~~', '~~');
+  expect(bold).toBe('**第一段**\n\n**第二段**');
+  expect(parseIntroMarkdown(bold!).html).toBe('<p><strong>第一段</strong></p><p><strong>第二段</strong></p>');
+  expect(parseIntroMarkdown(deleted!).html).toBe('<p><del>第一段</del></p><p><del>第二段</del></p>');
+  expect(formatIntroSelection(selection, '[', '](https://)')).toBeUndefined();
+  expect(formatIntroSelection('第一段', '[', '](https://)')).toBe('[第一段](https://)');
+});
+
+it('自动保存返回裁掉末尾回车的介绍时，输入框保留回车并使用新版本', () => {
+  const data = siteSchema.parse({ name: '松间', description: { zh: '第一段', en: 'First paragraph' } });
+  const stored: Entry<'site'> = { kind: 'site', key: 'index', saved: true, revision: 'new', data };
+  const draft: Entry<'site'> = { ...stored, revision: 'old',
+    data: { ...data, description: { zh: '第一段\n', en: 'Different text' } } };
+
+  expect(savedDraft(draft, stored)).toEqual({
+    ...stored, data: { ...data, description: { zh: '第一段\n', en: 'First paragraph' } },
+  });
+});
+
+it('自动保存省略空白翻译字段时，空白介绍框保留刚输入的回车', () => {
+  const data = siteSchema.parse({ name: '松间' });
+  const stored: Entry<'site'> = { kind: 'site', key: 'index', saved: true, revision: 'new', data };
+  const draft = { ...stored, data: { ...data, description: { zh: '\n' } } };
+
+  expect(savedDraft(draft, stored).data.description).toEqual({ zh: '\n' });
+});
+
+it.each(['', '旧稿/'])('工作台上传选稿引用的独立封面与无扩展名附件，路径前缀=%s', async prefix => {
+  const local = (path: string, content = '') => ({ path: prefix + path, file: new File([content], path) });
+  const note = local('稿件.md', '---\ncover: "[[封面 图片.png]]"\n---\n正文\n\n![[无后缀]]');
+  const other = local('另稿.md', '---\ncover: "[[无扩展名封面]]"\n---\n另一篇正文');
+  const cover = local('封面 图片.png');
+  const extensionless = local('无后缀');
+  const extensionlessCover = local('无扩展名封面');
+  const unselected = local('未选.md', '---\ncover: unused.png\n---\n未选');
+  const files = [note, other, cover, extensionless, extensionlessCover, unselected, local('unused.png'), local('不相关')];
+  expect(await selectedFiles(files, [note.path, other.path])).toEqual([note, other, cover, extensionless, extensionlessCover]);
+});
 
 it('awaits the active editor save before applying a new selection and stops on failure', async () => {
   let completeSave!: (allowed: boolean) => void;

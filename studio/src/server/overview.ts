@@ -13,7 +13,7 @@ import { kinds, markdownBody } from './store.ts';
 import type { ContentStore } from './store.ts';
 import { validateThemeFile } from './appearance.ts';
 import { validationMessage } from './validation.ts';
-import { isExampleWorkspace } from './workspace.ts';
+import { isExampleWorkspace } from './workspace-paths.ts';
 
 function contentCounts(entries: Entry[]) {
   return {
@@ -150,6 +150,7 @@ export function overview(store: ContentStore, id: string, example: boolean, ffmp
     const profileReady = !!(
       site && (
         hasLocalizedText(site.greeting)
+        || hasLocalizedText(site.signature)
         || hasLocalizedText(site.description)
         || hasLocalizedText(site.author)
         || !!site.email?.trim()

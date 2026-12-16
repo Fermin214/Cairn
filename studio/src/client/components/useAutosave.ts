@@ -4,6 +4,7 @@ import { ApiError, getEntry, saveEntry, subscribeWorkspace } from '../api.ts';
 import { useStudio } from '../context.ts';
 
 export type SaveStatus = 'pending' | 'saved' | 'saving' | 'error';
+export const manualSaveEvent = 'cairn:manual-save';
 
 export function useAutosaveTask(value: unknown, changed: boolean, flush: () => Promise<boolean>, delay = 600) {
   const task = useRef<Promise<boolean>>(undefined);
@@ -47,6 +48,26 @@ type AutosaveOptions<K extends Kind> = {
   hasPending?: (entry: Entry<K>, stored: Entry<K>) => boolean;
 };
 
+function retainTrimmedText(draft: unknown, stored: unknown): unknown {
+  if (typeof draft === 'string' && (typeof stored === 'string' || stored === undefined)
+    && draft.trim() === (stored ?? '').trim()) return draft;
+  if (!draft || typeof draft !== 'object' || Array.isArray(draft)) return stored;
+  if (stored !== undefined && (!stored || typeof stored !== 'object' || Array.isArray(stored))) return stored;
+  const fields = { ...stored } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(draft)) {
+    const retained = retainTrimmedText(value, fields[key]);
+    if (retained !== undefined) fields[key] = retained;
+  }
+  return stored !== undefined || Object.keys(fields).length ? fields : undefined;
+}
+
+export function savedDraft<K extends Kind>(draft: Entry<K>, stored: Entry<K>): Entry<K> {
+  const body = draft.body;
+  const sameBody = (['zh', 'en'] as const).every(locale =>
+    (body?.[locale] ?? '').replace(/\r\n?/g, '\n') === (stored.body?.[locale] ?? '').replace(/\r\n?/g, '\n'));
+  return { ...stored, data: retainTrimmedText(draft.data, stored.data), body: sameBody ? body : stored.body } as Entry<K>;
+}
+
 export function useAutosave<K extends Kind>({
   initial,
   prepare = entry => entry,
@@ -85,10 +106,10 @@ export function useAutosave<K extends Kind>({
       else if (!autosave.pending()) setStatus('saved');
     }
   }
-  function replace(next: Entry<K>) {
+  function replace(next: Entry<K>, stored = next) {
     draft.current = next;
     lastSent.current = next;
-    diskEntry.current = next;
+    diskEntry.current = stored;
     render(next);
     blocked.current = false;
     setConflict(false);
@@ -134,10 +155,7 @@ export function useAutosave<K extends Kind>({
             setConflict(false);
             const edited = changed();
             if (!edited && !incomplete?.(draft.current) && !hasPending?.(draft.current, stored)) {
-              const body = draft.current.body;
-              const sameBody = (['zh', 'en'] as const).every(locale =>
-                (body?.[locale] ?? '').replace(/\r\n?/g, '\n') === (stored.body?.[locale] ?? '').replace(/\r\n?/g, '\n'));
-              replace(sameBody ? { ...stored, body } : stored);
+              replace(savedDraft(draft.current, stored), stored);
             } else {
               setStatus(edited ? 'pending' : 'saved');
             }
@@ -187,16 +205,21 @@ export function useAutosave<K extends Kind>({
 export function useSaveShortcut(save: () => void) {
   const current = useRef(save);
   useLayoutEffect(() => { current.current = save; });
+  function saveNow() {
+    window.dispatchEvent(new CustomEvent(manualSaveEvent));
+    current.current();
+  }
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
-        current.current();
+        saveNow();
       }
     };
     addEventListener('keydown', shortcut);
     return () => removeEventListener('keydown', shortcut);
   }, []);
+  return saveNow;
 }
 
 export function useSaveQueue() {

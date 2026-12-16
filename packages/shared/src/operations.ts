@@ -21,7 +21,7 @@ export const sessionSchema = z.string().regex(/^[a-z0-9-]{1,100}$/);
 const siteLabels: Record<Extract<EditTarget, { kind: 'site' }>['field'], { zh: string; en: string }> = {
   author: { zh: '署名', en: 'Author' },
   greeting: { zh: '首页问候语', en: 'Home greeting' },
-  description: { zh: '站点签名', en: 'Site tagline' },
+  description: { zh: '首页介绍', en: 'Home introduction' },
   copyright: { zh: '页脚年份', en: 'Footer year' },
   hero: { zh: '首页主图', en: 'Home portrait' },
   social: { zh: '社交外链与邮箱', en: 'Social links and email' },

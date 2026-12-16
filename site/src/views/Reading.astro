@@ -48,9 +48,11 @@ const linkedGame = content.games.some(game => game.postId === post.id);
   <Lightbox locale={locale} />
 </BaseLayout>
 <script>
-  const back = document.querySelector<HTMLAnchorElement>('[data-game-href]');
-  if (back && new URLSearchParams(location.search).get('from') === 'games') {
-    back.href = back.dataset.gameHref!;
+  import { requestReturnPosition } from '../lib/return-position.ts';
+
+  const back = document.querySelector<HTMLAnchorElement>('.reading-col .back-btn')!;
+  if (back.dataset.gameHref && new URLSearchParams(location.search).get('from') === 'games') {
+    back.href = back.dataset.gameHref;
     back.textContent = back.dataset.gameLabel!;
     const writing = document.querySelector('.nav-link[aria-current="location"]');
     const games = document.querySelector(`.nav-link[href="${back.dataset.gameHref}"]`);
@@ -65,6 +67,7 @@ const linkedGame = content.games.some(game => game.postId === post.id);
       language.href = target.href;
     }
   }
+  back.addEventListener('click', event => requestReturnPosition(event, back));
   const prose = document.querySelector<HTMLElement>('.prose[data-copy]')!;
   for (const button of prose.querySelectorAll<HTMLButtonElement>('.expressive-code .copy button')) {
     button.title = prose.dataset.copy!;

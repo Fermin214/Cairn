@@ -1,15 +1,16 @@
-import { useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { Trash2 } from 'lucide-react';
-import type { HeroSize, Locale, NowItem, Site } from '@cairn/shared';
+import type { Locale, NowItem, Site } from '@cairn/shared';
 import type { StudioToCanvasMessage } from '@cairn/shared/frame-messages';
 import type { resolveHomeConfig } from '@cairn/shared/schemas';
 import { socialIcons, socialIconPaths } from '@cairn/shared/icons';
+import { introDescription } from '@cairn/shared/text';
 import type { Entry } from '../../contracts.ts';
 import { useEntries, useStudio } from '../context.ts';
 import { CoverFrame } from '../components/CoverFrame.tsx';
 import { Button, Localized, newKey, Select, showText, TextField } from '../components/ui.tsx';
 import { SortableList } from '../components/SortableList.tsx';
-import { isFooterRowEmpty, isNowRowIncomplete, isSocialRowEmpty, normalizeFooterRow, normalizeSocialRow } from './home-helpers.ts';
+import { formatIntroSelection, isFooterRowEmpty, isNowRowIncomplete, isSocialRowEmpty, normalizeFooterRow, normalizeSocialRow } from './home-helpers.ts';
 import type { HomeConfigPatch, useHomeRows } from './home-helpers.ts';
 
 const platforms = new Map(socialIcons);
@@ -40,9 +41,21 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
   const [touchedSocial, setTouchedSocial] = useState<Set<string>>(() => new Set());
   const [touchedFooter, setTouchedFooter] = useState<Set<string>>(() => new Set());
   const [focalDraft, setFocalDraft] = useState<Partial<Record<'light' | 'dark', { x: number; y: number }>>>({});
+  const descriptionId = useId();
+  const descriptionInput = useRef<HTMLTextAreaElement>(null);
+  const descriptions = introDescription(data);
+  const formatButtons = [
+    ['B', '加粗', '**', '**', '文字'],
+    ['S', '删除线', '~~', '~~', '文字'],
+    ['链接', '链接', '[', '](https://)', '链接文字'],
+  ] as const;
+  const updateDescription = (text: string) => {
+    setShowEmptyCard(true);
+    update({ description: { ...descriptions, [locale]: text }, signature: undefined });
+    postToCanvas({ type: 'cairn:sync-copy', values: { description: text } });
+  };
 
   const hero = data.hero ?? {};
-  const heroSize: HeroSize = hero.size ?? 'standard';
   const hasAnyHero = !!(hero.light?.mediaId || hero.dark?.mediaId);
 
   const updateHeroSlot = (
@@ -59,22 +72,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
         data: {
           ...previous.data,
           ...extra,
-          hero: nextHero.light || nextHero.dark || nextHero.size ? nextHero : undefined,
-        },
-      };
-    });
-  };
-
-  const updateHeroSize = (size: HeroSize) => {
-    postToCanvas({ type: 'cairn:hero-size', size });
-    setSiteEntry(previous => {
-      const prevHero = previous.data.hero ?? {};
-      const nextHero = { ...prevHero, size: size === 'standard' ? undefined : size };
-      return {
-        ...previous,
-        data: {
-          ...previous.data,
-          hero: nextHero.light || nextHero.dark || nextHero.size ? nextHero : undefined,
+          hero: nextHero.light || nextHero.dark ? nextHero : undefined,
         },
       };
     });
@@ -97,36 +95,38 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
     <div className="form-stack">
       <TextField label="站点名称" value={data.name} onChange={name => update({ name })} required aria-invalid={invalid.has('name')} />
       {invalid.has('name') && <p className="field-error" role="alert">请填写站点名称。</p>}
-      <div data-anchor="author"><Localized label="页脚署名" placeholder={data.name} value={data.author} onChange={author => {
-        update({ author });
-        postToCanvas({ type: 'cairn:sync-copy', values: { author: author[locale] ?? '' } });
-      }} /></div>
-      <div className="copyright-controls" data-anchor="copyright">
-        <span className="field-label">页脚年份</span>
-        <div className="segmented align-start" role="group" aria-label="页脚年份">
-          <button type="button" aria-pressed={copyrightMode === 'auto'} onClick={() => updateCopyright(undefined)}>自动当年</button>
-          <button type="button" aria-pressed={copyrightMode === 'range'} onClick={() => updateCopyright({ startYear: data.copyright?.startYear ?? new Date().getFullYear() })}>起始至今</button>
-          <button type="button" aria-pressed={copyrightMode === 'hidden'} onClick={() => updateCopyright({ hidden: true })}>隐藏</button>
-        </div>
-        {copyrightMode === 'range' && <div className="copyright-year-input">
-          <TextField label="起始年份" type="number" min={1970} max={9999} value={data.copyright?.startYear ?? ''}
-            onChange={raw => {
-              const parsed = Number(raw);
-              if (Number.isInteger(parsed) && parsed >= 1970 && parsed <= 9999) updateCopyright({ startYear: parsed });
-              else if (!raw) updateCopyright({ startYear: undefined });
-            }} />
-        </div>}
-      </div>
-      <div data-anchor="greeting"><Localized label="首屏问候" value={data.greeting} onChange={greeting => {
+      <div data-anchor="greeting"><Localized label="开场" value={data.greeting} onChange={greeting => {
         setShowEmptyCard(true);
         update({ greeting });
         postToCanvas({ type: 'cairn:sync-copy', values: { greeting: greeting[locale] ?? '' } });
       }} /></div>
-      <div data-anchor="description"><Localized label="站点简介" value={data.description} lines={1} onChange={description => {
-        setShowEmptyCard(true);
-        update({ description });
-        postToCanvas({ type: 'cairn:sync-copy', values: { description: description[locale] ?? '' } });
-      }} /></div>
+      <div className="field" data-anchor="description">
+        <div className="split">
+          <label htmlFor={descriptionId}>介绍</label>
+          <div className="intro-format" role="group" aria-label="介绍格式">
+            {formatButtons.map(([label, title, before, after, placeholder]) => (
+              <Button key={label} className="text-button" title={title} aria-label={title} onMouseDown={event => event.preventDefault()} onClick={() => {
+                const input = descriptionInput.current!;
+                const { value, selectionStart, selectionEnd } = input;
+                const selection = value.slice(selectionStart, selectionEnd);
+                const text = selection || placeholder;
+                const formatted = formatIntroSelection(text, before, after);
+                if (formatted === undefined || formatted === selection) return;
+                updateDescription(`${value.slice(0, selectionStart)}${formatted}${value.slice(selectionEnd)}`);
+                const multiline = /[\r\n]/.test(text);
+                const selectUrl = label === '链接' && !!selection;
+                const start = selectionStart + (multiline ? 0 : before.length) + (selectUrl ? text.length + ']('.length : 0);
+                requestAnimationFrame(() => {
+                  input.focus();
+                  input.setSelectionRange(start, start + (selectUrl ? 'https://'.length : multiline ? formatted.length : text.length));
+                });
+              }}>{label}</Button>
+            ))}
+          </div>
+        </div>
+        <textarea className="auto-textarea" id={descriptionId} ref={descriptionInput} rows={1}
+          value={descriptions[locale] ?? ''} onChange={event => updateDescription(event.target.value)} />
+      </div>
     </div>
 
     <div className="inspector-divider form-stack" data-anchor="hero">
@@ -156,14 +156,6 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
         </div>
       ) : (
         <div className="hero-slots form-stack">
-          {hasAnyHero && <div className="hero-size-row">
-            <span className="field-label">主图尺寸</span>
-            <div className="segmented" role="group" aria-label="主图尺寸">
-              {([['compact', '紧凑'], ['standard', '标准'], ['large', '舒展']] as const).map(([size, label]) => (
-                <button key={size} type="button" aria-pressed={heroSize === size} onClick={() => updateHeroSize(size)}>{label}</button>
-              ))}
-            </div>
-          </div>}
           {(['light', 'dark'] as const).map(mode => {
             const own = hero[mode];
             const other = hero[mode === 'light' ? 'dark' : 'light'];
@@ -287,6 +279,49 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
         }}>新增外链</Button>
       </div>
 
+      <div className="link-group">
+        <h3>主图耳语</h3>
+        {invalid.has('whispers') && <p className="field-error" role="alert">请填写耳语正文，或点移除删除。</p>}
+        {data.whispers.map((value, index) => {
+          const rowId = rows.id('whispers', index);
+          return <div className="whisper-row" key={rowId}>
+            <Localized label="耳语" hideLabel value={value} onChange={val => update({ whispers: data.whispers.map((row, i) => i === index ? val : row) })} />
+            <Button type="button" className="text-button icon-button" aria-label="移除耳语" title="移除耳语"
+              onClick={() => {
+                rows.remove('whispers', index);
+                update({ whispers: data.whispers.filter((_, i) => i !== index) });
+              }}><Trash2 size={17} aria-hidden="true" /></Button>
+          </div>;
+        })}
+        <Button type="button" className="align-start" onClick={() => {
+          rows.add('whispers');
+          update({ whispers: [...data.whispers, {}] });
+        }}>新增耳语</Button>
+      </div>
+    </div>
+
+    <div className="inspector-divider form-stack">
+      <h3>页脚</h3>
+      <div data-anchor="author"><Localized label="页脚署名" placeholder={data.name} value={data.author} onChange={author => {
+        update({ author });
+        postToCanvas({ type: 'cairn:sync-copy', values: { author: author[locale] ?? '' } });
+      }} /></div>
+      <div className="copyright-controls" data-anchor="copyright">
+        <span className="field-label">页脚年份</span>
+        <div className="segmented align-start" role="group" aria-label="页脚年份">
+          <button type="button" aria-pressed={copyrightMode === 'auto'} onClick={() => updateCopyright(undefined)}>自动当年</button>
+          <button type="button" aria-pressed={copyrightMode === 'range'} onClick={() => updateCopyright({ startYear: data.copyright?.startYear ?? new Date().getFullYear() })}>起始至今</button>
+          <button type="button" aria-pressed={copyrightMode === 'hidden'} onClick={() => updateCopyright({ hidden: true })}>隐藏</button>
+        </div>
+        {copyrightMode === 'range' && <div className="copyright-year-input">
+          <TextField label="起始年份" type="number" min={1970} max={9999} value={data.copyright?.startYear ?? ''}
+            onChange={raw => {
+              const parsed = Number(raw);
+              if (Number.isInteger(parsed) && parsed >= 1970 && parsed <= 9999) updateCopyright({ startYear: parsed });
+              else if (!raw) updateCopyright({ startYear: undefined });
+            }} />
+        </div>}
+      </div>
       <div className="link-group" data-anchor="footer">
         <h3>页脚链接</h3>
         {data.footer.map((link, index) => {
@@ -318,25 +353,6 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
         }}>新增页脚链接</Button>
       </div>
 
-      <div className="link-group">
-        <h3>主图耳语</h3>
-        {invalid.has('whispers') && <p className="field-error" role="alert">请填写耳语正文，或点移除删除。</p>}
-        {data.whispers.map((value, index) => {
-          const rowId = rows.id('whispers', index);
-          return <div className="whisper-row" key={rowId}>
-            <Localized label="耳语" hideLabel value={value} onChange={val => update({ whispers: data.whispers.map((row, i) => i === index ? val : row) })} />
-            <Button type="button" className="text-button icon-button" aria-label="移除耳语" title="移除耳语"
-              onClick={() => {
-                rows.remove('whispers', index);
-                update({ whispers: data.whispers.filter((_, i) => i !== index) });
-              }}><Trash2 size={17} aria-hidden="true" /></Button>
-          </div>;
-        })}
-        <Button type="button" className="align-start" onClick={() => {
-          rows.add('whispers');
-          update({ whispers: [...data.whispers, {}] });
-        }}>新增耳语</Button>
-      </div>
     </div>
   </section>;
 }

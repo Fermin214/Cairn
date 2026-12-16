@@ -23,3 +23,54 @@ jobs:
       - run: npm run build
       - run: npm exec -- cf deploy ./site/dist --profile cairn --dry-run
       - run: npm run build:studio
+
+  dsh-plugin:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/dsh-plugin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.2'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/dsh-plugin/package-lock.json
+      - run: npm ci
+        working-directory: .
+      - run: npm ci
+      - run: npm run build
+      - run: npm run check
+      - run: npm test
+      - run: npm pack --dry-run
+
+  windows-smoke:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: Cairn 冒烟
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Cairn 冒烟
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.2'
+          cache: npm
+          cache-dependency-path: Cairn 冒烟/package-lock.json
+      - run: npm ci
+      - run: node studio/start.ts --help
+      - name: Check CLI JSON output
+        run: |
+          node -e "
+            const { execFileSync } = require('node:child_process');
+            for (const command of ['doctor', 'describe']) {
+              const output = execFileSync(process.execPath, ['studio/start.ts', command, '--json'], { encoding: 'utf8' });
+              const result = JSON.parse(output);
+              if (command === 'doctor' && result.site?.configReadable !== true) {
+                throw new Error('doctor could not read the example site configuration');
+              }
+            }
+          "

@@ -25,3 +25,19 @@ const years = Map.groupBy(content.articles, post => post.date.slice(0, 4));
   </section>)}
   <EmptyState message={t.emptyListMsg} reset={content.articles.length ? t.emptyListReset : undefined} />
 </div>
+<script>
+  import { rememberReturnPosition, restoreReturnPosition } from '../lib/return-position.ts';
+
+  const writing = document.querySelector<HTMLElement>('[data-filters]')!;
+  writing.addEventListener('click', event => {
+    if (!(event.target instanceof Element) || !event.target.closest('.post-row[href]')) return;
+    const category = writing.querySelector<HTMLElement>('.filter-pill[aria-pressed="true"]')?.dataset.filter;
+    rememberReturnPosition(event, category);
+  });
+  document.addEventListener('DOMContentLoaded', () => {
+    void restoreReturnPosition(category => {
+      const filters = writing.querySelectorAll<HTMLButtonElement>('.filter-pill');
+      [...filters].find(button => button.dataset.filter === category)?.click();
+    });
+  });
+</script>

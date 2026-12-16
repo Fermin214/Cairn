@@ -2,7 +2,8 @@ import { SLUG_PATTERN } from '@cairn/shared/sections';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { imageFilePath, localImageReferencePath, markdownReferences, splitMarkdown, videoFilePath } from '@cairn/shared/markdown';
+import { imageFilePath, localImageReferencePath, markdownReferences, obsidianAttachmentReference, obsidianCoverTarget,
+  parseMarkdownFile, splitMarkdown, videoFilePath } from '@cairn/shared/markdown';
 import type { AlbumCategory } from '@cairn/shared';
 import type { LocalSettings, ObsidianImageMatch, ObsidianScan, ObsidianScanRow } from '../../contracts.ts';
 import { api } from '../api.ts';
@@ -43,7 +44,7 @@ function upload(files: LocalFile[]) {
   return body;
 }
 
-async function selectedFiles(files: LocalFile[], selected: string[]) {
+export async function selectedFiles(files: LocalFile[], selected: string[]) {
   const wanted = new Set(selected);
   const notes = files.filter(({ path }) => wanted.has(path));
   const root = files[0]?.path.split('/')[0];
@@ -51,12 +52,17 @@ async function selectedFiles(files: LocalFile[], selected: string[]) {
   const exact = new Set<string>();
   const names = new Set<string>();
   for (const { file, path } of notes) {
-    for (const ref of markdownReferences(splitMarkdown(await file.text()).markdownText)) {
-      if (ref.kind !== 'image') continue;
-      const nearby = localImageReferencePath(ref.target, path);
+    const text = await file.text();
+    const targets = markdownReferences(splitMarkdown(text).markdownText).filter(obsidianAttachmentReference).map(ref => ref.target);
+    try {
+      const cover = obsidianCoverTarget(parseMarkdownFile(text).fields.cover);
+      if (cover) targets.push(cover);
+    } catch {}
+    for (const target of targets) {
+      const nearby = localImageReferencePath(target, path.slice(common));
       if (!nearby) continue;
-      exact.add(nearby.toLowerCase());
-      const image = localImageReferencePath(ref.target)?.toLowerCase();
+      exact.add(`${path.slice(0, common)}${nearby}`.toLowerCase());
+      const image = localImageReferencePath(target)?.toLowerCase();
       if (!image) continue;
       exact.add(image);
       if (!image.includes('/')) names.add(image);
@@ -64,7 +70,7 @@ async function selectedFiles(files: LocalFile[], selected: string[]) {
   }
   return files.filter(({ path }) => {
     if (wanted.has(path)) return true;
-    if (!imageFilePath(path) && !videoFilePath(path)) return false;
+    if (path.split('/').at(-1)!.includes('.') && !imageFilePath(path) && !videoFilePath(path)) return false;
     const lower = path.toLowerCase();
     return exact.has(lower) || exact.has(lower.slice(common)) || names.has(lower.split('/').at(-1)!);
   });
@@ -155,7 +161,7 @@ export function useObsidianImport(categories: AlbumCategory[], imported: (ids: s
     const notes = incoming.filter(({ path }) => notePath(path));
     if (!notes.length) { setError('请选择 Markdown 文件'); return; }
     if (incoming.some(({ path }) => path.includes('/'))) { setFiles(incoming); return; }
-    await scanFiles(upload(incoming.filter(({ path }) => notePath(path) || imageFilePath(path) || videoFilePath(path))));
+    await scanFiles(selectedFiles(incoming, notes.map(({ path }) => path)).then(upload));
   }
   const sources = <div className="actions">
     <Button disabled={busy} onClick={() => input.current?.click()}>选择本机文件</Button>

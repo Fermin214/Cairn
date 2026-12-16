@@ -2,7 +2,7 @@ import { themeSchema, themeCss, safeThemeCss } from './theme.ts';
 import { sectionVisibility } from './schemas.ts';
 import type { Section } from './sections.ts';
 import { writingPages } from './sections.ts';
-import { parseContent, resolveMedia, resolveTranslation } from './content.ts';
+import { compareGames, parseContent, resolveMedia, resolveTranslation } from './content.ts';
 import type { DraftEntry, SiteContent } from './content.ts';
 import { copyFileSync, existsSync, linkSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -258,7 +258,7 @@ export function loadContent(directory = contentDirectory(), { draft, preview = f
   };
   return {
     appearance, directory, site, about, now: visibleNow, articles: articleDocuments.map(articleView).sort(byDate),
-    games: visibleGames.sort((a, b) => b.year - a.year || byOrder(a, b)),
+    games: visibleGames.sort(compareGames),
     gallery: albumDocuments.map(albumView).sort(byOrder),
     draftArticle: draftArticleDocument && articleView(draftArticleDocument), draftAlbum: draftAlbumDocument && albumView(draftAlbumDocument),
     notes: publicNotes, projects, media: publicMedia, assetPaths, draftAssetPaths,

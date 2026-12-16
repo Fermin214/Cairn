@@ -18,8 +18,9 @@ import { CloudflareAuthorization } from './cloudflare.ts';
 import type { CloudflareAccount } from '../contracts.ts';
 import { hasActivePublishLock, StudioError } from './fs-utils.ts';
 import { privateDirectory } from './local-settings.ts';
-import { hasFfmpeg } from './media.ts';
+import { hasFfmpeg } from './ffmpeg.ts';
 import type { ImportFile } from './migration.ts';
+import { PublishCheckError, summarizePublishPlan } from './publish.ts';
 import { validationMessage } from './validation.ts';
 import { initializeWorkspace, inspectWorkspace, pickDirectory, saveWorkspaceDirectory, switchInput, workspaceInput } from './workspace.ts';
 
@@ -51,7 +52,7 @@ async function* mediaUploads(request: FastifyRequest) {
 }
 
 export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'> & {
-  directory: string; clientDirectory?: string; envFile?: string; localOwner?: Connection['owner']; ffmpeg?: boolean;
+  directory: string; clientDirectory?: string; envFile?: string; ffmpeg?: boolean;
   accounts?: () => Promise<CloudflareAccount[]>; authorize?: ConstructorParameters<typeof CloudflareAuthorization>[1];
 }) {
   const accounts = options.accounts ?? (() => core.cloudflare.listAccounts());
@@ -67,8 +68,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   let core = makeCore(options.directory);
   let connection: Connection | undefined;
   let stopWatching: (() => void) | undefined;
-  let warmup: NodeJS.Timeout | undefined;
-  let warmedAccounts: Promise<CloudflareAccount[]> | undefined;
+  let shutdownCleanup: Promise<void> | undefined;
 
   function broadcast(change: Omit<WorkspaceEvent, 'workspaceId' | 'at' | 'version'>) {
     const event: WorkspaceEvent = { ...change, workspaceId: core.workspaceId, at: Date.now(), version: core.store.version };
@@ -111,7 +111,19 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
     connection = undefined;
   }
 
+  function releaseWorkspace() {
+    stopWatching?.();
+    for (const client of eventClients) client.end();
+    unbind();
+  }
+
+  async function closeWorkspace() {
+    await authorization.stop();
+    await core.close();
+  }
+
   app.addHook('onRequest', async request => {
+    if (shutdownCleanup) throw new StudioError(503, 'Cairn 正在关闭');
     const host = request.headers.host ?? '';
     if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host)) throw new StudioError(403, '工作台仅供本机访问');
     if (!request.url.startsWith('/api/')) return;
@@ -132,19 +144,14 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
     }
   });
   app.addHook('onListen', async () => { stopWatching = mountWorkspace(); bind(); });
-  app.addHook('preClose', async () => { stopWatching?.(); for (const client of eventClients) client.end(); unbind(); });
-  app.addHook('onReady', async () => {
-    warmup = setTimeout(() => {
-      warmedAccounts = accounts();
-      void warmedAccounts.catch(() => {});
-    }, 500).unref();
-  });
-  app.addHook('onClose', async () => { clearTimeout(warmup); await authorization.stop(); await core.close(); });
+  app.addHook('preClose', async () => { if (!shutdownCleanup) releaseWorkspace(); });
+  app.addHook('onClose', async () => { await (shutdownCleanup ?? closeWorkspace()); });
   app.setErrorHandler((error, _request, reply) => {
     const message = validationMessage(error, core.store.root);
     if (message) return reply.code(400).send({ message });
     return reply.code((error as { statusCode?: number }).statusCode ?? 500)
-      .send({ message: error instanceof Error ? error.message : '操作失败', code: error instanceof StudioError ? error.code : undefined });
+      .send({ message: error instanceof Error ? error.message : '操作失败', code: error instanceof StudioError ? error.code : undefined,
+        ...(error instanceof PublishCheckError && { plan: error.plan }) });
   });
   await app.register(multipart, { limits: { fileSize: 256 * 1024 * 1024, files: 1000 } });
   const assistant = { config: { assistant: true } };
@@ -168,13 +175,18 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   });
   app.get('/api/connection', assistant, () => ({ id: core.workspaceId, name: core.store.site().name }));
   app.post('/api/end-session', assistant, request => core.endSession(sessionSchema.parse((request.body as { session?: string })?.session)));
-  app.post('/api/shutdown', assistant, (request, reply) => {
+  app.post('/api/shutdown', assistant, async (request, reply) => {
     if (!request.headers.authorization || connection?.owner === 'studio') throw new StudioError(403, '请从工作台关闭此进程');
     const shutdown = !core.sessions.size && !windows.size && !core.isPublishing;
-    if (shutdown) reply.raw.once('finish', () => void app.close());
+    if (shutdown) {
+      reply.raw.once('finish', () => void app.close().catch(error => app.log.error(error)));
+      releaseWorkspace();
+      await (shutdownCleanup = closeWorkspace());
+    }
     return { shutdown };
   });
   app.get('/api/status', assistant, () => core.status());
+  app.get('/api/validate', assistant, () => core.validate());
   app.get('/api/target', assistant, request => core.readTarget(JSON.parse(z.object({ target: z.string() }).parse(request.query).target)));
   app.get('/api/overview/pulse', () => core.pulse());
   app.get<{ Params: { kind: string } }>('/api/entities/:kind', assistant, request => core.list(request.params.kind));
@@ -182,6 +194,10 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.put<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key', assistant, request => core.save(request.params.kind, request.params.key, request.body));
   app.post<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key/rename', assistant, request => core.rename(request.params.kind, request.params.key, request.body));
   app.patch('/api/home', assistant, request => core.saveHome(request.body));
+  app.post('/api/site/update', assistant, request => core.updateSite(request.body));
+  app.post('/api/now/add', assistant, request => core.addNow(request.body));
+  app.post('/api/games/add', assistant, request => core.writeGames('add', request.body));
+  app.post('/api/games/update', assistant, request => core.writeGames('update', request.body));
   app.delete<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key', assistant, request => core.delete(request.params.kind, request.params.key));
   app.put<{ Params: { kind: string } }>('/api/order/:kind', assistant, request => core.reorder(request.params.kind, request.body));
   app.get('/api/media/referenced', assistant, () => core.referencedMedia());
@@ -190,19 +206,22 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.get('/api/media/remote', () => core.remoteMedia());
   app.delete('/api/media/remote', request => core.deleteRemoteMedia(request.body));
   app.post('/api/media/import', assistant, request => request.isMultipart() ? core.importMedia(mediaUploads(request)) : core.importMediaFile(request.body));
+  app.post('/api/media/import-batch', assistant, request => core.importMediaBatch(request.body));
   app.get('/api/obsidian/paths', assistant, () => core.notePaths());
   app.post('/api/obsidian/scan', assistant, async request => {
     if (!request.isMultipart()) return core.scanNotes(request.body);
     const files: ImportFile[] = [];
     const paths: string[] = [];
+    const ambiguousNames: string[] = [];
     let directoryUpload = false;
     for await (const part of request.parts()) {
       if (part.type === 'file') files.push({ name: uploadedName(part.filename), bytes: await part.toBuffer() });
       else if (part.fieldname === 'path' && typeof part.value === 'string') paths.push(part.value);
+      else if (part.fieldname === 'ambiguousName' && typeof part.value === 'string') ambiguousNames.push(part.value);
       else if (part.fieldname === 'source' && part.value === 'directory') directoryUpload = true;
     }
     if (!directoryUpload && !files.length) throw new StudioError(400, '请选择文件');
-    return core.scanNotes(directoryUpload ? { paths } : undefined, files);
+    return core.scanNotes(directoryUpload ? { paths, ambiguousNames } : undefined, files);
   });
   app.post('/api/obsidian/attachments', assistant, async request => core.noteAttachments(request.query, await uploaded(request)));
   app.post('/api/obsidian/apply', assistant, request => core.applyNotes(request.body));
@@ -222,7 +241,12 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.get('/api/appearance', assistant, () => core.appearance());
   app.patch('/api/appearance', assistant, request => core.patchAppearance(request.body));
   app.post('/api/appearance/sample', assistant, request => core.sampleColors(request.body));
-  app.post('/api/publish/plan', assistant, request => core.publishPlan(request.body));
+  app.post('/api/publish/plan', assistant, request => {
+    const { full, ...target } = z.looseObject({ full: z.boolean().optional() }).parse(request.body ?? {});
+    const plan = core.publishPlan(Object.keys(target).length ? target : undefined);
+    return full === false ? summarizePublishPlan(plan) : plan;
+  });
+  app.post('/api/publish/confirm', request => core.preparePublish(request.body));
   app.get('/api/publish/status', () => core.publishProgress ?? null);
   app.get<{ Params: { id: string } }>('/api/publish/log/:id', request => core.publishLog(request.params.id));
   app.post('/api/publish', request => core.publish(request.body, error => app.log.error(error)));
@@ -240,14 +264,8 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
     const image = core.noteImage(request.query);
     return reply.type(lookup(image.name) ?? 'application/octet-stream').send(image.bytes);
   });
-  app.get('/api/cloudflare/accounts', () => {
-    const result = warmedAccounts ?? accounts();
-    warmedAccounts = undefined;
-    return result;
-  });
+  app.get('/api/cloudflare/accounts', () => accounts());
   app.post('/api/cloudflare/login', request => {
-    clearTimeout(warmup);
-    warmedAccounts = undefined;
     const { mode } = z.object({ mode: z.enum(['browser', 'device']).default('browser') }).parse(request.body ?? {});
     return authorization.start(mode);
   });
@@ -259,7 +277,12 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   });
   app.delete('/api/preview', assistant, request => {
     const session = z.object({ session: sessionSchema.optional() }).parse(request.body ?? {}).session;
-    if (request.headers.authorization && windows.size) throw new StudioError(409, '工作台窗口仍在使用');
+    if (request.headers.authorization) {
+      if (!session) throw new StudioError(400, '请指定要关闭的预览会话');
+      core.endSession(session);
+      if (windows.size) return { stopped: false, message: '工作台窗口仍在使用预览，已关闭当前会话' };
+      if (core.sessions.size) return { stopped: false, message: '其他会话仍在使用预览，已关闭当前会话' };
+    }
     return core.stopPreview(session);
   });
   app.get('/api/selection', assistant, request => core.selection(z.object({ session: sessionSchema.default('local') }).parse(request.query).session));

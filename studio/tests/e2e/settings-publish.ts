@@ -138,7 +138,7 @@ export function settingsPublish(browser: Browser) {
 
     const saveSite = () => observe(page.waitForResponse(response => response.url().endsWith('/api/settings/site') &&
       response.request().method() === 'PATCH' && response.ok()));
-    const domain = field(page, '自定义域名（选填）');
+    const domain = field(page, '站点公开网址（选填）');
     assert.match(await domain.getAttribute('placeholder') ?? '', /Cloudflare 默认地址/);
     const domainSaved = saveSite();
     await domain.fill('');
@@ -191,7 +191,7 @@ export function settingsPublish(browser: Browser) {
     await button(syncDialog, '更改发布目标').click();
     await field(syncDialog, 'Worker 名称').fill('fixture-overwrite');
     const [planResponse] = await Promise.all([
-      page.waitForResponse(response => response.url().endsWith('/api/publish/plan') && response.ok()),
+      page.waitForResponse(response => response.url().endsWith('/api/publish/confirm') && response.ok()),
       button(syncDialog, '查看变更').click(),
     ]);
     const plan = await planResponse.json();
@@ -207,7 +207,7 @@ export function settingsPublish(browser: Browser) {
       await page.getByRole('dialog', { name: '正在发布' }).waitFor();
       const source = await Promise.race([build, publication.then(async response => { throw new Error(`发布未进入构建阶段：${await response.text()}`); })]);
       const duplicate = await app.inject({ method: 'POST', url: '/api/publish', headers: sameOrigin,
-        payload: { ...plan.target, expectedDigest: plan.contentDigest, confirmOverwrite: true } });
+        payload: { ...plan.target, expectedDigest: plan.contentDigest, expectedConfirmation: plan.verification.confirmation, confirmOverwrite: true } });
       assert.equal(duplicate.statusCode, 409, duplicate.body);
       const switchWorkspace = await app.inject({ method: 'POST', url: '/api/workspace/switch', headers: sameOrigin,
         payload: { directory: join(temp, '另一个 内容站') } });
@@ -270,7 +270,7 @@ export function settingsPublish(browser: Browser) {
     await mobile.keyboard.press('Escape');
     await view(mobile, 'settings');
     await field(mobile, '文章显示名').waitFor();
-    assert.equal(await field(mobile, '自定义域名（选填）').getAttribute('placeholder'), `留空则使用 ${url}`);
+    assert.equal(await field(mobile, '站点公开网址（选填）').getAttribute('placeholder'), `留空则使用 ${url}`);
     await capture(mobile, '390-settings');
     await atomicWriteFile(projectEnglish, originalEnglish);
     await view(mobile, 'overview');

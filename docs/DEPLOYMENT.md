@@ -1,39 +1,28 @@
 # Cairn 建站与部署
 
-这份指南既供个人照步骤操作，也供 AI 助手作为安装、建站与发布的标准依据。
-
-Cairn 采用**程序与内容分离**的结构：
-
-- **程序目录（`Cairn`）**：存放网站模板、静态渲染引擎与本地工作台，升级程序时只更新这里。
-- **内容目录（例如 `D:\Sites\松间`）**：存放你的文章、照片、游戏记录、动态和站点配置（全部是普通 Markdown、JSON 和媒体文件）。可以只保存在本机，也可以放进你自己的私有 GitHub 仓库做备份或远端部署。
+程序和站点分别放在两个目录。例如把程序放在 `D:\Apps\Cairn`，站点放在 `D:\Sites\松间`。内容目录保存文稿、媒体、站点配置和自定义样式，可以单独备份，换机或升级后直接打开。
 
 ## 1. 安装与启动（Windows 为例）
 
-1. 安装 [Node.js 24 LTS](https://nodejs.org/)，安装完成后重新打开 PowerShell。
-2. 获取 Cairn 源码：用 `git clone https://github.com/Fermin214/Cairn.git`，或下载固定版本源码包解压到可写目录（例如 `D:\Apps\Cairn`）。
-3. 进入程序目录安装依赖，并注册全局 `cairn` 命令：
+1. 安装 [Node.js](https://nodejs.org/) 24 LTS（24.22.0 及以上），安装完成后重新打开 PowerShell。
+2. 在仓库点「Code → Download ZIP」下载源码，解压到可写目录。要固定版本，可以在 Releases 下载相应标签的源码 ZIP，或用 Git 检出指定提交。
+3. 在解压目录打开终端，安装依赖并启动工作台。
 
 ```powershell
-cd D:\Apps\Cairn
 npm ci
-npm link
+npm run studio
 ```
 
-4. 注册完成后，以后无论在哪个文件夹打开 PowerShell，直接输入一个词回车即可启动工作台并自动打开浏览器（首次启动会自动编译站点引擎和工作台）：
+首次启动会编译站点引擎和工作台，再打开浏览器。想在任意目录用 `cairn` 启动工作台或运行子命令，可在程序目录运行一次 `npm link`。下文用 `cairn` 示范命令。没注册全局命令时，在程序目录用 `node studio/start.ts` 加相同参数。
 
-```powershell
-cairn
-```
-
-- **不想注册全局命令（或由 AI 助手在程序目录内调用）**：启动工作台改用 `npm run studio`；执行下方各类 CLI 子命令时，在程序目录改用 `node studio/start.ts <子命令>`（或 `npm run -s studio -- <子命令>`，配合 `--json` 时可确保 stdout 只有纯净 JSON）。
-- **FFmpeg（可选）**：仅在工作台需要上传短视频时安装。Windows 可运行 `winget install Gyan.FFmpeg`，装完重开终端生效。
+需要导入或上传视频时再安装 FFmpeg。Windows 可运行 `winget install Gyan.FFmpeg`，装完重开终端。
 
 ## 2. 建站与本机预览
 
 ### 方式 A：通过工作台界面
 
-1. 运行 `cairn` 打开工作台，点概览里的「选择内容文件夹」（如果已打开个人站点，之后可在「设置 → 本机路径」切换）。
-2. 选择一个空文件夹并填写站名，即可立即预览空站名片；公开网址可等准备上线前再补填。已经存在 `site.json` 的目录可直接打开。
+1. 打开工作台，点概览里的「选择内容文件夹」。已打开个人站点时，可在「设置 → 本机路径」切换。
+2. 选择程序目录之外的空文件夹并填写站名，即可预览空站。有 `site.json` 的目录可直接打开。首次发布可使用 Cloudflare 的默认网址。
 
 ### 方式 B：通过终端或 AI 助手 CLI
 
@@ -48,36 +37,38 @@ cairn preview
 - 下次直接输入 `cairn` 会自动打开最近使用的站点。
 - 关闭终端启动的预览：`cairn preview --stop`。
 
-> **给 AI 助手的约定**：涉及建站、读写内容、点选引用、偏好维护或查看发布清单时，先阅读 [skills/cairn/SKILL.md](../skills/cairn/SKILL.md)。完整子命令与参数见 `node studio/start.ts --help`，机器调用建议显式传入 `--dir <内容目录> --json`。
+Agent 从 [Cairn Skill](../skills/cairn/SKILL.md) 开始。在程序目录用 `node studio/start.ts doctor --json` 自检，再用 `node studio/start.ts describe --json` 和 `node studio/start.ts describe <主题> --json` 查操作参数。涉及具体站点时传入 `--dir <内容目录>`。
 
 ## 3. 发布上线到 Cloudflare
 
-Cairn 支持两种上线路线。**同一个 Cloudflare Worker 只选其中一路**，不要交替混用。
+Cairn 可从本机直发，也可通过私有内容仓部署。同一个 Worker 选定一种方式持续更新。
 
 ### 路线 A（推荐）：从工作台或终端直发 Cloudflare
 
-Cairn 内置锁定的 `cf` 1.1.0 完成 Cloudflare 登录，并通过 Cloudflare API 直接上传静态资源（授权存放在独立的 `cairn` 登录档案，不依赖环境变量中的 API Token）。
+Cairn 通过浏览器或设备码授权，将授权保存在本机的 `cairn` 登录档案。新 Cloudflare 账号需先在控制台的 Workers & Pages 开通 `workers.dev` 子域。
 
-1. **连接账号**：在工作台概览打开「发布」连接 Cloudflare（浏览器回调不可用时可切设备码），或在交互终端运行 `cairn publish login`。
-2. **填写目标**：填写站点标识（仅限小写英文字母、数字和 `-`，对应 Cloudflare Worker 名称）。「自定义域名（选填）」留空时，Cairn 会按账号补齐 `workers.dev` 地址；新账号需先到 Cloudflare 控制台 **Compute → Workers & Pages** 开通子域，再返回重试。
-3. **核对并发布**：稿件默认纳入发布，暂缓上线或需要撤下时标为草稿。在概览里核对全站变更清单后确认发布。首次发布、更换目标或线上版本已被其他工具改动过时，需要再次确认覆盖 Worker。
-4. **发布回执**：发布成功后，Cairn 会在内容目录写入 `.cairn/publication.json`，用于下次计算变更、识别 Cloudflare 分配的默认地址，以及保护仍在线上使用的 R2 媒体。
+#### 从工作台概览发布
 
-也可以在交互终端直接查看清单并发布：
+1. 点「发布」，选择「连接 Cloudflare」，在浏览器完成授权。回调不可用时选「使用设备码」，打开授权页面并输入弹窗显示的代码。
+2. 选择「Cloudflare 账号」，填写「Worker 名称」，点「查看变更」。Worker 名称用小写英文字母、数字和连字符。已有发布目标时，用「更改发布目标」切换账号或 Worker。
+3. 核对目标、网址及新增、更新和撤下的内容，修正预检列出的缺项。核验提示将覆盖已有 Worker 时，先勾选确认。最后点「确认发布」。草稿不随站上线。
 
-```powershell
-cairn publish plan
-cairn publish run
-```
+#### 从交互终端发布
 
-首次发布可加 `--worker my-cairn-site` 指定 Worker，多账号可加 `--account` 指定账号。如需单独在本地验证构建与部署配置：
+1. 运行 `cairn publish login`，在浏览器授权。要用设备码时运行 `cairn publish login --device`，打开命令提示的网址并输入设备码。
+2. 可先运行 `cairn publish plan` 离线查看摘要，用 `cairn publish plan --full` 查看所有明细。
+3. 运行 `cairn publish run`。首次可加 `--worker my-cairn-site`，用 `--account "账号名"` 或账号 ID 指定或切换目标账号。核对线上状态和变更后输入 `y` 确认新建或更新。终端提示将替换已有 Worker 时，输入 Worker 名称确认。
+
+如果目标账号不在当前授权的账号列表中，在浏览器切换到有权限的 Cloudflare 登录用户，再运行 `cairn publish login` 重新授权。也可以用 `--device`，在登录了正确用户的浏览器中完成授权，再回到工作台重新打开发布窗口。
+
+发布成功后，内容目录的 `.cairn/publication.json` 记录部署目标、版本和网址，供下次计算变更及判断线上仍在使用的 R2 媒体。
+
+可在程序目录执行 dry run 验证构建和部署配置。如果「站点公开网址（选填）」留空，先在当前 PowerShell 设置 `$env:CAIRN_SITE_URL = 'https://my-cairn-site.my-team.workers.dev'`，将示例替换为发布回执中的完整网址。
 
 ```powershell
 npm run build
 npm exec -- cf deploy ./site/dist --profile cairn --dry-run
 ```
-
-**运行时说明**：
 
 - 本机预览自动屏蔽 Umami 与 Artalk 请求；尚未上传到 R2 的媒体由本机临时提供，正式发布产物保留公开媒体地址。
 - Cloudflare 静态资源直传单文件上限为 **25 MiB**，超过时请换用更小文件或开启 R2 托管。
@@ -141,29 +132,30 @@ jobs:
 
 部署前确认 `site.json` 里的 `url` 与最终访问地址一致，把暂不公开的稿件标为草稿。随后在 Actions 页面手动触发工作流，或将核对后的内容推到 `publish` 分支。
 
-#### 绑定自定义域名
+### 绑定自有域名
 
-在 Cloudflare 控制台进入 **Workers & Pages → 目标 Worker → Settings → Domains & Routes → Add → Custom domain** 绑定域名，随后更新 `site.json` 中的网址并重新部署一次，确保页面链接、RSS 与 Sitemap 一致。
+1. 首次从工作台或 CLI 发布时，留空设置里的「站点公开网址（选填）」。发布成功后，在浏览器打开回执中的 `workers.dev` 网址。
+2. 在 Cloudflare 控制台打开目标 Worker，依次进入 **Settings → Domains & Routes → Add → Custom Domain**，输入域名并点 **Add Custom Domain**。域名需属于该 Cloudflare 账号下已启用的站点。详见 [Cloudflare 域名绑定说明](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)。
+3. 回到工作台设置，在「站点公开网址（选填）」填入完整网址（含 `https://`），重新发布。私有内容仓也可直接更新 `site.json` 的 `url`，再用原工作流部署。这个网址用于生成公开链接、RSS、站点地图和本机发布回执。填写网址本身不会创建 DNS 绑定。
+4. 分别确认部署成功和自有域名可访问。先看工作台、CLI 或工作流的部署结果，再用浏览器打开自有域名。
 
-## 4. 私有备份与换机恢复
+## 4. 备份、换机与升级
 
-用私有 Git 仓库或网盘备份你的内容目录即可。主题外观、文稿与本机媒体都在其中；`.cairn/` 还保存个人偏好、发布回执和本机设置，里面可能包含本地凭据，请勿公开分享。
+备份整个内容目录，包括媒体、自定义主题和隐藏目录 `.cairn/`。`.cairn/` 保存个人偏好、发布回执和本机设置，可能含有凭据。使用私有备份。
 
-换电脑或重装系统后的恢复步骤：
-
-1. 在新电脑安装 Node 24 LTS，获取 Cairn 程序仓并执行 `npm ci && npm link`（或 `npm run build:studio`）。
-2. 恢复备份的内容目录，运行 `cairn` 启动工作台并打开该目录。
-3. 运行 `cairn publish login`（或在工作台「发布」里重新连接 Cloudflare），在工作台「设置」页补回 R2 密钥、翻译密钥或 Moerise 令牌。
+- **换机或搬迁目录**　在新位置按安装步骤准备程序，复制内容目录后打开工作台，选择恢复后的目录。换机后重新授权 Cloudflare。Obsidian 等本机路径变化时，在设置页更新路径。可选服务需要时补回凭据。
+- **升级程序**　获取新版源码，在新程序目录运行 `npm ci`。原来使用全局 `cairn` 命令时，在新版目录重新运行 `npm link`。启动新版，选择原内容目录，核对站名并打开本机预览。
 
 ## 5. 内容目录结构与无 AI 运行
 
 Cairn 内容目录采用标准扁平与 Page Bundle 结构，方便直接用编辑器或 AI 助手读写：
 
-- `site.json`：站点基本设置、首页区块、主题外观与主图配置（主图仅保存 `mediaId` 及焦点坐标 `x`/`y`）。
+- `site.json` 保存站点基本设置、首页区块和主图配置。首页双语介绍用 `description`，按换行分段，支持 `**加粗**`、`~~删除线~~` 和 `[文字](链接)`。
 - `now.json`：首页近况条目及其关联的文章或游戏。
-- `games/` 与 `notes/`：游戏档案（短评 `note` 为选填）与日常动态条目。
+- `games/` 与 `notes/`：游戏档案与日常动态。游戏的感想 `note` 和游玩日期 `playedAt` 均可选填。
 - `articles/`、`gallery/`、`pages/`：Page Bundle 结构。每篇目录内 `index.md` 存主稿与 YAML 元数据，`index.en.md` 存英文译稿。省略 `status` 默认按已发布处理，显式设置 `status: draft` 暂缓发布。
 - `assets/` 与 `media/`：分别存放媒体文件与元数据，正文统一使用 `../../assets/<文件名>` 引用站内媒体。
+- `theme.json` 与 `theme.css`：自定义主题设置与样式，可随内容目录备份和迁移。
 - `.cairn/`：存放个人偏好（`preferences.md`，含视觉审美 / 写作口吻 / 翻译 / 禁忌四段）、发布回执与本机设置，仅供本机使用，不进入公开站点产物。
 
 即使不配置翻译密钥、不安装 DSH 插件、不使用 AI 助手或 Git，也可以在工作台独立完成全部写作、外观调整、偏好编辑与发布。

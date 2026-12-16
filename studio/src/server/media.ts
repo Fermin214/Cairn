@@ -1,9 +1,7 @@
-import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
-import { promisify } from 'node:util';
 import { DeleteObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { contentAssetPath } from '@cairn/shared/node';
 import type { Media } from '@cairn/shared';
@@ -11,15 +9,21 @@ import exifr from 'exifr';
 import sharp from 'sharp';
 import type { LocalSettings, RemoteMedia } from '../contracts.ts';
 import { hash, readJson, StudioError, withEditLock, withPublishLock, writeJson } from './fs-utils.ts';
+import { runFile } from './ffmpeg.ts';
 import { publishedMediaUsage } from './receipt.ts';
 import type { ContentStore } from './store.ts';
 
-export const runFile = promisify(execFile);
 const opticalFields = ['FocalLength', 'FNumber', 'ExposureTime', 'ISO'];
+const videoBrands = ['isom', 'mp41', 'mp42', 'M4V ', 'qt  '];
 
-export async function hasFfmpeg(run = runFile) {
-  try { await run('ffmpeg', ['-version']); return true; }
-  catch { return false; }
+export function videoExtension(name: string, header?: Buffer) {
+  const ext = extname(name).toLowerCase();
+  if (['.mp4', '.mov', '.webm'].includes(ext)) return ext;
+  if (ext || !header || header.length < 4) return;
+  if (header.readUInt32BE(0) === 0x1a45dfa3) return '.webm';
+  if (header.length < 12 || header.toString('latin1', 4, 8) !== 'ftyp') return;
+  const brand = header.toString('latin1', 8, 12);
+  if (videoBrands.includes(brand)) return brand === 'qt  ' ? '.mov' : '.mp4';
 }
 
 export function r2Client(config: NonNullable<LocalSettings['r2']>) {
@@ -46,10 +50,10 @@ export class MediaLibrary {
 
   private save(bytes: Buffer, extension: string, fields: { width: number; height: number; exif?: string } & (
     { kind: 'image' | 'gif' } | { kind: 'video'; duration: number; posterMediaId: string }
-  )) {
+  ), onReuse?: () => void) {
     const digest = hash(bytes);
     const existing = this.store.list('media').find(entry => entry.data.hash === digest);
-    if (existing) return existing;
+    if (existing) { onReuse?.(); return existing; }
     const id = `media-${digest.slice(0, 24)}`;
     const file = `${id}.${extension}`;
     const directory = this.store.path('assets');
@@ -73,13 +77,13 @@ export class MediaLibrary {
       .webp({ quality: 82 }).toBuffer({ resolveWithObject: true })
       .catch(() => { throw new StudioError(400, '无法读取图片'); });
     const { pageHeight, height, width } = await sharp(data, { animated }).metadata();
-    return () => this.save(data, 'webp', { kind: animated ? 'gif' : 'image', width: width ?? info.width,
-      height: pageHeight ?? height ?? info.height, exif: exif || undefined });
+    return (onReuse?: () => void) => this.save(data, 'webp', { kind: animated ? 'gif' : 'image', width: width ?? info.width,
+      height: pageHeight ?? height ?? info.height, exif: exif || undefined }, onReuse);
   }
 
   async prepareImport(bytes: Buffer, name: string) {
-    const ext = extname(name).toLowerCase();
-    if (!['.mp4', '.mov', '.webm'].includes(ext)) return this.prepareImage(bytes);
+    const ext = videoExtension(name, bytes);
+    if (!ext) return this.prepareImage(bytes);
     if (!this.ffmpeg) throw new StudioError(400, '视频需要 FFmpeg。可运行 winget install Gyan.FFmpeg，安装后重启工作台。');
     const directory = await mkdtemp(join(tmpdir(), 'cairn-media-'));
     try {
@@ -99,8 +103,8 @@ export class MediaLibrary {
       await run('ffmpeg', ['-nostdin', '-i', video, '-frames:v', '1', frame]);
       const savePoster = await this.prepareImage(await readFile(frame));
       const videoBytes = await readFile(video);
-      return () => this.save(videoBytes, 'mp4', { kind: 'video', width: size.width, height: size.height,
-        duration: Number(format.duration), posterMediaId: savePoster().data.id });
+      return (onReuse?: () => void) => this.save(videoBytes, 'mp4', { kind: 'video', width: size.width, height: size.height,
+        duration: Number(format.duration), posterMediaId: savePoster().data.id }, onReuse);
     } finally { await rm(directory, { recursive: true, force: true }); }
   }
 

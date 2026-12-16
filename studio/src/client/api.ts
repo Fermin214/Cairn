@@ -1,4 +1,4 @@
-import type { Entry, Kind, MediaImportResult, SaveEntry, WorkspaceEvent, WorkspaceSwitchInput } from '../contracts.ts';
+import type { Entry, Kind, MediaImportResult, PublicationPlan, SaveEntry, WorkspaceEvent, WorkspaceSwitchInput } from '../contracts.ts';
 import { workspaceHeader } from '../contracts.ts';
 
 let workspaceId: string | undefined;
@@ -34,7 +34,10 @@ export function bindWorkspace(id: string, switching = false) {
 export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;
-  constructor(status: number, message: string, code?: string) { super(message); this.status = status; this.code = code; }
+  readonly plan?: PublicationPlan;
+  constructor(status: number, message: string, code?: string, plan?: PublicationPlan) {
+    super(message); this.status = status; this.code = code; this.plan = plan;
+  }
 }
 
 export async function api<T>(path: string, method = 'GET', body?: unknown, keepalive = false, requestWorkspaceId = workspaceId): Promise<T> {
@@ -45,7 +48,7 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, keepa
   const response = await fetch(`/api${path}`, { method, keepalive, headers,
     body: body === undefined ? undefined : multipart ? body : JSON.stringify(body) });
   const data = await response.json();
-  if (!response.ok) throw new ApiError(response.status, data.message ?? '操作失败', data.code);
+  if (!response.ok) throw new ApiError(response.status, data.message ?? '操作失败', data.code, data.plan);
   return data as T;
 }
 

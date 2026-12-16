@@ -3,22 +3,20 @@ import { join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import { albumSchema, articleSchema, bundleFiles, ContentValidationError, gameSchema, locales, localize, mediaReferences, mediaSchema, noteSchema, nowSchema, parseBundle, parseContent, siteSchema, splitMarkdown, writeBundleFile } from '@cairn/shared';
 import { loadContent } from '@cairn/shared/node';
-import type { Site } from '@cairn/shared';
+import type { Game, Site } from '@cairn/shared';
 import { collections, isWritingCollection, isWritingPage, writingPages } from '@cairn/shared';
 import type { Bilingual, Entry, Kind, MediaReference, WorkspaceEvent } from '../contracts.ts';
 import type { Collection } from '@cairn/shared';
 import { canonicalJson } from '../home-fields.ts';
 import { assertInsideRoot, hash, identifier, readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
+import type { saveSchema } from './operation-inputs.ts';
 
 const schemas = {
   articles: articleSchema, gallery: albumSchema, games: gameSchema, notes: noteSchema,
   projects: z.null(), media: mediaSchema, now: nowSchema, site: siteSchema, about: z.null(),
 };
-const bodySchema = z.object({ zh: z.string().optional(), en: z.string().optional() });
 const list = (directory: string) => existsSync(directory) ? readdirSync(directory, { withFileTypes: true }) : [];
 export const kinds = z.enum([...collections, 'now', 'site', ...writingPages]);
-export const revisionSchema = z.string().regex(/^[a-f0-9]{64}$/);
-export const saveSchema = z.object({ data: z.unknown(), body: bodySchema.optional(), baseRevision: revisionSchema.optional() });
 const categoryMoves = z.partialRecord(z.enum(['articleCategories', 'albumCategories']), z.record(identifier, identifier));
 export const markdownBody = (text: string) => splitMarkdown(text).markdownText;
 
@@ -180,6 +178,14 @@ export class ContentStore {
     if (data && 'id' in data && data.id !== key && data.id !== (this.get(kind, key)?.data as { id?: string } | undefined)?.id) {
       throw new StudioError(400, '新条目的标识须与文件名一致');
     }
+    if (kind === 'games' && (data as Game).goty) {
+      const game = data as Game;
+      const previous = this.getValid('games', key)?.data;
+      if ((!previous?.goty || game.year !== previous.year)
+        && this.list('games', true).some(entry => entry.key !== key && entry.data.year === game.year && entry.data.goty)) {
+        throw new StudioError(409, '这一年已有年度游戏。请先取消其中一款的年度标记。');
+      }
+    }
     if (kind === 'site') {
       const site = data as Site;
       const migration = categoryMoves.optional().parse(moves);
@@ -298,13 +304,21 @@ export class ContentStore {
   }
 
   reorder(kind: 'games' | 'gallery', keys: string[]) {
-    const entries = this.list(kind).sort((a, b) => a.data.order - b.data.order || a.key.localeCompare(b.key));
+    const entries = this.list(kind).sort((a, b) => a.data.order - b.data.order
+      || (kind === 'games' ? a.data.id.localeCompare(b.data.id) : a.key.localeCompare(b.key)));
     const byKey = new Map(entries.map(entry => [entry.key, entry]));
     const selected = new Set(keys);
     if (selected.size !== keys.length || keys.some(key => !byKey.has(key))) throw new StudioError(400, '排序条目已变化，请刷新');
+    const first = byKey.get(keys[0]);
+    const outsideGroup = (entry: typeof entries[number]) => entry.kind === 'games' && first?.kind === 'games'
+      && (entry.data.year !== first.data.year || entry.data.playedAt !== first.data.playedAt);
+    if (keys.some(key => outsideGroup(byKey.get(key)!))) throw new StudioError(400, '只能调整同日或同年未填日期的游戏');
     let index = 0;
-    return entries.map((entry, order) => {
+    let nextOrder = 0;
+    return entries.map(entry => {
+      if (outsideGroup(entry)) return entry;
       const item = selected.has(entry.key) ? byKey.get(keys[index++])! : entry;
+      const order = nextOrder++;
       if (item.data.order === order) return item;
       return this.save(kind, item.key, { data: { ...item.data, order } });
     });

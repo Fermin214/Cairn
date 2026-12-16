@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Monitor, PanelRightClose, PanelRightOpen, Smartphone, X } from 'lucide-react';
 import { HOME_COPY_FIELDS } from '@cairn/shared/sections';
 import { resolveHomeConfig } from '@cairn/shared/schemas';
+import { introDescription } from '@cairn/shared/text';
 import { mapPreviewToStudioHash, parsePublicRoute } from '@cairn/shared/routes';
 import type { EditTarget } from '@cairn/shared/operations';
 import type { Locale, Site } from '@cairn/shared';
@@ -23,6 +24,7 @@ import { isNowRowIncomplete, prepareNow, scrollInspectorAnchor, useHomeRows } fr
 import type { HomeConfigPatch } from './home-helpers.ts';
 type DeviceMode = 'desktop' | 'mobile';
 type DesktopPref = { open: boolean; panel: DesignPanel };
+const cardCopyFields = ['greeting', 'description'];
 function prefKey(workspaceId: string) {
   return `cairn-design-panel:${workspaceId}`;
 }
@@ -76,12 +78,13 @@ function isHomePathname(pathname: string) {
 }
 
 async function saveHome(entry: Entry<'site'>, previous: Entry<'site'>, baseRevision?: string) {
+  const stored = { ...previous.data, description: introDescription(previous.data) };
   const changes = homeFields.flatMap(field => {
-    const before = homeFieldValue(previous.data, field);
+    const before = homeFieldValue(stored, field);
     const value = homeFieldValue(entry.data, field);
     return canonicalJson(before) === canonicalJson(value) ? [] : [{ field, value }];
   });
-  if (!changes.length && baseRevision) return previous;
+  if (!changes.length && baseRevision && !previous.data.signature) return previous;
   return api<Entry<'site'>>('/home', 'PATCH', { changes, baseRevision });
 }
 
@@ -103,7 +106,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
         open: true,
         panel: hashTarget.panel ?? 'card',
         showEmpty: true,
-        focusField: hashTarget.focus === 'greeting' || hashTarget.focus === 'description' ? hashTarget.focus : undefined,
+        focusField: hashTarget.focus && cardCopyFields.includes(hashTarget.focus) ? hashTarget.focus : undefined,
         anchor: hashTarget.focus,
       };
     }
@@ -121,7 +124,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const [locale, setLocale] = useState<Locale>(() => bilingual ? initialHint?.locale ?? 'zh' : 'zh');
   const [canvasTheme, setCanvasTheme] = useState<ColorMode>(() => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'));
   const initialRoute = useMemo(() => {
-    if (hashTarget.panel === 'card' || hashTarget.focus === 'greeting' || hashTarget.focus === 'description') return '/';
+    if (hashTarget.panel === 'card' || cardCopyFields.includes(hashTarget.focus ?? '')) return '/';
     if (initialHint?.route !== undefined) return initialHint.route;
     try {
       return sessionStorage.getItem(routeCacheKey(workspaceId)) || '/';
@@ -232,11 +235,11 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
       if (!next.panel && !next.focus) return;
       if (next.panel) setPanel(next.panel);
       setInspectorOpen(true);
-      if (next.panel === 'card' || next.focus === 'greeting' || next.focus === 'description') {
+      if (next.panel === 'card' || cardCopyFields.includes(next.focus ?? '')) {
         setShowEmptyCard(true);
         postToCanvas({ type: 'cairn:show-empty', showEmpty: true });
       }
-      if (next.focus === 'greeting' || next.focus === 'description') {
+      if (next.focus && cardCopyFields.includes(next.focus)) {
         if (!isHomePathname(canvasRoute) && previewBase) {
           pendingFocusField.current = next.focus;
           setPreviewSrc(buildIframeUrl(previewBase, '', locale, true));
@@ -307,7 +310,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const uploads = useWritingUploads();
   const save = async (leaving = false) => await uploads.finish() && (await Promise.all([site.flush(leaving), now.flush(leaving)])).every(Boolean);
   useNavigationGuard(leaving => save(leaving));
-  useSaveShortcut(() => void save(false));
+  const saveNow = useSaveShortcut(() => void save(false));
 
   const states = [site.status, now.status, appearanceStatus];
   const invalid = rows.invalid(site.entry);
@@ -366,7 +369,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
       type: 'cairn:sync-copy',
       values: {
         greeting: data.greeting[lang] ?? '',
-        description: data.description[lang] ?? '',
+        description: introDescription(data)[lang] ?? '',
         author: data.author[lang] ?? '',
         ...Object.fromEntries(HOME_COPY_FIELDS.map(key => [key, data.copy?.[key]?.[lang] ?? ''])),
       },
@@ -405,10 +408,17 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
       if (inspectorOpen) setPanel(message.panel);
       return;
     }
+    if (message.type === 'cairn:save') {
+      saveNow();
+      return;
+    }
     if (message.type === 'cairn:copy' && typeof message.value === 'string') {
       const language = message.locale;
       const field = message.field;
-      if (field === 'author' || field === 'greeting' || field === 'description') {
+      if (field === 'description') {
+        site.setEntry(previous => ({ ...previous, data: { ...previous.data, signature: undefined,
+          description: { ...introDescription(previous.data), [language]: message.value } } }));
+      } else if (field === 'author' || field === 'greeting') {
         site.setEntry(previous => ({ ...previous, data: { ...previous.data, [field]: { ...previous.data[field], [language]: message.value } } }));
       } else {
         site.setEntry(previous => ({

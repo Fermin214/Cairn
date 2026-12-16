@@ -1,5 +1,5 @@
 ---
-import { localize, resolveHomeConfig, signalParts } from '@cairn/shared';
+import { introDescription, localize, parseIntroMarkdown, resolveHomeConfig, signalParts } from '@cairn/shared';
 import type { Locale, Site } from '@cairn/shared';
 import PostRow from '../components/PostRow.astro';
 import GameCard from '../components/GameCard.astro';
@@ -21,7 +21,6 @@ const portrait = (value: NonNullable<Site['hero']>['light']) => {
 const light = portrait(site.hero?.light ?? site.hero?.dark);
 const dark = portrait(site.hero?.dark ?? site.hero?.light);
 const hero = light ?? dark;
-const heroSize = site.hero?.size ?? 'standard';
 const whispers = site.whispers.map(value => localize(value, locale));
 const homeConfig = resolveHomeConfig(site);
 const available = {
@@ -36,20 +35,25 @@ const count = (key: 'writing' | 'games' | 'gallery', fallback: number) =>
   contentBlocks.find(block => block.key === key)?.limit ?? fallback;
 const homeGames = (games.some(game => game.featured) ? games.filter(game => game.featured) : games).slice(0, count('games', 4));
 const homeAlbums = (gallery.some(album => album.featured) ? gallery.filter(album => album.featured) : gallery).slice(0, count('gallery', 2));
-const copyValue = (field: 'greeting' | 'description', fallback: string) => localize(site[field], locale) || fallback;
 const hasExplicitGreeting = !!(site.greeting.zh?.trim() || site.greeting.en?.trim());
-const greeting = copyValue('greeting', site.name);
-const description = copyValue('description', '');
-const showGreeting = studioCanvas || hasExplicitGreeting || !!description || !!hero || contentBlocks.length > 0 || showNow || site.social.length > 0 || !!site.email;
-const siteField = (field: 'greeting' | 'description') => editable({ kind: 'site', field, locale },
-  site[field][locale] ? locale : site[field].zh ? 'zh' : site[field].en ? 'en' : locale);
+const greeting = localize(site.greeting, locale) || site.name;
+const descriptions = introDescription(site);
+const description = parseIntroMarkdown(localize(descriptions, locale));
+const showGreeting = studioCanvas || hasExplicitGreeting || !!description.html || !!hero || contentBlocks.length > 0 || showNow || site.social.length > 0 || !!site.email;
+const other = locale === 'zh' ? 'en' : 'zh';
+const siteField = (field: 'greeting' | 'description', text: Site['description']) => ({
+  ...(studioCanvas ? { 'data-cairn-inline': field, 'data-cairn-raw': text[locale] ?? '',
+    'data-cairn-fallback': text[other] ?? (field === 'greeting' ? site.name : undefined) } : {}),
+  ...editable({ kind: 'site', field, locale }, text[locale] ? locale : text[other] ? other : locale),
+});
 ---
 <div class="home-blocks">
-<div data-home-block="intro" class:list={['home-hero', { 'home-name-card': nameCard, 'home-hero-compact': !hero && !nameCard }]}>
-  <div class:list={['home-hero-grid', { 'without-portrait': !hero || nameCard }]} data-hero-size={heroSize}>
+<div data-home-block="intro" class:list={['home-hero', { 'home-name-card': nameCard }]}>
+  <div class:list={['home-hero-grid', { 'without-portrait': !hero || nameCard }]}>
     <div class="hero-copy">
-      {showGreeting && <h1 class="hero-greeting" data-cairn-inline={studioCanvas ? 'greeting' : undefined} data-cairn-raw={studioCanvas ? (site.greeting[locale] ?? '') : undefined} {...siteField('greeting')}>{greeting}</h1>}
-      {(description || studioCanvas) && <p class="hero-signature" data-cairn-inline={studioCanvas ? 'description' : undefined} data-cairn-raw={studioCanvas ? (site.description[locale] ?? '') : undefined} {...siteField('description')}>{description}</p>}
+      {showGreeting && <h1 class="hero-greeting" {...siteField('greeting', site.greeting)}>{greeting}</h1>}
+      {(description.html || studioCanvas) && <div class="hero-description"
+        data-rich={description.rich || undefined} {...siteField('description', descriptions)} set:html={description.html} />}
       {showNow && <div class="now-signal-row" id="nowSignalRow" {...(now.length ? editable({ kind: 'now', locale }) : {})}>
         {now.map((item, index) => {
           const game = games.find(game => game.id === item.gameId);
@@ -78,7 +82,6 @@ const siteField = (field: 'greeting' | 'description') => editable({ kind: 'site'
     {hero && !nameCard && <div class="hero-portrait-col" data-whispers={JSON.stringify(whispers)}>
       <div class="hero-portrait-wrap" data-hero-light={JSON.stringify(light)} data-hero-dark={JSON.stringify(dark)} {...editable({ kind: 'site', field: 'hero' })}>
         <img class="hero-portrait" src={hero.src} alt="" width={hero.width} height={hero.height} style={{ objectPosition: hero.position }} fetchpriority="high" />
-        <noscript><img class="hero-portrait" src={hero.src} alt="" width={hero.width} height={hero.height} style={{ objectPosition: hero.position }} /></noscript>
         {whispers.length > 0 && <button type="button" class="hero-portrait-hit" aria-label={translated(locale, '松枝案头短句', 'A note from the desk')}></button>}
       </div>
       {whispers.length > 0 && <p class="pine-whisper" aria-live="polite"></p>}

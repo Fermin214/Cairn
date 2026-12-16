@@ -104,14 +104,18 @@ export interface Overview {
 
 export interface PublicationPlan {
   target?: PublishTarget;
-  last?: Pick<PublicationReceipt, 'accountId' | 'worker' | 'url' | 'defaultUrl' | 'publishedAt'>;
+  last?: Pick<PublicationReceipt, 'accountId' | 'worker' | 'url' | 'defaultUrl' | 'publishedAt' | 'versionId'>;
   url?: string;
   defaultUrl: boolean;
-  confirmOverwrite: boolean;
   contentDigest: string;
   changes: PublishChange[];
   issues: string[];
+  verification?: PublishVerification;
 }
+
+export type PublishVerification =
+  | { state: 'new' | 'update' | 'replace'; confirmation: string; version?: string }
+  | { state: 'unavailable'; message: string; authorize: boolean };
 
 export interface WorkspaceChoice {
   directory: string;
@@ -175,13 +179,13 @@ export type CloudflareLogin = { state: 'idle' } | { state: 'waiting'; mode: 'bro
   | { state: 'ready'; accounts: CloudflareAccount[] } | { state: 'failed'; mode: 'browser' | 'device'; message: string };
 
 export type ObsidianImageMatch = { id: number; line: number; name: string; alt: string;
-  video?: boolean; warning?: string;
+  cover?: boolean; video?: boolean; warning?: string;
   state: 'matched' | 'suggested' | 'missing' | 'ambiguous' | 'outside'; source?: 'batch' | 'attachments' | 'vault'; preview?: boolean };
 export type ObsidianScanRow = {
-  path: string; id: string; title: string; slug: string; autoSlug?: string; previousPath?: string; date: string; dateIssue?: string; category?: string;
+  path: string; id: string; revision: string; title: string; slug: string; autoSlug?: string; previousPath?: string; date: string; dateIssue?: string; category?: string;
   sourceCategory?: string; blocked?: boolean; images?: ObsidianImageMatch[]; state: 'ready' | 'existing' | 'review'; issues: string[]; locale: Locale;
 };
-export type ObsidianScan = { id: string; rows: ObsidianScanRow[] };
+export type ObsidianScan = { id: string; rows: ObsidianScanRow[]; missingPaths?: string[] };
 
 export type MediaReference = { label: string; route?: string };
 export type RemoteMedia = { id: string; url: string; objectKey: string; protectedBy?: string };

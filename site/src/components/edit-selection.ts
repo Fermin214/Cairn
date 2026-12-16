@@ -2,7 +2,7 @@ import type { EditTarget } from '@cairn/shared/operations';
 import type { Locale } from '@cairn/shared';
 import type { SelectionFrameMessage } from '@cairn/shared/frame-messages';
 
-async function syncPreview(events: EventSource) {
+export async function syncPreview(events: EventSource) {
   const scrollKey = 'cairn-preview-scroll';
   const stored = sessionStorage.getItem(scrollKey);
   if (stored) {
@@ -31,7 +31,7 @@ async function syncPreview(events: EventSource) {
   } else events.addEventListener('content-changed', () => window.dispatchEvent(new Event('cairn:content-changed')));
 }
 
-export function initEditSelection(bar: HTMLElement) {
+export function initEditSelection(bar: HTMLElement, events: EventSource, key: string) {
   const locale: Locale = bar.dataset.locale === 'en' ? 'en' : 'zh';
   const route = bar.dataset.route ?? '';
   const label = (zh: string, en: string) => locale === 'en' ? en : zh;
@@ -43,7 +43,6 @@ export function initEditSelection(bar: HTMLElement) {
     cleared: label('已清除分享的选区', 'Shared selection cleared'),
     failed: label('选区未送达，请刷新预览后重试。', 'Could not deliver selection. Refresh the preview and try again.'),
   };
-  const events = new EventSource('/__cairn_events');
   const pick = bar.querySelector<HTMLElement>('#cairnPick')!;
   const pickSep = bar.querySelector<HTMLElement>('#cairnPickSep')!;
   const pickedLabel = bar.querySelector<HTMLElement>('#cairnPickedLabel')!;
@@ -71,18 +70,6 @@ export function initEditSelection(bar: HTMLElement) {
     });
   }
 
-  const hashParams = new URLSearchParams(location.hash.slice(1));
-  const pendingScroll = hashParams.get('cairn-scroll');
-  if (pendingScroll) sessionStorage.setItem('cairn-pending-scroll', pendingScroll);
-  let key = hashParams.get('cairn-session');
-  if (key) {
-    sessionStorage.setItem('cairn-session', key);
-    history.replaceState(null, '', location.pathname + location.search);
-  } else {
-    key = sessionStorage.getItem('cairn-session') || 'local';
-    if (key !== 'local') sessionStorage.setItem('cairn-session', key);
-    if (pendingScroll) history.replaceState(null, '', location.pathname + location.search);
-  }
   function labelForLocale(entry: { labels: Record<Locale, string> }) {
     return entry.labels[locale];
   }
@@ -181,5 +168,4 @@ export function initEditSelection(bar: HTMLElement) {
       }
     } catch { status.textContent = messages.failed; }
   });
-  void syncPreview(events);
 }

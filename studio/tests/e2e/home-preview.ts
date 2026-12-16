@@ -35,7 +35,7 @@ export function homePreview(browser: Browser) {
         const shot = await open({ viewport: { width, height }, colorScheme, hasTouch: width === 390 });
         const tag = `${width}-${colorScheme}-home`;
         await view(shot, 'home');
-        const greeting = canvas(shot).getByRole('textbox', { name: '首屏问候' });
+        const greeting = canvas(shot).getByRole('textbox', { name: '开场' });
         await greeting.waitFor({ timeout: 30_000 });
         assert((await shot.locator('.home-canvas').boundingBox())!.width > 300);
         assert.equal(await greeting.evaluate(node => getComputedStyle(node.ownerDocument.documentElement).scrollbarWidth), 'thin');
@@ -53,7 +53,8 @@ export function homePreview(browser: Browser) {
           await checkLayout(shot, `${tag}-english`);
         }
         if (width === 2560 && colorScheme === 'light') {
-          const description = canvas(shot).getByRole('textbox', { name: '站点简介' });
+          const description = canvas(shot).getByRole('textbox', { name: '介绍' });
+          await description.focus();
           const oneLine = (await description.boundingBox())!.height;
           const saved = saveHome(shot);
           await description.fill('第一行。\n第二行。\n第三行。');
@@ -79,11 +80,16 @@ export function homePreview(browser: Browser) {
     assert(previewResponse.ok(), await previewResponse.text());
     const preview = await previewTab;
     await preview.getByRole('heading', { name: /欢迎来到 Cairn/ }).waitFor({ timeout: 30_000 });
-    assert.equal(await preview.locator('[data-cairn-inline], .cairn-canvas-pencil, .draft-mark').count(), 0);
+    assert.equal(await preview.locator('[data-cairn-inline], .cairn-canvas-pencil, .draft-mark, .cairn-selection').count(), 0);
     await preview.locator('#langToggle').click();
     await preview.getByRole('heading', { name: /welcome to Cairn/ }).waitFor();
     await preview.close();
-    await button(page, '打开预览').waitFor();
+    const reopenedTab = observe(page.waitForEvent('popup'));
+    await button(page, '打开预览').click();
+    const reopened = await reopenedTab;
+    await reopened.getByRole('heading', { name: /欢迎来到 Cairn/ }).waitFor();
+    assert.equal(await reopened.locator('.cairn-selection').count(), 0);
+    await reopened.close();
     await button(page, '停止预览').click();
     await page.getByText('已停止预览', { exact: true }).waitFor();
 
@@ -96,16 +102,17 @@ export function homePreview(browser: Browser) {
     await save;
     await checkLayout(page, '1440-home-inline-en');
     await canvas(page).locator('#langToggle').click();
-    await canvas(page).getByRole('textbox', { name: '首屏问候' }).waitFor();
+    await canvas(page).getByRole('textbox', { name: '开场' }).waitFor();
     await homePanel(page, '首页近况');
     const card = page.getByRole('complementary', { name: '网站设计面板' });
     const frame = await (await page.locator('iframe[title="网站编辑预览"]').elementHandle())!.contentFrame();
+    const savedState = page.locator('.save-state').filter({ hasText: /^已保存$/ });
     const waitForCopy = (fieldName: string, text: string) => observe(page.waitForResponse(response =>
       response.url().endsWith('/api/home') && response.request().method() === 'PATCH' && response.ok() &&
       response.request().postDataJSON().changes.some((change: { field: string; value: unknown }) => change.field === fieldName && change.value === text)));
     for (const [key, label, fromCard, fromCanvas] of [
-      ['greeting', '首屏问候', '你好，从名片编辑', '你好，从画布编辑'],
-      ['description', '站点简介', '简介从名片写入画布。', '简介从画布写回名片。'],
+      ['greeting', '开场', '你好，从名片编辑', '你好，从画布编辑'],
+      ['description', '介绍', '**介绍从名片写入画布。**', '~~介绍从画布写回名片。~~'],
     ] as const) {
       const cardInput = field(card, label);
       const inline = canvas(page).getByRole('textbox', { name: label, exact: true });
@@ -116,11 +123,29 @@ export function homePreview(browser: Browser) {
       await cardSaved;
       await frame!.waitForFunction(({ label, text }) => document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${label}"]`)?.value === text,
         { label, text: fromCard }, { polling: 100 });
+      if (key === 'description') await canvas(page).locator('.hero-description strong').filter({ hasText: '介绍从名片写入画布。' }).waitFor();
 
+      if (key === 'description') await savedState.waitFor({ state: 'hidden' });
       const canvasSaved = waitForCopy(`${key}.zh`, fromCanvas);
       await inline.fill(fromCanvas);
+      if (key === 'description') await inline.press('Control+s');
       await canvasSaved;
       assert.equal(await cardInput.inputValue(), fromCanvas);
+      if (key === 'description') {
+        await savedState.waitFor();
+        await inline.blur();
+        await canvas(page).locator('.hero-description del').filter({ hasText: '介绍从画布写回名片。' }).waitFor();
+        const nextParagraph = `${fromCanvas}\n续写。`;
+        const returnSaved = waitForCopy('description.zh', nextParagraph);
+        await cardInput.fill(nextParagraph);
+        await cardInput.press('Control+End');
+        await cardInput.press('Enter');
+        await returnSaved;
+        await cardInput.press('Control+s');
+        await savedState.waitFor();
+        assert.equal(await cardInput.inputValue(), `${nextParagraph}\n`);
+        assert.equal(await cardInput.evaluate((input: HTMLTextAreaElement) => input.selectionStart), nextParagraph.length + 1);
+      }
     }
     await field(page, '近况').first().fill('最近在读《山与海》');
     save = put(page);
@@ -248,7 +273,7 @@ export function homePreview(browser: Browser) {
     for (const colorScheme of ['light', 'dark'] as const) {
       const wide = await open({ viewport: { width: 1920, height: 1080 }, colorScheme });
       await view(wide, 'home');
-      await canvas(wide).getByRole('textbox', { name: '首屏问候' }).waitFor({ timeout: 30_000 });
+      await canvas(wide).getByRole('textbox', { name: '开场' }).waitFor({ timeout: 30_000 });
       await checkLayout(wide, `1920-${colorScheme}-home-closed`);
       await homePanel(wide, '首页近况');
       await checkLayout(wide, `1920-${colorScheme}-home`);
@@ -261,7 +286,7 @@ export function homePreview(browser: Browser) {
 
     const mobile = await open({ viewport: { width: 390, height: 844 }, colorScheme: 'light', isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     await view(mobile, 'home');
-    await canvas(mobile).getByRole('textbox', { name: '首屏问候' }).waitFor({ timeout: 30_000 });
+    await canvas(mobile).getByRole('textbox', { name: '开场' }).waitFor({ timeout: 30_000 });
     await checkLayout(mobile, '390-home-closed');
     await homePanel(mobile, '首页近况');
     await capture(mobile, '390-home');
@@ -269,7 +294,7 @@ export function homePreview(browser: Browser) {
     await checkLayout(mobile, '390-home-target-picker');
     await mobile.keyboard.press('Escape');
     await view(mobile, 'home');
-    const greeting = canvas(mobile).getByRole('textbox', { name: '首屏问候' });
+    const greeting = canvas(mobile).getByRole('textbox', { name: '开场' });
     await greeting.waitFor({ timeout: 30_000 });
     const savedGreeting = saveHome(mobile);
     await greeting.fill('欢迎回来');
@@ -292,7 +317,7 @@ export function homePreview(browser: Browser) {
         const shot = await open({ viewport: { width, height }, colorScheme });
         const tag = `${width}-${colorScheme}-stage-c`;
         await view(shot, 'home');
-        const inline = canvas(shot).getByRole('textbox', { name: '站点简介' });
+        const inline = canvas(shot).getByRole('textbox', { name: '介绍' });
         await inline.waitFor({ timeout: 30_000 });
         await inline.focus();
         await checkLayout(shot, `${tag}-home-inline`);
@@ -331,7 +356,7 @@ export function homePreview(browser: Browser) {
       await atomicWriteFile(join(directory, 'games', `${key}.json`), JSON.stringify({ ...game.data, note: {}, gotyQuote: undefined }));
     }
     const previewStart = await fetch(`${address}/api/preview`, {
-      method: 'POST', headers: stageEHeaders, body: JSON.stringify({}),
+      method: 'POST', headers: stageEHeaders, body: JSON.stringify({ session: 'stage-e' }),
     });
     assert(previewStart.ok);
     const { url: stageEPreviewUrl } = await previewStart.json() as { url: string };
@@ -414,10 +439,10 @@ export function homePreview(browser: Browser) {
     await switchCheck.getByRole('textbox', { name: 'Article title' }).waitFor({ timeout: 20_000 });
     await field(switchCheck, 'English body').getByText('The forest is quiet.').waitFor();
     await switchCheck.goto(`${address}/?siteRoute=&locale=zh`);
-    await canvas(switchCheck).getByRole('textbox', { name: '首屏问候' }).waitFor({ timeout: 20_000 });
+    await canvas(switchCheck).getByRole('textbox', { name: '开场' }).waitFor({ timeout: 20_000 });
     const reopenedPreview = await switchCheck.request.post(`${address}/api/preview`, { headers: sameOrigin, data: {} });
     const selection = await open({ viewport: { width: 1440, height: 900 } });
-    await selection.goto(new URL('writing/forest-notes/', (await reopenedPreview.json()).url).href);
+    await selection.goto(new URL('writing/forest-notes/?cairn-session=foreground', (await reopenedPreview.json()).url).href);
     await selection.locator('#cairnPick').click();
     const prose = selection.locator('.prose');
     assert.equal(await prose.getAttribute('lang'), 'en');
@@ -445,7 +470,7 @@ export function homePreview(browser: Browser) {
       body: '<iframe src="/?siteRoute=&locale=zh" style="width:100%;height:95vh;border:0"></iframe>' }));
     await embedded.goto(`${address}/dsh-fixture`);
     const studioFrame = embedded.frameLocator('iframe');
-    await studioFrame.frameLocator('iframe[title="网站编辑预览"]').getByRole('textbox', { name: '首屏问候' }).waitFor();
+    await studioFrame.frameLocator('iframe[title="网站编辑预览"]').getByRole('textbox', { name: '开场' }).waitFor();
     const previewIframe = studioFrame.locator('iframe[title="网站编辑预览"]');
     const canvasUrl = await previewIframe.getAttribute('src');
     const originalIframe = await previewIframe.elementHandle();

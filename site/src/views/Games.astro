@@ -26,3 +26,52 @@ const years = Map.groupBy(content.games, game => game.year);
     </section>;
   })}
 </> : <EmptyState message={copy(locale).emptyListMsg} />}
+<script>
+  import { rememberGameReturnPosition, restoreReturnPosition } from '../lib/return-position.ts';
+
+  document.addEventListener('click', rememberGameReturnPosition);
+  void restoreReturnPosition();
+
+  class GameNoteCard extends HTMLElement {
+    private observer?: ResizeObserver;
+
+    connectedCallback() {
+      const note = this.querySelector<HTMLElement>('.game-note')!;
+      const preview = note.querySelector<HTMLAnchorElement>('a')!;
+      const dialog = this.querySelector('dialog')!;
+      const cardTrigger = this.querySelector<HTMLAnchorElement>(':is(.game-title, .goty-title)[data-open-game-note][href]');
+      this.dataset.noteReady = '';
+      for (const link of this.querySelectorAll<HTMLAnchorElement>('[data-open-game-note][href]')) {
+        link.setAttribute('aria-haspopup', 'dialog');
+      }
+      if (!cardTrigger) {
+        this.observer = new ResizeObserver(() => {
+          if (note.scrollHeight > note.clientHeight) {
+            preview.href = `#${note.id}`;
+            preview.setAttribute('aria-haspopup', 'dialog');
+          } else {
+            preview.removeAttribute('href');
+            preview.removeAttribute('aria-haspopup');
+          }
+        });
+        this.observer.observe(note);
+      }
+      this.onclick = event => {
+        if (!(event.target instanceof Element) || dialog.contains(event.target)
+          || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+        const trigger = event.target.closest<HTMLAnchorElement>('[data-open-game-note][href]') ?? cardTrigger;
+        if (!trigger) return;
+        event.preventDefault();
+        trigger.focus({ preventScroll: true });
+        dialog.showModal();
+      };
+      dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
+    }
+
+    disconnectedCallback() {
+      this.observer?.disconnect();
+    }
+  }
+
+  customElements.define('game-note-card', GameNoteCard);
+</script>

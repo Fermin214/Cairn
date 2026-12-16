@@ -10,28 +10,48 @@ import { exportSite } from '@cairn/site/engine';
 import { lookup } from 'mrmime';
 import { z } from 'zod';
 import { collections, writingPages } from '@cairn/shared';
-import type { Entry, Kind, PendingChange, PublicationPlan, PublicationReceipt, PublishProgress, PublishTarget } from '../contracts.ts';
+import type { Entry, Kind, PendingChange, PublicationPlan, PublicationReceipt, PublishProgress, PublishTarget, PublishVerification } from '../contracts.ts';
 import { canonicalJson } from '../home-fields.ts';
 import type { CloudflareClient } from './cloudflare.ts';
 import { hash, readText, StudioError, withEditLock, withPublishLock } from './fs-utils.ts';
 import { readSettings } from './local-settings.ts';
 import { mediaFile, mediaKey, r2Client, type MediaLibrary } from './media.ts';
 import { publishError, recordPublish } from './publish-log.ts';
-import { ContentStore, revisionSchema } from './store.ts';
+import { ContentStore } from './store.ts';
+import { publishTarget, revisionSchema } from './operation-inputs.ts';
 import { validateThemeFile } from './appearance.ts';
-import { publicationReceipts, publishTarget, writePublicationReceipts } from './receipt.ts';
+import { publicationReceipts, writePublicationReceipts } from './receipt.ts';
 import { validationMessage } from './validation.ts';
 
 const pageLabels = { about: '关于页', projects: '项目页', now: '首页近况', site: '站点配置' } as const;
 const fileLabels: Record<string, string> = { 'theme.json': '站点外观', 'theme.css': '自定义样式', 'redirects.json': '网址重定向' };
 const targetKey = ({ accountId, worker }: PublishTarget) => `${accountId}:${worker}`;
-export const publishInput = publishTarget.extend({ expectedDigest: revisionSchema, confirmOverwrite: z.boolean().default(false) });
+export const publishInput = publishTarget.extend({ expectedDigest: revisionSchema, expectedConfirmation: revisionSchema, confirmOverwrite: z.boolean().default(false) });
+
+export class PublishCheckError extends StudioError {
+  readonly plan: PublicationPlan;
+  constructor(message: string, plan: PublicationPlan, code = 'publish_changed') {
+    super(409, message, code);
+    this.plan = plan;
+  }
+}
 export function describeChange(entry: Entry): PendingChange & { kind: Kind } {
   const { kind, key, data } = entry;
   if (kind === 'now' || kind === 'site' || kind === 'about' || kind === 'projects') return { kind, key, label: pageLabels[kind] };
   const label = 'title' in data ? localize(data.title, 'zh') : 'text' in data ? localize(data.text, 'zh') : data.file;
   const names = { articles: '未命名文章', gallery: '未命名影集', games: '未命名游戏', notes: '无内容动态', media: key };
   return { kind, key, label: label || names[kind] };
+}
+
+function resolveChangeLabel(store: ContentStore, key: string, labels: Map<string, string>) {
+  const label = labels.get(key) ?? fileLabels[key];
+  if (label !== undefined) return label;
+  const [kind, entryKey, extra] = key.split('/');
+  if (!entryKey || extra !== undefined) return key;
+  if (entryKey === 'index' && Object.hasOwn(pageLabels, kind)) return pageLabels[kind as keyof typeof pageLabels];
+  const collection = collections.find(candidate => candidate === kind);
+  const entry = collection && store.get(collection, entryKey);
+  return entry ? describeChange(entry).label : key;
 }
 
 export function validate(store: ContentStore) {
@@ -118,20 +138,46 @@ export function planPublish(store: ContentStore, requested?: PublishTarget): Pub
   const key = target && targetKey(target);
   const receipt = key ? targets[key] : undefined;
   const last = receipt && { accountId: receipt.accountId, worker: receipt.worker, url: receipt.url,
-    defaultUrl: receipt.defaultUrl, publishedAt: receipt.publishedAt };
+    defaultUrl: receipt.defaultUrl, publishedAt: receipt.publishedAt, versionId: receipt.versionId };
   const url = store.site().url;
   const defaultUrl = last?.defaultUrl ? last.url : undefined;
-  const base = { target, last, url: url || defaultUrl, defaultUrl: !url, confirmOverwrite: !!target && key !== lastTarget };
+  const base = { target, last, url: url || defaultUrl, defaultUrl: !url };
   try {
     const { items, labels, contentDigest } = publicInput(store);
     const before = receipt?.items ?? {};
     const changes = [...new Set([...Object.keys(items), ...Object.keys(before)])].sort()
-      .filter(key => items[key] !== before[key]).map(key => ({ key, label: labels.get(key) ?? fileLabels[key] ?? key,
+      .filter(key => items[key] !== before[key]).map(key => ({ key, label: resolveChangeLabel(store, key, labels),
         action: items[key] === undefined ? 'remove' as const : before[key] === undefined ? 'add' as const : 'update' as const }));
     return { ...base, contentDigest, changes, issues: [] };
   } catch (error) {
     return { ...base, contentDigest: '', changes: [], issues: (validationMessage(error, store.root) ?? (error as Error).message).split('\n') };
   }
+}
+
+export function summarizePublishPlan(plan: PublicationPlan) {
+  const { changes } = plan;
+  const summary = { add: 0, update: 0, remove: 0 };
+  for (const { action } of changes) summary[action]++;
+  const omitted = Math.max(0, changes.length - 12);
+  return { ...plan, summary, omitted, changes: omitted ? [...changes.slice(0, 8), ...changes.slice(-4)] : changes };
+}
+
+async function verifyTarget(cloud: CloudflareClient, target: PublishTarget, contentDigest: string, previousVersion?: string): Promise<PublishVerification> {
+  const { accountId, worker } = target;
+  try {
+    const live = await cloud.inspectWorker(accountId, worker);
+    const version = live?.version;
+    const state = !live ? 'new' : version && version !== 'split' && version === previousVersion ? 'update' : 'replace';
+    return { state, version, confirmation: hash(canonicalJson({ accountId, worker, contentDigest, state, live })) };
+  } catch (error) {
+    const authorize = error instanceof StudioError && [401, 403].includes(error.statusCode);
+    return { state: 'unavailable', authorize, message: authorize ? error.message : '暂时无法核实 Cloudflare 目标，请检查网络后重试。' };
+  }
+}
+
+export async function preparePublish(store: ContentStore, target: PublishTarget, cloud: CloudflareClient): Promise<PublicationPlan> {
+  const plan = planPublish(store, target);
+  return { ...plan, verification: await verifyTarget(cloud, target, plan.contentDigest, plan.last?.versionId) };
 }
 
 export function checkAssetSizes(dist: string) {
@@ -154,12 +200,15 @@ export async function executePublish(library: MediaLibrary, input: z.infer<typeo
 async function deployPublication(library: MediaLibrary, input: z.infer<typeof publishInput>, cloud: CloudflareClient,
   onProgress: (progress: PublishProgress) => void, makeR2: typeof r2Client, build: typeof exportSite, fetcher: typeof fetch) {
   const { store } = library;
-  const { accountId, worker, expectedDigest, confirmOverwrite } = input;
+  const { accountId, worker, expectedDigest, expectedConfirmation, confirmOverwrite } = input;
   const key = targetKey(input);
+  const target = { accountId, worker };
   const receipts = publicationReceipts(store);
   const disk = new ContentStore(store.root);
-  const batch = publicInput(disk, true);
-  if (expectedDigest !== batch.contentDigest) throw new StudioError(409, '内容已变化，请重新查看发布清单', 'publish_changed');
+  let batch: ReturnType<typeof publicInput>;
+  try { batch = publicInput(disk, true); }
+  catch { throw new PublishCheckError('本地内容无法发布，请查看发布清单', planPublish(disk, target)); }
+  if (expectedDigest !== batch.contentDigest) throw new PublishCheckError('内容已变化，请重新查看发布清单', planPublish(disk, target));
   const r2 = readSettings(store.root).r2;
   const id = randomUUID();
   const startedAt = Date.now();
@@ -168,10 +217,6 @@ async function deployPublication(library: MediaLibrary, input: z.infer<typeof pu
     recordPublish(store, { id, stage, elapsedMs: updatedAt - startedAt, error: details.error });
     onProgress({ id, worker, stage, message, startedAt, updatedAt, ...details });
   };
-  const latest = await cloud.getLatestDeployment(accountId, worker);
-  if (!confirmOverwrite && (receipts.lastTarget !== key || latest !== receipts.targets[key]?.versionId)) {
-    throw new StudioError(409, '将覆盖已有 Worker，请确认发布目标', 'publish_overwrite');
-  }
   const url = batch.site.url || `https://${worker}.${await cloud.getSubdomain(accountId)}.workers.dev`;
   const location = mkdtempSync(join(tmpdir(), 'cairn-publish-'));
   const client = r2 && makeR2(r2);
@@ -206,7 +251,18 @@ async function deployPublication(library: MediaLibrary, input: z.infer<typeof pu
     await build(source, dist, url);
     const files = checkAssetSizes(dist);
     progress('deploying', '正在上传站点');
-    const versionId = await cloud.deployStaticAssets(accountId, worker, files, !latest);
+    const versionId = await cloud.deployStaticAssets(accountId, worker, files, async () => {
+      const verification = await verifyTarget(cloud, target, batch.contentDigest, receipts.targets[key]?.versionId);
+      if (verification.state === 'unavailable') throw new PublishCheckError(verification.message, { ...planPublish(disk, target), verification });
+      const changed = verification.confirmation !== expectedConfirmation;
+      if (changed || verification.state === 'replace' && !confirmOverwrite) {
+        const plan = planPublish(disk, target);
+        throw new PublishCheckError('请查看最新发布清单并重新确认',
+          { ...plan, verification: plan.contentDigest === batch.contentDigest ? verification : undefined },
+          changed ? 'publish_changed' : 'publish_overwrite');
+      }
+      return !verification.version;
+    });
     progress('finalizing', '正在保存发布回执');
     const remoteObjectKeys = [...new Set([...batch.media.values()].flatMap(({ item }) => item.objectKey ? [item.objectKey] : []))];
     const receipt: PublicationReceipt = { accountId, worker, url, defaultUrl: !batch.site.url, versionId,
