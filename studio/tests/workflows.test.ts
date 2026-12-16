@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { execFile, execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -8,7 +8,7 @@ import { contrast, missingImageUrl, parseMarkdownFile, parsePreferences, resolve
 import { exampleContentDirectory, loadContent, repositoryRoot } from '@cairn/shared/node';
 import { createApp } from '../src/server/app.ts';
 import { CloudflareClient, startCfLogin } from '../src/server/cloudflare.ts';
-import { hash, publishLockFile, readJson } from '../src/server/fs-utils.ts';
+import { hash, publishLockFile, readJson, withEditLock, withPublishLock, writeJson, writeText } from '../src/server/fs-utils.ts';
 import { readPreferences, savePreferences } from '../src/server/preferences.ts';
 import { ContentStore } from '../src/server/store.ts';
 import { colorsFromHero } from '../src/server/appearance.ts';
@@ -27,6 +27,115 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const target = { accountId: 'a'.repeat(32), worker: 'cairn' };
 const version = '19cf36aa-4536-4afb-8947-84498b449a26';
+
+it('recovers edit and publish locks left by an exited process', async () => {
+  const pid = Number(execFileSync(process.execPath, ['-p', 'process.pid'], { encoding: 'utf8' }));
+  for (const [file, acquire] of [['.cairn/edit.lock', withEditLock], [publishLockFile, withPublishLock]] as const) {
+    const lock = join(root, file);
+    writeJson(lock, { pid, createdAt: Date.now(), token: 'exited' });
+    await acquire(root, async () => {
+      expect(readJson(lock)).toEqual({ pid: process.pid, createdAt: expect.any(Number), token: expect.stringMatching(/^[a-f0-9]{16}$/) });
+    });
+    expect(existsSync(lock)).toBe(false);
+  }
+});
+
+it('serializes stale publish lock recovery and keeps a lock acquired by another process', async () => {
+  const lock = join(root, publishLockFile);
+  const recovery = join(dirname(lock), '.lock-recovery');
+  const pid = Number(execFileSync(process.execPath, ['-p', 'process.pid'], { encoding: 'utf8' }));
+  const stale = { pid, createdAt: Date.now(), token: 'exited' };
+  const live = { pid: process.pid, createdAt: Date.now(), token: 'live' };
+  writeJson(lock, stale);
+  mkdirSync(recovery);
+  await expect(withPublishLock(root, async () => {})).rejects.toMatchObject({ statusCode: 409 });
+  expect(readJson(lock)).toEqual(stale);
+  rmSync(recovery, { recursive: true });
+
+  const probe = vi.spyOn(process, 'kill').mockImplementationOnce(() => {
+    writeJson(lock, live);
+    throw Object.assign(new Error('process exited'), { code: 'ESRCH' });
+  });
+  try { await expect(withPublishLock(root, async () => {})).rejects.toMatchObject({ statusCode: 409 }); }
+  finally { probe.mockRestore(); }
+  expect(readJson(lock)).toEqual(live);
+  expect(existsSync(recovery)).toBe(false);
+});
+
+it('preserves live edit and publish locks regardless of age', async () => {
+  const live = { pid: process.pid, createdAt: 0, token: 'live' };
+  const edit = join(root, '.cairn/edit.lock');
+  const publish = join(root, publishLockFile);
+  writeJson(edit, live);
+  writeJson(publish, live);
+  const run = vi.fn(async () => {});
+  await expect(withPublishLock(root, run)).rejects.toMatchObject({ statusCode: 409 });
+  await expect(withEditLock(root, run)).rejects.toMatchObject({ statusCode: 409, code: 'edit_locked' });
+  expect(run).not.toHaveBeenCalled();
+  expect(readJson(edit)).toEqual(live);
+  expect(readJson(publish)).toEqual(live);
+});
+
+it('gives fresh empty locks time to initialize and recovers stale empty locks', async () => {
+  const lock = join(root, publishLockFile);
+  mkdirSync(dirname(lock), { recursive: true });
+  writeFileSync(lock, '');
+  await expect(withPublishLock(root, async () => {})).rejects.toMatchObject({ statusCode: 409 });
+  expect(readFileSync(lock, 'utf8')).toBe('');
+  const stale = new Date(Date.now() - 5000);
+  utimesSync(lock, stale, stale);
+  await expect(withPublishLock(root, async () => 'acquired')).resolves.toBe('acquired');
+  expect(existsSync(lock)).toBe(false);
+});
+
+it('leaves a replaced publish lock in place when releasing', async () => {
+  const lock = join(root, publishLockFile);
+  const replacement = { pid: process.pid, createdAt: Date.now(), token: 'replacement' };
+  await withPublishLock(root, async () => writeJson(lock, replacement));
+  expect(readJson(lock)).toEqual(replacement);
+});
+
+it('atomically overwrites workspace text and JSON without leaving temporary files', () => {
+  const directory = join(root, '内容 文件');
+  const text = join(directory, '正文.md');
+  const json = join(directory, '站点.json');
+  writeText(text, '原文');
+  writeText(text, '新文\r\n正文');
+  writeJson(json, { name: '旧名' });
+  writeJson(json, { name: '新名' });
+  expect(readFileSync(text, 'utf8')).toBe('新文\n正文');
+  expect(readJson(json)).toEqual({ name: '新名' });
+  expect(() => writeText(directory, '不能覆盖目录')).toThrow();
+  expect(readdirSync(root)).toEqual(['内容 文件']);
+  expect(readdirSync(directory).sort()).toEqual(['正文.md', '站点.json']);
+});
+
+it.skipIf(process.platform === 'win32')('preserves POSIX file permissions and creates local settings with mode 0600', () => {
+  const settings = join(root, '.cairn', 'local-settings.json');
+  saveSettings(root, { translation: { baseUrl: 'https://example.test', apiKey: 'fixture', model: 'fixture' } });
+  expect(statSync(settings).mode & 0o777).toBe(0o600);
+  saveSettings(root, { translation: { ...readSettings(root).translation!, apiKey: 'updated' } });
+  expect(statSync(settings).mode & 0o777).toBe(0o600);
+  expect(readSettings(root).translation?.apiKey).toBe('updated');
+
+  const text = join(root, 'note.md');
+  writeText(text, '原文');
+  chmodSync(text, 0o664);
+  writeText(text, '新文');
+  expect(statSync(text).mode & 0o777).toBe(0o664);
+});
+
+it('ignores temporary workspace files during invalidation and remote media enumeration', () => {
+  const store = new ContentStore(root, true);
+  const version = store.version;
+  expect(store.invalidate('articles/hello/.index.md.1234.abcd.tmp')).toBeUndefined();
+  expect(store.version).toBe(version);
+  const item = { id: 'old', objectKey: 'media/old.webp', url: 'https://media.example/media/old.webp' };
+  store.writeJson('.cairn/remote-media/old.json', item);
+  store.writeText('.cairn/remote-media/.old.json.1234.abcd.tmp', '{');
+  store.writeText('.cairn/remote-media/.ignored.json', '{');
+  expect(new MediaLibrary(store, false).remoteItems()).toMatchObject([item]);
+});
 
 it('starts cairn OAuth without inheriting global API credentials', async () => {
   vi.stubEnv('CLOUDFLARE_API_TOKEN', 'other-project');
@@ -211,7 +320,7 @@ it('keeps the 25 MiB static asset limit', () => {
   expect(() => checkAssetSizes(root)).toThrow('25 MiB');
 });
 
-it('renames a page bundle, keeps author fields, and updates incoming game and now links', () => {
+it('validates redirects before renaming a page bundle, then preserves fields and updates incoming links', () => {
   const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: true, url: 'https://example.test' } }));
   const data = { id: 'pine', slug: 'pine', category: 'essay', title: { zh: '松', en: 'Pine' }, subtitle: { zh: '山间', en: 'Mountain' }, date: '2026-12-12', status: 'draft' };
   store.save('articles', 'pine', { data, body: { zh: '正文。', en: 'Body.' } });
@@ -220,12 +329,44 @@ it('renames a page bundle, keeps author fields, and updates incoming game and no
   store.save('articles', 'pine', { data, body: { zh: '新正文。' } });
   store.save('games', 'game', { data: { id: 'game', year: 2026, status: 'draft', title: {}, note: {}, postId: 'pine' } });
   store.save('now', 'index', { data: [{ id: 'now', text: { zh: '此刻', en: 'Now' }, postId: 'pine' }] });
+  store.writeText('redirects.json', '{');
+  expect(() => store.rename('articles', 'pine', 'forest')).toThrow(SyntaxError);
+  expect(existsSync(source)).toBe(true);
+  expect(existsSync(store.path('articles/forest'))).toBe(false);
+  expect(store.get('games', 'game')?.data.postId).toBe('pine');
+  expect(store.get('now', 'index')?.data[0].postId).toBe('pine');
+  expect(readFileSync(store.path('redirects.json'), 'utf8')).toBe('{');
+  store.removeFile('redirects.json');
+
+  const redirectsBefore = '{"/old/":"/writing/pine/"}\n';
+  store.writeText('redirects.json', redirectsBefore);
+  const gameBefore = readFileSync(store.path('games/game.json'), 'utf8');
+  const nowBefore = readFileSync(store.path('now.json'), 'utf8');
+  const error = new Error('now write failed');
+  const originalWrite = store.writeJson.bind(store);
+  const write = vi.spyOn(store, 'writeJson').mockImplementation((file, value) => {
+    if (file === 'now.json') {
+      expect(existsSync(store.path('articles/forest'))).toBe(true);
+      expect(readJson(store.path('redirects.json'))).toMatchObject({ '/old/': '/writing/forest/' });
+      expect(store.get('games', 'game')?.data.postId).toBe('forest');
+      throw error;
+    }
+    originalWrite(file, value);
+  });
+  try { expect(() => store.rename('articles', 'pine', 'forest')).toThrow(error); }
+  finally { write.mockRestore(); }
+  expect(existsSync(source)).toBe(true);
+  expect(existsSync(store.path('articles/forest'))).toBe(false);
+  expect(readFileSync(store.path('redirects.json'), 'utf8')).toBe(redirectsBefore);
+  expect(readFileSync(store.path('games/game.json'), 'utf8')).toBe(gameBefore);
+  expect(readFileSync(store.path('now.json'), 'utf8')).toBe(nowBefore);
+
   expect(store.rename('articles', 'pine', 'forest')).toMatchObject({ key: 'forest', data: { subtitle: data.subtitle }, body: { zh: '新正文。', en: 'Body.' } });
   expect(existsSync(source)).toBe(false);
   expect(parseMarkdownFile(readFileSync(store.path('articles/forest/index.md'), 'utf8')).fields.tags).toEqual(['森林']);
   expect(store.get('games', 'game')?.data.postId).toBe('forest');
   expect(store.get('now', 'index')?.data[0].postId).toBe('forest');
-  expect(readJson(store.path('redirects.json'))).toEqual({ '/writing/pine/': '/writing/forest/', '/en/writing/pine/': '/en/writing/forest/' });
+  expect(readJson(store.path('redirects.json'))).toEqual({ '/old/': '/writing/forest/', '/writing/pine/': '/writing/forest/', '/en/writing/pine/': '/en/writing/forest/' });
 });
 
 it('checks images in the languages visitors can read', () => {

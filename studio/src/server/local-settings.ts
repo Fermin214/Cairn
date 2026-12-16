@@ -44,6 +44,6 @@ export function saveSettings(root: string, value: unknown, { verifyObsidian = fa
   const settings = settingsSchema.parse(value);
   const directory = settings.obsidianDirectory;
   if (directory && (verifyObsidian || directory !== readSettings(root).obsidianDirectory)) obsidianVaultRoot(directory);
-  writeJson(join(privateDirectory(root), 'local-settings.json'), settings);
+  writeJson(join(privateDirectory(root), 'local-settings.json'), settings, 0o600);
   return settings;
 }

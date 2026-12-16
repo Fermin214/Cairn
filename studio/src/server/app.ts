@@ -16,7 +16,7 @@ import { connectionFile, connectionFor } from './connection.ts';
 import type { Connection } from './connection.ts';
 import { CloudflareAuthorization } from './cloudflare.ts';
 import type { CloudflareAccount } from '../contracts.ts';
-import { StudioError } from './fs-utils.ts';
+import { hasActivePublishLock, StudioError } from './fs-utils.ts';
 import { privateDirectory } from './local-settings.ts';
 import { hasFfmpeg } from './media.ts';
 import type { ImportFile } from './migration.ts';
@@ -275,7 +275,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.post('/api/system/pick-directory', async () => ({ directory: await pickDirectory() ?? null }));
   app.post('/api/workspace/inspect', request => inspectWorkspace(workspaceInput.parse(request.body).directory));
   app.post('/api/workspace/switch', async request => {
-    if (core.isPublishing) throw new StudioError(409, '请在发布完成后切换站点');
+    if (core.isPublishing || hasActivePublishLock(core.store.root)) throw new StudioError(409, '请在发布完成后切换站点');
     const directory = initializeWorkspace(switchInput.parse(request.body));
     if (options.envFile) saveWorkspaceDirectory(options.envFile, directory);
     unbind();

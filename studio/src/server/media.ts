@@ -121,7 +121,8 @@ export class MediaLibrary {
 
   remoteItems(): RemoteMedia[] {
     const path = this.store.path('.cairn/remote-media');
-    const removed = existsSync(path) ? readdirSync(path).map(file => readJson(join(path, file)) as RemoteMedia) : [];
+    const removed = existsSync(path) ? readdirSync(path).filter(file => !file.startsWith('.') && file.endsWith('.json'))
+      .map(file => readJson(join(path, file)) as RemoteMedia) : [];
     const present = this.store.list('media').flatMap(({ data }) => data.objectKey && data.url ? [{ id: data.id, url: data.url, objectKey: data.objectKey }] : []);
     const currentKeys = new Set(present.map(item => item.objectKey));
     const items = new Map([...removed, ...present].map(item => [item.objectKey, item]));
