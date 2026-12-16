@@ -5,8 +5,10 @@ const { locale, route = '', studioCanvas } = Astro.props as { locale: Locale; ro
 const label = (zh: string, en: string) => translated(locale, zh, en);
 ---
 <style is:inline>
-  html:has(.cairn-selection):not(.cairn-canvas) { scroll-padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
-  html:not(.cairn-canvas):has(.cairn-selection) body { padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+  @media (max-width: 1180px) {
+    html:has(.cairn-selection):not(.cairn-canvas) { scroll-padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
+    html:not(.cairn-canvas):has(.cairn-selection) body { padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+  }
   .cairn-selection {
     position: fixed;
     z-index: 90;

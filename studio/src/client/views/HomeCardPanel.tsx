@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Trash2 } from 'lucide-react';
-import type { HeroSize, Locale, NowItem, Site } from '@cairn/shared';
+import type { Locale, NowItem, Site } from '@cairn/shared';
 import type { StudioToCanvasMessage } from '@cairn/shared/frame-messages';
 import type { resolveHomeConfig } from '@cairn/shared/schemas';
 import { socialIcons, socialIconPaths } from '@cairn/shared/icons';
@@ -42,7 +42,6 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
   const [focalDraft, setFocalDraft] = useState<Partial<Record<'light' | 'dark', { x: number; y: number }>>>({});
 
   const hero = data.hero ?? {};
-  const heroSize: HeroSize = hero.size ?? 'standard';
   const hasAnyHero = !!(hero.light?.mediaId || hero.dark?.mediaId);
 
   const updateHeroSlot = (
@@ -59,22 +58,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
         data: {
           ...previous.data,
           ...extra,
-          hero: nextHero.light || nextHero.dark || nextHero.size ? nextHero : undefined,
-        },
-      };
-    });
-  };
-
-  const updateHeroSize = (size: HeroSize) => {
-    postToCanvas({ type: 'cairn:hero-size', size });
-    setSiteEntry(previous => {
-      const prevHero = previous.data.hero ?? {};
-      const nextHero = { ...prevHero, size: size === 'standard' ? undefined : size };
-      return {
-        ...previous,
-        data: {
-          ...previous.data,
-          hero: nextHero.light || nextHero.dark || nextHero.size ? nextHero : undefined,
+          hero: nextHero.light || nextHero.dark ? nextHero : undefined,
         },
       };
     });
@@ -122,6 +106,11 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
         update({ greeting });
         postToCanvas({ type: 'cairn:sync-copy', values: { greeting: greeting[locale] ?? '' } });
       }} /></div>
+      <div data-anchor="signature"><Localized label="签名" value={data.signature} onChange={signature => {
+        setShowEmptyCard(true);
+        update({ signature });
+        postToCanvas({ type: 'cairn:sync-copy', values: { signature: signature[locale] ?? '' } });
+      }} /></div>
       <div data-anchor="description"><Localized label="站点简介" value={data.description} lines={1} onChange={description => {
         setShowEmptyCard(true);
         update({ description });
@@ -156,14 +145,6 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
         </div>
       ) : (
         <div className="hero-slots form-stack">
-          {hasAnyHero && <div className="hero-size-row">
-            <span className="field-label">主图尺寸</span>
-            <div className="segmented" role="group" aria-label="主图尺寸">
-              {([['compact', '紧凑'], ['standard', '标准'], ['large', '舒展']] as const).map(([size, label]) => (
-                <button key={size} type="button" aria-pressed={heroSize === size} onClick={() => updateHeroSize(size)}>{label}</button>
-              ))}
-            </div>
-          </div>}
           {(['light', 'dark'] as const).map(mode => {
             const own = hero[mode];
             const other = hero[mode === 'light' ? 'dark' : 'light'];

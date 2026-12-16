@@ -191,6 +191,7 @@ export class CairnCore {
           const quote = merge(entry.data.gotyQuote, gotyQuote ?? undefined);
           data = gameSchema.parse({ ...entry.data,
             ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, value ?? undefined])),
+            ...(fields.playedAt && fields.year === undefined ? { year: Number(fields.playedAt.slice(0, 4)) } : {}),
             title: merge(entry.data.title, title), note: merge(entry.data.note, note),
             gotyQuote: gotyQuote === null || !Object.keys(quote).length ? undefined : quote });
         } else data = input;

@@ -81,7 +81,7 @@ export function notesGames(browser: Browser) {
     await gameRow.locator('.content-row').click();
     const editingGame = page.getByRole('dialog', { name: '编辑游戏' });
     const editedGame = put(page);
-    await field(editingGame, '短评').fill('烤棉花糖后看星星。');
+    await field(editingGame, '感想').fill('烤棉花糖后看星星。');
     await button(editingGame, '完成').click();
     await editedGame;
     await editingGame.waitFor({ state: 'hidden' });

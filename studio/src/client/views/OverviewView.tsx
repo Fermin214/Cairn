@@ -57,6 +57,7 @@ export function OverviewView() {
   const isEmptySite = !overview?.usingExampleContent && !live && !profileReady && !hasContent;
   const isProfileOnlyNew = !overview?.usingExampleContent && !live && profileReady && !hasContent;
   const showMetrics = !!overview && (hasContent || live || overview.usingExampleContent);
+  const visibleCounts = counts.filter(kind => (overview?.counts[kind] ?? 0) > 0);
   const months = overview?.months ?? [];
   const [pulse, setPulse] = useState<Pulse>();
   useEffect(() => {
@@ -141,12 +142,11 @@ export function OverviewView() {
       {livePublish?.stage === 'failed' && <PublishFailureDetails id={livePublish.id} />}
 
 
-      {showMetrics && overview && <div className="overview-intro">
-        <nav className="overview-counts" aria-label="内容概数">{counts.map(kind =>
+      {showMetrics && overview && (visibleCounts.length > 0 || months.length > 0) && <div className="overview-intro">
+        {visibleCounts.length > 0 && <nav className="overview-counts" aria-label="内容概数">{visibleCounts.map(kind =>
           <a key={kind} href={`#${kind}`}>{kinds[kind]} <strong>{overview.counts[kind]}</strong>
             {kind === 'articles' && overview.words > 0 && <span className="meta">{overview.words.toLocaleString('zh-CN')} 字</span>}</a>)}
-          {overview.bilingual && overview.missingEnglish > 0 && <a href="#articles/:missing">待补英文 <strong>{overview.missingEnglish}</strong> 篇</a>}
-        </nav>
+        </nav>}
         {months.length > 0 && <div className="creation-rhythm" role="group" aria-label="创作节奏">
           {months.map(({ month, count }) => <span key={month} tabIndex={0} aria-label={`${month} ${count} 篇`}
             data-level={count >= 4 ? 3 : count >= 2 ? 2 : count}>

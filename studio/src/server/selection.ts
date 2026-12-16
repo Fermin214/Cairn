@@ -21,7 +21,7 @@ export function readTarget(store: ContentStore, input: unknown) {
     const copy = HOME_COPY_FIELDS.find(field => field === target.field);
     const { field } = target;
     if (copy) value = currentText(site.copy?.[copy]);
-    else if (field === 'author' || field === 'greeting' || field === 'description') value = currentText(site[field]);
+    else if (field === 'author' || field === 'greeting' || field === 'signature' || field === 'description') value = currentText(site[field]);
     else if (field === 'social') value = { links: site.social, email: site.email };
     else if (field === 'copyright' || field === 'hero' || field === 'footer' || field === 'sections') value = site[field] ?? {};
   } else if (target.kind === 'now') {

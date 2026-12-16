@@ -3,6 +3,11 @@ import type { Section } from './sections.ts';
 import type { z } from 'zod';
 
 type Translations = Partial<Record<Locale, string>>;
+export function compareGames(first: Game, second: Game) {
+  return second.year - first.year || (second.playedAt ?? '').localeCompare(first.playedAt ?? '')
+    || first.order - second.order || first.id.localeCompare(second.id);
+}
+
 type PublicArticle = Article & { body: Translations; coverMediaId?: string; readMinutes: Partial<Record<Locale, number>> };
 type PublicAlbum = Album & { body: Translations; items: Frame[]; coverMediaId?: string };
 export type DraftEntry = { kind: 'articles' | 'gallery'; slug: string };

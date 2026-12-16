@@ -1,14 +1,15 @@
 <style is:inline>
   html.cairn-canvas { scrollbar-width: thin; scrollbar-color: var(--ink-faint) var(--bg); }
   .cairn-canvas .cairn-selection { display: none; }
-  html:not(.cairn-canvas) [data-cairn-inline="description"]:empty { display: none; }
-  html.cairn-canvas:not(.cairn-show-empty) [data-cairn-inline="description"][data-cairn-empty="1"] { display: none; }
+  html:not(.cairn-canvas) [data-cairn-inline]:is(.hero-description, .hero-signature):empty { display: none; }
+  html.cairn-canvas:not(.cairn-show-empty) :is(.hero-description, .hero-signature)[data-cairn-empty="1"] { display: none; }
   .cairn-canvas-copy { display: block; field-sizing: content; inline-size: 100%; min-inline-size: 2ch; resize: none;
     padding: 0; border: 0; background: transparent; color: inherit; font: inherit; line-height: inherit; text-align: inherit; overflow: hidden; }
   .footer-brand-title .cairn-canvas-copy { inline-size: auto; max-inline-size: min(270px, 65vw); display: block; line-height: inherit; }
   .section-label-link .cairn-canvas-copy { inline-size: auto; max-inline-size: min(270px, 65vw); display: inline-block; }
   .cairn-canvas-copy::placeholder { color: var(--ink-faint); opacity: 1; }
-  html.cairn-show-empty .cairn-canvas-copy:placeholder-shown:not(:focus) {
+  [data-cairn-fallback]:not([data-cairn-empty]) .cairn-canvas-copy::placeholder { color: inherit; }
+  html.cairn-show-empty [data-cairn-empty] .cairn-canvas-copy:placeholder-shown:not(:focus) {
     border-bottom: 1px dashed color-mix(in srgb, var(--accent) 48%, transparent);
     padding-bottom: 4px;
   }

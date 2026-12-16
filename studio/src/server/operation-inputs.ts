@@ -38,7 +38,9 @@ export const gameUpdateInput = z.strictObject({
   baseRevision: revisionSchema.optional(),
   changes: z.strictObject({
     title: localizedPatch.optional(), note: localizedPatch.optional(), gotyQuote: localizedPatch.nullable().optional(),
-    year: gameFields.year.optional(), status: gameFields.status.unwrap().optional(), goty: gameFields.goty.unwrap().optional(),
+    year: gameFields.year.optional(),
+    playedAt: gameFields.playedAt.unwrap().nullable().optional().describe('填写日期时同步年份，设为 null 时清空日期。'),
+    status: gameFields.status.unwrap().optional(), goty: gameFields.goty.unwrap().optional(),
     coverMediaId: gameFields.coverMediaId.unwrap().nullable().optional(), postId: gameFields.postId.unwrap().nullable().optional(),
     typoChar: gameFields.typoChar.unwrap().nullable().optional(), featured: gameFields.featured.unwrap().optional(),
     order: gameFields.order.unwrap().optional(),

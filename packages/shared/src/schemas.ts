@@ -27,8 +27,6 @@ const sectionShape = Object.fromEntries(Object.values(SECTIONS).map(({ key, mova
   key, (movable ? movableSectionOptions : sectionOptions).optional(),
 ])) as { [Key in Section]: z.ZodOptional<typeof SECTIONS[Key]['movable'] extends true ? typeof movableSectionOptions : typeof sectionOptions> };
 const homeBlock = z.object({ key: z.enum(homeContentBlocks), limit: z.number().int().min(1).max(20).optional() });
-const heroSizes = ['compact', 'standard', 'large'] as const;
-export type HeroSize = typeof heroSizes[number];
 const heroImage = z.object({ mediaId: id, x: z.number().min(0).max(100).default(50), y: z.number().min(0).max(100).default(50) });
 
 export function resolveHomeConfig(site: Pick<Site, 'home' | 'sections'>) {
@@ -66,10 +64,11 @@ export const siteSchema = z.object({
   showReadTime: z.boolean().default(true),
   author: translations.default({}),
   greeting: translations.default({}),
+  signature: translations.optional().describe('首页签名，按语言选填，独立于站点简介。'),
   description: translations.default({}),
   email: z.email().optional(),
   avatarMediaId: id.optional(),
-  hero: z.object({ light: heroImage.optional(), dark: heroImage.optional(), size: z.enum(heroSizes).optional() }).optional(),
+  hero: z.object({ light: heroImage.optional(), dark: heroImage.optional() }).optional(),
   copyright: z.object({ hidden: z.boolean().optional(), startYear: z.number().int().min(1970).max(9999).optional() }).optional(),
   home: z.object({
     mode: z.enum(['card', 'manual']),
@@ -132,15 +131,19 @@ export const gameSchema = z.object({
   id,
   title: translations,
   year: z.number().int().min(1970).max(9999),
+  playedAt: date.optional().describe('游玩日期（YYYY-MM-DD），只知道年份时留空。'),
   status: publication,
   goty: z.boolean().default(false),
   gotyQuote: localized.optional(),
-  note: translations,
+  note: translations.describe('按语言填写的游戏感想，可分段。'),
   coverMediaId: id.optional(),
   postId: id.optional(),
   typoChar: text.optional(),
   featured: z.boolean().default(false),
   order: z.number().int().default(0),
+}).refine(game => !game.playedAt || Number(game.playedAt.slice(0, 4)) === game.year, {
+  path: ['year'],
+  message: '年份应与游玩日期一致。只保留年份时，请清空游玩日期。',
 });
 
 const frame = z.object({

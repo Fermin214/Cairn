@@ -146,6 +146,7 @@ function prepareHome(entry: Entry<'site'>, previous: Entry<'site'>, { social: so
       sections,
       author: optionalText(data.author) ?? {},
       greeting: optionalText(data.greeting) ?? {},
+      signature: optionalText(data.signature),
       description: optionalText(data.description) ?? {},
       email: emailValid ? rawEmail : previous.data.email,
       whispers,

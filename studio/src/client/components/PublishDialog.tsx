@@ -11,10 +11,11 @@ const labels = { add: '新增', update: '更新', remove: '撤下' };
 export function PublishDialog({ close }: { close(): void }) {
   const { overview, refresh, notify, flushEdits } = useStudio();
   const [plan, setPlan] = useState(overview?.publication);
-  const [editingTarget, setEditingTarget] = useState(!plan?.last);
+  const initialTarget = overview?.publication?.target ?? overview?.publication?.last;
+  const [editingTarget, setEditingTarget] = useState(!initialTarget);
   const [accounts, setAccounts] = useState<CloudflareAccount[]>();
-  const [accountId, setAccountId] = useState(plan?.target?.accountId ?? '');
-  const [worker, setWorker] = useState(plan?.target?.worker ?? 'cairn');
+  const [accountId, setAccountId] = useState(initialTarget?.accountId ?? '');
+  const [worker, setWorker] = useState(initialTarget?.worker ?? 'cairn');
   const [login, setLogin] = useState<CloudflareLogin>({ state: 'idle' });
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -30,22 +31,25 @@ export function PublishDialog({ close }: { close(): void }) {
 
   function connected(items: CloudflareAccount[]) {
     setAccounts(items);
-    setAccountId(previous => items.some(item => item.id === previous) ? previous : items[0]?.id ?? '');
+    setAccountId(previous => items.some(item => item.id === previous) ? previous : items[0]?.id ?? previous);
   }
 
   useEffect(() => {
     let active = true;
-    const target = overview?.publication?.target;
+    const target = initialTarget && { accountId: initialTarget.accountId, worker: initialTarget.worker };
     void api<CloudflareAccount[]>('/cloudflare/accounts').then(async items => {
       if (!active) return;
       connected(items);
       if (target && items.some(item => item.id === target.accountId)) {
         const next = await api<PublicationPlan>('/publish/confirm', 'POST', target);
         if (active) setPlan(next);
-      } else if (target && items.length) setEditingTarget(true);
+      } else setEditingTarget(true);
     }).catch(cause => {
       if (!active) return;
-      if (cause instanceof ApiError && cause.status === 401) setAccounts([]);
+      if (cause instanceof ApiError && cause.status === 401) {
+        setAccounts([]);
+        setEditingTarget(true);
+      }
       else setError((cause as Error).message);
     }).finally(() => { if (active) setChecking(false); });
     return () => { active = false; };

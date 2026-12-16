@@ -26,3 +26,45 @@ const years = Map.groupBy(content.games, game => game.year);
     </section>;
   })}
 </> : <EmptyState message={copy(locale).emptyListMsg} />}
+<script>
+  class GameNoteCard extends HTMLElement {
+    private observer?: ResizeObserver;
+
+    connectedCallback() {
+      const note = this.querySelector<HTMLElement>('.game-note')!;
+      const preview = note.querySelector<HTMLAnchorElement>('a')!;
+      const dialog = this.querySelector('dialog')!;
+      const cardOpensNote = this.querySelectorAll('[data-open-game-note]').length > 1;
+      this.dataset.noteReady = '';
+      for (const link of this.querySelectorAll<HTMLAnchorElement>('[data-open-game-note][href]')) {
+        link.setAttribute('aria-haspopup', 'dialog');
+      }
+      if (!cardOpensNote) {
+        this.observer = new ResizeObserver(() => {
+          if (note.scrollHeight > note.clientHeight) {
+            preview.href = `#${note.id}`;
+            preview.setAttribute('aria-haspopup', 'dialog');
+          } else {
+            preview.removeAttribute('href');
+            preview.removeAttribute('aria-haspopup');
+          }
+        });
+        this.observer.observe(note);
+      }
+      this.onclick = event => {
+        const trigger = event.target instanceof Element && event.target.closest<HTMLAnchorElement>('[data-open-game-note][href]');
+        if (!trigger || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+        event.preventDefault();
+        trigger.focus({ preventScroll: true });
+        dialog.showModal();
+      };
+      dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
+    }
+
+    disconnectedCallback() {
+      this.observer?.disconnect();
+    }
+  }
+
+  customElements.define('game-note-card', GameNoteCard);
+</script>

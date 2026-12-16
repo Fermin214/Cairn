@@ -138,7 +138,7 @@ export function settingsPublish(browser: Browser) {
 
     const saveSite = () => observe(page.waitForResponse(response => response.url().endsWith('/api/settings/site') &&
       response.request().method() === 'PATCH' && response.ok()));
-    const domain = field(page, '自定义域名（选填）');
+    const domain = field(page, '站点公开网址（选填）');
     assert.match(await domain.getAttribute('placeholder') ?? '', /Cloudflare 默认地址/);
     const domainSaved = saveSite();
     await domain.fill('');
@@ -270,7 +270,7 @@ export function settingsPublish(browser: Browser) {
     await mobile.keyboard.press('Escape');
     await view(mobile, 'settings');
     await field(mobile, '文章显示名').waitFor();
-    assert.equal(await field(mobile, '自定义域名（选填）').getAttribute('placeholder'), `留空则使用 ${url}`);
+    assert.equal(await field(mobile, '站点公开网址（选填）').getAttribute('placeholder'), `留空则使用 ${url}`);
     await capture(mobile, '390-settings');
     await atomicWriteFile(projectEnglish, originalEnglish);
     await view(mobile, 'overview');

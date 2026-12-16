@@ -22,7 +22,7 @@ const topics = {
     commands: [
       { signature: 'cairn list [KIND]', constraints: [`可用类别为 ${collections.join('、')}。`] },
       { signature: 'cairn get KIND [ID]', constraints: [`单页 ${['site', 'now', ...writingPages, 'appearance'].join('、')} 省略 ID。文章和影集用当前 slug。`] },
-      { signature: 'cairn read --target JSON', input: targetSchema, example: { kind: 'site', field: 'greeting', locale: 'zh' },
+      { signature: 'cairn read --target JSON', input: targetSchema, example: { kind: 'site', field: 'signature', locale: 'zh' },
         constraints: ['按目标读取指定字段。--input 与 --target 等价。'] },
       { signature: 'cairn save KIND [ID] --input JSON', input: saveSchema,
         example: { data: { id: 'first-note', text: { zh: '一条动态' }, date: '2026-12-16', status: 'draft' } },
@@ -31,7 +31,7 @@ const topics = {
         constraints: ['修改 slug 并保留旧网址跳转。'] },
       { signature: 'cairn delete articles|gallery|games|notes|media ID', constraints: ['删除作品或移除本机媒体，仍被引用时先处理引用。'] },
       { signature: 'cairn reorder games|gallery --input JSON', input: reorderInput, example: ['first', 'second'],
-        constraints: ['传完整 ID 顺序。'] },
+        constraints: ['游戏只能在同日或同年未填日期的组内排序。影集传完整 ID 顺序。'] },
     ],
     fields: { articles: articleSchema, gallery: albumSchema, games: gameSchema, notes: noteSchema, site: siteSchema, now: nowSchema },
   },
@@ -47,11 +47,11 @@ const topics = {
     title: '批量新增或局部更新游戏',
     commands: [
       { signature: 'cairn games add --input JSON', input: z.array(gameAddInput).min(1),
-        example: [{ id: 'peak', title: { en: 'PEAK' }, year: 2026, note: {} }],
-        constraints: ['相同内容重试会跳过，同 ID 不同内容会报冲突。'] },
+        example: [{ id: 'peak', title: { en: 'PEAK' }, year: 2026, playedAt: '2026-12-16', note: {} }],
+        constraints: ['游玩日期选填，填写时须与年份一致。note 是可分段的双语感想。', '相同内容重试会跳过，同 ID 不同内容会报冲突。'] },
       { signature: 'cairn games update --input JSON', input: z.array(gameUpdateInput).min(1),
         example: [{ id: 'peak', changes: { featured: true, note: { zh: '一起爬山。' } } }],
-        constraints: ['id 必须存在。省略的字段和语言保持原值。用 null 清空可选字段或单个翻译。baseRevision 可取自 get。', 'coverMediaId 使用图片的媒体 ID，postId 使用文章 ID。按输入顺序逐条返回 saved、skipped、conflict 或 failed。'] },
+        constraints: ['id 必须存在。省略的字段和语言保持原值。用 null 清空可选字段或单个翻译。baseRevision 可取自 get。', '只修改 playedAt 时同步年份，设为 null 时清空日期并保留年份。', 'coverMediaId 使用图片的媒体 ID，postId 使用文章 ID。按输入顺序逐条返回 saved、skipped、conflict 或 failed。'] },
     ],
   },
   media: {

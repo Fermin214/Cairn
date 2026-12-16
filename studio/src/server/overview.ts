@@ -150,6 +150,7 @@ export function overview(store: ContentStore, id: string, example: boolean, ffmp
     const profileReady = !!(
       site && (
         hasLocalizedText(site.greeting)
+        || hasLocalizedText(site.signature)
         || hasLocalizedText(site.description)
         || hasLocalizedText(site.author)
         || !!site.email?.trim()

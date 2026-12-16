@@ -21,8 +21,10 @@ export function articles(browser: Browser) {
     for (const colorScheme of ['light', 'dark'] as const) {
       const page = await open({ viewport: { width: 1920, height: 1080 }, colorScheme });
       await view(page, 'overview');
-      await page.getByRole('link', { name: /待补英文/ }).waitFor();
-      await page.getByRole('link', { name: /待补英文/ }).click();
+      await page.locator('.overview-counts').waitFor();
+      assert.equal(await page.getByRole('link', { name: /待补英文/ }).count(), 0);
+      await view(page, 'articles');
+      await button(page, '待补英文').click();
       assert.equal(await button(page, '待补英文').getAttribute('aria-pressed'), 'true');
       await button(page, '全部').click();
       const row = page.locator('.content-row').filter({ hasText: '在安静的网页里慢慢阅读' });

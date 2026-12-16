@@ -115,7 +115,7 @@ try {
     assert.equal(await page.getByText('在玩', { exact: true }).count(), 0);
     await page.getByRole('link', { name: '2025', exact: true }).click();
     assert.equal(new URL(page.url()).hash, '#games-year-2025');
-    await page.locator('.goty-showcase').last().click();
+    await page.locator('.goty-showcase .goty-title').last().click();
     await page.locator('.back-btn').filter({ hasText: /游戏/ }).click();
     assert.equal(new URL(page.url()).pathname, routes.games);
 

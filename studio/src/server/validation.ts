@@ -4,15 +4,15 @@ import { ContentValidationError } from '@cairn/shared';
 
 const fieldNames: Record<string, string> = {
   name: '站点名称', url: '网址', bilingual: '英文版开关', showReadTime: '阅读时间开关',
-  author: '作者署名', greeting: '首屏问候', description: '简介',
+  author: '作者署名', greeting: '首屏问候', signature: '首页签名', description: '简介',
   copy: '页面文案', homeRecentWriting: '最近文章标题', homeRecentGames: '近期游戏标题',
   homeFeaturedAlbums: '精选影集标题', gamesTitle: '游戏页标题',
-  hero: '昼夜主图', size: '主图尺寸',
+  hero: '昼夜主图',
   copyright: '页脚年份', startYear: '起始年份',
   home: '首页组合', blocks: '首页区块', limit: '展示数量',
   sections: '栏目设置', navPosition: '导航位置',
-  email: '联系邮箱', title: '标题', subtitle: '副标题', note: '短评', gotyQuote: '年度寄语', label: '名称', text: '正文', body: '正文',
-  slug: '自定义链接', category: '分类', articleCategories: '文章分类', albumCategories: '影集分类', date: '日期', year: '年份',
+  email: '联系邮箱', title: '标题', subtitle: '副标题', note: '感想', gotyQuote: '年度寄语', label: '名称', text: '正文', body: '正文',
+  slug: '自定义链接', category: '分类', articleCategories: '文章分类', albumCategories: '影集分类', date: '日期', year: '年份', playedAt: '游玩日期',
   whispers: '耳语', social: '社交外链', footer: '页脚链接', icon: '平台', id: '条目标识',
   websiteId: 'Umami 网站标识', scriptUrl: '统计脚本地址', umamiToken: 'Umami 访问令牌', mode: '统计模式',
   server: 'Artalk 服务地址', site: '站点标识', worker: '站点标识', baseUrl: '服务地址', token: '访问令牌', tag: '导入标签',
@@ -64,13 +64,14 @@ export function validationMessage(error: unknown, directory: string) {
         return [wrap(name === '内容' ? '请填写正文' : `请填写${name}`)];
       }
       if (issue.message === 'Category identifiers must be unique') return [wrap(`${name}有重复条目`)];
+      if (field === 'year') return [wrap(issue.message)];
       if (field === 'slug') return [wrap('这个自定义链接已保留，请换一个')];
       if (path.at(-1) === 'moerise') return ['请填写 Moerise 服务地址和令牌'];
     }
     if (issue.code === 'invalid_format') {
       if (issue.format === 'url') return [wrap(`请输入完整的${name}，以 http:// 或 https:// 开头`)];
       if (issue.format === 'email') return [wrap('请输入有效的邮箱地址')];
-      if (issue.format === 'date') return [wrap('请选择有效的日期')];
+      if (issue.format === 'date') return [wrap(`请选择有效的${name}`)];
       if (field === 'slug') return [wrap('自定义链接请使用小写字母、数字和连字符')];
       if (field === 'worker') return [wrap('站点标识只能包含小写英文字母、数字和横杠 -')];
       return [wrap(`请检查${name}的格式`)];

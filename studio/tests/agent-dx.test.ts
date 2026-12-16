@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import * as tty from 'node:tty';
-import { exampleContentDirectory, repositoryRoot } from '@cairn/shared/node';
+import { exampleContentDirectory, loadContent, repositoryRoot } from '@cairn/shared/node';
 import sharp from 'sharp';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createApp } from '../src/server/app.ts';
@@ -82,10 +82,24 @@ it('describe 的操作示例通过实际写入解析器', () => {
   expect(overview).toMatchObject({ topics: expect.arrayContaining([expect.objectContaining({ topic: 'publish' })]) });
   const [add, update] = examples('games') as unknown[][];
   expect(gameAddInput.parse(add[0]).status).toBe('published');
+  expect(gameAddInput.parse(add[0]).playedAt).toBe('2026-12-16');
   expect(gameUpdateInput.parse(update[0]).changes).toHaveProperty('note.zh');
+  expect(examples('content')[0]).toEqual({ kind: 'site', field: 'signature', locale: 'zh' });
   for (const example of examples('import')) expect(importSelection.safeParse(example).success).toBe(true);
   for (const example of examples('import-media')[0] as unknown[]) expect(mediaBatchItem.safeParse(example).success).toBe(true);
   expect(nowAddInput.parse(examples('now')[0]).text.en).toBeTruthy();
+});
+
+it('首页签名独立保存、点选读取和清空，旧主图尺寸可忽略', async () => {
+  store.writeJson('site.json', { ...store.site(), description: { zh: '站点简介' }, hero: { size: 'large' }, heroSize: 'large' });
+  const core = new CairnCore(store.root);
+  await core.saveHome({ changes: [{ field: 'signature.zh', value: '松间一笔' }, { field: 'signature.en', value: 'Among the pines' }] });
+  expect(core.readTarget({ kind: 'site', field: 'signature', locale: 'en' }).value).toBe('Among the pines');
+  expect(store.site()).toMatchObject({ description: { zh: '站点简介' }, signature: { zh: '松间一笔' } });
+  expect(store.site()).not.toHaveProperty('heroSize');
+  expect(store.site().hero).not.toHaveProperty('size');
+  await core.saveHome({ changes: [{ field: 'signature.zh', value: '' }, { field: 'signature.en', value: null }] });
+  expect(store.site()).not.toHaveProperty('signature');
 });
 
 it('now add 接受 UTF-8 @文件、stdin 和内联 JSON，双语追加可幂等重试', async () => {
@@ -125,6 +139,34 @@ it('游戏批量只改指定记录和字段，返回缺项、冲突及可重试�
   expect(store.get('games', 'peak')!.data).toMatchObject({ year: 2026, order: 3, featured: true, note: { zh: '新感想', en: 'Before' } });
   expect(readFileSync(store.path('games/keep.json'), 'utf8')).toBe(keep);
   expect(store.get('games', 'missing')).toBeUndefined();
+});
+
+it('游戏按游玩日期排序，只能在同组重排，日期可以清空', async () => {
+  const core = new CairnCore(store.root);
+  const games = [
+    { id: 'previous', year: 2025, order: 0 },
+    { id: 'year-only', year: 2026, order: 1 },
+    { id: 'dated-a', year: 2026, playedAt: '2026-03-03', order: 5 },
+    { id: 'dated-b', year: 2026, playedAt: '2026-03-03', order: 5 },
+    { id: 'latest', year: 2026, playedAt: '2026-12-16', order: 10, goty: true },
+  ];
+  await core.writeGames('add', games.map(game => ({ ...game, title: { en: game.id }, note: {} })));
+  const ids = () => loadContent(store.root).games.map(game => game.id);
+  expect(ids()).toEqual(['latest', 'dated-a', 'dated-b', 'year-only', 'previous']);
+  const revision = store.get('games', 'year-only')!.revision;
+  await expect(core.reorder('games', ['dated-a', 'year-only'])).rejects.toThrow('只能调整同日或同年未填日期的游戏');
+  await core.reorder('games', ['dated-b', 'dated-a']);
+  expect(ids()).toEqual(['latest', 'dated-b', 'dated-a', 'year-only', 'previous']);
+  expect(store.get('games', 'year-only')!.revision).toBe(revision);
+  const update = (changes: Record<string, unknown>) => core.writeGames('update', [{ id: 'previous', changes }]);
+  expect((await update({ playedAt: '2026-02-29' })).results[0].status).toBe('failed');
+  expect((await update({ playedAt: '2026-07-01', goty: true })).results[0]).toMatchObject({ status: 'conflict', message: expect.stringContaining('已有年度游戏') });
+  expect((await update({ playedAt: '2026-07-01' })).results[0].status).toBe('saved');
+  expect(store.get('games', 'previous')!.data).toMatchObject({ year: 2026, playedAt: '2026-07-01' });
+  expect((await update({ year: 2025 })).results[0]).toMatchObject({ status: 'failed', message: expect.stringContaining('年份应与游玩日期一致') });
+  expect((await update({ playedAt: null })).results[0].status).toBe('saved');
+  expect(store.get('games', 'previous')!.data.year).toBe(2026);
+  expect(store.get('games', 'previous')!.data).not.toHaveProperty('playedAt');
 });
 
 it('媒体批量导入用 sharp 识别无后缀图片，报告失败并复用已导入媒体', async () => {
