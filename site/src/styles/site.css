@@ -340,11 +340,13 @@ input, textarea {
 }
 
 .home-hero {
+  --home-hero-top: clamp(96px, 16vh, 210px);
+  --home-hero-bottom: clamp(64px, 11vh, 140px);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding-top: clamp(96px, 16vh, 210px);
-  margin-bottom: clamp(64px, 11vh, 140px);
+  padding-top: calc(var(--home-hero-top) * var(--home-hero-density, 1));
+  margin-bottom: calc(var(--home-hero-bottom) * var(--home-hero-density, 1));
 }
 
 .home-hero-grid {
@@ -1939,9 +1941,13 @@ p.missing-media { padding: 12px; text-align: center; }
 }
 
 @media (max-width: 860px) {
+  .home-page .brand-avatar {
+    order: 1;
+  }
+
   .home-hero {
-    padding-top: 44px;
-    margin-bottom: 64px;
+    --home-hero-top: 44px;
+    --home-hero-bottom: 64px;
   }
   .home-hero-grid {
     grid-template-columns: 1fr;

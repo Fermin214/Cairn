@@ -34,12 +34,12 @@ const years = Map.groupBy(content.games, game => game.year);
       const note = this.querySelector<HTMLElement>('.game-note')!;
       const preview = note.querySelector<HTMLAnchorElement>('a')!;
       const dialog = this.querySelector('dialog')!;
-      const cardOpensNote = this.querySelectorAll('[data-open-game-note]').length > 1;
+      const cardTrigger = this.querySelector<HTMLAnchorElement>(':is(.game-title, .goty-title)[data-open-game-note][href]');
       this.dataset.noteReady = '';
       for (const link of this.querySelectorAll<HTMLAnchorElement>('[data-open-game-note][href]')) {
         link.setAttribute('aria-haspopup', 'dialog');
       }
-      if (!cardOpensNote) {
+      if (!cardTrigger) {
         this.observer = new ResizeObserver(() => {
           if (note.scrollHeight > note.clientHeight) {
             preview.href = `#${note.id}`;
@@ -52,8 +52,10 @@ const years = Map.groupBy(content.games, game => game.year);
         this.observer.observe(note);
       }
       this.onclick = event => {
-        const trigger = event.target instanceof Element && event.target.closest<HTMLAnchorElement>('[data-open-game-note][href]');
-        if (!trigger || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+        if (!(event.target instanceof Element) || dialog.contains(event.target)
+          || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+        const trigger = event.target.closest<HTMLAnchorElement>('[data-open-game-note][href]') ?? cardTrigger;
+        if (!trigger) return;
         event.preventDefault();
         trigger.focus({ preventScroll: true });
         dialog.showModal();

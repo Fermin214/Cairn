@@ -46,11 +46,11 @@ export function PublishDialog({ close }: { close(): void }) {
       } else setEditingTarget(true);
     }).catch(cause => {
       if (!active) return;
-      if (cause instanceof ApiError && cause.status === 401) {
+      if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
         setAccounts([]);
         setEditingTarget(true);
       }
-      else setError((cause as Error).message);
+      if (!(cause instanceof ApiError && cause.status === 401)) setError((cause as Error).message);
     }).finally(() => { if (active) setChecking(false); });
     return () => { active = false; };
   }, []);

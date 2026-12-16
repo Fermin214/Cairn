@@ -26,9 +26,11 @@ function GameEditor({ initial, close }: { initial: Entry<'games'>; close(): void
   const prepare = (entry: Entry<'games'>) => ({ ...entry, data: { ...entry.data, title: optionalText(entry.data.title) ?? {}, note: optionalText(entry.data.note) ?? {}, gotyQuote: optionalText(entry.data.gotyQuote) } });
   const games = useEntries('games');
   const dateConflict = ({ playedAt, year }: Game) => playedAt && Number(playedAt.slice(0, 4)) !== year;
-  const awardConflict = ({ goty, year }: Game) => goty && year !== initial.data.year
+  const savedGame = initial.saved ? games?.find(({ key }) => key === initial.key)?.data ?? initial.data : undefined;
+  const awardConflict = ({ goty, year }: Game, previous?: Game) => goty && (!previous?.goty || year !== previous.year)
     && games?.some(({ key, data }) => key !== initial.key && data.year === year && data.goty);
-  const pending = useAutosave({ initial, prepare: value => initial.saved && !dateConflict(value.data) && !awardConflict(value.data) ? prepare(value) : undefined });
+  const pending = useAutosave({ initial, prepare: (value, previous) =>
+    initial.saved && !dateConflict(value.data) && !awardConflict(value.data, previous.data) ? prepare(value) : undefined });
   const { entry, setEntry } = pending;
   const { bilingual, switchHint, clearSwitchHint } = useStudio();
   const [locale, language] = useLanguageChoice(bilingual, switchHint?.locale);
@@ -40,7 +42,7 @@ function GameEditor({ initial, close }: { initial: Entry<'games'>; close(): void
   const busy = action.busy || uploading;
   const data = entry.data;
   const dateError = dateConflict(data);
-  const awardError = awardConflict(data);
+  const awardError = awardConflict(data, savedGame);
   const update = (item: Partial<Game>) => setEntry(previous => ({ ...previous, data: { ...previous.data, ...item } }));
   const save = async () => {
     if (busy || dateError || awardError) return false;

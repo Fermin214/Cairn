@@ -181,7 +181,7 @@ export class ContentStore {
     if (kind === 'games' && (data as Game).goty) {
       const game = data as Game;
       const previous = this.getValid('games', key)?.data;
-      if (previous && game.year !== previous.year
+      if ((!previous?.goty || game.year !== previous.year)
         && this.list('games', true).some(entry => entry.key !== key && entry.data.year === game.year && entry.data.goty)) {
         throw new StudioError(409, '这一年已有年度游戏。请先取消其中一款的年度标记。');
       }

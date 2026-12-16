@@ -163,6 +163,9 @@ it('游戏按游玩日期排序，只能在同组重排，日期可以清空', a
   expect((await update({ playedAt: '2026-07-01', goty: true })).results[0]).toMatchObject({ status: 'conflict', message: expect.stringContaining('已有年度游戏') });
   expect((await update({ playedAt: '2026-07-01' })).results[0].status).toBe('saved');
   expect(store.get('games', 'previous')!.data).toMatchObject({ year: 2026, playedAt: '2026-07-01' });
+  expect((await update({ goty: true })).results[0]).toMatchObject({ status: 'conflict', message: expect.stringContaining('已有年度游戏') });
+  const added = await core.writeGames('add', [{ id: 'second-award', year: 2026, title: { en: 'Second award' }, note: {}, goty: true }]);
+  expect(added.results[0]).toMatchObject({ status: 'conflict', message: expect.stringContaining('已有年度游戏') });
   expect((await update({ year: 2025 })).results[0]).toMatchObject({ status: 'failed', message: expect.stringContaining('年份应与游玩日期一致') });
   expect((await update({ playedAt: null })).results[0].status).toBe('saved');
   expect(store.get('games', 'previous')!.data.year).toBe(2026);
