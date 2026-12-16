@@ -298,12 +298,13 @@ it('publish run 从管道读取目标，且只接受独立终端确认', async (
     .mockResolvedValue({ ...plan, verification: { state: 'replace', confirmation: 'checked' } });
   const id = '00000000-0000-4000-8000-000000000001';
   const publish = vi.spyOn(CairnCore.prototype, 'publish').mockResolvedValue({ id, url: 'https://example.test', versionId: 'mock' });
-  vi.spyOn(CairnCore.prototype, 'publishPlan').mockReturnValue(plan);
+  const planSpy = vi.spyOn(CairnCore.prototype, 'publishPlan').mockReturnValue(plan);
   const stdout = vi.spyOn(console, 'log').mockImplementation(() => {});
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-  vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  const stderrLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const stderrWrite = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
   const stdin = vi.spyOn(process, 'stdin', 'get');
   const realFs = await vi.importActual<typeof fs>('node:fs');
+  const realTty = await vi.importActual<typeof tty>('node:tty');
   const open = vi.spyOn(fs, 'openSync');
   const terminalPath = process.platform === 'win32' ? 'CONIN$' : '/dev/tty';
   let hasTerminal = false;
@@ -312,7 +313,7 @@ it('publish run 从管道读取目标，且只接受独立终端确认', async (
     if (hasTerminal) return 100;
     throw new Error('无控制终端');
   });
-  vi.spyOn(tty, 'isatty').mockReturnValue(true);
+  const isTty = vi.spyOn(tty, 'isatty').mockReturnValue(true);
   const terminal = vi.spyOn(tty, 'ReadStream');
   const exitCode = process.exitCode;
   const run = async () => {
@@ -332,7 +333,13 @@ it('publish run 从管道读取目标，且只接受独立终端确认', async (
     expect(await run()).toMatchObject({ id });
     expect(prepare).toHaveBeenCalledWith(target);
     expect(publish).toHaveBeenCalledExactlyOnceWith({ ...target, expectedDigest: 'digest', expectedConfirmation: 'checked', confirmOverwrite: true });
-  } finally { process.exitCode = exitCode; vi.restoreAllMocks(); }
+  } finally {
+    process.exitCode = exitCode;
+    open.mockImplementation(realFs.openSync);
+    isTty.mockImplementation(realTty.isatty);
+    terminal.mockImplementation(realTty.ReadStream);
+    prepare.mockRestore(); publish.mockRestore(); planSpy.mockRestore(); stdout.mockRestore(); stderrLog.mockRestore(); stderrWrite.mockRestore(); stdin.mockRestore();
+  }
 });
 
 it('preview --stop 保留停止结果，并结构化输出 shutdown 的 403 和 503', async () => {
