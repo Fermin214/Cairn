@@ -25,7 +25,7 @@ test('concurrent callers share one startup and close their own process on dispos
   let starts = 0;
   const requests: unknown[] = [];
   const studio = new LocalStudio({ find: async () => undefined, start: async () => { starts++; return connection; },
-    call: async (_, request) => { requests.push(request); } });
+    call: async (_, request) => { requests.push(request); return { shutdown: true }; } });
   await Promise.all([studio.call('a', { method: 'POST', path: '/preview', body: { session: 'a' } }), studio.call('b', { method: 'GET', path: '/status' })]);
   await studio.end('a');
   assert.equal(starts, 1);
@@ -40,7 +40,7 @@ test('ending a session during its first preview waits for the call and shuts dow
   const studio = new LocalStudio({
     find: async () => undefined,
     start: () => { opening.resolve(); return start.promise; },
-    call: async (_, request) => { requests.push(String(request.path.slice(1))); },
+    call: async (_, request) => { requests.push(String(request.path.slice(1))); return { shutdown: true }; },
   });
   const preview = studio.call('a', { method: 'POST', path: '/preview', body: { session: 'a' } });
   await opening.promise;
@@ -49,6 +49,48 @@ test('ending a session during its first preview waits for the call and shuts dow
   await Promise.all([preview, end]);
   assert.deepEqual(requests, ['preview', 'end-session', 'shutdown']);
 });
+
+test('preview stop reports shared use and rejects a disconnect during shutdown', async () => {
+  let shared = true;
+  const requests: string[] = [];
+  const studio = new LocalStudio({
+    find: async () => undefined,
+    start: async () => ({ ...connection, owner: 'plugin' }),
+    call: async (_, request) => {
+      requests.push(request.path);
+      if (request.method === 'DELETE') return shared ? { stopped: false, message: '其他会话仍在使用预览' } : { stopped: true };
+      if (request.path === '/shutdown') throw new TypeError('connection lost');
+      return {};
+    },
+  });
+  assert.deepEqual(await studio.end('a', true), { stopped: false, message: '当前会话没有打开预览' });
+  await studio.call('a', { method: 'POST', path: '/preview', body: { session: 'a' } });
+  await studio.call('b', { method: 'POST', path: '/preview', body: { session: 'b' } });
+  assert.deepEqual(await studio.end('a', true), { stopped: false, message: '其他会话仍在使用预览' });
+  assert.deepEqual(requests, ['/preview', '/preview', '/preview']);
+  shared = false;
+  await assert.rejects(studio.end('b', true), /connection lost/);
+  assert.deepEqual(requests.slice(3), ['/preview', '/shutdown']);
+});
+
+for (const stopPreview of [true, false]) {
+  const path = stopPreview ? '/preview' : '/end-session';
+  const method = stopPreview ? 'DELETE' : 'POST';
+  test(`${method} ${path} can be retried after a failed close`, async () => {
+    let attempts = 0;
+    const studio = new LocalStudio({
+      find: async () => connection, start: async () => assert.fail('already running'),
+      call: async (_, request) => {
+        if (request.method === method && request.path === path && ++attempts === 1) throw new TypeError('connection lost');
+        return stopPreview ? { stopped: true } : { closed: true };
+      },
+    });
+    await studio.call('a', { method: 'POST', path: '/preview', body: { session: 'a' } });
+    await assert.rejects(studio.end('a', stopPreview), /connection lost/);
+    assert.deepEqual(await studio.end('a', stopPreview), stopPreview ? { stopped: true } : { ended: true });
+    assert.equal(attempts, 2);
+  });
+}
 
 test('a rejected binding is rechecked against the configured site during the first safe call', async () => {
   const next = { ...connection, token: 'rotated' };
@@ -302,7 +344,14 @@ test('host streams tool events and an invalid settings save pauses writes until 
       const path = new URL(String(url)).pathname;
       assert.equal(new Headers(init?.headers).get('authorization'), `Bearer ${'0'.repeat(64)}`);
       calls.push(`${init?.method} ${path}`);
-      return Response.json(path === '/api/connection' ? { id: siteIdOf(site), name: '站点' } : {});
+      if (path === '/api/connection') return Response.json({ id: siteIdOf(site), name: '站点' });
+      if (path === '/api/preview' && init?.method === 'DELETE') return Response.json({ stopped: true });
+      if (path === '/api/obsidian/scan') return Response.json({ id: 'scan', rows: JSON.parse(init?.body as string).paths.map((path: string) => ({ path })) });
+      if (path === '/api/obsidian/apply') {
+        assert.equal(JSON.parse(init?.body as string).id, 'scan');
+        return Response.json([{ path: '旅行.md', id: 'trip' }]);
+      }
+      return Response.json({});
     };
     apply({
       tools: { register: (value: typeof tool) => { tool = value; return () => {}; } },
@@ -321,7 +370,7 @@ test('host streams tool events and an invalid settings save pauses writes until 
     const response = await endpoints.get('/api/cairn/events')!.fetch(new Request('http://127.0.0.1/api/cairn/events', { signal: abort.signal }));
     assert.equal(response.headers.get('Content-Type'), 'text/event-stream');
     const events = response.body!.getReader();
-    await tool.execute({ action: 'preview', args: { stop: true } }, exec);
+    assert.equal(await tool.execute({ action: 'preview', args: { stop: true } }, exec), '{"stopped":true}');
     assert.equal((await request('save-setup', { contentDirectory: join(home, 'typo') })).status, 400);
     assert.deepEqual(readPluginOverride(home), { contentDirectory: site });
     const rule = { subaction: 'save', raw: '## 翻译\n- 保留小标题\n' };
@@ -333,6 +382,17 @@ test('host streams tool events and an invalid settings save pauses writes until 
     assert.equal((await request('save-setup', { contentDirectory: site })).status, 200);
     await tool.execute({ action: 'preferences', args: rule }, exec);
     assert.deepEqual(calls, ['GET /api/connection', 'POST /api/preview', 'DELETE /api/preview', 'GET /api/preferences', 'PUT /api/preferences']);
+    const rows = [{ path: '旅行.md', category: 'essay' }];
+    for (const flag of [{}, { apply: false }, { apply: 'true' }]) {
+      const scan = JSON.parse(await tool.execute({ action: 'import-notes', args: { rows, ...flag } }, exec) as string);
+      assert.deepEqual(scan.rows, [{ path: '旅行.md' }]);
+      assert.equal(scan.applied, false);
+      assert.match(scan.message, /未执行导入.*apply: true/);
+    }
+    assert(!calls.includes('POST /api/obsidian/apply'));
+    const report = await tool.execute({ action: 'import-notes', args: { rows, apply: true } }, exec);
+    assert.deepEqual(JSON.parse(report as string), [{ path: '旅行.md', id: 'trip' }]);
+    assert.deepEqual(calls.slice(-2), ['POST /api/obsidian/scan', 'POST /api/obsidian/apply']);
   } finally {
     if (previousHome === undefined) delete process.env[homeVar];
     else process.env[homeVar] = previousHome;

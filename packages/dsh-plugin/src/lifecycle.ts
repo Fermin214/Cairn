@@ -7,6 +7,7 @@ type Binding = { connection: Connection; owned: boolean };
 export class ConnectionRejected extends Error {}
 export const disconnected = (error: unknown) => error instanceof ConnectionRejected || error instanceof TypeError;
 export const isReadOnlyRequest = ({ method, path, body }: ApiRequest) => method === 'GET' || path === '/publish/plan' ||
+  method === 'POST' && path === '/obsidian/scan' ||
   method === 'POST' && path === '/preview' && !(body as { refresh?: boolean } | undefined)?.refresh;
 
 export class LocalStudio {
@@ -84,17 +85,22 @@ export class LocalStudio {
     return invoke.call(this, true);
   }
 
-  async end(session: string) {
+  async end(session: string, stopPreview = false) {
     await this.opening.get(session)?.catch(() => {});
-    if (!this.sessions.delete(session)) return;
     const binding = this.binding;
     const active = await binding;
-    if (!active) return;
-    await this.cleanup(active.connection, { method: 'POST', path: '/end-session', body: { session } });
+    if (!active && this.sessions.has(session)) throw new Error('Cairn 连接中断，无法确认会话是否已关闭。');
+    if (!active || !this.sessions.has(session)) return stopPreview ? { stopped: false, message: '当前会话没有打开预览' } : { ended: false };
+    const result = stopPreview
+      ? await this.options.call(active.connection, { method: 'DELETE', path: '/preview', body: { session } }) as { stopped: boolean; message?: string }
+      : await this.options.call(active.connection, { method: 'POST', path: '/end-session', body: { session } }).then(() => ({ ended: true }));
+    this.sessions.delete(session);
     if (active.owned && !this.sessions.size && this.binding === binding) {
-      const reply = await this.cleanup(active.connection, { method: 'POST', path: '/shutdown' }) as { shutdown?: boolean } | undefined;
-      if (reply?.shutdown !== false && this.binding === binding) this.binding = undefined;
+      const { shutdown } = await this.options.call(active.connection, { method: 'POST', path: '/shutdown' }) as { shutdown: boolean };
+      if (shutdown && this.binding === binding) this.binding = undefined;
+      return { ...result, shutdown };
     }
+    return result;
   }
 
   dispose() { return this.reset(); }

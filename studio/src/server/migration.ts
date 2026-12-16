@@ -76,6 +76,30 @@ function fileIndex(values: Map<string, Buffer | string>, root?: string, prefix =
   };
 }
 
+export function directoryImportFiles(directory: string, selected?: string[]) {
+  const files = vaultFiles(directory);
+  const paths = selected ?? [...files.keys()].filter(automaticSource);
+  const index = fileIndex(files);
+  const upload = new Set<string>();
+  const ambiguousNames = new Set<string>();
+  for (const path of paths) {
+    const file = files.get(path);
+    if (!file || !importNotePath(path)) continue;
+    upload.add(path);
+    const { markdownText } = noteSource(readFileSync(file, 'utf8'));
+    for (const ref of markdownReferences(markdownText)) {
+      if (ref.kind === 'image') {
+        for (const asset of index.match(path, ref.target)) upload.add(asset.path);
+      } else if (ref.kind === 'link') {
+        const [raw] = decodeImagePath(ref.target).split('#');
+        const target = /\.md$/i.test(raw) ? raw : `${raw}.md`;
+        if (!target.includes('/') && index.named(target).length > 1) ambiguousNames.add(pathKey(target));
+      }
+    }
+  }
+  return { paths, files: [...upload].map(path => [path, files.get(path)!] as const), ambiguousNames };
+}
+
 function uploadedFiles(files: ImportFile[]) {
   return new Map(files.flatMap(({ name, bytes }) => scopedPath(name.replaceAll('\\', '/')) ? [[normalizedPath(name), bytes] as const] : []));
 }
@@ -118,7 +142,8 @@ export function replaceReference(body: string, ref: Reference, url?: string) {
   return body.slice(0, ref.start) + value + body.slice(ref.end);
 }
 
-type MigrationInput = { paths?: string[] } & ({ files: ImportFile[]; directoryUpload?: boolean } | { directory: string } | { files?: never; directory?: never });
+type MigrationInput = { paths?: string[] } & ({ files: ImportFile[]; directoryUpload?: boolean; ambiguousNames?: string[] } |
+  { directory: string } | { files?: never; directory?: never });
 type Match = { ref: Reference; asset?: Asset; url?: string; image?: ObsidianImageMatch };
 
 export class ObsidianMigration {
@@ -201,6 +226,7 @@ export class ObsidianMigration {
       this.notes.set(path, { frontmatter, fullBody: markdownText, body, metadata, references: [] });
     }
     const targets = new Map(this.rows.map(row => [row.path, row] as const));
+    const ambiguousNames = new Set('ambiguousNames' in input ? input.ambiguousNames : undefined);
     for (const row of this.rows) {
       const note = this.notes.get(row.path)!;
       for (const ref of markdownReferences(note.body)) {
@@ -213,10 +239,11 @@ export class ObsidianMigration {
         const target = /\.md$/i.test(raw) ? raw : `${raw}.md`;
         const nearby = normalizedPath(posix.join(posix.dirname(row.path), target));
         const sameName = !target.includes('/') ? this.sourceIndex.named(target) : [];
+        const ambiguous = sameName.length > 1 || ambiguousNames.has(pathKey(target));
         const path = [nearby, target].find(candidate => scopedPath(candidate) && targets.has(candidate)) ??
-          (sameName.length === 1 ? sameName[0].path : undefined);
+          (!ambiguous && sameName.length === 1 ? sameName[0].path : undefined);
         const destination = path && !privateNote(this.notes.get(path)?.metadata ?? {}) ? targets.get(path) : undefined;
-        if (!destination) { issue(sameName.length > 1 ? '同名路径有歧义' : '指向未选入的私人笔记'); note.references.push({ ref }); continue; }
+        if (!destination) { issue(ambiguous ? '同名路径有歧义' : '指向未选入的私人笔记'); note.references.push({ ref }); continue; }
         note.references.push({ ref, url: `${destination.locale === 'en' && store.site().bilingual ? '/en' : ''}/writing/${destination.slug}/${anchor ? `#${encodeURIComponent(anchor.toLowerCase().replace(/\s+/g, '-'))}` : ''}`, targetPath: path } as Match & { targetPath?: string });
       }
       if (row.issues.length && row.state !== 'existing') row.state = 'review';

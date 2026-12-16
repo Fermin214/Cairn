@@ -1,8 +1,8 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { parseEnv } from 'node:util';
+import { parseEnv, promisify } from 'node:util';
 import { DeleteObjectCommand, HeadBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { exampleContentDirectory, loadAllContent, loadContent, repositoryRoot } from '@cairn/shared/node';
 import { bundleMediaPath, markdownMedia, parseMarkdownFile, writeBundleFile, splitMarkdown, missingMarkdownImages } from '@cairn/shared';
@@ -170,15 +170,78 @@ describe('本机 API 与内容文件', () => {
   });
 
   it('助手可读发布清单，正式发布需要工作台权限', async () => {
-    const app = await createApp({ directory, localOwner: 'studio', ffmpeg: false });
+    const accounts = vi.fn(async () => []);
+    const app = await createApp({ directory, localOwner: 'studio', ffmpeg: false, accounts });
     try {
       await app.listen({ host: '127.0.0.1', port: 0 });
       const connection = connectionFor(store)!;
       const target = { accountId: 'a'.repeat(32), worker: 'fixture' };
       const plan = await callApi(connection, 'POST', '/api/publish/plan', target);
-      expect(plan).toMatchObject({ target, confirmOverwrite: true, contentDigest: expect.stringMatching(/^[a-f0-9]{64}$/) });
+      expect(plan).toMatchObject({ target, contentDigest: expect.stringMatching(/^[a-f0-9]{64}$/) });
+      expect(plan.verification).toBeUndefined();
+      expect(accounts).not.toHaveBeenCalled();
+      await expect(callApi(connection, 'POST', '/api/publish/confirm', target)).rejects.toMatchObject({ statusCode: 403 });
       await expect(callApi(connection, 'POST', '/api/publish', target)).rejects.toMatchObject({ statusCode: 403 });
     } finally { await app.close(); }
+  });
+
+  it('CLI preview --stop 关闭当前会话，保留占用中的预览并只输出一次', async () => {
+    const app = await createApp({ directory, localOwner: 'cli', ffmpeg: false });
+    let disconnect = false;
+    app.addHook('onRequest', async (request, reply) => {
+      if (disconnect && request.url === '/api/shutdown') {
+        reply.hijack();
+        reply.raw.destroy();
+      }
+    });
+    const start = vi.spyOn(Preview.prototype, 'start').mockResolvedValue('http://127.0.0.1:4320/');
+    const stop = vi.spyOn(Preview.prototype, 'stop').mockResolvedValue(undefined);
+    const cli = (session: string) => promisify(execFile)(process.execPath,
+      [join(repositoryRoot, 'studio', 'start.ts'), 'preview', '--stop', '--dir', directory, '--session', session, '--json']);
+    try {
+      await app.listen({ host: '127.0.0.1', port: 0 });
+      const connection = connectionFor(store)!;
+      for (const session of ['first', 'second']) await callApi(connection, 'POST', '/api/preview', { session });
+      const shared = await cli('first');
+      expect(JSON.parse(shared.stdout)).toMatchObject({ stopped: false, message: expect.stringContaining('其他会话') });
+      expect(stop).not.toHaveBeenCalled();
+      disconnect = true;
+      await expect(cli('second')).rejects.toMatchObject({ code: 1, stdout: `${JSON.stringify({
+        error: { code: 503, message: 'Cairn 连接中断，无法确认清理是否完成' },
+      })}\n` });
+      disconnect = false;
+      await callApi(connection, 'POST', '/api/preview', { session: 'second' });
+      const idle = await cli('second');
+      expect(JSON.parse(idle.stdout)).toEqual({ stopped: true, shutdown: true });
+      expect(stop).toHaveBeenCalled();
+    } finally { await app.close(); start.mockRestore(); stop.mockRestore(); }
+  });
+
+  it('关停回执等待连接登记和预览资源清理完成', async () => {
+    let beginClose!: () => void;
+    let finishClose!: () => void;
+    const closing = new Promise<void>(resolve => { beginClose = resolve; });
+    const pending = new Promise<void>(resolve => { finishClose = resolve; });
+    let cleaned = false;
+    const close = vi.spyOn(CairnCore.prototype, 'close').mockImplementation(async () => {
+      beginClose();
+      await pending;
+      cleaned = true;
+    });
+    const app = await createApp({ directory, localOwner: 'cli', ffmpeg: false });
+    app.addHook('onSend', async (request) => {
+      if (request.url === '/api/shutdown') expect(cleaned).toBe(true);
+    });
+    try {
+      await app.listen({ host: '127.0.0.1', port: 0 });
+      const response = callApi(connectionFor(store)!, 'POST', '/api/shutdown');
+      try {
+        await closing;
+        expect(connectionFor(store)).toBeUndefined();
+      } finally { finishClose(); }
+      await expect(response).resolves.toEqual({ shutdown: true });
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally { await app.close(); close.mockRestore(); }
   });
 
   it('首页保存返回磁盘版本，过期版本冲突后可显式覆盖改动字段', async () => {

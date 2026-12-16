@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, openAsBlob, openSync, rmSync } from 'node:fs';
+import { closeSync, existsSync, openAsBlob, openSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -10,13 +10,14 @@ import { contentDirectory, repositoryRoot } from '@cairn/shared/node';
 import { sessionSchema } from '@cairn/shared/operations';
 import { collections } from '@cairn/shared';
 import { startCfLogin } from './cloudflare.ts';
-import { callApi, connectionFile, connectionFor } from './connection.ts';
+import { callApi, connectionFor } from './connection.ts';
 import type { Connection } from './connection.ts';
 import { CairnCore } from './core.ts';
 import { StudioError } from './fs-utils.ts';
 import { privateDirectory } from './local-settings.ts';
 import { hasFfmpeg } from './media.ts';
-import { automaticSource, vaultFiles } from './migration.ts';
+import { directoryImportFiles } from './migration.ts';
+import { PublishCheckError } from './publish.ts';
 import type { ContentStore } from './store.ts';
 import { validationMessage } from './validation.ts';
 import { initializeWorkspace, isExampleWorkspace, saveWorkspaceDirectory, switchInput } from './workspace.ts';
@@ -25,19 +26,27 @@ const help = `Cairn Studio
   serve | doctor [--video] | init --name 名称 [--url 网址] [--bilingual] | validate | status
   list [类别] | get 类别 [ID] | read --target JSON
   save 类别 [ID] --input JSON | rename 类别 ID --input JSON | delete 类别 ID | reorder 类别 --input JSON
-  import-media 文件 | import-notes --input JSON [--draft] | import [--source 目录] [--apply] [--select JSON] [--category 分类] [--draft]
+  import-media 文件 | import-notes --input JSON [--apply] [--draft] | import [--source 目录] [--apply] [--select JSON] [--category 分类] [--draft]
   preview [--route 路径] [--refresh|--stop] | selection [--clear]
   preferences [get] | preferences save --input JSON
   publish login [--device] | publish plan [--input JSON] | publish run [--worker 名称] [--account 名称]
   通用参数 --dir 目录、--json，预览和选区可加 --session ID`;
 
-async function activeConnection(store: ContentStore) {
-  const connection = connectionFor(store);
+async function activeConnection(core: CairnCore, stopping: boolean) {
+  const connection = connectionFor(core.store);
   if (!connection) return;
-  try { await callApi(connection, 'GET', '/api/connection'); return connection; }
+  try {
+    const { id } = await callApi(connection, 'GET', '/api/connection');
+    if (id !== core.workspaceId) throw new StudioError(409, '工作台连接指向其他站点，请检查站点目录');
+    return connection;
+  }
   catch (error) {
     if (!(error instanceof TypeError)) throw error;
-    rmSync(connectionFile(store), { force: true });
+    if (stopping) {
+      try { process.kill(connection.pid, 0); }
+      catch (cause) { if ((cause as NodeJS.ErrnoException).code === 'ESRCH') return; }
+      throw new StudioError(503, 'Cairn 连接中断，无法确认预览是否已停止');
+    }
   }
 }
 
@@ -113,7 +122,7 @@ export async function runCli(args: string[]) {
     }
     if (command === 'validate') { output(core.validate()); return; }
 
-    let connection = await activeConnection(core.store);
+    let connection = await activeConnection(core, command === 'preview' && !!values.stop);
     const run = async <T>(method: string, path: string, direct: () => T | Promise<T>, body?: unknown): Promise<T> =>
       connection ? callApi(connection, method, `/api${path}`, body) : direct();
     const write = () => { if (core.usingExampleContent) throw new StudioError(403, '请先建立自己的站点'); };
@@ -162,25 +171,27 @@ export async function runCli(args: string[]) {
         if (command === 'import-notes' && !values.input && !values.source && !values.apply && !values.select) {
           output(await run('GET', '/obsidian/paths', () => core.notePaths())); break;
         }
-        write();
+        if (values.apply) write();
         const typed = z.object({ paths: z.array(z.string()).optional(), rows: z.array(z.object({ path: z.string(), category: z.string().optional(), date: z.iso.date().optional(), slug: z.string().optional() })).optional(),
           acceptSuggestions: z.boolean().optional() }).parse(values.input ? input() : {});
         const source = values.source ? resolve(values.source) : undefined;
-        const explicit = values.select ? z.array(z.string()).parse(parse(values.select, '--select')) : typed.paths ?? typed.rows?.map(row => row.path);
+        const selected = values.select ? z.array(z.string()).parse(parse(values.select, '--select')) : typed.paths;
+        const rowPaths = typed.rows?.map(row => row.path);
+        const explicit = values.apply && rowPaths ? rowPaths.filter(path => !selected || selected.includes(path)) : selected ?? rowPaths;
         let scan;
         if (connection && source) {
-          const files = vaultFiles(source);
-          const paths = explicit ?? [...files.keys()].filter(automaticSource);
+          const { paths, files, ambiguousNames } = directoryImportFiles(source, explicit);
           const form = new FormData();
           form.set('source', 'directory');
           for (const path of paths) form.append('path', path);
+          for (const name of ambiguousNames) form.append('ambiguousName', name);
           for (const [name, file] of files) form.append('files', await openAsBlob(file), encodeURIComponent(name));
           scan = await callApi(connection, 'POST', '/api/obsidian/scan', form) as ReturnType<CairnCore['scanNotes']>;
         } else {
           const paths = explicit ?? (!source && command === 'import' ? core.notePaths().filter(path => !path.includes('/')) : undefined);
           scan = await run('POST', '/obsidian/scan', () => core.scanNotes({ paths }, undefined, source), { paths });
         }
-        if (!values.apply && !typed.rows) { output(scan); break; }
+        if (!values.apply) { output({ ...scan, applied: false, message: '仅扫描，未执行导入。加 --apply 才会写入。' }); break; }
         const rows = typed.rows ?? scan.rows.filter(row => row.state !== 'existing' && (!row.dateIssue || row.blocked)).map(row => ({ path: row.path, category: values.category }));
         const body = { id: scan.id, rows, acceptSuggestions: typed.acceptSuggestions, draft: values.draft };
         const results = await run('POST', '/obsidian/apply', () => core.applyNotes(body), body);
@@ -202,23 +213,33 @@ export async function runCli(args: string[]) {
         if (operand === 'plan') { output(plan); break; }
         write();
         if (!process.stdin.isTTY) throw new StudioError(403, '请在交互终端确认发布');
-        if (!plan.target || values.worker || values.account) {
-          const accounts = await core.cloudflare.listAccounts();
+        let target = plan.target;
+        if (!target || values.worker || values.account) {
+          const accounts = await core.cloudflare.listAccounts().catch(error => {
+            const message = error instanceof StudioError && [401, 403].includes(error.statusCode)
+              ? `${error.message} 请运行 cairn publish login。` : '无法读取 Cloudflare 账号，请检查网络后重试。';
+            throw new PublishCheckError(message, plan);
+          });
           const account = values.account ? accounts.find(item => item.name === values.account || item.id === values.account)
             : accounts.find(item => item.id === plan.target?.accountId) ?? (accounts.length === 1 ? accounts[0] : undefined);
           if (!account) throw new StudioError(400, `请用 --account 选择 Cloudflare 账号：${accounts.map(item => item.name).join('、')}`);
-          const target = { accountId: account.id, worker: values.worker ?? plan.target?.worker ?? 'cairn' };
-          plan = await run('POST', '/publish/plan', () => core.publishPlan(target), target);
+          target = { accountId: account.id, worker: values.worker ?? plan.target?.worker ?? 'cairn' };
         }
-        const target = plan.target!;
+        plan = await core.preparePublish(target);
         if (plan.issues.length) throw new StudioError(400, plan.issues.join('\n'));
+        const verification = plan.verification!;
+        if (verification.state === 'unavailable') {
+          throw new PublishCheckError(verification.authorize ? `${verification.message} 请运行 cairn publish login。` : verification.message, plan);
+        }
         console.error(inspect(plan, { depth: null, colors: false, maxArrayLength: Infinity }));
+        const replace = verification.state === 'replace';
+        const action = replace ? '将替换已有 Worker' : verification.state === 'new' ? '将在此账号新建站点' : '将更新此站点';
         const terminal = createInterface({ input: process.stdin, output: process.stderr });
         try {
-          const answer = await terminal.question('发布将覆盖目标 Worker。确认后请输入 Worker 名称：');
-          if (answer.trim() !== target.worker) throw new StudioError(400, '已取消发布');
+          const answer = await terminal.question(replace ? `${action}。确认后请输入 Worker 名称：` : `${action}。确认发布？[y/N] `);
+          if (replace ? answer.trim() !== target.worker : answer.trim().toLowerCase() !== 'y') throw new StudioError(400, '已取消发布');
         } finally { terminal.close(); }
-        const request = { ...target, expectedDigest: plan.contentDigest, confirmOverwrite: true };
+        const request = { ...target, expectedDigest: plan.contentDigest, expectedConfirmation: verification.confirmation, confirmOverwrite: replace };
         output(await core.publish(request));
         break;
       }
@@ -227,10 +248,17 @@ export async function runCli(args: string[]) {
         else output(await run('GET', `/selection?session=${session}`, () => core.selection(session))); break;
       case 'preview':
         if (values.stop) {
-          if (!connection) { output({ stopped: true }); break; }
-          output(await callApi(connection, 'DELETE', '/api/preview', { session }));
-          await callApi(connection, 'POST', '/api/end-session', { session });
-          if (connection.owner === 'cli') await callApi(connection, 'POST', '/api/shutdown');
+          if (!connection) { output({ stopped: true, message: '没有运行中的 Cairn 预览' }); break; }
+          try {
+            const result = await callApi(connection, 'DELETE', '/api/preview', { session });
+            if (result.stopped && connection.owner === 'cli') {
+              const { shutdown } = await callApi(connection, 'POST', '/api/shutdown');
+              output({ ...result, shutdown, ...(!shutdown && { message: '预览已停止，工作台进程仍在使用' }) });
+            } else output(result);
+          } catch (error) {
+            if (error instanceof TypeError) throw new StudioError(503, 'Cairn 连接中断，无法确认清理是否完成');
+            throw error;
+          }
         } else {
           connection ??= await startService(core.store);
           output(await callApi(connection, 'POST', '/api/preview', { session, route: values.route, refresh: values.refresh }));
@@ -241,8 +269,11 @@ export async function runCli(args: string[]) {
   } catch (error) {
     const message = validationMessage(error, contentDirectory()) ?? (error instanceof Error ? error.message : String(error));
     const code = error instanceof StudioError ? error.statusCode : 400;
-    if (args.includes('--json')) console.log(JSON.stringify({ error: { code, message } }));
-    else console.error(message);
+    if (args.includes('--json')) console.log(JSON.stringify({ error: { code, message, ...(error instanceof PublishCheckError && { plan: error.plan }) } }));
+    else {
+      console.error(message);
+      if (error instanceof PublishCheckError) console.error(inspect(error.plan, { depth: null, colors: false, maxArrayLength: Infinity }));
+    }
     process.exitCode = 1;
   }
 }

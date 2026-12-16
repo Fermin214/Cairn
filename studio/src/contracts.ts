@@ -104,14 +104,18 @@ export interface Overview {
 
 export interface PublicationPlan {
   target?: PublishTarget;
-  last?: Pick<PublicationReceipt, 'accountId' | 'worker' | 'url' | 'defaultUrl' | 'publishedAt'>;
+  last?: Pick<PublicationReceipt, 'accountId' | 'worker' | 'url' | 'defaultUrl' | 'publishedAt' | 'versionId'>;
   url?: string;
   defaultUrl: boolean;
-  confirmOverwrite: boolean;
   contentDigest: string;
   changes: PublishChange[];
   issues: string[];
+  verification?: PublishVerification;
 }
+
+export type PublishVerification =
+  | { state: 'new' | 'update' | 'replace'; confirmation: string; version?: string }
+  | { state: 'unavailable'; message: string; authorize: boolean };
 
 export interface WorkspaceChoice {
   directory: string;

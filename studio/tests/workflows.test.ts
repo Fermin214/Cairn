@@ -8,14 +8,14 @@ import { contrast, missingImageUrl, parseMarkdownFile, parsePreferences, resolve
 import { exampleContentDirectory, loadContent, repositoryRoot } from '@cairn/shared/node';
 import { createApp } from '../src/server/app.ts';
 import { CloudflareClient, startCfLogin } from '../src/server/cloudflare.ts';
-import { hash, publishLockFile, readJson, withEditLock, withPublishLock, writeJson, writeText } from '../src/server/fs-utils.ts';
+import { hash, publishLockFile, readJson, StudioError, withEditLock, withPublishLock, writeJson, writeText } from '../src/server/fs-utils.ts';
 import { readPreferences, savePreferences } from '../src/server/preferences.ts';
 import { ContentStore } from '../src/server/store.ts';
 import { colorsFromHero } from '../src/server/appearance.ts';
 import { readSettings, saveSettings } from '../src/server/local-settings.ts';
 import { MediaLibrary } from '../src/server/media.ts';
-import { checkAssetSizes, executePublish, planPublish } from '../src/server/publish.ts';
-import { publicationReceipts } from '../src/server/receipt.ts';
+import { checkAssetSizes, executePublish, planPublish, preparePublish } from '../src/server/publish.ts';
+import { publicationReceipts, writePublicationReceipts } from '../src/server/receipt.ts';
 import { initializeWorkspace } from '../src/server/workspace.ts';
 import { ObsidianMigration } from '../src/server/migration.ts';
 
@@ -200,8 +200,91 @@ it.each(['empty', 'single', 'batch'] as const)('uploads static assets with a %s 
       config: { html_handling: 'force-trailing-slash', not_found_handling: '404-page', _redirects: '/old/ / 301\n' } });
     return Response.json({ success: true, result: { deployment_id: version } });
   }, async () => 'oauth-fixture');
-  await expect(cloud.deployStaticAssets(target.accountId, target.worker, files, mode === 'empty')).resolves.toBe(version.replaceAll('-', ''));
+  await expect(cloud.deployStaticAssets(target.accountId, target.worker, files, async () => mode === 'empty')).resolves.toBe(version.replaceAll('-', ''));
   expect(uploads.sort()).toEqual(mode === 'empty' ? [] : digests.sort());
+});
+
+it('verifies all four publish target states and rejects a stale replacement confirmation', async () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://example.test' } }));
+  const receiptVersion = version.replaceAll('-', '');
+  const key = `${target.accountId}:${target.worker}`;
+  writePublicationReceipts(store, { lastTarget: key, targets: { [key]: { ...target, versionId: receiptVersion,
+    defaultUrl: false, url: store.site().url, publishedAt: '2026-12-12', items: {}, remoteObjectKeys: [] } } });
+  let exists = false;
+  let authorized = true;
+  let offline = false;
+  let changeDuringUpload = false;
+  let deployments = [{ id: 'deployment-a', versions: [{ version_id: version, percentage: 100 }] }];
+  const putWorker = vi.fn(() => Response.json({ success: true, result: { deployment_id: version } }));
+  const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith('/assets-upload-session')) {
+      const { manifest } = JSON.parse(String(init?.body));
+      return Response.json({ success: true, result: { jwt: 'fixture-assets', buckets: [[manifest['/index.html'].hash]] } });
+    }
+    if (path.endsWith('/assets/upload')) {
+      if (changeDuringUpload) deployments[0].versions = [{ version_id: 'other-publish', percentage: 100 }];
+      return Response.json({ success: true, result: { jwt: 'fixture-completion' } });
+    }
+    if (init?.method === 'PUT') return putWorker();
+    if (offline) throw new TypeError('offline');
+    if (path.endsWith('/scripts')) return Response.json({ success: true, result: exists ? [{ id: target.worker }, { id: 'another' }] : [] });
+    expect(path).toMatch(/\/(cairn|another)\/deployments$/);
+    return Response.json({ success: true, result: { deployments } });
+  });
+  const cloud = new CloudflareClient(fetcher, async () => {
+    if (!authorized) throw new StudioError(401, '尚未连接 Cloudflare');
+    return 'fixture-token';
+  });
+  const prepare = (destination = target) => preparePublish(store, destination, cloud);
+  expect(planPublish(store, target)).toMatchObject({ target, changes: expect.any(Array), issues: [] });
+  expect(fetcher).not.toHaveBeenCalled();
+  const missing = await prepare();
+  expect(missing.verification).toMatchObject({ state: 'new' });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  exists = true;
+  expect((await prepare()).verification).toMatchObject({ state: 'update', version: receiptVersion });
+  const emptyDeployments = deployments.splice(0);
+  expect((await prepare()).verification).toMatchObject({ state: 'replace', version: undefined });
+  deployments = emptyDeployments;
+  expect((await prepare({ ...target, accountId: 'b'.repeat(32) })).verification).toMatchObject({ state: 'replace' });
+  expect((await prepare({ ...target, worker: 'another' })).verification).toMatchObject({ state: 'replace' });
+  deployments[0].versions = [{ version_id: 'external-version', percentage: 100 }];
+  const changed = await prepare();
+  expect(changed.verification).toMatchObject({ state: 'replace', version: 'externalversion' });
+  const build = vi.fn<NonNullable<Parameters<typeof executePublish>[5]>>(async (_source, dist) => {
+    mkdirSync(dist);
+    writeFileSync(join(dist, 'index.html'), 'Cairn');
+  });
+  const run = (plan: typeof changed, destination = target, confirmOverwrite = true) => executePublish(new MediaLibrary(store, false), {
+    ...destination, expectedDigest: plan.contentDigest,
+    expectedConfirmation: (plan.verification as { confirmation: string }).confirmation, confirmOverwrite,
+  }, cloud, vi.fn(), undefined, build, async () => new Response());
+  await expect(run(changed, target, false)).rejects.toMatchObject({ code: 'publish_overwrite' });
+  await expect(run(changed, { ...target, worker: 'another' })).rejects.toMatchObject({ code: 'publish_changed' });
+  await expect(run(changed, { ...target, accountId: 'b'.repeat(32) })).rejects.toMatchObject({ code: 'publish_changed' });
+  deployments[0].versions = [{ version_id: version, percentage: 10 }, { version_id: 'other-version', percentage: 90 }];
+  await expect(run(changed)).rejects.toMatchObject({ code: 'publish_changed', plan: { verification: { state: 'replace', version: 'split' } } });
+  const split = await prepare();
+  deployments[0].id = 'deployment-b';
+  await expect(run(split)).rejects.toMatchObject({ code: 'publish_changed' });
+  authorized = false;
+  const before = fetcher.mock.calls.length;
+  expect((await prepare()).verification).toMatchObject({ state: 'unavailable', authorize: true });
+  expect(fetcher).toHaveBeenCalledTimes(before);
+  authorized = true;
+  offline = true;
+  await expect(run(split)).rejects.toMatchObject({ plan: { changes: missing.changes, verification: { state: 'unavailable', authorize: false } } });
+  expect(putWorker).not.toHaveBeenCalled();
+  offline = false;
+  const beforeUpload = await prepare();
+  changeDuringUpload = true;
+  await expect(run(beforeUpload)).rejects.toMatchObject({ code: 'publish_changed', plan: { verification: { state: 'replace', version: 'otherpublish' } } });
+  expect(putWorker).not.toHaveBeenCalled();
+  changeDuringUpload = false;
+  const replacement = await prepare();
+  await expect(run(replacement)).resolves.toMatchObject({ versionId: receiptVersion });
+  expect(putWorker).toHaveBeenCalledTimes(1);
 });
 
 it('publishes a fixed public input, retains local R2 files, and confirms changes to the deployment target', async () => {
@@ -216,10 +299,15 @@ it('publishes a fixed public input, retains local R2 files, and confirms changes
   const r2 = new S3Client({ region: 'auto' });
   const send = vi.spyOn(r2, 'send').mockResolvedValue(undefined);
   const cloud = new CloudflareClient();
-  const latest = vi.spyOn(cloud, 'getLatestDeployment').mockResolvedValue(undefined);
+  const latest = vi.spyOn(cloud, 'inspectWorker').mockResolvedValue(undefined);
   vi.spyOn(cloud, 'getSubdomain').mockResolvedValue('fixture');
-  vi.spyOn(cloud, 'deployStaticAssets').mockResolvedValue(version.replaceAll('-', ''));
+  vi.spyOn(cloud, 'deployStaticAssets').mockImplementation(async (_account, _worker, _files, beforeDeploy) => {
+    await beforeDeploy();
+    return version.replaceAll('-', '');
+  });
   const plan = () => planPublish(store, target);
+  const first = await preparePublish(store, target, cloud);
+  const confirmation = (first.verification as { confirmation: string }).confirmation;
   const receive = vi.fn();
   const build: NonNullable<Parameters<typeof executePublish>[5]> = async (directory, dist, url) => {
     const source = new ContentStore(directory);
@@ -229,22 +317,21 @@ it('publishes a fixed public input, retains local R2 files, and confirms changes
     expect(existsSync(source.path(`assets/${kept.data.file}`))).toBe(false);
     expect(url).toBe('https://cairn.fixture.workers.dev');
     await expect(executePublish(new MediaLibrary(new ContentStore(store.root), false), {
-      ...target, expectedDigest: plan().contentDigest, confirmOverwrite: true,
-    }, cloud, receive, () => r2, build)).rejects.toMatchObject({ statusCode: 409 });
+      ...target, expectedDigest: plan().contentDigest, expectedConfirmation: confirmation, confirmOverwrite: true,
+    }, cloud, receive, () => r2, build, async () => new Response())).rejects.toMatchObject({ statusCode: 409 });
     await expect(new MediaLibrary(new ContentStore(store.root), false).removeRemote('media/unused', readSettings(root).r2))
       .rejects.toMatchObject({ statusCode: 409 });
     store.save('articles', 'pine', { data, body: { zh: '发布中编辑。' } });
     mkdirSync(dist);
     writeFileSync(join(dist, 'index.html'), 'Cairn');
   };
-  const run = (expectedDigest: string, confirmOverwrite = false) => executePublish(library, { ...target, expectedDigest, confirmOverwrite },
-    cloud, receive, () => r2, build, async () => new Response());
-  expect(plan()).toMatchObject({ confirmOverwrite: true, defaultUrl: true });
+  const run = (expectedDigest: string, expectedConfirmation = confirmation, render = build) => executePublish(library,
+    { ...target, expectedDigest, expectedConfirmation, confirmOverwrite: false }, cloud, receive, () => r2, render, async () => new Response());
+  expect(plan()).toMatchObject({ defaultUrl: true });
   expect(plan().changes.map(item => item.key)).toContain(`media/${kept.key}`);
   expect(plan().changes.map(item => item.key)).not.toContain(`media/${unused.key}`);
-  await expect(run('0'.repeat(64), true)).rejects.toMatchObject({ code: 'publish_changed' });
-  await expect(run(plan().contentDigest)).rejects.toMatchObject({ code: 'publish_overwrite' });
-  await run(plan().contentDigest, true);
+  await expect(run('0'.repeat(64))).rejects.toMatchObject({ code: 'publish_changed' });
+  await run(plan().contentDigest);
   expect(existsSync(store.path(publishLockFile))).toBe(false);
   expect(send).toHaveBeenCalledExactlyOnceWith(expect.any(PutObjectCommand));
   const recorded = store.get('media', kept.key)!.data;
@@ -255,9 +342,14 @@ it('publishes a fixed public input, retains local R2 files, and confirms changes
   expect(plan().changes.map(item => [item.key, item.action])).toEqual([['articles/pine', 'update'], [`media/${kept.key}`, 'remove']]);
   expect(publicationReceipts(store).targets[`${target.accountId}:${target.worker}`].remoteObjectKeys).toEqual([recorded.objectKey]);
   expect(plan()).toMatchObject({ url: 'https://cairn.fixture.workers.dev', last: { defaultUrl: true } });
-  latest.mockResolvedValue('online-changed');
-  await expect(run(plan().contentDigest)).rejects.toMatchObject({ code: 'publish_overwrite' });
-  expect(planPublish(store, { ...target, worker: 'other' }).confirmOverwrite).toBe(true);
+  latest.mockResolvedValue({ createdOn: undefined, version: version.replaceAll('-', '') });
+  const next = await preparePublish(store, target, cloud);
+  expect(next.verification).toMatchObject({ state: 'update' });
+  latest.mockResolvedValue({ createdOn: undefined, version: 'online-changed' });
+  await expect(run(next.contentDigest, (next.verification as { confirmation: string }).confirmation, async (_source, dist) => {
+    mkdirSync(dist);
+  }))
+    .rejects.toMatchObject({ code: 'publish_changed', plan: { verification: { state: 'replace' } } });
 });
 
 it('holds the publication lock through R2 deletion and metadata cleanup', async () => {
@@ -274,8 +366,8 @@ it('holds the publication lock through R2 deletion and metadata cleanup', async 
 
   const operation = library.removeRemote(objectKey, settings);
   const separate = new MediaLibrary(new ContentStore(root), false);
-  const cloud = new CloudflareClient();
-  const publish = () => executePublish(separate, { ...target, expectedDigest: '0'.repeat(64), confirmOverwrite: true }, cloud, vi.fn());
+  const cloud = new CloudflareClient(async () => { throw new Error('不应调用 Cloudflare'); }, async () => 'fixture-token');
+  const publish = () => executePublish(separate, { ...target, expectedDigest: '0'.repeat(64), expectedConfirmation: '0'.repeat(64), confirmOverwrite: true }, cloud, vi.fn());
   try {
     expect(send).toHaveBeenCalledExactlyOnceWith(expect.any(DeleteObjectCommand));
     await expect(publish()).rejects.toMatchObject({ statusCode: 409 });
@@ -294,11 +386,16 @@ it('records a manually configured workers.dev address as custom even after the f
   const url = 'https://another-worker.fixture.workers.dev';
   const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url } }));
   const cloud = new CloudflareClient();
-  vi.spyOn(cloud, 'getLatestDeployment').mockResolvedValue(undefined);
-  vi.spyOn(cloud, 'deployStaticAssets').mockResolvedValue(version);
+  vi.spyOn(cloud, 'inspectWorker').mockResolvedValue(undefined);
+  vi.spyOn(cloud, 'deployStaticAssets').mockImplementation(async (_account, _worker, _files, beforeDeploy) => {
+    await beforeDeploy();
+    return version;
+  });
   const subdomain = vi.spyOn(cloud, 'getSubdomain');
   const plan = () => planPublish(store, target);
-  await executePublish(new MediaLibrary(store, false), { ...target, expectedDigest: plan().contentDigest, confirmOverwrite: true }, cloud, vi.fn(),
+  const first = await preparePublish(store, target, cloud);
+  await executePublish(new MediaLibrary(store, false), { ...target, expectedDigest: first.contentDigest,
+    expectedConfirmation: (first.verification as { confirmation: string }).confirmation, confirmOverwrite: false }, cloud, vi.fn(),
     undefined, async (_source, dist, address) => {
       expect(address).toBe(url);
       mkdirSync(dist);
@@ -580,6 +677,57 @@ it('CLI import-notes --draft 预填缺失日期、跳过冲突日期并保存草
     ]));
     expect(store.list('articles').map(entry => entry.data.status)).toEqual(['draft', 'draft']);
   } finally { output.mockRestore(); }
+});
+
+it('CLI rows 只扫描，连接工作台后只上传选稿和匹配附件', async () => {
+  const { runCli } = await import('../src/server/cli.ts');
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://example.test' } }));
+  const source = join(root, '旧稿 文件');
+  const selected = '文章/选稿.md', linked = '随笔/同名.md', skipped = '归档/同名.md', image = '附件/封 面.jpg';
+  for (const [path, contents] of [[selected, '![[封 面.jpg]]\n\n![](../../目录外.jpg)\n\n[[同名]] 与 [[随笔/同名|准确链接]]'],
+    [linked, '选入正文'], [skipped, '![[未选.png]]'],
+    [image, readFileSync(join(exampleContentDirectory, 'assets/pine.jpg'))], ['附件/未选.png', '未选附件'], ['私密.txt', '无关文件']] as const) {
+    mkdirSync(dirname(join(source, path)), { recursive: true });
+    writeFileSync(join(source, path), contents);
+  }
+  const app = await createApp({ directory: root, localOwner: 'studio', ffmpeg: false });
+  const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const fetcher = globalThis.fetch;
+  const uploaded: string[][] = [];
+  const requests: string[] = [];
+  const requestsSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+    requests.push(new URL(String(url)).pathname);
+    if (init?.body instanceof FormData) uploaded.push(init.body.getAll('files').map(file => decodeURIComponent((file as File).name)));
+    return fetcher(url, init);
+  });
+  const args = ['--dir', root, '--source', source, '--json', '--input',
+    JSON.stringify({ rows: [selected, linked].map(path => ({ path, category: 'essay' })) })];
+  try {
+    await runCli(['import-notes', ...args]);
+    const offline = JSON.parse(output.mock.lastCall?.[0]);
+    expect(offline).toMatchObject({ applied: false, message: expect.stringContaining('--apply'), rows: [
+      { path: selected, issues: [expect.stringContaining('同名路径有歧义')] }, { path: linked },
+    ] });
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    await runCli(['import', ...args]);
+    const connected = JSON.parse(output.mock.lastCall?.[0]);
+    expect(connected).toMatchObject({ applied: false, rows: [{ path: selected,
+      images: expect.arrayContaining([expect.objectContaining({ name: '封 面.jpg', state: 'matched' }),
+        expect.objectContaining({ state: 'outside' })]) }, { path: linked }] });
+    expect(connected.rows).toEqual(offline.rows);
+    expect(requests).not.toContain('/api/obsidian/apply');
+    expect(store.list('articles')).toEqual([]);
+    expect(store.list('media')).toEqual([]);
+    await runCli(['import', ...args, '--select', JSON.stringify([selected, linked, skipped]), '--apply']);
+    const { results } = JSON.parse(output.mock.lastCall?.[0]);
+    expect(results).toEqual([selected, linked].map(path => ({ path, id: expect.any(String) })));
+    expect(uploaded).toEqual([[selected, image, linked], [selected, image, linked]]);
+    expect(store.list('articles')).toHaveLength(2);
+    const imported = store.get('articles', results[0].id)?.body?.zh;
+    expect(imported).toContain(`同名 与 [准确链接](</writing/${offline.rows[1].slug}/>)`);
+    expect(store.list('media')).toHaveLength(1);
+    expect(readSettings(root).obsidianDirectory).toBeUndefined();
+  } finally { requestsSpy.mockRestore(); output.mockRestore(); await app.close(); }
 });
 
 it('Obsidian 导入自动生成日期短别名，支持手填改名并统一重解析互链', async () => {

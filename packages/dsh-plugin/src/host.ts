@@ -173,7 +173,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
     delete: ['删除内容或从本机移除媒体。', { kind: 'notes', id: 'first-note' }],
     reorder: ['按完整 ID 列表排序游戏或影集。', { kind: 'games', ids: ['first-game', 'second-game'] }],
     'import-media': ['导入作者指定的本机媒体文件，接受完整路径或已绑定 Obsidian 库内的相对路径。', { path: '附件/封面.jpg' }],
-    'import-notes': ['列出已绑定 Obsidian 库中的笔记，传 paths 扫描，传 rows 后导入。默认纳入下次发布，传 draft: true 导入为草稿。每行可填 path、category、date 和 slug。', { paths: ['文章/旅行.md'] }],
+    'import-notes': ['列出已绑定 Obsidian 库中的笔记，传 paths 或 rows 只扫描，传 rows 和 apply: true 才导入。默认纳入下次发布，传 draft: true 导入为草稿。每行可填 path、category、date 和 slug。', { paths: ['文章/旅行.md'] }],
     'publish-plan': ['查看全站发布清单，可选传 worker 和 accountId 指定目标。', {}],
     preview: ['打开或刷新本机预览。', { route: 'en/writing/hello-world', refresh: true }],
     selection: ['读取作者主动分享的页面选区，也可传 clear 清除。', {}],
@@ -222,16 +222,18 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
           if (typeof data.path !== 'string' || !data.path) throw new Error('请提供 args.path。');
           result = await run('POST', '/media/import', { path: data.path }); break;
         case 'import-notes': {
+          if (data.apply === true && !Array.isArray(data.rows)) throw new Error('请提供要导入的 args.rows。');
           if (!data.paths && !data.rows) { result = await run('GET', '/obsidian/paths'); break; }
           const rows = data.rows as { path: string }[] | undefined;
           const scan = await run('POST', '/obsidian/scan', { paths: data.paths ?? rows?.map(row => row.path) }) as { id: string };
-          result = rows ? await run('POST', '/obsidian/apply', { id: scan.id, rows, acceptSuggestions: data.acceptSuggestions, draft: data.draft }) : scan;
+          result = data.apply === true ? await run('POST', '/obsidian/apply', { id: scan.id, rows, acceptSuggestions: data.acceptSuggestions, draft: data.draft })
+            : { ...scan, applied: false, message: '仅扫描，未执行导入。传入 rows 和 apply: true 才会写入。' };
           break;
         }
         case 'publish-plan': result = await run('POST', '/publish/plan', Object.keys(data).length ? data : undefined); break;
         case 'preview': {
           const { stop, ...options } = data;
-          result = stop ? await run('DELETE', '/preview', { session }) : await run('POST', '/preview', { ...options, session }); break;
+          result = stop ? await studio.end(session, true) : await run('POST', '/preview', { ...options, session }); break;
         }
         case 'selection': result = data.clear ? await run('DELETE', '/selection', { session }) : await run('GET', `/selection?session=${session}`); break;
         case 'preferences': {
@@ -333,8 +335,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
           }
 
           if (action === 'end-session') {
-            await studio.end(session);
-            return Response.json({ ended: true });
+            return Response.json(await studio.end(session));
           }
 
           if (action === 'save-setup') {

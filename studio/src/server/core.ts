@@ -20,7 +20,7 @@ import { linkedWorks, overview, siteStatus } from './overview.ts';
 import { readTarget, studioKeyForRoute } from './selection.ts';
 import { validationMessage } from './validation.ts';
 import { Preview } from './preview.ts';
-import { executePublish, planPublish, publishInput, validate } from './publish.ts';
+import { executePublish, planPublish, preparePublish, publishInput, validate } from './publish.ts';
 import { publishTarget } from './receipt.ts';
 import { publishLog } from './publish-log.ts';
 import { ContentStore, kinds, revisionSchema, saveSchema } from './store.ts';
@@ -248,8 +248,8 @@ export class CairnCore {
   }
 
   scanNotes(body: unknown, files?: ImportFile[], directory?: string) {
-    const { paths } = z.object({ paths: z.array(z.string()).optional() }).parse(body ?? {});
-    const input = files ? { files, paths: paths ?? files.map(file => file.name).filter(importNotePath), directoryUpload: paths !== undefined } :
+    const { paths, ambiguousNames } = z.object({ paths: z.array(z.string()).optional(), ambiguousNames: z.array(z.string()).optional() }).parse(body ?? {});
+    const input = files ? { files, paths: paths ?? files.map(file => file.name).filter(importNotePath), directoryUpload: paths !== undefined, ambiguousNames } :
       directory ? { directory, paths } : { paths };
     this.migration = new ObsidianMigration(this.library, this.settings(), input);
     return { id: this.migration.id, rows: this.migration.rows };
@@ -445,6 +445,10 @@ export class CairnCore {
 
   publishPlan(body?: unknown) {
     return planPublish(this.store, publishTarget.optional().parse(body));
+  }
+
+  preparePublish(body: unknown) {
+    return preparePublish(this.store, publishTarget.parse(body), this.cloudflare);
   }
 
   publishLog(id: string) {

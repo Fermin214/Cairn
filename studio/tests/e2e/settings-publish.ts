@@ -191,7 +191,7 @@ export function settingsPublish(browser: Browser) {
     await button(syncDialog, '更改发布目标').click();
     await field(syncDialog, 'Worker 名称').fill('fixture-overwrite');
     const [planResponse] = await Promise.all([
-      page.waitForResponse(response => response.url().endsWith('/api/publish/plan') && response.ok()),
+      page.waitForResponse(response => response.url().endsWith('/api/publish/confirm') && response.ok()),
       button(syncDialog, '查看变更').click(),
     ]);
     const plan = await planResponse.json();
@@ -207,7 +207,7 @@ export function settingsPublish(browser: Browser) {
       await page.getByRole('dialog', { name: '正在发布' }).waitFor();
       const source = await Promise.race([build, publication.then(async response => { throw new Error(`发布未进入构建阶段：${await response.text()}`); })]);
       const duplicate = await app.inject({ method: 'POST', url: '/api/publish', headers: sameOrigin,
-        payload: { ...plan.target, expectedDigest: plan.contentDigest, confirmOverwrite: true } });
+        payload: { ...plan.target, expectedDigest: plan.contentDigest, expectedConfirmation: plan.verification.confirmation, confirmOverwrite: true } });
       assert.equal(duplicate.statusCode, 409, duplicate.body);
       const switchWorkspace = await app.inject({ method: 'POST', url: '/api/workspace/switch', headers: sameOrigin,
         payload: { directory: join(temp, '另一个 内容站') } });

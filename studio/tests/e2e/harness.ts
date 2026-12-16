@@ -104,7 +104,8 @@ export async function checkLayout(page: Page, name: string) {
 function publicationCloud() {
   return new CloudflareClient(async input => {
     const endpoint = String(input);
-    const result = endpoint.endsWith('/deployments') ? { deployments: [{ versions: [{ version_id: deployment, percentage: 100 }] }] }
+    const result = endpoint.endsWith('/scripts') ? [{ id: worker }, { id: 'fixture-overwrite' }]
+      : endpoint.endsWith('/deployments') ? { deployments: [{ versions: [{ version_id: deployment, percentage: 100 }] }] }
       : endpoint.endsWith('/assets-upload-session') ? { jwt: 'upload-token', buckets: [] }
       : endpoint.endsWith('/subdomain') ? { subdomain: 'fixture' } : { deployment_id: deployment };
     return Response.json({ success: true, result });
