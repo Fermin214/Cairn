@@ -14,6 +14,7 @@ import { ContentStore } from '../src/server/store.ts';
 import { colorsFromHero } from '../src/server/appearance.ts';
 import { readSettings, saveSettings } from '../src/server/local-settings.ts';
 import { MediaLibrary } from '../src/server/media.ts';
+import { overview } from '../src/server/overview.ts';
 import { checkAssetSizes, executePublish, planPublish, preparePublish } from '../src/server/publish.ts';
 import { publicationReceipts, writePublicationReceipts } from '../src/server/receipt.ts';
 import { initializeWorkspace } from '../src/server/workspace.ts';
@@ -285,6 +286,25 @@ it('verifies all four publish target states and rejects a stale replacement conf
   const replacement = await prepare();
   await expect(run(replacement)).resolves.toMatchObject({ versionId: receiptVersion });
   expect(putWorker).toHaveBeenCalledTimes(1);
+});
+
+it('shows a published article as removed by title after marking it as draft', () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: '' } }));
+  const key = 'pine';
+  const title = '松间笔记';
+  const entry = { data: { id: key, slug: key, category: 'essay', title: { zh: title }, date: '2026-12-12', status: 'published' },
+    body: { zh: '文章正文。' } };
+  store.save('articles', key, entry);
+  const published = planPublish(store, target);
+  const receiptKey = `${target.accountId}:${target.worker}`;
+  writePublicationReceipts(store, { lastTarget: receiptKey, targets: { [receiptKey]: {
+    ...target, url: 'https://cairn.example.com', defaultUrl: true, versionId: version, publishedAt: '2026-12-12T00:00:00Z',
+    items: Object.fromEntries(published.changes.map(change => [change.key, 'published'])), remoteObjectKeys: [],
+  } } });
+  store.save('articles', key, { ...entry, data: { ...entry.data, status: 'draft' } });
+
+  expect(planPublish(store).changes).toContainEqual({ key: `articles/${key}`, label: title, action: 'remove' });
+  expect(overview(store, 'test', false, false).pending).toContainEqual({ kind: 'articles', key, label: title, deleted: true });
 });
 
 it('publishes a fixed public input, retains local R2 files, and confirms changes to the deployment target', async () => {

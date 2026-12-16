@@ -75,7 +75,7 @@ export function OverviewView() {
         {item.kind === 'media' && !item.deleted && <img className="pending-media-thumb" src={`${mediaUrl(item.key)}?poster=1`} loading="lazy" alt="" />}
         <span>{item.label}</span>
       </div>
-      <span className="meta">{kinds[item.kind]}{item.deleted && ' · 删除'}</span>
+      <span className="meta">{kinds[item.kind]}{item.deleted && ' · 撤下'}</span>
     </li>;
   }
 

@@ -7,6 +7,7 @@ import { PublishFailureDetails, PublishProgressBar } from './PublishLog.tsx';
 import { Button, Check, Modal, Select, TextField } from './ui.tsx';
 
 const labels = { add: '新增', update: '更新', remove: '撤下' };
+let cachedAccounts: CloudflareAccount[] = [];
 
 export function PublishDialog({ close }: { close(): void }) {
   const { overview, refresh, notify, flushEdits } = useStudio();
@@ -27,31 +28,56 @@ export function PublishDialog({ close }: { close(): void }) {
   const verification = plan?.verification;
   const verified = verification && verification.state !== 'unavailable';
   const overwrite = verification?.state === 'replace';
-  const authorize = verification?.state === 'unavailable' && verification.authorize;
+  const displayedTarget = plan?.target ?? initialTarget;
+  const accountName = (accounts ?? cachedAccounts).find(item => item.id === displayedTarget?.accountId)?.name;
 
   function connected(items: CloudflareAccount[]) {
+    cachedAccounts = items;
     setAccounts(items);
     setAccountId(previous => items.some(item => item.id === previous) ? previous : items[0]?.id ?? previous);
+  }
+
+  function requireAuthorization() {
+    connected([]);
+    setEditingTarget(true);
+  }
+
+  function showPlan(next: PublicationPlan) {
+    setPlan(next);
+    setConfirmed(false);
+    if (next.verification?.state === 'unavailable' && next.verification.authorize) {
+      requireAuthorization();
+      setError(next.verification.message);
+    } else setEditingTarget(false);
+  }
+
+  async function checkTarget(target?: PublishTarget, active = () => true) {
+    setChecking(true);
+    setError('');
+    const [accountResult, planResult] = await Promise.allSettled([
+      api<CloudflareAccount[]>('/cloudflare/accounts'),
+      target && api<PublicationPlan>('/publish/confirm', 'POST', target),
+    ]);
+    if (!active()) return;
+    try {
+      if (accountResult.status === 'rejected') throw accountResult.reason;
+      connected(accountResult.value);
+      if (!target || !accountResult.value.some(item => item.id === target.accountId)) {
+        setEditingTarget(true);
+      } else {
+        if (planResult.status === 'rejected') throw planResult.reason;
+        if (planResult.value) showPlan(planResult.value);
+      }
+    } catch (cause) {
+      if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) requireAuthorization();
+      if (!(cause instanceof ApiError && cause.status === 401)) setError((cause as Error).message);
+    } finally { setChecking(false); }
   }
 
   useEffect(() => {
     let active = true;
     const target = initialTarget && { accountId: initialTarget.accountId, worker: initialTarget.worker };
-    void api<CloudflareAccount[]>('/cloudflare/accounts').then(async items => {
-      if (!active) return;
-      connected(items);
-      if (target && items.some(item => item.id === target.accountId)) {
-        const next = await api<PublicationPlan>('/publish/confirm', 'POST', target);
-        if (active) setPlan(next);
-      } else setEditingTarget(true);
-    }).catch(cause => {
-      if (!active) return;
-      if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
-        setAccounts([]);
-        setEditingTarget(true);
-      }
-      if (!(cause instanceof ApiError && cause.status === 401)) setError((cause as Error).message);
-    }).finally(() => { if (active) setChecking(false); });
+    void checkTarget(target, () => active);
     return () => { active = false; };
   }, []);
 
@@ -87,10 +113,7 @@ export function PublishDialog({ close }: { close(): void }) {
   }
 
   async function loadPlan(target: PublishTarget) {
-    const next = await api<PublicationPlan>('/publish/confirm', 'POST', target);
-    setPlan(next);
-    setConfirmed(false);
-    setEditingTarget(false);
+    showPlan(await api<PublicationPlan>('/publish/confirm', 'POST', target));
   }
 
   function publish() {
@@ -107,8 +130,7 @@ export function PublishDialog({ close }: { close(): void }) {
         close();
       } catch (cause) {
         if (cause instanceof ApiError && cause.plan) {
-          setPlan(cause.plan);
-          setConfirmed(false);
+          showPlan(cause.plan);
           if (cause.plan.verification?.state !== 'unavailable') throw cause;
         } else {
           const status = await api<PublishProgress | null>('/publish/status').catch(() => undefined);
@@ -146,7 +168,7 @@ export function PublishDialog({ close }: { close(): void }) {
           <Select label="Cloudflare 账号" options={accounts.map(item => [item.id, item.name] as const)} value={accountId} onChange={setAccountId} />
           <TextField label="Worker 名称" value={worker} onChange={setWorker} />
           <div className="actions modal-actions">
-            {plan?.target && <Button disabled={busy} onClick={() => setEditingTarget(false)}>返回清单</Button>}
+            {accounts.some(item => item.id === plan?.target?.accountId) && <Button disabled={busy} onClick={() => setEditingTarget(false)}>返回清单</Button>}
             <Button primary disabled={busy || !accountId || !SLUG_PATTERN.test(worker)}
               onClick={() => void task(async () => { if (await flushEdits()) await loadPlan({ accountId, worker }); })}>查看变更</Button>
           </div>
@@ -156,7 +178,7 @@ export function PublishDialog({ close }: { close(): void }) {
           {!accounts && error && <Button disabled={busy} onClick={() => void task(async () => connected(await api('/cloudflare/accounts')))}>重试连接</Button>}
         </>}
       </> : <>
-        <div className="split"><strong>{accounts?.find(item => item.id === plan?.target?.accountId)?.name ?? plan?.target?.accountId} · {plan?.target?.worker}</strong>
+        <div className="split"><strong>{accountName ? `${accountName} · ` : ''}{displayedTarget?.worker}</strong>
           <Button className="text-button" disabled={busy || waiting || checking} onClick={() => { setConfirmed(false); setEditingTarget(true); }}>更改发布目标</Button></div>
         {plan && <p className="meta publish-address">{plan.url ? `${plan.defaultUrl ? '默认地址 ' : ''}${plan.url}` : 'Cloudflare 默认地址'}</p>}
         {changes}
@@ -165,12 +187,13 @@ export function PublishDialog({ close }: { close(): void }) {
         {verification?.state === 'unavailable' && <p className="field-error" role="alert">{verification.message}</p>}
         {overwrite && <p className="meta">{verification.version === 'split' ? '线上使用多版本分流' : verification.version ? `线上版本 ${verification.version}` : '目标是尚无部署的 Worker'}</p>}
         {overwrite && <Check label="将覆盖已有 Worker，确认发布到此目标" value={confirmed} onChange={setConfirmed} />}
-        {(authorize || accounts?.length === 0) && authorization}
+        {checking && <p className="meta" role="status">正在检查线上状态…</p>}
         <div className="actions modal-actions">
-          {verified ? <Button primary disabled={busy || !plan?.contentDigest || (overwrite && !confirmed)} onClick={publish}>确认发布</Button>
-            : <Button disabled={busy || waiting || checking || !plan?.target || accounts?.length === 0} onClick={() => void task(async () => {
-              if (plan?.target && await flushEdits()) await loadPlan(plan.target);
-            })}>{verification || error ? '重试核验' : '核验发布目标'}</Button>}
+          {checking ? <Button primary disabled>正在检查…</Button>
+            : verified ? <Button primary disabled={busy || !plan?.contentDigest || (overwrite && !confirmed)} onClick={publish}>确认发布</Button>
+            : displayedTarget && (verification?.state === 'unavailable' || error) && <Button disabled={busy} onClick={() => void task(async () => {
+              if (await flushEdits()) await checkTarget({ accountId: displayedTarget.accountId, worker: displayedTarget.worker });
+            })}>重试检查</Button>}
         </div>
       </>}
       {error && <p role="alert" className="field-error">{error}</p>}

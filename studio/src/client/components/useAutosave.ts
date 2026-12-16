@@ -4,6 +4,7 @@ import { ApiError, getEntry, saveEntry, subscribeWorkspace } from '../api.ts';
 import { useStudio } from '../context.ts';
 
 export type SaveStatus = 'pending' | 'saved' | 'saving' | 'error';
+export const manualSaveEvent = 'cairn:manual-save';
 
 export function useAutosaveTask(value: unknown, changed: boolean, flush: () => Promise<boolean>, delay = 600) {
   const task = useRef<Promise<boolean>>(undefined);
@@ -208,6 +209,7 @@ export function useSaveShortcut(save: () => void) {
     const shortcut = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
+        window.dispatchEvent(new CustomEvent(manualSaveEvent));
         current.current();
       }
     };

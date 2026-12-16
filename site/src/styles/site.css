@@ -374,7 +374,8 @@ input, textarea {
 }
 
 .hero-description strong {
-  font-weight: 600;
+  font-family: var(--font-serif);
+  font-weight: 560;
   color: var(--ink);
 }
 

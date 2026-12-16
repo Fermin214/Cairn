@@ -43,6 +43,17 @@ export function describeChange(entry: Entry): PendingChange & { kind: Kind } {
   return { kind, key, label: label || names[kind] };
 }
 
+function resolveChangeLabel(store: ContentStore, key: string, labels: Map<string, string>) {
+  const label = labels.get(key) ?? fileLabels[key];
+  if (label !== undefined) return label;
+  const [kind, entryKey, extra] = key.split('/');
+  if (!entryKey || extra !== undefined) return key;
+  if (entryKey === 'index' && Object.hasOwn(pageLabels, kind)) return pageLabels[kind as keyof typeof pageLabels];
+  const collection = collections.find(candidate => candidate === kind);
+  const entry = collection && store.get(collection, entryKey);
+  return entry ? describeChange(entry).label : key;
+}
+
 export function validate(store: ContentStore) {
   return store.remember('validate', () => {
     const content = loadContent(store.root);
@@ -135,7 +146,7 @@ export function planPublish(store: ContentStore, requested?: PublishTarget): Pub
     const { items, labels, contentDigest } = publicInput(store);
     const before = receipt?.items ?? {};
     const changes = [...new Set([...Object.keys(items), ...Object.keys(before)])].sort()
-      .filter(key => items[key] !== before[key]).map(key => ({ key, label: labels.get(key) ?? fileLabels[key] ?? key,
+      .filter(key => items[key] !== before[key]).map(key => ({ key, label: resolveChangeLabel(store, key, labels),
         action: items[key] === undefined ? 'remove' as const : before[key] === undefined ? 'add' as const : 'update' as const }));
     return { ...base, contentDigest, changes, issues: [] };
   } catch (error) {

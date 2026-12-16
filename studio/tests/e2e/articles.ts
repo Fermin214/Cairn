@@ -265,11 +265,46 @@ export function articles(browser: Browser) {
     assert.match(await readFile(join(draftPath, 'index.en.md'), 'utf8'), /A separate English manuscript.[\s\S]*English comparison note./);
     assert.doesNotMatch(await readFile(join(draftPath, 'index.en.md'), 'utf8'), /中文/);
     await button(page, '中文').click();
+    const saveState = page.locator('.save-state');
+    const savedState = saveState.filter({ hasText: /^已保存$/ });
     const autosavedTitle = put(page);
     await title.fill('自动保存的标题');
-    assert.equal(await page.locator('.save-state').innerText(), '保存中…');
+    assert.equal(await saveState.count(), 0);
     await autosavedTitle;
+    assert.equal(await saveState.count(), 0);
     assert.equal(parseMarkdownFile(await readFile(join(directory, 'articles', draft, 'index.md'), 'utf8')).fields.title, '自动保存的标题');
+    await title.press('Control+s');
+    await savedState.waitFor();
+    await savedState.waitFor({ state: 'hidden' });
+
+    const draftRequest = `**/api/entities/articles/${draft}`;
+    let finishSlowSave!: () => void;
+    const slowSave = new Promise<void>(resolve => { finishSlowSave = resolve; });
+    await page.route(draftRequest, async route => {
+      if (route.request().method() === 'PUT') await slowSave;
+      await route.continue();
+    });
+    try {
+      await title.fill('慢速保存的标题');
+      await saveState.filter({ hasText: /^保存中…$/ }).waitFor();
+    } finally { finishSlowSave(); }
+    await savedState.waitFor();
+    await savedState.waitFor({ state: 'hidden' });
+    await page.unroute(draftRequest);
+
+    await page.route(draftRequest, async route => {
+      if (route.request().method() === 'PUT') await route.fulfill({ status: 412, json: { message: '测试保存失败' } });
+      else await route.continue();
+    });
+    await title.fill('自动保存的标题');
+    await title.press('Control+s');
+    const failedSave = saveState.and(page.getByRole('alert'));
+    await failedSave.waitFor();
+    assert.match(await failedSave.innerText(), /保存失败/);
+    await page.unroute(draftRequest);
+    const recoveredSave = put(page);
+    await button(failedSave, '重试').click();
+    await recoveredSave;
     await page.reload();
     assert.equal(await title.inputValue(), '自动保存的标题');
     const paper = (await page.locator('.writing-paper:not([hidden])').boundingBox())!;

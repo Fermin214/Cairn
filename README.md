@@ -2,9 +2,9 @@
 
 面向单人创作者的双语静态个人网站与本地写作工作台。
 
-*A bilingual static personal website with a local Markdown writing studio.*
-
 示例主站：[hifermin.com](https://hifermin.com)
+
+![公开站首页](docs/images/site-home.jpg)
 
 ## 快速上手
 
@@ -21,33 +21,31 @@ node studio/start.ts describe games --json
 node studio/start.ts --help
 ```
 
-![公开站首页](docs/images/site-home.jpg)
+## 公开静态站
 
-![公开站游戏档案](docs/images/site-games.jpg)
+使用 Astro 7 生成静态页面，可托管在 Cloudflare Workers Static Assets。内置文章、游戏、影集、动态、项目和关于六个频道，首页可展示近况。支持纯中文或中英双语、浅色与深色主题、RSS 与 Sitemap。
 
-![公开站相册](docs/images/site-gallery.jpg)
+**阅读体验**　文章支持正文图片、代码和目录，可按需显示预计阅读时间。
 
-![本地写作工作台](docs/images/studio-writing.jpg)
+![公开站文章阅读页](docs/images/site-reading.jpg)
 
-![中英双语对照写作](docs/images/studio-compare.jpg)
+**游戏记录**　按游玩年份陈列游戏封面和感想，可补写年度寄语，也可关联完整的玩后感文章。
 
----
+![公开站游戏记录墙](docs/images/site-games.jpg)
 
-## 这是什么
+## 本地写作工作台
 
-Cairn 由两部分组成：
+工作台在自己的电脑上运行，支持所见即所得的 Markdown 编辑和中英双语对照。图片和视频可直接拖入正文，自动压缩为 WebP 图片和最高 1080p 的视频。可以从 Obsidian 仓库选稿，也可以批量导入笔记目录和配图。影集可从正文提取照片，生成照片流与照片墙。
 
-- **公开静态站（`site/`）**：基于 Astro 7 生成纯静态页面，无后端数据库、无服务器运维，可直接免费托管在 Cloudflare Workers Static Assets。内置**文章、游戏、影集、动态、项目、关于**六个频道与首页近况，支持纯中文或中英双语、浅色/深色主题、RSS 与 Sitemap。
-- **本地工作台（`studio/`）**：只在自己电脑上运行，用完即关，公网不留后台入口。提供所见即所得 Markdown 写作、中英双语对照、Obsidian 选稿与目录导入、自动压缩 WebP 图片与 1080p 视频、本机预览，以及核对全站变更后直接发布到 Cloudflare。
+![工作台文章写作页](docs/images/studio-writing.jpg)
 
-文稿、照片、站点配置和自定义样式都保存在独立的内容文件夹。搬迁或换机时复制这个文件夹，升级时换新版程序，然后在工作台重新打开原站点。
+在网站设计里边改首页、配色和排版边看效果。发布前可核对全站变更，再从工作台发布到 Cloudflare。
 
-## 主要特性
+![工作台网站设计实时画布](docs/images/studio-design.jpg)
 
-- **统一写作与媒体处理**：文章、影集、项目、关于共用同一套稿纸编辑器，图片和视频直接拖入正文；影集自动提取正文照片生成照片流与照片墙。
-- **Obsidian 友好**：可绑定本地仓库选稿，也可直接选择笔记文件或整棵目录树批量导入，自动解析并压缩本地配图与视频；缺图稿可先存草稿并在正文原位补图。
-- **按需扩展，零强制依赖**：媒体默认随站打包，也可托管至 Cloudflare R2；评论（Artalk）、访问统计（Umami）、AI 英文翻译与 [Moerise](https://moerise.hifermin.com)（我的另一个开源笔记工具）动态导入均为可选开关，不配置不影响正常建站与发布。
-- **本地独立可用**：所有建站、写作、外观调整与发布流程都可以在工作台内直接完成，不强制依赖 AI 助手或 Git。
+文稿、照片、站点配置和自定义样式都保存在独立的内容文件夹。换机时复制这个文件夹，升级程序后在工作台重新打开即可。
+
+**按需扩展**　媒体默认随站打包，也可托管至 Cloudflare R2。评论（Artalk）、访问统计（Umami）、AI 英文翻译和 [Moerise](https://moerise.hifermin.com) 动态导入可按需启用。
 
 ## 建站与部署
 

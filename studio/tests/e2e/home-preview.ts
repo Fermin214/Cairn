@@ -137,6 +137,7 @@ export function homePreview(browser: Browser) {
         await cardInput.press('Control+End');
         await cardInput.press('Enter');
         await returnSaved;
+        await cardInput.press('Control+s');
         await page.locator('.save-state').filter({ hasText: '已保存' }).waitFor();
         assert.equal(await cardInput.inputValue(), `${nextParagraph}\n`);
         assert.equal(await cardInput.evaluate((input: HTMLTextAreaElement) => input.selectionStart), nextParagraph.length + 1);

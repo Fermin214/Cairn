@@ -364,10 +364,6 @@ dialog .toast { position: sticky; margin-top: 12px; inset: auto 0 0; max-width: 
 
 .save-state { color: var(--ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .save-state[data-saving] { color: var(--accent); }
-@media (prefers-reduced-motion: no-preference) {
-  .save-state:not([data-saving])[role="status"] { animation: saved-fade 240ms 1760ms both; }
-  @keyframes saved-fade { to { opacity: 0; } }
-}
 .publish-list li { padding-block: 8px; }
 .publish-list li > :first-child, .publish-list + p { overflow-wrap: anywhere; }
 .publish-list li > .meta { flex: none; }
@@ -459,7 +455,7 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .hero-fields .cover-field[data-ratio="square"] { max-inline-size: 212px; }
 .cover-frame { position: relative; min-inline-size: 0; aspect-ratio: 16 / 10; border-radius: var(--radius-md); background: var(--surface); }
 [data-ratio="portrait"] .cover-frame { aspect-ratio: 2 / 3; }
-[data-ratio="portrait"] .cover-select:has(.media-thumb)::after {
+:is([data-ratio="portrait"] .cover-select:has(.media-thumb), [data-ratio="auto"] .media-thumb)::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -473,6 +469,11 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
   background: transparent; color: var(--ink-faint); border-radius: inherit; }
 .cover-select:hover, .cover-frame[data-over] .cover-select { color: var(--accent); background: var(--accent-wash); border-color: var(--accent); }
 .cover-select > .media-thumb { inline-size: 100%; block-size: 100%; aspect-ratio: auto; border-radius: inherit; }
+[data-ratio="auto"] .cover-frame[data-filled] { inline-size: fit-content; min-inline-size: min(100%, 108px);
+  max-inline-size: 100%; aspect-ratio: auto; background: transparent; }
+[data-ratio="auto"] [data-filled] .cover-select { display: block; inline-size: fit-content; max-inline-size: 100%; block-size: auto; border: 0; }
+[data-ratio="auto"] .cover-select > .media-thumb { inline-size: auto; block-size: auto; }
+[data-ratio="auto"] .media-thumb img { display: block; inline-size: auto; block-size: auto; max-inline-size: 100%; max-block-size: 240px; object-fit: contain; }
 .cover-empty-hint { display: grid; place-items: center; gap: 6px; padding: 10px; text-align: center; font-size: var(--text-ui); color: var(--ink-muted); }
 .cover-status { position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 76%, transparent); color: var(--accent); font-weight: 500; border-radius: inherit; }
 .cover-library-link { min-height: 28px; padding: 2px 0; font-size: var(--text-ui); }
