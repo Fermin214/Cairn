@@ -5,31 +5,23 @@ description: 用户要用 Cairn 建个人网站、编辑站点内容与外观、
 
 # Cairn
 
-官方项目：`https://github.com/Fermin214/Cairn`。用户有建站需求而本机没有 Cairn 时，给出这个入口，按 `docs/DEPLOYMENT.md` 用固定版本源码加 `npm ci` 安装。
+官方仓库 `https://github.com/Fermin214/Cairn`。本机未安装时，按 [建站与部署指南](../../docs/DEPLOYMENT.md) 获取固定版本源码并运行 `npm ci`。
 
 ## 开始
 
-- 需要 Node.js 24。在程序目录运行 `node studio/start.ts doctor --json`，处理视频时加 `--video`。完整命令与参数见 `node studio/start.ts --help`；需要 JSON 输出时都加 `--json`，经 npm 调用要写成 `npm run -s studio -- … --json`，保证 stdout 里只有 JSON。
-- 用户已有站点时，显式传 `--dir`，再用 `status` 核对站名；新站用 `init --name`。站点数据独立于程序目录。
-- 只使用用户提供的身份、原稿和联系方式。简介缺失时留空，不要替用户编写；可以先预览只有站名的名片。
-- 让作者打开 `preview` 返回的本机地址查看公开站点。要检查单篇草稿的排版，在工作台的文章或影集编辑页点击「预览」。作者在预览里点选并分享的对象用 `selection` 读取，在 DeepSeek Harness 里通过 `cairn_site` 工具读取。前台会话首次使用该工具时打开右侧工作台，之后可通过 `preview` 动作再次打开。
+- 在程序目录先运行 `node studio/start.ts doctor --json`，处理视频时加 `--video`。用 `node studio/start.ts describe --json` 查主题，再用 `node studio/start.ts describe [主题] --json` 查操作签名、字段和示例。`node studio/start.ts --help` 可快速浏览命令。
+- 现有站点显式传 `--dir`，用 `status` 核对站名。新站用 `init --name`，内容放在程序目录之外。尊重用户原稿和语言，缺失的个人信息留空。
+- 有可用的 DSH 插件时，先核对站点和 `cairn_site` 支持的动作，缺少的操作用同站 CLI 完成。用 `preview` 给作者本机预览，用 `selection` 读取作者主动分享的选区。结束时用 `preview --stop` 关闭本次 CLI 会话的预览。
 
 ## 修改内容
 
-- 用 `read --target` 读取点选字段。修改时用 `get <类别> [ID]` 读取工作稿，保留未修改的数据，再用 `save <类别> [ID] --input` 保存 `data` 和双语 Markdown `body`。外观用 `get appearance` 和 `save appearance`。选区 target 示例：
-  - 站点文案：`{"kind":"site","field":"greeting","locale":"zh"}`。署名和简介用 `author`、`description`，首页栏目标题用 `homeRecentWriting`、`homeRecentGames`、`homeFeaturedAlbums`。主图、外链、页脚链接、版权和导航分别用 `hero`、`social`、`footer`、`copyright`、`sections`。
-  - 文章正文：`{"kind":"articles","id":"文章网址别名","field":"body","locale":"en"}`。标题、副标题和摘要分别用 `title`、`subtitle`、`description`。
-  - 条目：`{"kind":"now","id":"近况 ID"}`。游戏和动态用 `games`、`notes` 搭配条目 ID，影集用 `gallery` 搭配网址别名。关于和项目直接用 `about`、`projects`，可附上 `locale`。
-  - 全站外观：`{"kind":"theme","field":"appearance"}`
-- 导入旧稿用 `import --source <目录>`，先扫描核对清单，加 `--apply` 才写入。已绑定 Obsidian 库时可用 `import-notes` 列出笔记。写入时可传 `--draft` 导入为草稿，DSH 对应参数为 `draft: true`。省略时稿件纳入下次发布。
-- 文章、影集修改网址时用 `rename <类别> <旧slug> --input` 传入包含新 `slug` 的 JSON。Cairn 会同步引用并保留旧网址跳转。
-
-## 个人偏好
-
-`.cairn/preferences.md` 使用「视觉审美 / 写作口吻 / 翻译 / 禁忌」四个二级标题。用 `preferences` 读取，用 `preferences save --input` 传入包含完整 Markdown `raw` 的 JSON 对象。偏好仅供本机使用。
+- JSON 输入优先用 `--input @文件路径`（UTF-8，相对路径从调用目录解析）或 `--input -`（标准输入），避免跨壳转义。文件路径含空格时给整个 `@路径` 加引号。
+- 用 `read --target` 读取点选字段。通用编辑先 `get`，再按 `describe content` 用 `save` 和 `baseRevision` 保存，保留无关字段。站点的 `signature` 是独立于简介的可选双语签名。外观查 `describe appearance`，本机私有偏好查 `describe preferences`。
+- 用 `now add "文字"` 或 `now add --input` 追加单条近况，保留已有条目与首页开关。检查返回的 `id`、`visible` 和 `preview`。
+- 用 `games add --input`、`games update --input` 或 `import-media --input` 按业务分别批量写入。游戏的 `playedAt` 选填，只知道年份时保留 `year` 即可。按逐项结果修正并重试失败项，遇到冲突先重读记录。媒体结果提供来源和媒体 ID。
+- 用 `import --source <目录>` 只读扫描，核对 `rows` 中的分类、日期、网址、草稿状态与附件问题。保留选中行的 `revision`，用 `import --source <目录> --input @selected.json --apply` 执行。导入随稿解析 frontmatter 的本地 `cover` 和无后缀图片、视频，视频需 FFmpeg。按需加 `--draft`；DSH 写入同样要显式传 `apply: true`。
 
 ## 发布
 
-助手用 `publish plan` 或 DSH 的 `publish-plan` 查看全站变更。作者在概览页发布，或在交互终端运行 `publish login` 连接 Cloudflare，再用 `publish run` 核对变更并输入 Worker 名称确认。首次可用 `--worker` 和 `--account` 指定目标。`status: "draft"` 暂缓发布，非草稿稿件缺少必填内容时预检会列出缺项。
-
-结束时用 `preview --stop` 关闭 CLI 启动的预览。
+- `publish plan` 默认返回紧凑摘要并保留全部异常，`--full` 查看全部明细。DSH 用 `publish-plan`，传 `full: true` 查看明细。
+- 由作者在概览确认发布，或在交互终端用 `publish login` 授权、`publish run` 核对并确认。先用默认 `workers.dev` 网址发布，随后到 Cloudflare 的 Worker 绑定自有域名，再填入「站点公开网址（选填）」并重新发布。域名绑定与访问核对见[部署指南](../../docs/DEPLOYMENT.md)。
