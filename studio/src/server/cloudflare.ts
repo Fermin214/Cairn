@@ -95,7 +95,13 @@ export class CloudflareAuthorization {
   }
 }
 
-async function oauthToken() {
+let pendingOAuthToken: Promise<string> | undefined;
+
+function oauthToken() {
+  return pendingOAuthToken ??= readOAuthToken().finally(() => { pendingOAuthToken = undefined; });
+}
+
+async function readOAuthToken() {
   const oauth = await import(cfOAuthModule) as {
     _: (profile: string) => void;
     p: () => { oauth_token?: string } | undefined;

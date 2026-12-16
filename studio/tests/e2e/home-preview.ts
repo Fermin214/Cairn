@@ -106,6 +106,7 @@ export function homePreview(browser: Browser) {
     await homePanel(page, '首页近况');
     const card = page.getByRole('complementary', { name: '网站设计面板' });
     const frame = await (await page.locator('iframe[title="网站编辑预览"]').elementHandle())!.contentFrame();
+    const savedState = page.locator('.save-state').filter({ hasText: /^已保存$/ });
     const waitForCopy = (fieldName: string, text: string) => observe(page.waitForResponse(response =>
       response.url().endsWith('/api/home') && response.request().method() === 'PATCH' && response.ok() &&
       response.request().postDataJSON().changes.some((change: { field: string; value: unknown }) => change.field === fieldName && change.value === text)));
@@ -124,11 +125,14 @@ export function homePreview(browser: Browser) {
         { label, text: fromCard }, { polling: 100 });
       if (key === 'description') await canvas(page).locator('.hero-description strong').filter({ hasText: '介绍从名片写入画布。' }).waitFor();
 
+      if (key === 'description') await savedState.waitFor({ state: 'hidden' });
       const canvasSaved = waitForCopy(`${key}.zh`, fromCanvas);
       await inline.fill(fromCanvas);
+      if (key === 'description') await inline.press('Control+s');
       await canvasSaved;
       assert.equal(await cardInput.inputValue(), fromCanvas);
       if (key === 'description') {
+        await savedState.waitFor();
         await inline.blur();
         await canvas(page).locator('.hero-description del').filter({ hasText: '介绍从画布写回名片。' }).waitFor();
         const nextParagraph = `${fromCanvas}\n续写。`;
@@ -138,7 +142,7 @@ export function homePreview(browser: Browser) {
         await cardInput.press('Enter');
         await returnSaved;
         await cardInput.press('Control+s');
-        await page.locator('.save-state').filter({ hasText: '已保存' }).waitFor();
+        await savedState.waitFor();
         assert.equal(await cardInput.inputValue(), `${nextParagraph}\n`);
         assert.equal(await cardInput.evaluate((input: HTMLTextAreaElement) => input.selectionStart), nextParagraph.length + 1);
       }

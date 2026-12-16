@@ -11,6 +11,7 @@ export type CanvasToStudioMessage = { locale: Locale } & (
   | { type: 'cairn:ready'; route: string; theme?: string }
   | { type: 'cairn:panel' | 'cairn:focus-panel'; panel: DesignPanel; anchor: string }
   | { type: 'cairn:copy'; field: CanvasCopyField; value: string }
+  | { type: 'cairn:save' }
 );
 
 export type StudioToCanvasMessage =

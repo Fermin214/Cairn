@@ -7,7 +7,7 @@ import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client
 import { contrast, missingImageUrl, parseMarkdownFile, parsePreferences, resolveHomeConfig, siteAuthor, siteSchema, themeCss, validateTheme, writeBundleFile } from '@cairn/shared';
 import { exampleContentDirectory, loadContent, repositoryRoot } from '@cairn/shared/node';
 import { createApp } from '../src/server/app.ts';
-import { CloudflareClient, startCfLogin } from '../src/server/cloudflare.ts';
+import { cfOAuthModule, CloudflareClient, startCfLogin } from '../src/server/cloudflare.ts';
 import { hash, publishLockFile, readJson, StudioError, withEditLock, withPublishLock, writeJson, writeText } from '../src/server/fs-utils.ts';
 import { readPreferences, savePreferences } from '../src/server/preferences.ts';
 import { ContentStore } from '../src/server/store.ts';
@@ -154,6 +154,26 @@ it('starts cairn OAuth without inheriting global API credentials', async () => {
     expect(options?.env).not.toHaveProperty('CF_API_KEY');
     expect(process.env.CLOUDFLARE_API_TOKEN).toBe('other-project');
   } finally { vi.unstubAllEnvs(); }
+});
+
+it('shares one in-flight OAuth token request across parallel Cloudflare checks', async () => {
+  const readToken = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce('renewed-token');
+  vi.doMock(cfOAuthModule, () => ({ _: vi.fn(), p: () => ({ oauth_token: 'expired-token' }), c: readToken }));
+  const fetcher = vi.fn<typeof fetch>(async (_input, init) => {
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer renewed-token');
+    return Response.json({ success: true, result: [] });
+  });
+  const cloud = new CloudflareClient(fetcher);
+  const checks = () => [cloud.listAccounts(), cloud.inspectWorker(target.accountId, target.worker)] as const;
+  try {
+    const failed = await Promise.allSettled(checks());
+    expect(failed).toEqual(Array(2).fill({ status: 'rejected', reason: expect.objectContaining({ statusCode: 401 }) }));
+    expect(readToken).toHaveBeenCalledTimes(1);
+    expect(fetcher).not.toHaveBeenCalled();
+    await expect(Promise.all(checks())).resolves.toEqual([[], undefined]);
+    expect(readToken).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally { vi.doUnmock(cfOAuthModule); }
 });
 
 it.each(['empty', 'single', 'batch'] as const)('uploads static assets with a %s session', async mode => {

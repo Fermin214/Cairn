@@ -205,17 +205,21 @@ export function useAutosave<K extends Kind>({
 export function useSaveShortcut(save: () => void) {
   const current = useRef(save);
   useLayoutEffect(() => { current.current = save; });
+  function saveNow() {
+    window.dispatchEvent(new CustomEvent(manualSaveEvent));
+    current.current();
+  }
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
-        window.dispatchEvent(new CustomEvent(manualSaveEvent));
-        current.current();
+        saveNow();
       }
     };
     addEventListener('keydown', shortcut);
     return () => removeEventListener('keydown', shortcut);
   }, []);
+  return saveNow;
 }
 
 export function useSaveQueue() {

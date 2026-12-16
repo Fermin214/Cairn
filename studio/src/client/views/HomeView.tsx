@@ -310,7 +310,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const uploads = useWritingUploads();
   const save = async (leaving = false) => await uploads.finish() && (await Promise.all([site.flush(leaving), now.flush(leaving)])).every(Boolean);
   useNavigationGuard(leaving => save(leaving));
-  useSaveShortcut(() => void save(false));
+  const saveNow = useSaveShortcut(() => void save(false));
 
   const states = [site.status, now.status, appearanceStatus];
   const invalid = rows.invalid(site.entry);
@@ -406,6 +406,10 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     }
     if (message.type === 'cairn:focus-panel') {
       if (inspectorOpen) setPanel(message.panel);
+      return;
+    }
+    if (message.type === 'cairn:save') {
+      saveNow();
       return;
     }
     if (message.type === 'cairn:copy' && typeof message.value === 'string') {

@@ -125,7 +125,11 @@ export function initStudioCanvas() {
       input.addEventListener('input', edit);
       input.addEventListener('blur', () => { composing = false; edit(); syncDisplay(); align(); });
       input.addEventListener('keydown', event => {
-        if (!event.isComposing && event.key === 'Enter' && key !== 'description') { event.preventDefault(); input.blur(); }
+        if (event.isComposing) return;
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+          event.preventDefault();
+          send({ type: 'cairn:save', locale });
+        } else if (event.key === 'Enter' && key !== 'description') { event.preventDefault(); input.blur(); }
       });
       field.replaceChildren(...(intro ? [intro, input] : [input]));
       syncDisplay();
