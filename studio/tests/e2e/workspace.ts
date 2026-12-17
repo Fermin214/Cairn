@@ -55,7 +55,9 @@ export function workspace(browser: Browser) {
     await setup.locator('.mobile-bar').getByText('松间手记', { exact: true }).waitFor();
     await view(setup, 'gallery');
     await button(setup, '媒体库').click();
-    await setup.getByText('没有匹配的媒体').waitFor();
+    await setup.getByText('拖入照片、截图或视频').waitFor();
+    assert.equal(await setup.locator('.media-tile').count(), 0);
+    assert.equal(await setup.getByText('没有匹配的媒体').count(), 0);
     assert.equal(await setup.getByRole('group', { name: '筛选媒体' }).count(), 0);
     assert.equal(await setup.getByRole('checkbox', { name: /^未使用 / }).count(), 0);
     await assert.rejects(() => fetch(oldPreviewUrl));

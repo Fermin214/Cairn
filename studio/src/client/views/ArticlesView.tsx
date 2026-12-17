@@ -176,7 +176,7 @@ export function ArticlesView() {
         <span><strong>{showText(item.data.title) || '未命名文章'}<Publication status={item.data.status} /></strong><span className="meta row-summary">{showText(item.data.description)}</span></span>
         <span className="row-meta"><span className="row-category">{labels.get(item.data.category)}</span><span>{item.data.date}</span></span>
       </button><div className="actions row-actions"><RowDraft entry={item} disabled={batchBusy} /><RowDelete entry={item} title={showText(item.data.title) || '未命名文章'} /></div></li>)}</ul>
-    {articles && !shown.length && <p className="empty">没有匹配的文章</p>}
+    {!!articles?.length && !shown.length && <p className="empty">没有匹配的文章</p>}
     {migration.dialogs}
     {manage && site && articles && <CategoryDialog initial={site} field="articleCategories" entries={articles} close={() => setManage(false)} />}
   </section>;

@@ -180,7 +180,7 @@ export function OverviewView() {
         <h2>最近编辑</h2>
         {overview.recent.length ? <ul className="rows">{overview.recent.map(({ kind, key, label, status, updatedAt }) =>
           <li key={`${kind}/${key}`}><a className="split overview-row recent-link" href={editHref(kind, key)}>
-            <span>{label}</span><span className="row-meta"><span>{kinds[kind]}</span><Publication status={status} />
+            <span>{label}<Publication status={status} /></span><span className="row-meta"><span>{kinds[kind]}</span>
               <time dateTime={new Date(updatedAt).toISOString()}>{shortDate.format(updatedAt)}</time></span>
           </a></li>)}</ul> : <p className="meta">暂无编辑记录</p>}
       </section>}

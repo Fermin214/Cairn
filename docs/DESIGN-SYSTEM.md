@@ -10,7 +10,7 @@
 
 ## 2. 字阶与字体
 
-- 单页不超过 4 种字号，使用 `--text-page` / `--text-section` / `--text-body` / `--text-ui` 四档；`--text-hero` 只用于首页主问候。公开站桌面基础字阶最低 `14.5px`，工作台辅助信息用 `14px`。无封面游戏的单字占位可按图形尺寸取值。
+- 单页不超过 4 种字号，使用 `--text-page` / `--text-section` / `--text-body` / `--text-ui` 四档；`--text-hero` 只用于首页主问候。桌面基础字阶最低 `14.5px`。无封面游戏的单字占位可按图形尺寸取值。
 - **衬线**（`--font-serif`）用 Newsreader 搭配思源宋体，用于页面、区块与作品标题。**无衬线**（`--font-sans`）用 Inter 搭配思源黑体，用于正文、导航、按钮与元信息，数字启用 `tabular-nums`。**等宽**（`--font-mono`）用于代码、路径、技术标识与拍摄参数。
 - 文章标题用常规字重衬线体，字号使用 `--text-article-title`。正文与引文用无衬线体，字号使用 `--text-reading`。
 - 不用无理由的斜体和全大写；元信息用留白区隔，少用 `·` 拼接；正文启用 `text-autospace`、`text-spacing-trim` 与 `hanging-punctuation` 等中文排版特性。

@@ -211,7 +211,7 @@ function MediaView({ media }: { media?: MediaListEntry[] }) {
         checked={selection.includes(entry.key)} onClick={event => toggle(entry.key, event.shiftKey)} readOnly /></label>
         {unused.has(entry.data.id) && <Button className="icon-button" aria-label="从本机移除此媒体" title="从本机移除" onClick={() => remove([entry.key])}><Trash2 size={16} /></Button>}</div>
     </div>} />
-    {filtered?.length === 0 && <p className="empty">没有匹配的媒体</p>}
+    {!!media?.length && filtered?.length === 0 && <p className="empty">没有匹配的媒体</p>}
     {selected && <MediaDetails initial={selected} close={() => setSelected(undefined)} remove={key => remove([key])} />}
     {remote && <RemoteCleanup close={() => setRemote(false)} />}
 
@@ -264,7 +264,7 @@ export function GalleryView() {
             <span className="row-meta"><span className="row-category">{labels.get(data.category)}</span></span></span>
         </button><div className="actions row-actions"><RowDraft entry={entry} /><RowDelete entry={entry} title={showText(data.title) || '未命名影集'} /></div></div>;
       }} /></div>
-      {filtered?.length === 0 && <p className="empty">没有匹配的影集</p>}
+      {!!ordered?.length && filtered?.length === 0 && <p className="empty">没有匹配的影集</p>}
     </>}
     {manage && site && albums && <CategoryDialog initial={site} field="albumCategories" entries={albums} close={() => setManage(false)} />}
   </>;

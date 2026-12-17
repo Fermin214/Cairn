@@ -159,6 +159,5 @@ export function NotesView() {
       </button><div className="actions row-actions"><RowDraft entry={item} /><Button className="icon-button text-button row-delete" aria-label={`删除${showText(item.data.text)}`} title="删除" onClick={() => remove(item)}>
         <Trash2 size={17} aria-hidden="true" />
       </Button></div></div>}</li>)}</ul>
-    {shown?.length === 0 && <p className="empty">没有匹配的动态</p>}
   </>;
 }
