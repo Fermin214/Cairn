@@ -70,9 +70,10 @@ async function checkCommentAndGameFixtures() {
     { nick: '拾叶', is_verified: true, email_encrypted: 'verified-visitor' },
     ...Array.from({ length: 6 }, (_, index) => ({ nick: `访客 ${index + 1}`, email_encrypted: `visitor${index}` })),
   ].map((comment, index) => ({
-    id: index + 1, user_id: index + 1, rid: 0, date: '2026-12-17T00:00:00Z',
+    id: index + 1, user_id: index + 1, rid: 0, date: '2026-12-17 12:00:00',
     content: '在这里留个脚印。', content_marked: '<p>在这里留个脚印。</p>',
-    link: '', ua: '', email_encrypted: '', badge_name: '', badge_color: '',
+    link: '', ua: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+    email_encrypted: '', badge_name: '', badge_color: '',
     is_collapsed: false, is_pending: false, is_pinned: false, is_verified: false, is_allow_reply: true,
     visible: true, vote_up: 0, vote_down: 0, page_key: routes.about, page_url: new URL(routes.about, baseURL).href,
     site_name: content.site.name, ...comment,
@@ -127,7 +128,9 @@ async function checkCommentAndGameFixtures() {
       const mount = section.locator('#artalk-comments');
       const login = mount.getByRole('button', { name: '登录', exact: true });
       await login.waitFor();
-      assert.equal(await mount.locator('.atk-vote-up:visible, .atk-emoticons:visible, .atk-ua:visible').count(), 0);
+      assert.equal(await mount.getByText(/^赞同 \(\d+\)$/).count(), 0);
+      assert.equal(await mount.getByRole('img', { name: '表情', exact: true }).count(), 0);
+      assert.equal(await mount.locator('.atk-ua').count(), 0);
       const presets: string[] = JSON.parse((await section.getAttribute('data-avatars'))!);
       assert.equal(presets.length, 6);
       assert(presets.every(url => /^\/.*\.webp$/.test(url)));
@@ -150,6 +153,7 @@ async function checkCommentAndGameFixtures() {
       assert.doesNotMatch(`${await section.innerText()} ${await auth.innerText()}`, /不登录|自动分配|选填|接收回复|小动物/);
       await capture(page, `${label}-comment-login`);
       await auth.getByText('跳过验证', { exact: true }).click();
+      await auth.waitFor({ state: 'hidden' });
       await mount.getByPlaceholder('邮箱', { exact: true }).waitFor();
       await page.context().close();
     }
