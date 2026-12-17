@@ -174,7 +174,7 @@ input[type="checkbox"] { inline-size: 16px; block-size: 16px; flex: none; accent
 .overview-counts .meta { margin-inline-start: 6px; }
 .overview-counts a:is(:hover, :focus-visible) { color: var(--accent); }
 .overview-counts a:is(:hover, :focus-visible) :is(strong, .meta) { color: inherit; }
-.recent-link, .overview-row strong { color: var(--ink-secondary); font-size: var(--text-row); font-weight: 400; }
+.recent-link, .overview-row strong, .pending-entry, .pending-media summary, .service-head > span:first-child, .path-label > span:first-child { color: var(--ink-secondary); font-size: var(--text-row); font-weight: 400; }
 .recent-link:hover { color: var(--accent); text-decoration: underline; }
 .overview-row { padding-block: 10px; }
 .recent-link .row-meta { flex: none; }
@@ -215,7 +215,7 @@ input[type="checkbox"] { inline-size: 16px; block-size: 16px; flex: none; accent
 .game-initial { width: 56px; aspect-ratio: 2 / 3; display: grid; place-items: center; color: var(--accent); background: var(--surface); border-radius: var(--radius-sm); flex: none; font: 500 var(--text-section)/1 var(--font-serif); }
 .game-rows .media-thumb { width: 56px; aspect-ratio: 2 / 3; border-radius: var(--radius-sm); }
 .game-rows .row-with-image { align-items: flex-start; }
-.note-row { white-space: pre-wrap; color: var(--ink-secondary); }
+.note-row { white-space: pre-wrap; color: var(--ink-secondary); font-size: var(--text-row); }
 .note-row .media-thumb { width: 72px; }
 .note-row + .row-meta { flex: none; }
 .moerise-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
