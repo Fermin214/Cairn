@@ -191,7 +191,7 @@ function MediaView({ media }: { media?: MediaListEntry[] }) {
       <div className="actions">{!!workingMedia?.length && <Check label={`未使用 ${unused.size}`} value={unusedOnly} onChange={setUnusedOnly} />}
         {unusedOnly && <Button disabled={!filtered?.length} onClick={() => setSelection(filtered?.map(item => item.key) ?? [])}>全选未使用</Button>}
         {!!selection.length && <Button onClick={() => remove(selection)}>从本机移除 {selection.length} 项</Button>}
-        {(overview?.r2 || media?.some(item => item.data.objectKey)) && <Button className="text-button" onClick={() => setRemote(true)}>清理 R2</Button>}
+        {overview?.r2 && <Button className="text-button" onClick={() => setRemote(true)}>清理 R2</Button>}
       </div>
     </div>
     <div className="drop-zone" data-over={over || undefined} onDragOver={event => { event.preventDefault(); if (event.dataTransfer.types.includes('Files')) setOver(true); }}

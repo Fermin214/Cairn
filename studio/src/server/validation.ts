@@ -64,7 +64,7 @@ export function validationMessage(error: unknown, directory: string) {
         return [wrap(name === '内容' ? '请填写正文' : `请填写${name}`)];
       }
       if (issue.message === 'Category identifiers must be unique') return [wrap(`${name}有重复条目`)];
-      if (field === 'year') return [wrap(issue.message)];
+      if (field === 'year' || field === 'server') return [wrap(issue.message)];
       if (field === 'slug') return [wrap('这个自定义链接已保留，请换一个')];
       if (path.at(-1) === 'moerise') return ['请填写 Moerise 服务地址和令牌'];
     }

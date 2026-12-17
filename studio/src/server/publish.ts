@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { loadContent } from '@cairn/shared/node';
-import { localize, resolveHomeConfig } from '@cairn/shared';
+import { localize } from '@cairn/shared';
 import type { Media } from '@cairn/shared';
 import { exportSite } from '@cairn/site/engine';
 import { lookup } from 'mrmime';
@@ -14,7 +14,7 @@ import type { Entry, Kind, PendingChange, PublicationPlan, PublicationReceipt, P
 import { canonicalJson } from '../home-fields.ts';
 import type { CloudflareClient } from './cloudflare.ts';
 import { hash, readText, StudioError, withEditLock, withPublishLock } from './fs-utils.ts';
-import { readSettings } from './local-settings.ts';
+import { r2Configured, readSettings } from './local-settings.ts';
 import { mediaFile, mediaKey, r2Client, type MediaLibrary } from './media.ts';
 import { publishError, recordPublish } from './publish-log.ts';
 import { ContentStore } from './store.ts';
@@ -85,7 +85,7 @@ function publicInput(store: ContentStore, freeze = false) {
   const gameIds = new Set(content.games.map(item => item.id));
   add('site/index', pageLabels.site, site);
   keep('site.json', JSON.stringify(site));
-  if (resolveHomeConfig(site).showNow && site.home?.mode !== 'card' && content.now.length) {
+  if (content.now.length) {
     const now = content.now.map(item => ({ ...item, postId: item.postId && articleIds.has(item.postId) ? item.postId : undefined,
       gameId: item.gameId && gameIds.has(item.gameId) ? item.gameId : undefined }));
     add('now/index', pageLabels.now, now);
@@ -219,7 +219,7 @@ async function deployPublication(library: MediaLibrary, input: z.infer<typeof pu
   };
   const url = batch.site.url || `https://${worker}.${await cloud.getSubdomain(accountId)}.workers.dev`;
   const location = mkdtempSync(join(tmpdir(), 'cairn-publish-'));
-  const client = r2 && makeR2(r2);
+  const client = r2Configured(r2) ? makeR2(r2) : undefined;
   try {
     progress('uploading', '正在同步媒体');
     for (const { item, digest, bytes, revision } of batch.media.values()) {

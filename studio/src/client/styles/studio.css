@@ -205,7 +205,7 @@ input[type="checkbox"] { inline-size: 16px; block-size: 16px; flex: none; accent
 .form-stack, .settings-stack { display: grid; gap: 17px; }
 .settings-stack { gap: 34px; }
 .field { display: grid; gap: 5px; align-content: start; min-width: 0; color: var(--ink-muted); }
-:is(.field > :is(input, select), .prefixed-input, .article-search input, .inline-copy-edit > input, .nav-setting > input:not([type="checkbox"])) {
+:is(.field > :is(input, select), .prefixed-input, .article-search input, .inline-copy-edit > input) {
   width: 100%;
   min-width: 0;
   min-height: 38px;
@@ -216,13 +216,13 @@ input[type="checkbox"] { inline-size: 16px; block-size: 16px; flex: none; accent
   border-block-end: 1px solid var(--ink-ghost);
   border-radius: 0;
 }
-:is(.nav-setting > input:not([type="checkbox"]), .now-edit-row .field > :is(input, select), .whisper-row .field > input, .link-edit-row .field > :is(input, select)) {
+:is(.now-edit-row .field > :is(input, select), .whisper-row .field > input, .link-edit-row .field > :is(input, select)) {
   border-block-end-color: transparent;
 }
-:is(.field > :is(input, select), .prefixed-input, .article-search input, .inline-copy-edit > input, .nav-setting > input:not([type="checkbox"])):hover {
+:is(.field > :is(input, select), .prefixed-input, .article-search input, .inline-copy-edit > input):hover {
   border-block-end-color: var(--ink-faint);
 }
-:is(.field > :is(input, select), .article-search input, .inline-copy-edit > input, .nav-setting > input:not([type="checkbox"])):focus, .prefixed-input:focus-within {
+:is(.field > :is(input, select), .article-search input, .inline-copy-edit > input):focus, .prefixed-input:focus-within {
   outline: none;
   border-block-end-color: var(--accent);
 }
@@ -396,12 +396,7 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .hero-fields { display: grid; min-inline-size: 0; gap: 8px; }
 .home-copy { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .settings-stack > .page-head { margin-block-end: 0; }
-.nav-settings { display: grid; }
-.nav-setting { display: grid; grid-template-columns: 24px 26px minmax(0, 1fr); align-items: center; gap: 11px; padding: 7px 0; }
-.nav-setting + .nav-setting { border-top: 1px solid var(--ink-ghost); }
-.nav-setting svg { color: var(--ink-muted); }
-.nav-setting input::placeholder, .home-copy input::placeholder { color: var(--ink-faint); }
-.connection-test span { white-space: pre-wrap; }
+.home-copy input::placeholder { color: var(--ink-faint); }
 .overview-intro { display: grid; gap: 12px; }
 .creation-rhythm { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 5px; max-width: 400px; }
 .creation-rhythm > span { position: relative; height: 9px; border-radius: var(--radius-xs); background: transparent; border-bottom: 1px solid var(--ink-ghost); }
@@ -520,7 +515,14 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .link-group + .link-group { margin-block-start: 5px; }
 .social-edit-row[data-custom] { grid-template-columns: auto minmax(110px, .8fr) minmax(0, 1fr) minmax(0, 2fr) auto; }
 .platform-icon { align-self: center; color: var(--ink-muted); }
-.service-head .check { color: inherit; }
+.service-section + .service-section { border-top: 1px solid var(--ink-ghost); }
+.service-head { display: flex; align-items: center; gap: 8px 16px; min-height: 44px; cursor: pointer; list-style: none; }
+.service-head::-webkit-details-marker { display: none; }
+.service-expand, .service-collapse { margin-inline-start: auto; color: var(--accent); white-space: nowrap; }
+.service-section:not([open]) .service-collapse, .service-section[open] .service-expand { display: none; }
+.service-fields { padding-block: 8px 16px; }
+.service-actions .button { white-space: nowrap; }
+.service-actions .meta { white-space: pre-wrap; }
 .setting-checks { gap: 8px 24px; }
 .workspace-paths { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 24px; }
 .workspace-paths h2 { font: 500 var(--text-ui)/1.65 var(--font-sans); }
@@ -540,9 +542,6 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .appearance-details > .form-stack { margin-block-start: 14px; }
 .home-block-row { padding-block: 8px; }
 .field-error { color: var(--ink); white-space: pre-line; }
-.nav-setting { grid-template-columns: auto auto minmax(0, 1fr) auto; }
-.nav-setting .button { white-space: nowrap; }
-.nav-position-select { min-height: 32px; padding: 2px 6px; border: 1px solid var(--border); border-radius: var(--radius-xs); background: var(--bg); color: var(--ink); }
 
 .publication-dialog .publish-list { max-block-size: min(48dvh, 420px); overflow: auto; }
 .hero-fields input[type="range"] { accent-color: var(--accent); }

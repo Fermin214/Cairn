@@ -8,7 +8,7 @@ import { button, checkLayout, drag, examples, field, mockFetch, observe, put, up
 
 export function notesGames(browser: Browser) {
   return withSuite(browser, 'notes-games', { settings: { moerise: { enabled: true, baseUrl: 'https://moerise.test', token: 'fixture-token', tag: '公开' },
-    translation: { baseUrl: 'http://127.0.0.1:3000/v1', apiKey: '', model: 'fixture-model' } }, fetcher: mockFetch }, async ({ atomicWriteFile, capture, directory, open, picture, store }) => {
+    translation: { enabled: true, baseUrl: 'http://127.0.0.1:3000/v1', apiKey: '', model: 'fixture-model' } }, fetcher: mockFetch }, async ({ atomicWriteFile, capture, directory, open, picture, store }) => {
     const frontmatter = '---\ntags: [观测]\n---\n';
     const aboutPath = join(directory, 'pages/about');
     const aboutChinese = await readFile(join(aboutPath, 'index.md'), 'utf8');

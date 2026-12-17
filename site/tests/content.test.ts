@@ -280,17 +280,22 @@ describe('public content', () => {
     expect(() => loadContent(directory)).toThrow('gallery/example: unknown category "photo"');
     bundle('gallery', 'example', { ...album, category: 'night' }, '', 'Gallery');
     write(['media', 'media.json'], { id: 'media', file: 'photo.jpg', kind: 'image', width: 800, height: 600, url: 'https://media.example/image.jpg' });
+    write(['games', 'game.json'], { id: 'game', year: 2026, title: { zh: '游戏' }, note: {}, status: 'published' });
     write(['notes', 'note.json'], { id: 'note', date: '2026-12-10', text: { en: 'Note' } });
     mkdirSync(join(directory, 'pages', 'projects'), { recursive: true });
     writeFileSync(join(directory, 'pages', 'projects', 'index.en.md'), '## Project\n\n[Read more](https://example.com)');
     mkdirSync(join(directory, 'pages', 'about'), { recursive: true });
     writeFileSync(join(directory, 'pages', 'about', 'index.en.md'), 'About');
     const loaded = loadContent(directory);
-    expect(loaded.sections).toEqual({ writing: true, games: true, gallery: true, notes: false, projects: false, about: false });
-    expect(loaded.articles[0].category).toBe('field-notes');
-    expect(loaded.gallery[0].category).toBe('night');
-    expect(loaded.notes).toHaveLength(0);
+    expect(loaded.sections).toEqual({ writing: false, games: false, gallery: false, notes: false, projects: false, about: false });
+    expect([loaded.articles, loaded.games, loaded.gallery, loaded.notes]).toEqual([[], [], [], []]);
+    expect(publicRoutes(loaded).pages.map(page => page.route)).toEqual(['', '']);
     expect(resolveTranslation(loaded.projects, 'zh')).toEqual({ body: '## Project\n\n[Read more](https://example.com)', locale: 'en', fallback: true });
+
+    write(['site.json'], { ...site, sections: { ...site.sections, writing: { nav: true, public: true }, gallery: { nav: true, public: true } } });
+    const restored = loadContent(directory);
+    expect(restored.articles[0].category).toBe('field-notes');
+    expect(restored.gallery[0].category).toBe('night');
   });
 
   it('requires unique non-reserved category identifiers and recognizes all 13 social icons', () => {

@@ -2,7 +2,6 @@ import { useRef } from 'react';
 import { HOME_COPY_FIELDS } from '@cairn/shared/sections';
 import { siteSchema } from '@cairn/shared/schemas';
 import { introDescription } from '@cairn/shared/text';
-import type { resolveHomeConfig } from '@cairn/shared/schemas';
 import type { NowItem, Site } from '@cairn/shared';
 import type { HomeCopyKey } from '@cairn/shared/frame-messages';
 import type { Entry } from '../../contracts.ts';
@@ -35,7 +34,6 @@ export function useHomeRows(initial: Site) {
   };
 }
 
-export type HomeConfigPatch = Partial<ReturnType<typeof resolveHomeConfig>>;
 
 export function scrollInspectorAnchor(container: HTMLElement, target: HTMLElement) {
   if (target.closest('[hidden]')) return false;

@@ -7,7 +7,7 @@ import { obsidianAttachmentReference, obsidianCoverTarget } from '@cairn/shared/
 import type { Locale, Media, Reference } from '@cairn/shared';
 import type { LocalSettings, ObsidianImageMatch, ObsidianScanRow } from '../contracts.ts';
 import { assertInsideRoot, hash, identifier, lf, StudioError } from './fs-utils.ts';
-import { obsidianVaultRoot } from './local-settings.ts';
+import { obsidianVaultRoot, r2Configured } from './local-settings.ts';
 import { videoExtension } from './media.ts';
 import type { MediaLibrary } from './media.ts';
 export interface ImportFile { name: string; bytes: Buffer }
@@ -196,7 +196,7 @@ export class ObsidianMigration {
 
   constructor(library: MediaLibrary, settings: LocalSettings, input: MigrationInput) {
     this.library = library;
-    this.r2Enabled = !!settings.r2;
+    this.r2Enabled = r2Configured(settings.r2);
     const store = library.store;
     const articles = store.list('articles');
     const slugs = new Map(articles.map(({ data }) => [data.slug, data.id]));

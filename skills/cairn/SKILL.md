@@ -17,7 +17,7 @@ description: 用户要用 Cairn 建个人网站、编辑站点内容与外观、
 
 - JSON 输入优先用 `--input "@文件路径"`（UTF-8，相对路径从调用目录解析）或 `--input -`（标准输入）。PowerShell 中给整个 `@路径` 加引号，即使路径没有空格。
 - 用 `read --target` 读取点选字段。改站点的部分字段优先使用 `site update --input`，DSH 用 `site-update`。通用编辑先 `get`，再按 `describe content` 用 `save` 和 `baseRevision` 保存。首页介绍 `description` 支持分段、加粗、删除线和链接。外观查 `describe appearance`，本机私有偏好查 `describe preferences`。
-- 用 `now add "文字"` 或 `now add --input` 追加单条近况，保留已有条目与首页开关。检查返回的 `id`、`visible` 和 `preview`。
+- 用 `now add "文字"` 或 `now add --input` 追加单条近况，保留已有条目。已发布近况显示在首页，检查返回的 `id`、`visible` 和 `preview`。
 - 用 `games add --input`、`games update --input` 或 `import-media --input` 按业务分别批量写入。游戏的 `playedAt` 选填，只知道年份时保留 `year` 即可。按逐项结果修正并重试失败项，遇到冲突先重读记录。媒体结果提供来源和媒体 ID。
 - 用 `import --source <目录>` 只读扫描，核对 `rows` 中的分类、日期、网址、草稿状态与附件问题。保留选中行的 `revision`，用 `import --source <目录> --input "@selected.json" --apply` 执行。导入随稿解析 frontmatter 的本地 `cover` 和无后缀图片、视频，视频需 FFmpeg。按需加 `--draft`；DSH 写入同样要显式传 `apply: true`。
 

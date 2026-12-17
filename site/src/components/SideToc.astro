@@ -2,6 +2,7 @@
 import type { MarkdownHeading } from 'astro';
 import type { Locale } from '@cairn/shared';
 import { copy, translated } from '../lib/i18n.ts';
+import Icon from './Icon.astro';
 interface Props { locale: Locale; headings: MarkdownHeading[]; }
 const { locale, headings } = Astro.props;
 const visible = headings.filter(heading => heading.depth === 2 || heading.depth === 3);
@@ -20,8 +21,26 @@ const visible = headings.filter(heading => heading.depth === 2 || heading.depth 
     </ul>
   </nav>
 </aside>}
+{visible.length >= 2 && <dialog id="reading-toc" class="paper-dialog reading-toc-dialog" aria-labelledby="reading-toc-title">
+  <div class="paper-dialog-content">
+    <header class="reading-toc-head">
+      <h2 id="reading-toc-title">{copy(locale).tocTitle}</h2>
+      <form method="dialog">
+        <button class="paper-dialog-close" aria-label={translated(locale, '关闭', 'Close')} autofocus><Icon name="close" /></button>
+      </form>
+    </header>
+    <nav class="paper-dialog-scroll" aria-labelledby="reading-toc-title">
+      <ul class="toc-list">
+        {visible.map(heading => <li class:list={{ 'toc-subheading': heading.depth === 3 }}>
+          <a class="toc-item-btn" href={`#${encodeURIComponent(heading.slug)}`}>{heading.text}</a>
+        </li>)}
+      </ul>
+    </nav>
+  </div>
+</dialog>}
 <script>
-  const links = [...document.querySelectorAll<HTMLAnchorElement>('.toc-item-btn')];
+  const links = [...document.querySelectorAll<HTMLAnchorElement>('.side-toc .toc-item-btn')];
+  const mobileLinks = [...document.querySelectorAll<HTMLAnchorElement>('.reading-toc-dialog .toc-item-btn')];
   const dashes = [...document.querySelectorAll('.toc-dash')];
   const headings = links.map(link => document.getElementById(decodeURIComponent(link.hash.slice(1))));
   headings.forEach(heading => heading?.setAttribute('tabindex', '-1'));
@@ -33,15 +52,36 @@ const visible = headings.filter(heading => heading.depth === 2 || heading.depth 
     if (active === index) return;
     active = index;
     links.forEach((link, position) => {
-      link.classList.toggle('active', active === position);
-      dashes[position].classList.toggle('active', active === position);
-      if (position === active) link.setAttribute('aria-current', 'location');
-      else link.removeAttribute('aria-current');
+      const selected = active === position;
+      dashes[position].classList.toggle('active', selected);
+      for (const item of [link, mobileLinks[position]]) {
+        if (!item) continue;
+        item.classList.toggle('active', selected);
+        if (selected) item.setAttribute('aria-current', 'location');
+        else item.removeAttribute('aria-current');
+      }
     });
   }
   if (links.length) {
     sync();
     window.addEventListener('scroll', sync, { passive: true });
     window.addEventListener('hashchange', sync);
+  }
+
+  const dialog = document.querySelector<HTMLDialogElement>('.reading-toc-dialog');
+  if (dialog) {
+    for (const button of document.querySelectorAll('.reading-toc-toggle')) {
+      button.addEventListener('click', () => dialog.showModal());
+    }
+    dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+    mobileLinks.forEach((link, index) => link.addEventListener('click', event => {
+      const heading = headings[index];
+      if (!heading || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      dialog.close();
+      if (location.hash !== link.hash) history.pushState(null, '', link.hash);
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView();
+    }));
   }
 </script>

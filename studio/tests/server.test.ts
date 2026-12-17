@@ -5,7 +5,7 @@ import { join, relative } from 'node:path';
 import { parseEnv, promisify } from 'node:util';
 import { DeleteObjectCommand, HeadBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { exampleContentDirectory, loadAllContent, loadContent, repositoryRoot } from '@cairn/shared/node';
-import { bundleMediaPath, markdownMedia, parseMarkdownFile, writeBundleFile, splitMarkdown, missingMarkdownImages } from '@cairn/shared';
+import { artalkEnabled, bundleMediaPath, markdownMedia, parseMarkdownFile, sectionVisibility, umamiEnabled, writeBundleFile, splitMarkdown, missingMarkdownImages } from '@cairn/shared';
 import exifr from 'exifr';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,7 +17,7 @@ import { cfError } from '../src/server/cloudflare.ts';
 import { CairnCore } from '../src/server/core.ts';
 import { prepareMoerise, moeriseNotes, translate } from '../src/server/external.ts';
 import { assertInsideRoot, hasActivePublishLock, hash, publishLockFile, writeJson } from '../src/server/fs-utils.ts';
-import { readSettings, saveSettings } from '../src/server/local-settings.ts';
+import { moeriseConfigured, r2Configured, readSettings, saveSettings, settingsSchema, translationConfigured } from '../src/server/local-settings.ts';
 import { callApi, connectionFor } from '../src/server/connection.ts';
 import { hasFfmpeg, runFile } from '../src/server/ffmpeg.ts';
 import { MediaLibrary, mediaFile } from '../src/server/media.ts';
@@ -31,7 +31,7 @@ import { inspectWorkspace, pickDirectory, saveWorkspaceDirectory } from '../src/
 
 const examples = join(repositoryRoot, 'examples', 'content');
 const r2: NonNullable<LocalSettings['r2']> = {
-  accountId: 'fixture', bucket: 'fixtures', accessKeyId: 'fixture-id', secretAccessKey: 'fixture-key', publicBaseUrl: 'https://media.example',
+  enabled: true, accountId: 'fixture', bucket: 'fixtures', accessKeyId: 'fixture-id', secretAccessKey: 'fixture-key', publicBaseUrl: 'https://media.example',
 };
 const png = () => sharp({ create: { width: 32, height: 20, channels: 3, background: '#2f5e4e' } }).png().toBuffer();
 const asResponse = (image: Buffer) => new Response(new Uint8Array(image), { headers: { 'Content-Type': 'image/png' } });
@@ -391,11 +391,47 @@ describe('本机 API 与内容文件', () => {
 
   it('首次保存集成时忽略 .cairn，保留现有忽略项并使用 LF', () => {
     writeFileSync(join(directory, '.gitignore'), 'originals/\r\n');
-    saveSettings(directory, { r2 });
+    const { enabled: _enabled, ...legacyR2 } = r2;
+    saveSettings(directory, { r2: legacyR2 });
     saveSettings(directory, { r2 });
     expect(readFileSync(join(directory, '.gitignore'), 'utf8')).toBe('originals/\n.cairn/\n');
     expect(readSettings(directory).r2).toEqual(r2);
     expect(readFileSync(join(directory, '.cairn/local-settings.json'), 'utf8')).not.toContain('\r');
+  });
+
+  it('外部服务保存规范值，停用保留配置并关闭常规入口', async () => {
+    const core = new CairnCore(directory);
+    const websiteId = 'd84237be-37cb-4095-a4bc-fdde3350193f';
+    const translation = { baseUrl: 'https://translate.example/v1', apiKey: 'token', model: 'fixture' };
+    await expect(core.saveServiceSettings({ site: { artalk: { enabled: true } }, local: {} }))
+      .rejects.toThrow('请填写 Artalk 服务地址');
+    const enabled = await core.saveServiceSettings({
+      site: { artalk: { server: ' https://artalk.test ', site: ' cairn ' },
+        umami: { mode: 'self-hosted', websiteId: ` ${websiteId} `, scriptUrl: ' https://umami.test/script.js ' } },
+      local: { r2: { ...r2, bucket: ' fixtures ' }, translation: { ...translation, model: ' fixture ' }, umamiToken: ' token ',
+        moerise: { enabled: true, baseUrl: 'https://moerise.test', token: 'read-only', tag: ' 公开 ' } },
+    });
+    expect(enabled.site.data.artalk).toEqual({ server: 'https://artalk.test', site: 'cairn' });
+    expect(enabled.site.data.umami).toEqual({ mode: 'self-hosted', websiteId, scriptUrl: 'https://umami.test/script.js' });
+    expect(enabled.local).toMatchObject({ r2, translation: { ...translation, enabled: true }, umamiToken: 'token', moerise: { tag: '公开' } });
+    expect([artalkEnabled(enabled.site.data), umamiEnabled(enabled.site.data), r2Configured(enabled.local.r2),
+      translationConfigured(enabled.local.translation), moeriseConfigured(enabled.local.moerise)]).toEqual([true, true, true, true, true]);
+    await expect(core.saveServiceSettings({ site: { artalk: { enabled: true, site: 'cairn' } }, local: {} }))
+      .rejects.toThrow('请填写 Artalk 服务地址');
+    expect(store.site().artalk).toEqual(enabled.site.data.artalk);
+
+    const disabledArtalk = { ...enabled.site.data.artalk, enabled: false };
+    const disabledUmami = { ...enabled.site.data.umami, mode: 'disabled', lastMode: 'self-hosted' };
+    const disabledLocal = { r2: { ...r2, enabled: false }, translation: { ...translation, enabled: false },
+      moerise: { ...enabled.local.moerise, enabled: false } };
+    const disabled = await core.saveServiceSettings({ site: { artalk: disabledArtalk, umami: disabledUmami }, local: disabledLocal });
+    expect(disabled.site.data).toMatchObject({ artalk: disabledArtalk, umami: disabledUmami });
+    expect(disabled.local).toMatchObject({ ...disabledLocal, umamiToken: 'token' });
+    expect([artalkEnabled(disabled.site.data), umamiEnabled(disabled.site.data), r2Configured(disabled.local.r2),
+      translationConfigured(disabled.local.translation), moeriseConfigured(disabled.local.moerise)]).toEqual([false, false, false, false, false]);
+    expect(settingsSchema.safeParse({ r2: { enabled: false, bucket: 'partial' }, translation: { enabled: false, model: 'partial' } }).success).toBe(true);
+    expect(settingsSchema.safeParse({ r2: { enabled: true, bucket: 'partial' } }).success).toBe(false);
+    expect(settingsSchema.safeParse({ translation: { enabled: true, model: 'partial' } }).success).toBe(false);
   });
 
   it('概览列出最新内容、媒体计数和本机服务入口', async () => {
@@ -669,7 +705,7 @@ describe('本机 API 与内容文件', () => {
   it('脉搏请求独立降级，连接测试执行真实协议并保持 Token 在本机', async () => {
     const websiteId = 'd84237be-37cb-4095-a4bc-fdde3350193f';
     const config: LocalSettings = { r2, umamiToken: 'fixture-token', moerise: { enabled: true, baseUrl: 'https://moerise.test', token: 'fixture', tag: '公开' },
-      translation: { baseUrl: 'https://translation.test/v1', apiKey: '', model: 'fixture' } };
+      translation: { enabled: true, baseUrl: 'https://translation.test/v1', apiKey: '', model: 'fixture' } };
     const umami = { mode: 'cloud' as const, websiteId };
     const fetcher = vi.fn<typeof fetch>(async (input, init) => {
       const url = new URL(String(input));
@@ -705,8 +741,11 @@ describe('本机 API 与内容文件', () => {
       const next = store.get('site', 'index')!;
       store.save('site', 'index', { data: { ...next.data, artalk: { server: 'https://artalk.test', site: 'offline' } } });
       expect(await pulse()).toEqual({ umami: { visitors: 2, views: 4 } });
+      const disabledConfig = { ...config, r2: { ...r2, enabled: false, publicBaseUrl: '' },
+        moerise: { ...config.moerise, enabled: false }, translation: { ...config.translation, enabled: false } };
       for (const service of ['r2', 'moerise', 'translation', 'umami']) {
-        const result = await app.inject({ method: 'POST', url: '/api/integrations/test', headers, payload: { service, config, umami } });
+        const result = await app.inject({ method: 'POST', url: '/api/integrations/test', headers,
+          payload: { service, config: disabledConfig, umami: { ...umami, mode: 'disabled', lastMode: 'cloud' } } });
         expect(result.json()).toEqual({ message: '连接成功' });
       }
       expect(send).toHaveBeenCalledWith(expect.any(HeadBucketCommand), expect.objectContaining({ abortSignal: expect.any(AbortSignal) }));
@@ -963,7 +1002,7 @@ describe('外部只读集成', () => {
   });
 
   it('OpenAI 兼容翻译保留 Markdown 媒体引用并拦截丢图译文', async () => {
-    const cfg = { baseUrl: 'http://127.0.0.1:3000/v1/', apiKey: 'translation-token', model: 'local' };
+    const cfg = { enabled: true, baseUrl: 'http://127.0.0.1:3000/v1/', apiKey: 'translation-token', model: 'local' };
     const source = '**你好**\n\n![树](../../assets/pine.jpg)';
     const english = '**Hello**\n\n![Pine](../../assets/pine.jpg)';
     const fetcher = vi.fn<typeof fetch>(async (input, init) => {
@@ -1096,12 +1135,15 @@ describe('发布与内容仓边界', () => {
       })).statusCode).toBe(200);
       expect((await app.inject({
         method: 'PATCH',
-        url: '/api/settings/site',
+        url: '/api/home',
         headers: workspaceHeaders(),
-        payload: { sections: { about: { public: false } } },
+        payload: { changes: [{ field: 'sections.about.public', value: false }, { field: 'sections.about.nav', value: false }] },
       })).statusCode).toBe(200);
       expect(store.site().sections?.projects?.navPosition).toBe('header');
-      expect(store.site().sections?.about?.public).toBe(false);
+      expect(store.site().sections?.about).toEqual({ public: false, nav: false });
+      for (const legacy of [{ public: true, nav: false }, { public: false, nav: true }]) {
+        expect(sectionVisibility({ sections: { about: legacy } }, 'about')).toMatchObject({ public: false, nav: false });
+      }
     } finally {
       await app.close();
     }

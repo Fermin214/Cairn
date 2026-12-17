@@ -274,9 +274,9 @@ export function App() {
       <nav aria-label="工作台导航">
         {groups.map(group => <ul className="nav-list" key={group[0].id}>{group.map(item => {
           const { id, name, icon: Icon } = item;
-          const options = 'section' in item ? (view === 'settings' ? sectionDraft ?? overview?.sections : overview?.sections)?.[item.section] : undefined;
+          const options = 'section' in item ? (sectionDraft ?? overview?.sections)?.[item.section] : undefined;
           return <li key={id}><a href={`#${id}`} className="nav-item" aria-current={view === id ? 'page' : undefined}
-            data-disabled={options?.nav === false || undefined} onClick={() => navigate(id)}><Icon size={18} aria-hidden="true" />{options?.label?.zh?.trim() || name}</a></li>; })}</ul>)}
+            data-disabled={options?.nav === false || options?.public === false || undefined} onClick={() => navigate(id)}><Icon size={18} aria-hidden="true" />{options?.label?.zh?.trim() || name}</a></li>; })}</ul>)}
       </nav>
       <div className="sidebar-footer">
         <div className="sidebar-controls">

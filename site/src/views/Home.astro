@@ -29,8 +29,8 @@ const available = {
   gallery: !!gallery.length && sections.gallery,
 };
 const contentBlocks = homeConfig.blocks.filter(block => available[block.key]);
-const showNow = !homeConfig.cardOnly && homeConfig.showNow && now.length > 0;
-const nameCard = homeConfig.cardOnly || (site.home?.mode !== 'manual' && !hero && !showNow && contentBlocks.length === 0);
+const hasNow = now.length > 0;
+const nameCard = !hero && !hasNow && contentBlocks.length === 0;
 const count = (key: 'writing' | 'games' | 'gallery', fallback: number) =>
   contentBlocks.find(block => block.key === key)?.limit ?? fallback;
 const homeGames = (games.some(game => game.featured) ? games.filter(game => game.featured) : games).slice(0, count('games', 4));
@@ -39,7 +39,7 @@ const hasExplicitGreeting = !!(site.greeting.zh?.trim() || site.greeting.en?.tri
 const greeting = localize(site.greeting, locale) || site.name;
 const descriptions = introDescription(site);
 const description = parseIntroMarkdown(localize(descriptions, locale));
-const showGreeting = studioCanvas || hasExplicitGreeting || !!description.html || !!hero || contentBlocks.length > 0 || showNow || site.social.length > 0 || !!site.email;
+const showGreeting = studioCanvas || hasExplicitGreeting || !!description.html || !!hero || contentBlocks.length > 0 || hasNow || site.social.length > 0 || !!site.email;
 const other = locale === 'zh' ? 'en' : 'zh';
 const siteField = (field: 'greeting' | 'description', text: Site['description']) => ({
   ...(studioCanvas ? { 'data-cairn-inline': field, 'data-cairn-raw': text[locale] ?? '',
@@ -54,7 +54,7 @@ const siteField = (field: 'greeting' | 'description', text: Site['description'])
       {showGreeting && <h1 class="hero-greeting" {...siteField('greeting', site.greeting)}>{greeting}</h1>}
       {(description.html || studioCanvas) && <div class="hero-description"
         data-rich={description.rich || undefined} {...siteField('description', descriptions)} set:html={description.html} />}
-      {showNow && <div class="now-signal-row" id="nowSignalRow" {...(now.length ? editable({ kind: 'now', locale }) : {})}>
+      {hasNow && <div class="now-signal-row" id="nowSignalRow" {...editable({ kind: 'now', locale })}>
         {now.map((item, index) => {
           const game = games.find(game => game.id === item.gameId);
           const post = articleFor(item.postId ?? game?.postId);

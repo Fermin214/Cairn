@@ -5,6 +5,7 @@ import { localize, resolveTranslation } from '@cairn/shared';
 import type { Locale, SiteContent } from '@cairn/shared';
 import ArtalkComments from '../components/ArtalkComments.astro';
 import Lightbox from '../components/Lightbox.astro';
+import Icon from '../components/Icon.astro';
 import SideToc from '../components/SideToc.astro';
 import { articleCategory, readTime, sectionLabel } from '../lib/content.ts';
 import { editable } from '../lib/editable.ts';
@@ -12,7 +13,7 @@ import { href, translated } from '../lib/i18n.ts';
 import BaseLayout from '../layouts/BaseLayout.astro';
 interface Props { post: SiteContent['articles'][number]; locale: Locale; }
 const { post, locale } = Astro.props;
-const { content } = currentRequest();
+const { content, studioCanvas } = currentRequest();
 const { body, locale: bodyLocale, fallback } = resolveTranslation(post.body, locale);
 const { code, metadata: { headings } } = await renderMarkdown(body, bodyLocale);
 const category = articleCategory(post.category);
@@ -21,21 +22,36 @@ const title = localize(post.title, locale);
 const subtitleTarget = { kind: 'articles', id: post.slug, field: 'subtitle', locale } as const;
 const subtitle = post.subtitle ? localize(post.subtitle, locale) : '';
 const linkedGame = content.games.some(game => game.postId === post.id);
+const hasMobileToc = headings.filter(({ depth }) => depth === 2 || depth === 3).length >= 2;
+const tocLabel = translated(locale, '目录', 'Contents');
 ---
-<BaseLayout locale={locale} route={`writing/${post.slug}`} title={title} description={localize(post.description, locale)} fallback={fallback}>
+<BaseLayout locale={locale} route={`writing/${post.slug}`} title={title} description={localize(post.description, locale)} fallback={fallback} reading>
+  <Fragment slot="nav-tools">
+    {hasMobileToc && <button type="button" class="tool-btn reading-toc-toggle" aria-haspopup="dialog" aria-controls="reading-toc">
+      <Icon name="list" />{tocLabel}
+    </button>}
+  </Fragment>
+  {!studioCanvas && <div class="reading-progress" aria-hidden="true"></div>}
   <div class="reading-col">
-    <a class="back-btn" href={href(locale, 'writing')} data-game-href={linkedGame ? href(locale, 'games') : undefined}
-      data-game-label={sectionLabel('games', locale)}>{sectionLabel('writing', locale)}</a>
+    <div class="reading-tools">
+      <a class="back-btn" href={href(locale, 'writing')} data-game-href={linkedGame ? href(locale, 'games') : undefined}
+        data-game-label={sectionLabel('games', locale)}>{sectionLabel('writing', locale)}</a>
+      {hasMobileToc && <button type="button" class="tool-btn reading-toc-toggle" aria-haspopup="dialog" aria-controls="reading-toc">
+        <Icon name="list" />{tocLabel}
+      </button>}
+    </div>
     <article>
       <header class="article-header">
-        <div class="article-meta-top">
-          <span class="post-tag">{localize(category.label, locale)}</span>
+        <div class="article-kicker">
+          <span>{localize(category.label, locale)}</span>
           {post.status === 'draft' && <span class="draft-mark">{translated(locale, '草稿', 'Draft')}</span>}
-          <time class="tabular" datetime={post.date}>{post.date}</time>
-          {content.site.showReadTime && <span>{readTime(post, locale)}</span>}
         </div>
         <h1 class="article-title" {...editable(target, post.title[locale] ? locale : post.title.zh ? 'zh' : 'en')}>{title}</h1>
         {(post.subtitle || subtitle) && <p class="article-subtitle" {...editable(subtitleTarget, post.subtitle?.[locale] ? locale : post.subtitle?.zh ? 'zh' : 'en')}>{subtitle}</p>}
+        <div class="article-meta-row">
+          <time class="tabular" datetime={post.date}>{post.date}</time>
+          {content.site.showReadTime && <span>{readTime(post, locale)}</span>}
+        </div>
         {fallback && <p class="translation-note">{translated(locale, '此文暂提供英文原文。', 'This article is available in Chinese.')}</p>}
       </header>
       <div class="prose" lang={bodyLocale} data-lightbox-group
@@ -72,5 +88,30 @@ const linkedGame = content.games.some(game => game.postId === post.id);
   for (const button of prose.querySelectorAll<HTMLButtonElement>('.expressive-code .copy button')) {
     button.title = prose.dataset.copy!;
     button.dataset.copied = prose.dataset.copied!;
+  }
+
+  const progress = document.querySelector<HTMLElement>('.reading-progress');
+  if (progress) {
+    const body = document.body;
+    const header = document.querySelector<HTMLElement>('.site-header')!;
+    let previous = scrollY;
+    function syncReading() {
+      const position = Math.max(0, scrollY);
+      const distance = position - previous;
+      const range = document.documentElement.scrollHeight - innerHeight;
+      progress!.style.transform = `scaleX(${range > 0 ? Math.min(1, position / range) : 0})`;
+      if (position < 48 || distance < -5 || header.querySelector(':focus-visible')) {
+        body.removeAttribute('data-header-hidden');
+      } else if (position > 88 && distance > 5) {
+        body.setAttribute('data-header-hidden', '');
+      }
+      if (position < 48 || Math.abs(distance) > 5) previous = position;
+    }
+    syncReading();
+    addEventListener('scroll', syncReading, { passive: true });
+    addEventListener('resize', syncReading);
+    header.addEventListener('focusin', () => {
+      if (header.querySelector(':focus-visible')) body.removeAttribute('data-header-hidden');
+    });
   }
 </script>

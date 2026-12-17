@@ -95,22 +95,42 @@ try {
     await capture(page, `1920-${nextTheme}-writing-filter-hover`);
     await page.locator('[data-filter="all"]').first().click();
     await page.getByRole('link', { name: /为什么我重新搭了/ }).click();
-    await page.locator('.article-meta-top').getByText(/约 \d+ 分钟/).waitFor();
+    await page.locator('.article-meta-row').getByText(/约 \d+ 分钟/).waitFor();
+    assert.deepEqual(await page.locator('.article-header > *').evaluateAll(nodes => nodes.map(node => node.className)),
+      ['article-kicker', 'article-title', 'article-subtitle', 'article-meta-row']);
+    assert(await page.locator('.reading-page .prose').evaluate(node => {
+      return node.clientWidth === 640 && getComputedStyle(node).fontFamily.includes('Zhuque Fangsong')
+        && [...document.fonts].some(font => font.family.replace(/['"]/g, '') === 'Zhuque Fangsong' && font.status === 'loaded');
+    }));
+    assert.equal(await page.locator('.reading-col article > *').count(), 2);
     await page.locator('.side-toc').hover();
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.toc-panel')!).opacity === '1');
     await capture(page, `1920-${nextTheme}-reading-toc`);
-    await page.locator('.toc-item-btn').nth(1).click();
-    await page.waitForFunction(() => document.querySelectorAll('.toc-item-btn')[1].getAttribute('aria-current') === 'location');
+    await page.locator('.side-toc .toc-item-btn').nth(1).click();
+    await page.waitForFunction(() => document.querySelectorAll('.side-toc .toc-item-btn')[1].getAttribute('aria-current') === 'location');
     const code = page.locator('.expressive-code');
     await code.waitFor();
     await code.hover();
     await code.getByRole('button').click();
     assert.match(await page.evaluate(() => navigator.clipboard.readText()), /resolveTranslation/);
     if (colorScheme === 'light') await capture(page, '1920-dark-code-copy');
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await page.waitForFunction(() => !document.body.hasAttribute('data-header-hidden'));
+    await page.locator('#themeToggle').click();
+    await page.evaluate(() => window.scrollTo({ top: 320, behavior: 'instant' }));
+    await page.waitForFunction(() => document.querySelector('.site-header')!.getBoundingClientRect().bottom < 1);
+    await page.keyboard.press('Shift+Tab');
+    await page.waitForFunction(() => document.querySelector('.site-header')!.getBoundingClientRect().top >= -1);
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await page.locator('#themeToggle').click();
     await page.locator('#langToggle').click();
     assert.equal(new URL(page.url()).pathname, `/en${routes.reading}`);
 
     await visit(page, routes.games);
+    const showcase = page.locator('.goty-showcase').first();
+    assert.equal(await showcase.locator('.goty-kicker').innerText(), '年度游戏');
+    assert.equal((await showcase.locator('.goty-cover-box').boundingBox())?.width, 272);
+    assert(await showcase.evaluate(node => getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)' && getComputedStyle(node).borderTopWidth === '0px'));
     assert.equal(await page.locator('.game-item .status-dot').count(), 0);
     assert.equal(await page.getByText('在玩', { exact: true }).count(), 0);
     await page.getByRole('link', { name: '2025', exact: true }).click();
@@ -129,6 +149,7 @@ try {
     assert.equal(await page.locator('.stream-wall-item').count(), 7);
 
     await visit(page, routes.album);
+    assert.equal(await page.locator('.reading-page, .reading-progress').count(), 0);
     const [albumHead, paragraph, widePhoto] = await Promise.all([
       page.locator('.photo-essay-col > header').boundingBox(), page.locator('.photo-essay-prose > p').first().boundingBox(),
       page.locator('.photo-essay-prose > figure').first().boundingBox(),
@@ -188,8 +209,11 @@ try {
     assert.equal(await page.locator('.photo-essay-prose figcaption .frame-meta').count(), 2);
     await capture(page, `1920-${nextTheme}-album-kyoto`);
     await visit(page, routes.about);
+    assert(!await page.locator('.prose').evaluate(node => getComputedStyle(node).fontFamily.includes('Zhuque Fangsong')));
     await page.getByRole('columnheader', { name: '项目', exact: true }).waitFor();
     await visit(page, '/writing/outer-wilds-reflection/');
+    const wideImage = page.locator('.prose > figure[data-wide-media]');
+    assert((await wideImage.boundingBox())!.width > (await page.locator('.prose').boundingBox())!.width);
     await page.locator('.prose figure [data-lightbox]').click();
     await modal.waitFor();
     assert.equal(await next.isVisible(), false);
@@ -205,6 +229,7 @@ try {
     await visit(medium, `/en${routes.projects}`);
     assert.equal(await medium.locator('.prose h2').count(), 2);
     assert.equal(await medium.locator('.prose a').count(), 2);
+    assert(!await medium.locator('.prose').evaluate(node => getComputedStyle(node).fontFamily.includes('Zhuque Fangsong')));
     await capture(medium, `1440-${colorScheme}-english-projects`);
     await medium.locator('.prose a').first().hover();
     await capture(medium, `1440-${colorScheme}-english-projects-hover`);
@@ -215,6 +240,7 @@ try {
     await visit(medium, routes.games);
     await capture(medium, `1440-${colorScheme}-games`);
     await visit(medium, `/en${routes.reading}`);
+    await capture(medium, `1440-${colorScheme}-english-reading`);
     await medium.locator('.side-toc').hover();
     await capture(medium, `1440-${colorScheme}-english-toc`);
     await medium.context().close();
@@ -224,7 +250,9 @@ try {
     const heroCopy = await mobile.locator('.hero-copy').boundingBox();
     const heroPortrait = await mobile.locator('.hero-portrait-wrap').boundingBox();
     assert(heroCopy && heroPortrait && heroPortrait.y >= heroCopy.y + heroCopy.height);
-    assert(heroPortrait.width >= 240 && heroPortrait.x + heroPortrait.width <= 390);
+    assert.equal(heroPortrait.width, heroCopy.width);
+    assert(Math.abs(heroPortrait.width / heroPortrait.height - 4 / 3) < 0.01);
+    assert.equal(await mobile.locator('.hero-portrait').first().evaluate(node => getComputedStyle(node).objectPosition), '50% 50%');
     assert(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await capture(mobile, `390-${colorScheme}-home`, true);
     await visit(mobile, '/en/');
@@ -233,10 +261,60 @@ try {
     await capture(mobile, `390-${colorScheme}-english-home`);
     await visit(mobile, routes.projects);
     await capture(mobile, `390-${colorScheme}-projects`);
+    await visit(mobile, routes.writing);
+    assert.equal(await mobile.locator('.year-group:visible').last().evaluate(node => getComputedStyle(node).marginBottom), '0px');
+    await mobile.locator('[data-filter="game"]').click();
+    assert.equal(await mobile.locator('.year-group:visible').last().evaluate(node => getComputedStyle(node).marginBottom), '0px');
+    assert.equal(await mobile.locator('main').evaluate(node => getComputedStyle(node).paddingBottom), '36px');
     await visit(mobile, routes.games);
+    const annual = mobile.locator('.goty-showcase').first();
+    const cover = (await annual.locator('.goty-cover-box').boundingBox())!;
+    const detail = (await annual.locator('.game-detail').boundingBox())!;
+    assert.equal(cover.width, 144);
+    assert(detail.x > cover.x + cover.width && detail.y < cover.y + cover.height);
+    assert.equal(await mobile.locator('.game-year-section').last().evaluate(node => getComputedStyle(node).marginBottom), '0px');
+    assert.equal(await mobile.locator('main').evaluate(node => getComputedStyle(node).paddingBottom), '36px');
     await capture(mobile, `390-${colorScheme}-games`);
+    const game = mobile.locator('#game-g-phantom-blade');
+    await game.locator('.game-title').click();
+    const gameDialog = game.locator('dialog[open]');
+    const gameBox = (await gameDialog.boundingBox())!;
+    assert.equal(gameBox.width, 390);
+    assert.equal(gameBox.y + gameBox.height, 844);
+    assert(gameBox.y >= 844 * 0.18 - 1);
+    await capture(mobile, `390-${colorScheme}-game-note`);
+    const head = gameDialog.locator('.game-note-head');
+    const noteCover = (await head.locator('.game-cover').boundingBox())!;
+    const noteTitle = (await head.getByRole('heading').boundingBox())!;
+    assert(noteTitle.x > noteCover.x + noteCover.width && noteTitle.y < noteCover.y + noteCover.height);
+    await gameDialog.locator('.game-note-body').evaluate(node => { node.textContent = `${node.textContent}\n`.repeat(30); });
+    const headTop = (await head.boundingBox())!.y;
+    assert(await gameDialog.locator('.paper-dialog-scroll').evaluate(node => { node.scrollTop = 400; return node.scrollTop > 0; }));
+    assert.equal((await head.boundingBox())?.y, headTop);
+    await mobile.touchscreen.tap(20, 20);
+    await gameDialog.waitFor({ state: 'hidden' });
     await visit(mobile, routes.reading);
     await capture(mobile, `390-${colorScheme}-reading`);
+    const contents = mobile.getByRole('dialog', { name: '目录' });
+    await mobile.locator('.reading-tools .reading-toc-toggle').click();
+    await contents.waitFor();
+    await mobile.touchscreen.tap(20, 20);
+    await contents.waitFor({ state: 'hidden' });
+    await mobile.evaluate(() => window.scrollTo({ top: 480, behavior: 'instant' }));
+    await mobile.waitForFunction(() => document.body.hasAttribute('data-header-hidden') && document.querySelector('.site-header')!.getBoundingClientRect().bottom < 1);
+    const progress = mobile.locator('.reading-progress');
+    assert(await progress.evaluate(node => getComputedStyle(node).height === '2px' && node.getBoundingClientRect().width > 0));
+    await capture(mobile, `390-${colorScheme}-reading-scroll`);
+    await mobile.evaluate(() => window.scrollBy({ top: -65, behavior: 'instant' }));
+    await mobile.waitForFunction(() => !document.body.hasAttribute('data-header-hidden') && document.querySelector('.site-header')!.getBoundingClientRect().top >= -1);
+    await mobile.locator('.nav-tools .reading-toc-toggle').click();
+    await contents.waitFor();
+    await capture(mobile, `390-${colorScheme}-reading-toc`);
+    const heading = contents.getByRole('link').nth(1);
+    const hash = await heading.getAttribute('href');
+    await heading.click();
+    await contents.waitFor({ state: 'hidden' });
+    assert.equal(new URL(mobile.url()).hash, hash);
     await visit(mobile, routes.album);
     await capture(mobile, `390-${colorScheme}-album`, true);
     await visit(mobile, routes.wall);
