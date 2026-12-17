@@ -307,6 +307,10 @@ export function notesGames(browser: Browser) {
     await mobile.getByRole('button', { name: /^日期 \d/ }).tap();
     const mobileCalendar = mobile.getByRole('dialog', { name: '日期' });
     await mobileCalendar.waitFor();
+    for (const name of ['选择年份', '选择月份']) {
+      const bounds = await button(mobileCalendar, name).boundingBox();
+      assert(bounds && bounds.height >= 44, `${name}的触屏热区至少高 44px`);
+    }
     const calendarRect = (await mobileCalendar.boundingBox())!;
     assert(calendarRect.x >= 0 && calendarRect.x + calendarRect.width <= 390 && calendarRect.y >= 0 && calendarRect.y + calendarRect.height <= 844);
     await checkLayout(mobile, '390-notes-date');

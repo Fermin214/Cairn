@@ -17,7 +17,8 @@ import { cfError } from '../src/server/cloudflare.ts';
 import { CairnCore } from '../src/server/core.ts';
 import { prepareMoerise, moeriseNotes, translate } from '../src/server/external.ts';
 import { assertInsideRoot, hasActivePublishLock, hash, publishLockFile, writeJson } from '../src/server/fs-utils.ts';
-import { moeriseConfigured, r2Configured, readSettings, saveSettings, settingsSchema, translationConfigured } from '../src/server/local-settings.ts';
+import { settingsSchema } from '../src/contracts.ts';
+import { moeriseConfigured, r2Configured, readSettings, saveSettings, translationConfigured } from '../src/server/local-settings.ts';
 import { callApi, connectionFor } from '../src/server/connection.ts';
 import { hasFfmpeg, runFile } from '../src/server/ffmpeg.ts';
 import { MediaLibrary, mediaFile } from '../src/server/media.ts';
@@ -459,7 +460,8 @@ describe('本机 API 与内容文件', () => {
         bilingual: false, counts: { media: total + 2 },
         mediaSummary: { total: total + 2, r2Published: 1, r2Pending: total, local: 1 },
         services: { artalkUrl: 'https://comments.example', artalkSite: site.data.name,
-          umamiUrl: 'https://stats.example', umamiMode: 'self-hosted', r2Bucket: r2.bucket, r2DashboardUrl: 'https://dash.cloudflare.com/' },
+          umamiUrl: 'https://stats.example', umamiMode: 'self-hosted', r2Bucket: r2.bucket,
+          r2DashboardUrl: `https://dash.cloudflare.com/${r2.accountId}/r2/default/buckets/${r2.bucket}` },
       });
       expect(summary.recent).toHaveLength(8);
       expect(summary.recent[0]).toEqual({ kind: 'articles', key: article.key, label: '草稿文章', status: 'draft', updatedAt: newest.getTime() });
@@ -699,7 +701,7 @@ describe('本机 API 与内容文件', () => {
     expect(stats.months).toHaveLength(12);
     expect(stats.months[0]).toEqual({ month: '2026-01', count: 1 });
     expect(stats.months.at(-1)).toEqual({ month: '2026-12', count: 1 });
-    expect(overviewStats([entry, album], new Map([[album.key, '2020-01-05']]), now).months).toHaveLength(36);
+    expect(overviewStats([entry, album], new Map([[album.key, '2020-01-05']]), now).months).toHaveLength(12);
   });
 
   it('脉搏请求独立降级，连接测试执行真实协议并保持 Token 在本机', async () => {

@@ -42,13 +42,11 @@ const tocLabel = translated(locale, '目录', 'Contents');
     </div>
     <article>
       <header class="article-header">
-        <div class="article-kicker">
-          <span>{localize(category.label, locale)}</span>
-          {post.status === 'draft' && <span class="draft-mark">{translated(locale, '草稿', 'Draft')}</span>}
-        </div>
         <h1 class="article-title" {...editable(target, post.title[locale] ? locale : post.title.zh ? 'zh' : 'en')}>{title}</h1>
         {(post.subtitle || subtitle) && <p class="article-subtitle" {...editable(subtitleTarget, post.subtitle?.[locale] ? locale : post.subtitle?.zh ? 'zh' : 'en')}>{subtitle}</p>}
         <div class="article-meta-row">
+          <span class="article-category">{localize(category.label, locale)}</span>
+          {post.status === 'draft' && <span class="draft-mark">{translated(locale, '草稿', 'Draft')}</span>}
           <time class="tabular" datetime={post.date}>{post.date}</time>
           {content.site.showReadTime && <span>{readTime(post, locale)}</span>}
         </div>

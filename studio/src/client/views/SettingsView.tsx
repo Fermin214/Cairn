@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { artalkEnabled, umamiEnabled } from '@cairn/shared/schemas';
+import { artalkEnabled, siteSchema, umamiEnabled } from '@cairn/shared/schemas';
 import { parsePreferences } from '@cairn/shared/preferences';
 import type { Site } from '@cairn/shared';
-import type { Entry, LocalSettings } from '../../contracts.ts';
+import { settingsSchema } from '../../contracts.ts';
+import type { CloudflareAccount, Entry, LocalSettings } from '../../contracts.ts';
 import { canonicalJson } from '../../home-fields.ts';
 import { entryPath, api } from '../api.ts';
 import { useData, useNavigationGuard, useStudio } from '../context.ts';
@@ -19,7 +20,7 @@ const emptyTranslation = { enabled: false, baseUrl: '', apiKey: '', model: '' };
 const autoFields = ['name', 'url', 'bilingual', 'showReadTime'] as const;
 const serviceNames = ['artalk', 'umami', 'r2', 'moerise', 'translation'] as const;
 type Service = typeof serviceNames[number];
-type DashboardService = keyof NonNullable<LocalSettings['dashboards']>;
+type DashboardService = 'artalk' | 'umami';
 type Message = { text: string; error?: boolean; pending?: boolean };
 
 function servicePatch(service: Service, site: Site, local: LocalSettings) {
@@ -30,22 +31,22 @@ function servicePatch(service: Service, site: Site, local: LocalSettings) {
     site: sitePatch,
     local: {
       ...localPatch,
-      ...(service === 'artalk' || service === 'umami' || service === 'r2'
+      ...(service === 'artalk' || service === 'umami'
         ? { dashboards: { [service]: local.dashboards?.[service] ?? null } } : {}),
     },
   };
 }
 
-function ServiceSection({ title, enabled, status, onChange, children, actions }: {
-  title: string; enabled: boolean; status?: string; onChange(enabled: boolean): void; children: ReactNode; actions: ReactNode;
+function ServiceSection({ title, enabled, active, busy, onChange, children, actions }: {
+  title: string; enabled: boolean; active: boolean; busy: boolean; onChange(enabled: boolean): void; children: ReactNode; actions: ReactNode;
 }) {
   return <details className="service-section">
     <summary className="service-head">
-      <span>{title}</span>{status && <span className="meta">{status}</span>}
-      <span className="service-expand">{status ? '展开' : '配置'}</span><span className="service-collapse">收起</span>
+      <span>{title}</span>
+      <span className="text-button service-expand">{active ? '管理' : '配置'}</span><span className="text-button service-collapse">收起</span>
     </summary>
     <div className="form-stack service-fields">
-      <Check label="启用此服务" value={enabled} onChange={onChange} />
+      <Check label="启用此服务" value={enabled} disabled={busy} onChange={onChange} />
       {children}
       {actions}
     </div>
@@ -56,12 +57,14 @@ function WorkspacePaths({ open, obsidian, onObsidian }: { open(): void; obsidian
   const { overview } = useStudio();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState('');
-  return <section className="paper-section workspace-paths">
-    <h2 className="meta">本机路径</h2>
-    <div className="path-item"><span>内容文件夹</span><span className="path-name meta" title={overview?.contentDirectory}>{directoryName(overview?.contentDirectory)}</span>
-      <Button aria-label="切换内容文件夹" onClick={open}>切换</Button></div>
-    {onObsidian && <div className="path-item"><span>Obsidian 仓库目录</span><span className="path-name meta" title={obsidian}>{directoryName(obsidian)}</span>
-      <Button aria-label="修改 Obsidian 仓库目录" onClick={() => { setValue(obsidian ?? ''); setEditing(true); }}>{obsidian ? '切换' : '选择'}</Button></div>}
+  return <section className="paper-section">
+    <h2>本机路径</h2>
+    <div className="path-item">
+      <div className="path-label"><span>内容文件夹</span><span className="path-name meta" title={overview?.contentDirectory}>{directoryName(overview?.contentDirectory)}</span></div>
+      <Button className="text-button" aria-label="切换内容文件夹" onClick={open}>切换</Button></div>
+    {onObsidian && <div className="path-item">
+      <div className="path-label"><span>Obsidian 仓库目录</span><span className="path-name meta" title={obsidian}>{directoryName(obsidian)}</span></div>
+      <Button className="text-button" aria-label="修改 Obsidian 仓库目录" onClick={() => { setValue(obsidian ?? ''); setEditing(true); }}>{obsidian ? '切换' : '选择'}</Button></div>}
     {editing && <Modal title="Obsidian 仓库目录" close={() => setEditing(false)}>
       <DirectoryField label="路径" value={value} onChange={setValue} autoFocus />
       <div className="actions modal-actions"><Button onClick={() => setEditing(false)}>取消</Button>
@@ -76,13 +79,24 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
   const [base, setBase] = useState({ site: initial, local: initialLocal });
   const [data, setData] = useState(initial.data);
   const [config, setConfig] = useState(initialLocal);
+  const [knownAccount, setKnownAccount] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [leave, setLeave] = useState<(allow: boolean) => void>();
   const [errors, setErrors] = useState<Partial<Record<typeof autoFields[number], string>>>({});
   const [applied, setApplied] = useState<Partial<Record<Service, Message>>>({});
   const [tests, setTests] = useState<Partial<Record<Service, Message>>>({});
   const { refresh, notify, setSavedBilingual } = useStudio();
-  const { r2 = emptyR2, moerise = emptyMoerise, translation = emptyTranslation, dashboards } = config;
+  const { r2: r2Draft = emptyR2, moerise = emptyMoerise, translation = emptyTranslation, dashboards } = config;
+  const accountId = last?.accountId ?? knownAccount;
+  const r2 = !r2Draft.accountId && config.r2 === base.local.r2 && accountId ? { ...r2Draft, accountId } : r2Draft;
+  useEffect(() => {
+    if (last?.accountId || initialLocal.r2?.accountId) return;
+    let active = true;
+    void api<CloudflareAccount[]>('/cloudflare/accounts').then(accounts => {
+      if (active && accounts.length === 1) setKnownAccount(accounts[0].id);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [last?.accountId, initialLocal.r2?.accountId]);
   const artalk = data.artalk ?? {};
   const artalkOn = artalk.enabled ?? !!artalk.server;
   const umami = data.umami;
@@ -105,6 +119,19 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
     editService(service, undefined, { dashboards: { ...dashboards, [service]: url.trim() ? url : undefined } });
   const updateUmami = (enabled: boolean, mode = umamiMode, values = umamiDraft) =>
     editService('umami', { umami: enabled ? { mode, ...values } : { mode: 'disabled', lastMode: mode, ...values } });
+
+  function toggleService(service: Service, enabled: boolean) {
+    const site = service === 'artalk' ? { artalk: { ...artalk, enabled } } : service === 'umami'
+      ? { umami: enabled ? { mode: umamiMode, ...umamiDraft } : { mode: 'disabled' as const, lastMode: umamiMode, ...umamiDraft } } : undefined;
+    const local = service === 'r2' ? { r2: { ...r2, enabled } } : service === 'moerise'
+      ? { moerise: { ...moerise, enabled } } : service === 'translation' ? { translation: { ...translation, enabled } } : undefined;
+    const ready = service === 'artalk' ? siteSchema.shape.artalk.safeParse({ ...artalk, enabled: true }).success
+      : service === 'umami' ? siteSchema.shape.umami.safeParse({ mode: umamiMode, ...umamiDraft }).success
+      : settingsSchema.safeParse({ [service]: { ...{ r2, moerise, translation }[service], enabled: true } }).success;
+    const autoApply = ready && !serviceDirty(service);
+    editService(service, site, local);
+    if (autoApply) void apply(service, servicePatch(service, { ...data, ...site }, { ...config, ...local }));
+  }
 
   const latest = useRef({ data, config });
   latest.current = { data, config };
@@ -159,8 +186,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
   const unchanged = (service: Service, snapshot: string) =>
     snapshot === canonicalJson(servicePatch(service, latest.current.data, latest.current.config));
 
-  async function apply(service: Service) {
-    const patch = servicePatch(service, data, config);
+  async function apply(service: Service, patch = servicePatch(service, data, config)) {
     const snapshot = canonicalJson(patch);
     setBusy(true);
     try {
@@ -171,7 +197,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
         setConfig(current => ({
           ...current,
           ...(service === 'umami' ? { umamiToken: saved.local.umamiToken } : service === 'artalk' ? {} : { [service]: saved.local[service] }),
-          ...((service === 'artalk' || service === 'umami' || service === 'r2') && {
+          ...((service === 'artalk' || service === 'umami') && {
             dashboards: { ...current.dashboards, [service]: saved.local.dashboards?.[service] },
           }),
         }));
@@ -207,7 +233,6 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
     {[tests[service], applied[service]].map((message, index) => message &&
       <span key={index} className="meta" role={message.error ? 'alert' : 'status'}>{message.text}</span>)}
   </div>;
-  const serviceStatus = (enabled: boolean, configured: unknown) => enabled ? '已启用' : configured ? '已停用' : undefined;
   const savedSite = base.site.data;
   const savedLocal = base.local;
 
@@ -225,18 +250,16 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
       </div>
       <section className="paper-section">
         <h2>外部服务</h2>
-        <ServiceSection title="Artalk 评论" enabled={artalkOn}
-          status={serviceStatus(artalkEnabled(savedSite), savedSite.artalk?.server || savedSite.artalk?.site || savedLocal.dashboards?.artalk)}
-          onChange={enabled => editService('artalk', { artalk: { ...artalk, enabled } })} actions={serviceActions('artalk')}>
+        <ServiceSection title="Artalk 评论" enabled={artalkOn} busy={busy} active={artalkEnabled(savedSite)}
+          onChange={enabled => toggleService('artalk', enabled)} actions={serviceActions('artalk')}>
           <div className="columns"><TextField label="Artalk 服务地址" type="url" value={artalk.server}
             onChange={server => editService('artalk', { artalk: { ...artalk, enabled: artalkOn, server: server.trim() ? server : undefined } })} />
             <TextField label="站点标识" value={artalk.site}
               onChange={site => editService('artalk', { artalk: { ...artalk, site: site.trim() ? site : undefined } })} /></div>
           <TextField label="Artalk 后台地址" type="url" placeholder="选填" value={dashboards?.artalk} onChange={url => setDashboard('artalk', url)} />
         </ServiceSection>
-        <ServiceSection title="Umami 访问统计" enabled={umamiEnabled(data)}
-          status={serviceStatus(umamiEnabled(savedSite), savedSite.umami.websiteId || savedSite.umami.scriptUrl || savedLocal.umamiToken || savedLocal.dashboards?.umami)}
-          onChange={updateUmami} actions={serviceActions('umami')}>
+        <ServiceSection title="Umami 访问统计" enabled={umamiEnabled(data)} busy={busy} active={umamiEnabled(savedSite)}
+          onChange={enabled => toggleService('umami', enabled)} actions={serviceActions('umami')}>
           <Select label="统计模式" options={umamiModes} value={umamiMode} onChange={mode => updateUmami(umamiEnabled(data), mode)} />
           <div className="columns">
             <TextField label="网站标识" value={umamiDraft.websiteId}
@@ -248,9 +271,8 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
             onChange={scriptUrl => updateUmami(umamiEnabled(data), umamiMode, { ...umamiDraft, scriptUrl })} />}
           <TextField label="Umami 面板地址" type="url" placeholder="选填" value={dashboards?.umami} onChange={url => setDashboard('umami', url)} />
         </ServiceSection>
-        <ServiceSection title="Cloudflare R2 媒体存储" enabled={r2.enabled}
-          status={serviceStatus(!!savedLocal.r2?.enabled, savedLocal.r2 && Object.values(savedLocal.r2).some(Boolean) || savedLocal.dashboards?.r2)}
-          onChange={enabled => editService('r2', undefined, { r2: { ...r2, enabled } })} actions={serviceActions('r2')}>
+        <ServiceSection title="Cloudflare R2 媒体存储" enabled={r2.enabled} busy={busy} active={!!savedLocal.r2?.enabled}
+          onChange={enabled => toggleService('r2', enabled)} actions={serviceActions('r2')}>
           <div className="columns">
             <TextField label="账户标识" value={r2.accountId} onChange={accountId => editService('r2', undefined, { r2: { ...r2, accountId } })} />
             <TextField label="存储桶" value={r2.bucket} onChange={bucket => editService('r2', undefined, { r2: { ...r2, bucket } })} />
@@ -260,15 +282,11 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
             <TextField label="访问密钥" type="password" autoComplete="off" value={r2.secretAccessKey}
               onChange={secretAccessKey => editService('r2', undefined, { r2: { ...r2, secretAccessKey } })} />
           </div>
-          <div className="columns">
-            <TextField label="公开媒体域名" type="url" value={r2.publicBaseUrl}
-              onChange={publicBaseUrl => editService('r2', undefined, { r2: { ...r2, publicBaseUrl } })} />
-            <TextField label="R2 控制台地址" type="url" placeholder="选填" value={dashboards?.r2} onChange={url => setDashboard('r2', url)} />
-          </div>
+          <TextField label="公开媒体域名" type="url" value={r2.publicBaseUrl}
+            onChange={publicBaseUrl => editService('r2', undefined, { r2: { ...r2, publicBaseUrl } })} />
         </ServiceSection>
-        <ServiceSection title="Moerise 导入" enabled={moerise.enabled}
-          status={serviceStatus(!!savedLocal.moerise?.enabled, savedLocal.moerise?.baseUrl || savedLocal.moerise?.token)}
-          onChange={enabled => editService('moerise', undefined, { moerise: { ...moerise, enabled } })} actions={serviceActions('moerise')}>
+        <ServiceSection title="Moerise 导入" enabled={moerise.enabled} busy={busy} active={!!savedLocal.moerise?.enabled}
+          onChange={enabled => toggleService('moerise', enabled)} actions={serviceActions('moerise')}>
           <div className="columns">
             <TextField label="Moerise 服务地址" type="url" value={moerise.baseUrl}
               onChange={baseUrl => editService('moerise', undefined, { moerise: { ...moerise, baseUrl } })} />
@@ -277,9 +295,8 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
             <TextField label="导入标签" value={moerise.tag} onChange={tag => editService('moerise', undefined, { moerise: { ...moerise, tag } })} />
           </div>
         </ServiceSection>
-        <ServiceSection title="英文翻译服务" enabled={translation.enabled}
-          status={serviceStatus(!!savedLocal.translation?.enabled, savedLocal.translation && Object.values(savedLocal.translation).some(Boolean))}
-          onChange={enabled => editService('translation', undefined, { translation: { ...translation, enabled } })} actions={serviceActions('translation')}>
+        <ServiceSection title="英文翻译服务" enabled={translation.enabled} busy={busy} active={!!savedLocal.translation?.enabled}
+          onChange={enabled => toggleService('translation', enabled)} actions={serviceActions('translation')}>
           <div className="columns">
             <TextField label="翻译接口地址" type="url" value={translation.baseUrl}
               onChange={baseUrl => editService('translation', undefined, { translation: { ...translation, baseUrl } })} />
@@ -314,7 +331,7 @@ function PreferencesSettings() {
   if (!state) return null;
   return <section className="paper-section form-stack" data-preferences-section>
     <div className="split"><div className="actions"><h2>个人偏好</h2>{state.rules.length > 0 && <span className="meta">已记录 {state.rules.length} 条</span>}</div>
-      <Button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起' : '展开'}</Button></div>
+      <Button className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起' : '展开'}</Button></div>
     {open && <><TextField label="偏好原文 (.cairn/preferences.md)" lines={1} value={draft ?? state.raw} onChange={setDraft} />
     <div className="actions"><Button primary disabled={busy || draft === undefined || overview?.usingExampleContent} onClick={async () => {
       setBusy(true);
@@ -331,7 +348,7 @@ export function SettingsView() {
   const [workspace, setWorkspace] = useState(false);
   const open = () => setWorkspace(true);
   return <>
-    {site && settings ? <SettingsEditor initial={site} initialLocal={settings} openWorkspace={open} /> : <section>
+    {site && settings ? <SettingsEditor initial={site} initialLocal={settings} openWorkspace={open} /> : <section className="settings-stack">
       <Header title="设置" />
       <WorkspacePaths open={open} />
     </section>}

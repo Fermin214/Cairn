@@ -62,13 +62,24 @@ export function validate(store: ContentStore) {
     const publicEntries = new Set(['site/index', ...(content.now.length ? ['now/index'] : []),
       ...writingPages.filter(page => content.sections[page]).map(page => `${page}/index`),
       ...(['articles', 'gallery', 'games', 'notes'] as const).flatMap(kind => content[kind].map(item => `${kind}/${item.id}`))]);
-    return { entries, publicEntries, publicMedia: new Set(content.media.map(item => item.id)) };
+    return { entries, publicEntries };
   });
+}
+
+function needsR2Upload(item: Media, digest: string | undefined, r2On: boolean) {
+  return r2On && !!digest && (!item.url || !item.objectKey || item.hash !== digest);
+}
+
+function publicMediaInput(item: Media, digest: string | undefined, r2Pending: boolean) {
+  return { ...item, hash: digest ?? item.hash, r2Pending: r2Pending || undefined };
 }
 
 function publicInput(store: ContentStore, freeze = false) {
   const content = loadContent(store.root);
   validateThemeFile(store.root);
+  const r2 = readSettings(store.root).r2;
+  const r2On = r2Configured(r2);
+  const r2PendingMediaIds: string[] = [];
   const items: Record<string, string> = {};
   const labels = new Map<string, string>();
   const files = new Map<string, string | Buffer>();
@@ -124,11 +135,13 @@ function publicInput(store: ContentStore, freeze = false) {
     const path = mediaFile(store, item.file);
     const bytes = statSync(path, { throwIfNoEntry: false })?.isFile() ? readFileSync(path) : undefined;
     const digest = bytes && hash(bytes);
-    add(`media/${item.id}`, item.file, { ...item, hash: digest ?? item.hash });
+    const pending = needsR2Upload(item, digest, r2On);
+    if (pending) r2PendingMediaIds.push(item.id);
+    add(`media/${item.id}`, item.file, publicMediaInput(item, digest, pending));
     if (freeze) media.set(item.id, { item, digest, bytes, revision: store.get('media', item.id)?.revision });
     if (!item.url) keep(`assets/${item.file}`, bytes);
   }
-  return { site, items, files, media, labels, contentDigest: hash(canonicalJson(items)) };
+  return { site, items, files, media, labels, r2, r2PendingMediaIds, contentDigest: hash(canonicalJson(items)) };
 }
 
 export function planPublish(store: ContentStore, requested?: PublishTarget): PublicationPlan {
@@ -143,14 +156,14 @@ export function planPublish(store: ContentStore, requested?: PublishTarget): Pub
   const defaultUrl = last?.defaultUrl ? last.url : undefined;
   const base = { target, last, url: url || defaultUrl, defaultUrl: !url };
   try {
-    const { items, labels, contentDigest } = publicInput(store);
+    const { items, labels, contentDigest, r2PendingMediaIds } = publicInput(store);
     const before = receipt?.items ?? {};
     const changes = [...new Set([...Object.keys(items), ...Object.keys(before)])].sort()
       .filter(key => items[key] !== before[key]).map(key => ({ key, label: resolveChangeLabel(store, key, labels),
         action: items[key] === undefined ? 'remove' as const : before[key] === undefined ? 'add' as const : 'update' as const }));
-    return { ...base, contentDigest, changes, issues: [] };
+    return { ...base, contentDigest, changes, r2PendingMediaIds, issues: [] };
   } catch (error) {
-    return { ...base, contentDigest: '', changes: [], issues: (validationMessage(error, store.root) ?? (error as Error).message).split('\n') };
+    return { ...base, contentDigest: '', changes: [], r2PendingMediaIds: [], issues: (validationMessage(error, store.root) ?? (error as Error).message).split('\n') };
   }
 }
 
@@ -209,7 +222,7 @@ async function deployPublication(library: MediaLibrary, input: z.infer<typeof pu
   try { batch = publicInput(disk, true); }
   catch { throw new PublishCheckError('本地内容无法发布，请查看发布清单', planPublish(disk, target)); }
   if (expectedDigest !== batch.contentDigest) throw new PublishCheckError('内容已变化，请重新查看发布清单', planPublish(disk, target));
-  const r2 = readSettings(store.root).r2;
+  const { r2 } = batch;
   const id = randomUUID();
   const startedAt = Date.now();
   const progress = (stage: PublishProgress['stage'], message: string, details: Partial<PublishProgress> = {}) => {
@@ -221,10 +234,12 @@ async function deployPublication(library: MediaLibrary, input: z.infer<typeof pu
   const location = mkdtempSync(join(tmpdir(), 'cairn-publish-'));
   const client = r2Configured(r2) ? makeR2(r2) : undefined;
   try {
-    progress('uploading', '正在同步媒体');
+    const totalToUpload = batch.r2PendingMediaIds.length;
+    let uploaded = 0;
     for (const { item, digest, bytes, revision } of batch.media.values()) {
       let metadata = item;
-      if (r2 && client && digest && bytes && (!item.url || !item.objectKey || item.hash !== digest)) {
+      if (r2 && client && digest && bytes && needsR2Upload(item, digest, true)) {
+        progress('uploading', `正在同步媒体 ${++uploaded} / ${totalToUpload}`);
         const objectKey = mediaKey(item, digest);
         await client.send(new PutObjectCommand({ Bucket: r2.bucket, Key: objectKey, Body: bytes, ContentType: lookup(item.file) ?? 'application/octet-stream' }));
         const url = `${r2.publicBaseUrl.replace(/\/+$/, '')}/${objectKey.split('/').map(encodeURIComponent).join('/')}`;
@@ -235,7 +250,7 @@ async function deployPublication(library: MediaLibrary, input: z.infer<typeof pu
           store.save('media', item.id, { data: metadata });
         });
         batch.files.delete(`assets/${item.file}`);
-        batch.items[`media/${item.id}`] = hash(canonicalJson(metadata));
+        batch.items[`media/${item.id}`] = hash(canonicalJson(publicMediaInput(metadata, digest, false)));
       }
       batch.files.set(`media/${item.id}.json`, JSON.stringify(metadata));
       if (metadata.objectKey) batch.media.get(item.id)!.item = metadata;

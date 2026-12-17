@@ -1,6 +1,13 @@
 ---
 import { artalkBaseUrl, artalkEnabled } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
+import bird from '../assets/comment-avatars/bird.webp?url&no-inline';
+import cat from '../assets/comment-avatars/cat.webp?url&no-inline';
+import deer from '../assets/comment-avatars/deer.webp?url&no-inline';
+import fox from '../assets/comment-avatars/fox.webp?url&no-inline';
+import shiba from '../assets/comment-avatars/shiba.webp?url&no-inline';
+import squirrel from '../assets/comment-avatars/squirrel.webp?url&no-inline';
+import { imageFor, mediaUrl } from '../lib/content.ts';
 import { currentRequest } from '../lib/request.ts';
 import { copy, translated } from '../lib/i18n.ts';
 interface Props { locale: Locale; pageKey: string; title: string; guestbook?: boolean; }
@@ -8,6 +15,8 @@ const { locale, pageKey, title, guestbook } = Astro.props;
 const { content: { site }, previewMode } = currentRequest();
 const server = !previewMode && artalkEnabled(site) && artalkBaseUrl(site.artalk.server);
 const t = copy(locale);
+const avatar = imageFor(site.avatarMediaId);
+const presetAvatars = [cat, bird, shiba, fox, squirrel, deer];
 const config = {
   server, site: site.artalk?.site ?? site.name, pageKey, pageTitle: title,
   locale: locale === 'zh' ? 'zh-CN' : 'en',
@@ -17,19 +26,35 @@ const config = {
   email: translated(locale, '邮箱', 'Email'),
 };
 ---
-{server && <section class="artalk-section" aria-labelledby="comments-title">
+{server && <section class="artalk-section" aria-labelledby="comments-title"
+  data-config={JSON.stringify(config)} data-owner-avatar={avatar && mediaUrl(avatar)} data-avatars={JSON.stringify(presetAvatars)}>
   <div class="artalk-head"><h2 class="artalk-title" id="comments-title">{guestbook ? t.guestbookTitle : t.commentsTitle}</h2>
     <span id="artalk-count" class="artalk-count tabular" hidden></span></div>
   <div id="artalk-comments" hidden></div>
   <p class="artalk-offline" role="status" hidden>{site.email ? <>{t.artalkOfflineMsg}{locale === 'en' && ' '}
     <a class="artalk-offline-link ink-link" href={`mailto:${site.email}`}>{t.artalkOfflineLink}</a></>
     : translated(locale, '留言册此刻正在小憩', 'The guestbook is taking a nap.')}</p>
-  <script is:inline define:vars={{ config }}>
-    const mount = document.querySelector('#artalk-comments');
-    const offline = document.querySelector('.artalk-offline');
-    const count = document.querySelector('#artalk-count');
-    let instance;
-    let theme;
+  <script>
+    import { commentAvatar, type CommentAvatar } from '../lib/comment-avatar.ts';
+
+    type ArtalkInstance = {
+      destroy(): void;
+      setDarkMode(dark: boolean): void;
+      on(event: string, callback: (payload: { data?: { count: number } }) => void): void;
+    };
+    type Artalk = { init(options: Record<string, unknown>): ArtalkInstance };
+
+    const section = document.querySelector<HTMLElement>('.artalk-section');
+    if (section) mountComments(section);
+
+    function mountComments(section: HTMLElement) {
+    const config = JSON.parse(section.dataset.config!);
+    const presets: string[] = JSON.parse(section.dataset.avatars!);
+    const mount = section.querySelector<HTMLElement>('#artalk-comments')!;
+    const offline = section.querySelector<HTMLElement>('.artalk-offline')!;
+    const count = section.querySelector<HTMLElement>('#artalk-count')!;
+    let instance: ArtalkInstance | undefined;
+    let theme: MutationObserver | undefined;
     const mountStatus = new MutationObserver(() => {
       if (mount.querySelector('.atk-error-layer')) fail();
     });
@@ -47,8 +72,8 @@ const config = {
     };
     if (!navigator.onLine) fail();
     else {
-      const ready = element => new Promise((resolve, reject) => {
-        element.onload = resolve;
+      const ready = (element: HTMLLinkElement | HTMLScriptElement) => new Promise<void>((resolve, reject) => {
+        element.onload = () => resolve();
         element.onerror = reject;
         document.head.append(element);
       });
@@ -57,26 +82,28 @@ const config = {
       script.src = `${config.server}/dist/Artalk.js`;
       script.async = true;
       Promise.all([ready(sheet), ready(script)]).then(() => {
-        const Artalk = window.Artalk.default ?? window.Artalk;
+        const artalk = (window as Window & { Artalk?: Artalk & { default?: Artalk } }).Artalk!;
+        const Artalk = artalk.default ?? artalk;
         const root = document.documentElement;
         const isDark = () => root.dataset.theme === 'dark';
         instance = Artalk.init({
           ...config, el: mount, darkMode: isDark(),
           preferRemoteConf: false, reqTimeout: 8000, versionCheck: false, vote: false, pageVote: false, pvAdd: false,
           uaBadge: false, listSort: false, imgUpload: false, emoticons: false,
-          preview: false, editorTravel: false, noComment: '', pluginURLs: [],
-          dateFormatter: date => date.toISOString().slice(0, 10).replaceAll('-', '.'),
-          avatarURLBuilder: () => 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
+          preview: false, editorTravel: false, noComment: '',
+          dateFormatter: (date: Date) => date.toISOString().slice(0, 10).replaceAll('-', '.'),
+          avatarURLBuilder: (comment: CommentAvatar) => commentAvatar(comment, section.dataset.ownerAvatar, presets),
         });
         mountStatus.observe(mount, { childList: true, subtree: true });
         instance.on('list-failed', fail);
         instance.on('list-fetched', ({ data }) => { if (data) count.textContent = String(data.count); });
         instance.on('comment-inserted', () => { count.textContent = String(Number(count.textContent) + 1); });
         instance.on('comment-deleted', () => { count.textContent = String(Number(count.textContent) - 1); });
+        const comments = instance;
         instance.on('mounted', () => {
           mountStatus.disconnect();
-          const input = mount.querySelector('.atk-textarea');
-          const submit = mount.querySelector('.atk-send-btn');
+          const input = mount.querySelector<HTMLTextAreaElement>('.atk-textarea')!;
+          const submit = mount.querySelector<HTMLButtonElement>('.atk-send-btn')!;
           const fit = () => {
             input.style.height = 'auto';
             input.style.height = `${input.scrollHeight}px`;
@@ -87,16 +114,17 @@ const config = {
             mount.querySelector('[name="email"]')?.setAttribute('placeholder', config.email);
           });
           input.addEventListener('input', fit);
-          instance.on('editor-submitted', fit);
-          instance.on('list-loaded', () => {
+          comments.on('editor-submitted', fit);
+          comments.on('list-loaded', () => {
             mount.hidden = false;
             count.hidden = false;
             fit();
           });
         });
-        theme = new MutationObserver(() => instance.setDarkMode(isDark()));
+        theme = new MutationObserver(() => comments.setDarkMode(isDark()));
         theme.observe(root, { attributeFilter: ['data-theme'] });
       }).catch(fail);
+    }
     }
   </script>
 </section>}

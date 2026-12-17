@@ -119,7 +119,7 @@ export function GamesView() {
     <div className="content-rows game-rows">{[...groups].map(([group, items]) => items.length > 1
       ? <SortableList key={group} items={items} identify={item => item.key} onChange={reorder} render={renderGame} />
       : renderGame(items[0], 0))}</div>
-    {entries && !games.length && <p className="empty">没有匹配的游戏</p>}
+    {!!entries?.length && !games.length && <p className="empty">没有匹配的游戏</p>}
     {edit && <GameEditor key={edit.key} initial={edit} close={() => setEdit(undefined)} />}
   </>;
 }

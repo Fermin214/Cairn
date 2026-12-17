@@ -10,7 +10,8 @@ import { canonicalJson, homeFields, setHomeField } from '../home-fields.ts';
 import { assertInsideRoot, hash, StudioError, withEditLock } from './fs-utils.ts';
 import { prepareMoerise, moeriseNotes, translate } from './external.ts';
 import { integrations, sitePulse, testIntegration } from './insights.ts';
-import { obsidianVaultRoot, readSettings, saveSettings, settingsSchema } from './local-settings.ts';
+import { settingsSchema } from '../contracts.ts';
+import { obsidianVaultRoot, readSettings, saveSettings } from './local-settings.ts';
 import { MediaLibrary, mediaFile, r2Client } from './media.ts';
 import type { ImportFile } from './migration.ts';
 import { importNotePath, ObsidianMigration, portablePath, vaultFiles } from './migration.ts';
@@ -513,7 +514,9 @@ export class CairnCore {
     const assign = (base: object, changes: Record<string, unknown>) => Object.fromEntries(Object.entries({ ...base, ...changes }).filter(([, value]) => value !== null));
     const result = await withEditLock(store.root, () => {
       const before = readSettings(store.root);
-      const local = settingsSchema.parse(assign(before, { ...input.local, ...(input.local.dashboards ? { dashboards: assign(before.dashboards ?? {}, z.record(z.string(), z.unknown()).parse(input.local.dashboards)) } : {}) }));
+      const { dashboards, ...fields } = input.local;
+      const dashboardPatch = z.object({ artalk: z.unknown().optional(), umami: z.unknown().optional() });
+      const local = settingsSchema.parse(assign(before, { ...fields, ...(dashboards ? { dashboards: assign(before.dashboards ?? {}, dashboardPatch.parse(dashboards)) } : {}) }));
       const site = siteSchema.parse(assign(new ContentStore(store.root).site(), input.site));
       return { site: store.save('site', 'index', { data: site }), local: saveSettings(store.root, local) };
     });

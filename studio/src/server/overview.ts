@@ -122,11 +122,12 @@ export function overview(store: ContentStore, id: string, example: boolean, ffmp
     const nowEntry = read(() => store.get('now', 'index'), undefined);
     const counts = contentCounts([...entries, ...[aboutEntry, projectsEntry, nowEntry].filter(entry => entry !== undefined)]);
     const mediaSummary = { total: 0, r2Published: 0, r2Pending: 0, local: 0 };
+    const r2Pending = new Set(plan?.r2PendingMediaIds);
     for (const { kind, data } of entries) {
       if (kind !== 'media') continue;
       mediaSummary.total++;
-      if (data.objectKey) mediaSummary.r2Published++;
-      else if (r2Configured(config.r2) && publication?.publicMedia.has(data.id)) mediaSummary.r2Pending++;
+      if (r2Pending.has(data.id)) mediaSummary.r2Pending++;
+      else if (data.url && data.objectKey) mediaSummary.r2Published++;
       else mediaSummary.local++;
     }
     const albumDates = new Map<string, string>();
@@ -179,7 +180,8 @@ export function overview(store: ContentStore, id: string, example: boolean, ffmp
       umamiUrl: umami ? config.dashboards?.umami ??
         (umami.mode === 'cloud' ? 'https://cloud.umami.is/' : new URL(umami.scriptUrl).origin) : undefined,
       r2Bucket: r2?.bucket,
-      r2DashboardUrl: r2 ? config.dashboards?.r2 ?? 'https://dash.cloudflare.com/' : undefined,
+      r2DashboardUrl: r2 ? config.dashboards?.r2 ??
+        `https://dash.cloudflare.com/${encodeURIComponent(r2.accountId)}/r2/default/buckets/${encodeURIComponent(r2.bucket)}` : undefined,
     };
     return { contentDirectory: store.root, workspaceId: id, usingExampleContent: example, siteName: site?.name, siteUrl: site?.url, avatarMediaId: site?.avatarMediaId,
       profileReady, hasContent,

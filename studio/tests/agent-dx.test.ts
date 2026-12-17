@@ -400,7 +400,7 @@ it('选稿后修改所依赖的封面会返回冲突', async () => {
 
 it('发布摘要截掉 221 项中间的普通变化并完整保留异常，--full 保留全部明细', async () => {
   const changes = Array.from({ length: 221 }, (_, index) => ({ key: `assets/${index}.jpg`, label: String(index), action: 'add' as const }));
-  const plan = { changes, defaultUrl: true, contentDigest: 'digest', issues: ['首条异常', '末条异常'] };
+  const plan = { changes, defaultUrl: true, contentDigest: 'digest', issues: ['首条异常', '末条异常'], r2PendingMediaIds: [] };
   const compact = summarizePublishPlan(plan);
   expect(compact).toMatchObject({ summary: { add: 221, update: 0, remove: 0 }, omitted: 209, issues: plan.issues });
   expect(compact.changes).toEqual([...changes.slice(0, 8), ...changes.slice(-4)]);
@@ -418,7 +418,7 @@ it('发布摘要截掉 221 项中间的普通变化并完整保留异常，--ful
 
 it('publish run 从管道读取目标，且只接受独立终端确认', async () => {
   const target = { accountId: 'a'.repeat(32), worker: 'cairn' };
-  const plan = { target, defaultUrl: true, contentDigest: 'digest', changes: [], issues: [] };
+  const plan = { target, defaultUrl: true, contentDigest: 'digest', changes: [], issues: [], r2PendingMediaIds: [] };
   const prepare = vi.spyOn(CairnCore.prototype, 'preparePublish')
     .mockResolvedValue({ ...plan, verification: { state: 'replace', confirmation: 'checked' } });
   const id = '00000000-0000-4000-8000-000000000001';

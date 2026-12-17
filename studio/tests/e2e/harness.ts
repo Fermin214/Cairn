@@ -22,7 +22,7 @@ export const deployment = '19cf36aa-4536-4afb-8947-84498b449a26';
 export async function publishDialog(page: Page) {
   await button(page, '发布').click();
   const dialog = page.getByRole('dialog');
-  await button(dialog, '确认发布').waitFor();
+  await dialog.getByRole('button', { name: /^(确认发布|重新发布)$/ }).waitFor();
   return dialog;
 }
 

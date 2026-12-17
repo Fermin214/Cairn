@@ -4,7 +4,7 @@ import { artalkBaseUrl, artalkEnabled, countWords, siteSchema, umamiEnabled } fr
 import type { Site } from '@cairn/shared';
 import type { Entry, LocalSettings, Pulse } from '../contracts.ts';
 import { fetchJson, StudioError } from './fs-utils.ts';
-import { r2Connection, translationConnection } from './local-settings.ts';
+import { r2Connection, translationConnection } from '../contracts.ts';
 import { r2Client } from './media.ts';
 import { markdownBody } from './store.ts';
 
@@ -27,8 +27,8 @@ export function overviewStats(entries: Entry[], albumDates: Map<string, string>,
     if (month && month <= currentMonth) counts.set(month, (counts.get(month) ?? 0) + 1);
   }
   const firstMonth = [...counts.keys()].sort()[0];
-  const months = firstMonth ? Array.from({ length: 36 }, (_, index) => {
-    const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 35 + index, 1)).toISOString().slice(0, 7);
+  const months = firstMonth ? Array.from({ length: 12 }, (_, index) => {
+    const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 11 + index, 1)).toISOString().slice(0, 7);
     return { month, count: counts.get(month) ?? 0 };
   }).filter(({ month }) => month >= firstMonth) : [];
   return { words, missingEnglish, months };

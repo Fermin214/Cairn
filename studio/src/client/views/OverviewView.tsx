@@ -15,6 +15,7 @@ const kinds: Record<PendingChange['kind'], string> = {
 const counts = ['articles', 'games', 'gallery', 'notes'] as const;
 const destinations = { now: 'home?panel=card&focus=now', site: 'settings', about: 'about', projects: 'projects' } as const;
 const shortDate = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' });
+const pulseCache = new Map<string, { pulse?: Pulse; loaded: boolean }>();
 
 function editHref(kind: Kind, key: string) {
   if (kind === 'now' || kind === 'site' || kind === 'about' || kind === 'projects') return `#${destinations[kind]}`;
@@ -59,14 +60,24 @@ export function OverviewView() {
   const showMetrics = !!overview && (hasContent || live || overview.usingExampleContent);
   const visibleCounts = counts.filter(kind => (overview?.counts[kind] ?? 0) > 0);
   const months = overview?.months ?? [];
-  const [pulse, setPulse] = useState<Pulse>();
+  const workspaceId = overview?.workspaceId;
+  const { umamiUrl, artalkUrl } = services ?? {};
+  const pulseKey = `${workspaceId ?? ''}|${umamiUrl ?? ''}|${artalkUrl ?? ''}`;
+  const [pulseState, setPulseState] = useState(() => ({ key: pulseKey, ...pulseCache.get(pulseKey) }));
+  const { pulse, loaded } = (pulseState.key === pulseKey ? pulseState : pulseCache.get(pulseKey)) ?? {};
   useEffect(() => {
-    if (!services?.artalkUrl && !services?.umamiUrl) return;
+    if (!artalkUrl && !umamiUrl) return;
     let active = true;
-    setPulse(undefined);
-    void api<Pulse>('/overview/pulse').then(result => { if (active) setPulse(result); }).catch(() => {});
+    function update(pulse?: Pulse) {
+      if (!active) return;
+      const result = { pulse, loaded: true };
+      pulseCache.set(pulseKey, result);
+      setPulseState({ key: pulseKey, ...result });
+    }
+    void api<Pulse>('/overview/pulse', 'GET', undefined, false, workspaceId)
+      .then(update, () => update(pulseCache.get(pulseKey)?.pulse));
     return () => { active = false; };
-  }, [services?.artalkUrl, services?.umamiUrl, revision]);
+  }, [artalkUrl, umamiUrl, pulseKey, workspaceId, revision]);
 
   function pendingRow(item: PendingChange) {
     const key = `${item.kind}/${item.key}`;
@@ -107,7 +118,7 @@ export function OverviewView() {
   return <>
     <Header title="概览" actions={<>
       {live?.url && <a className="button" href={live.url} target="_blank" rel="noreferrer">访问线上站</a>}
-      {!overview?.usingExampleContent && <Button primary disabled={!overview} onClick={() => setPublicationOpen(true)}>发布</Button>}
+      {!overview?.usingExampleContent && <Button primary={!live || pending.length > 0 || issues.length > 0} disabled={!overview} onClick={() => setPublicationOpen(true)}>发布</Button>}
     </>} />
     <div className="overview">
       {overview?.usingExampleContent && showSetup && <section className="workspace-intro split">
@@ -158,7 +169,7 @@ export function OverviewView() {
       {!!issues.length && <div className="paper-section health-issues" role="status"><h2>发布前需修正</h2>
         <ul>{issues.map((issue, i) => <li key={i}>{issue}</li>)}</ul></div>}
 
-      {pending.length > 0 && <section className="paper-section">
+      {!publishRunning && pending.length > 0 && <section className="paper-section">
         <div className="section-head"><h2>待发布变更</h2></div>
         {works.length > 0 && <ul className="rows pending-list">{works.map(pendingRow)}</ul>}
         {media.length > 0 && <details className="pending-media"><summary>媒体库 <span className="meta">{media.length} 项变更</span></summary>
@@ -169,7 +180,7 @@ export function OverviewView() {
         <h2>最近编辑</h2>
         {overview.recent.length ? <ul className="rows">{overview.recent.map(({ kind, key, label, status, updatedAt }) =>
           <li key={`${kind}/${key}`}><a className="split overview-row recent-link" href={editHref(kind, key)}>
-            <span>{label}</span><span className="row-meta"><span>{kinds[kind]}</span><Publication status={status} />
+            <span>{label}<Publication status={status} /></span><span className="row-meta"><span>{kinds[kind]}</span>
               <time dateTime={new Date(updatedAt).toISOString()}>{shortDate.format(updatedAt)}</time></span>
           </a></li>)}</ul> : <p className="meta">暂无编辑记录</p>}
       </section>}
@@ -180,18 +191,19 @@ export function OverviewView() {
           {services.umamiUrl && <li className="split overview-row">
             <div><strong>Umami 统计</strong><div className="meta">{pulse?.umami ?
               `近 7 天 · ${pulse.umami.visitors} 访客 · ${pulse.umami.views} 浏览`
-              : services.umamiMode === 'cloud' ? 'Umami Cloud' : '自建 Umami'}</div></div>
-            <a className="button" href={services.umamiUrl} target="_blank" rel="noreferrer">面板</a>
+              : !loaded ? '\u00A0' : services.umamiMode === 'cloud' ? 'Umami Cloud' : '自建 Umami'}</div></div>
+            <a className="button text-button" href={services.umamiUrl} target="_blank" rel="noreferrer">面板</a>
           </li>}
           {services.artalkUrl && <li className="overview-row">
             <div className="split"><div><strong>Artalk 评论</strong><div className="meta">{services.artalkSite}</div></div>
-              <a className="button" href={services.artalkUrl} target="_blank" rel="noreferrer">后台</a></div>
+              <a className="button text-button" href={services.artalkUrl} target="_blank" rel="noreferrer">后台</a></div>
             {!!pulse?.comments?.length && <ul className="rows pulse-comments">{pulse.comments.map(({ nick, date, excerpt }, index) =>
               <li key={index}><div className="split meta"><span>{nick}</span><time>{date.slice(0, 10)}</time></div><p>{excerpt}</p></li>)}</ul>}
           </li>}
           {services.r2DashboardUrl && <li className="split overview-row">
-            <div><strong>Cloudflare R2</strong><div className="meta">{services.r2Bucket} · 已托管 {overview.mediaSummary.r2Published} 项 · 待上传 {overview.mediaSummary.r2Pending} 项</div></div>
-            <a className="button" href={services.r2DashboardUrl} target="_blank" rel="noreferrer">控制台</a>
+            <div><strong>Cloudflare R2</strong><div className="meta">{services.r2Bucket} · 已托管 {overview.mediaSummary.r2Published} 项
+              {overview.mediaSummary.r2Pending > 0 && ` · 待上传 ${overview.mediaSummary.r2Pending} 项`}</div></div>
+            <a className="button text-button" href={services.r2DashboardUrl} target="_blank" rel="noreferrer">控制台</a>
           </li>}
         </ul>
       </section>}
