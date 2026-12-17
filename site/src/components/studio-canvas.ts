@@ -285,7 +285,7 @@ export function initStudioCanvas() {
   function align() {
     clearTimeout(timer);
     if (!stale || navigating || document.activeElement?.matches('.cairn-canvas-copy')) return;
-    const delay = Math.max(180, changedAt + 750 - performance.now());
+    const delay = Math.max(180, Math.max(changedAt + 750, inlineSyncAt + 900) - performance.now());
     timer = setTimeout(() => { void patchFromServer(); }, delay);
   }
 
@@ -366,7 +366,6 @@ export function initStudioCanvas() {
     }
   });
   addEventListener('cairn:content-changed', () => {
-    if (performance.now() - inlineSyncAt < 900) return;
     stale = true;
     align();
   });

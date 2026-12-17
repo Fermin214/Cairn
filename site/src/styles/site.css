@@ -939,11 +939,10 @@ a.signal-highlight:hover {
 
 .game-year-section {
   scroll-margin-top: 88px;
-  margin-bottom: 76px;
 }
 
-.game-year-section:last-child {
-  margin-bottom: 0;
+.game-year-section:has(~ .game-year-section) {
+  margin-bottom: 76px;
 }
 
 .game-year-head {

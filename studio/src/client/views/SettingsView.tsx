@@ -133,7 +133,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
           const site = await api<Entry<'site'>>('/settings/site', 'PATCH', { [key]: snapshot[key] });
           if (key === 'bilingual') setSavedBilingual(site.data.bilingual);
           written.current = { ...written.current, [key]: site.data[key] };
-          setData(current => current[key] === snapshot[key] ? { ...current, [key]: site.data[key] } : current);
+          setData(current => ({ ...current, [key]: current[key] === snapshot[key] ? site.data[key] : current[key] }));
           setBase(previous => ({ ...previous, site: { ...site, data: { ...previous.site.data, [key]: site.data[key] } } }));
           refresh();
         } catch (error) { failures[key] = (error as Error).message; }

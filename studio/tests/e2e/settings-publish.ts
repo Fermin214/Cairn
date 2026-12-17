@@ -50,8 +50,12 @@ export function settingsPublish(browser: Browser) {
     assert.equal(await page.getByRole('heading', { name: '导航栏目', exact: true }).count(), 0);
     assert.equal(await page.locator('.service-section:not([open])').count(), 5);
     await capture(page, '1440-settings');
-    const saveHome = () => observe(page.waitForResponse(response => response.url().endsWith('/api/home') &&
-      response.request().method() === 'PATCH' && response.ok()));
+    const saveHome = (field: string, value: string | boolean) => observe(page.waitForResponse(response => response.url().endsWith('/api/home') &&
+      response.request().method() === 'PATCH' && response.ok() &&
+      response.request().postDataJSON().changes.some((change: { field: string; value: unknown }) => change.field === field && change.value === value)));
+    const saveSite = (field: string, value: string | boolean) => observe(page.waitForResponse(response => response.url().endsWith('/api/settings/site') &&
+      response.request().method() === 'PATCH' && response.ok() && response.request().postDataJSON()[field] === value));
+    const preview = canvas(page);
     await view(page, 'home');
     await button(page, '结构').click();
     assert.equal(await page.getByRole('checkbox', { name: /仅展示个人名片|在首页显示近况/ }).count(), 0);
@@ -61,27 +65,39 @@ export function settingsPublish(browser: Browser) {
     await button(page, '写新文章').waitFor();
     await view(page, 'home');
     await button(page, '结构').click();
+    await preview.locator('html.cairn-canvas[lang="zh-CN"]').waitFor();
     await field(page, '文章栏目名').fill('');
     await button(page, 'EN').click();
+    await preview.locator('html.cairn-canvas[lang="en"]').waitFor();
     await field(page, '文章栏目名').fill('Field Journal');
     await button(page, '中').click();
+    const chineseHeader = preview.locator('html.cairn-canvas[lang="zh-CN"] .site-header');
+    await chineseHeader.getByRole('link', { name: '文章', exact: true }).waitFor();
     const notes = page.locator('.structure-nav-item').filter({ has: field(page, '动态栏目名') });
     await field(notes, '启用').click();
     const stopNotes = page.getByRole('dialog', { name: '停用动态' });
-    const notesDisabled = saveHome();
+    const notesDisabled = saveHome('sections.notes.public', false);
     await button(stopNotes, '停用').click();
     await notesDisabled;
     assert.deepEqual(store.site().sections?.notes, { nav: false, public: false });
     await button(page, '手机').click();
-    const preview = canvas(page);
-    await preview.locator('.nav-links a').nth(2).waitFor();
-    await preview.locator('.nav-link[href="/notes/"]').waitFor({ state: 'hidden' });
-    const origin = await preview.locator('.site-header').evaluate(node => node.ownerDocument.location.origin);
+    await chineseHeader.getByRole('link', { name: '动态', exact: true }).waitFor({ state: 'detached' });
+    const { links, origin, centers } = await chineseHeader.evaluate(async header => {
+      await header.ownerDocument.fonts.ready;
+      const nav = [...header.querySelectorAll('.nav-link')];
+      return {
+        links: nav.map(link => link.textContent?.trim()),
+        origin: header.ownerDocument.location.origin,
+        centers: [header.querySelector('.brand-btn')!, ...nav].map(node => {
+          const { y, height } = node.getBoundingClientRect();
+          return Math.round(y + height / 2);
+        }),
+      };
+    });
+    assert.deepEqual(links, ['文章', '游戏', '相册']);
+    assert(centers.every(center => center === centers[0]), '手机画布的站名与三个导航链接同排');
     const notesUrl = new URL('/notes/', origin).href;
     assert.equal((await page.request.get(notesUrl)).status(), 404);
-    const brand = (await preview.locator('.brand-btn').boundingBox())!;
-    const navLink = (await preview.locator('.nav-link').first().boundingBox())!;
-    assert.equal(Math.round(brand.y + brand.height / 2), Math.round(navLink.y + navLink.height / 2));
     await button(page, '桌面').click();
     await capture(page, '1440-structure');
     await view(page, 'settings');
@@ -175,15 +191,16 @@ export function settingsPublish(browser: Browser) {
     assert.equal(await nav.getByRole('link', { name: '动态' }).getAttribute('data-disabled'), 'true');
     assert.equal(store.site().sections?.writing?.label?.en, 'Field Journal');
     await button(page, '结构').click();
-    const notesRestored = saveHome();
+    const notesRestored = saveHome('sections.notes.public', true);
     await field(notes, '启用').click();
     await notesRestored;
     assert.equal((await page.request.get(notesUrl)).status(), 200);
 
     await view(page, 'settings');
+    const readingTimeDisabled = saveSite('showReadTime', false);
     await field(page, '启用英文版（双语站）').uncheck();
     await field(page, '文章显示预计阅读时间').uncheck();
-    await page.waitForFunction(async () => (await (await fetch('/api/overview')).json()).bilingual === false);
+    await readingTimeDisabled;
     await nav.getByRole('link', { name: '文章', exact: true }).click();
     await button(page, '写新文章').waitFor();
     assert.equal(await button(page, '待补英文').count(), 0);
@@ -191,8 +208,7 @@ export function settingsPublish(browser: Browser) {
     await field(page, '正文').waitFor();
     assert.equal(await page.getByRole('group', { name: '编辑语言' }).count(), 0);
     await view(page, 'settings');
-    const readingTimeSaved = observe(page.waitForResponse(response => response.url().endsWith('/api/settings/site') &&
-      response.request().method() === 'PATCH' && response.ok() && response.request().postDataJSON().showReadTime === true));
+    const readingTimeSaved = saveSite('showReadTime', true);
     await field(page, '启用英文版（双语站）').check();
     await field(page, '文章显示预计阅读时间').check();
     await readingTimeSaved;
@@ -205,18 +221,15 @@ export function settingsPublish(browser: Browser) {
       await route.continue();
     });
     await Promise.all([
-      page.waitForResponse(response => response.url().endsWith('/api/settings/site') &&
-        response.request().method() === 'PATCH' && response.ok() && response.request().postDataJSON().name === savedName),
+      saveSite('name', savedName),
       siteName.fill(temporaryName),
     ]);
     await page.unroute('**/api/settings/site');
     assert.equal(store.site().name, savedName);
 
-    const saveSite = () => observe(page.waitForResponse(response => response.url().endsWith('/api/settings/site') &&
-      response.request().method() === 'PATCH' && response.ok()));
     const domain = field(page, '站点公开网址（选填）');
     assert.match(await domain.getAttribute('placeholder') ?? '', /Cloudflare 默认地址/);
-    const domainSaved = saveSite();
+    const domainSaved = saveSite('url', '');
     await domain.fill('');
     await domainSaved;
     assert.equal(store.site().url, '');
@@ -224,23 +237,23 @@ export function settingsPublish(browser: Browser) {
     await button(page, '结构').click();
     for (const [key, name] of [['projects', '项目'], ['about', '关于']] as const) {
       const group = page.getByRole('group', { name: `${name}导航位置` });
-      for (const [position, label, selector] of [['header', '顶栏', '.nav-link'], ['footer', '页脚', '.footer-link']] as const) {
-        const saved = saveHome();
+      for (const [position, label, selector] of [['header', '顶栏', '.nav-links'], ['footer', '页脚', '.footer-links']] as const) {
+        const saved = saveHome(`sections.${key}.navPosition`, position);
         await button(group, label).click();
         await saved;
         assert.equal(store.site().sections?.[key]?.navPosition, position);
-        await canvas(page).locator(`${selector}[href="/${key}/"]`).waitFor();
+        await preview.locator(selector).getByRole('link', { name, exact: true }).waitFor();
       }
       await button(group, '停用').click();
       const stop = page.getByRole('dialog', { name: `停用${name}` });
       await button(stop, '取消').click();
       assert.equal(loadContent(directory).sections[key], true);
       await button(group, '停用').click();
-      const stopped = saveHome();
+      const stopped = saveHome(`sections.${key}.public`, false);
       await button(stop, '停用').click();
       await stopped;
       assert.equal((await page.request.get(new URL(`/${key}/`, origin).href)).status(), 404);
-      const restored = saveHome();
+      const restored = saveHome(`sections.${key}.public`, true);
       await button(group, '页脚').click();
       await restored;
       assert.equal((await page.request.get(new URL(`/${key}/`, origin).href)).status(), 200);
