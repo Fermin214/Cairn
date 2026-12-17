@@ -57,11 +57,13 @@ function WorkspacePaths({ open, obsidian, onObsidian }: { open(): void; obsidian
   const { overview } = useStudio();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState('');
-  return <section className="paper-section workspace-paths">
-    <h2 className="meta">本机路径</h2>
-    <div className="path-item"><span>内容文件夹</span><span className="path-name meta" title={overview?.contentDirectory}>{directoryName(overview?.contentDirectory)}</span>
+  return <section className="paper-section">
+    <h2>本机路径</h2>
+    <div className="path-item">
+      <div className="path-label"><span>内容文件夹</span><span className="path-name meta" title={overview?.contentDirectory}>{directoryName(overview?.contentDirectory)}</span></div>
       <Button className="text-button" aria-label="切换内容文件夹" onClick={open}>切换</Button></div>
-    {onObsidian && <div className="path-item"><span>Obsidian 仓库目录</span><span className="path-name meta" title={obsidian}>{directoryName(obsidian)}</span>
+    {onObsidian && <div className="path-item">
+      <div className="path-label"><span>Obsidian 仓库目录</span><span className="path-name meta" title={obsidian}>{directoryName(obsidian)}</span></div>
       <Button className="text-button" aria-label="修改 Obsidian 仓库目录" onClick={() => { setValue(obsidian ?? ''); setEditing(true); }}>{obsidian ? '切换' : '选择'}</Button></div>}
     {editing && <Modal title="Obsidian 仓库目录" close={() => setEditing(false)}>
       <DirectoryField label="路径" value={value} onChange={setValue} autoFocus />
@@ -346,7 +348,7 @@ export function SettingsView() {
   const [workspace, setWorkspace] = useState(false);
   const open = () => setWorkspace(true);
   return <>
-    {site && settings ? <SettingsEditor initial={site} initialLocal={settings} openWorkspace={open} /> : <section>
+    {site && settings ? <SettingsEditor initial={site} initialLocal={settings} openWorkspace={open} /> : <section className="settings-stack">
       <Header title="设置" />
       <WorkspacePaths open={open} />
     </section>}

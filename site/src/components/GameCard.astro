@@ -40,10 +40,19 @@ const selection = editable({ kind: 'games', id: game.id });
         : <span class="game-cover-typo">{game.typoChar ?? title[0]}</span>}
     </CoverLink>
     <div class="game-detail">
-      {featured && <div class="goty-kicker">{t.gotyBadge}</div>}
-      <CoverLink class={featured ? 'goty-title' : 'game-title'} href={cardUrl} data-open-game-note={note && !articleUrl ? '' : undefined}>{title}</CoverLink>
-      {featured && quote && <p class="goty-quote">{quote}</p>}
-      {note && <p class="game-note" id={noteId}><a href={articleUrl} data-open-game-note>{notePreview}</a></p>}
+      {featured ? <>
+        <div class="goty-head">
+          <div class="goty-kicker">{t.gotyBadge}</div>
+          <CoverLink class="goty-title" href={cardUrl} data-open-game-note={note && !articleUrl ? '' : undefined}>{title}</CoverLink>
+        </div>
+        {(quote || note) && <div class="goty-body">
+          {quote && <p class="goty-quote">{quote}</p>}
+          {note && <p class="game-note" id={noteId}><a href={articleUrl} data-open-game-note>{notePreview}</a></p>}
+        </div>}
+      </> : <>
+        <CoverLink class="game-title" href={cardUrl} data-open-game-note={note && !articleUrl ? '' : undefined}>{title}</CoverLink>
+        {note && <p class="game-note" id={noteId}><a href={articleUrl} data-open-game-note>{notePreview}</a></p>}
+      </>}
     </div>
     {note && <dialog class="paper-dialog game-note-dialog" id={dialogId} aria-labelledby={`${dialogId}-title`}>
       <div class="paper-dialog-content game-note-paper">

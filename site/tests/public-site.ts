@@ -35,6 +35,7 @@ async function visit(page: Page, path: string) {
   });
   await page.waitForFunction(() => [...document.images].every(image => image.complete && image.naturalWidth > 0));
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Horizontal overflow at ${path}`);
+  assert(!await page.evaluate(() => [...document.fonts].some(font => font.family.includes('Zhuque Fangsong'))));
   assert.equal(await page.locator('.artalk-section, script[data-website-id]').count(), 0);
 }
 
@@ -216,10 +217,13 @@ try {
     assert.equal(await page.locator('.article-meta-row time').count(), 1);
     assert.deepEqual(await page.locator('.article-header > *').evaluateAll(nodes => nodes.map(node => node.className)),
       ['article-title', 'article-subtitle', 'article-meta-row']);
-    assert(await page.locator('.reading-page .prose').evaluate(node => {
-      return node.clientWidth === 640 && getComputedStyle(node).fontSize === '19px'
-        && getComputedStyle(node).fontFamily.startsWith('"Newsreader Variable"') && getComputedStyle(node).fontFamily.includes('Zhuque Fangsong')
-        && [...document.fonts].some(font => font.family.replace(/['"]/g, '') === 'Zhuque Fangsong' && font.status === 'loaded');
+    assert(await page.locator('.reading-page .prose').evaluate(async node => {
+      await document.fonts.ready;
+      const { fontSize, fontFamily } = getComputedStyle(node);
+      return node.clientWidth === 640 && fontSize === '18.5px'
+        && fontFamily.includes('Newsreader Variable') && fontFamily.includes('Noto Serif SC Variable')
+        && [...document.fonts].some(font => font.family.includes('Noto Serif SC Variable') && font.status === 'loaded')
+        && ![...document.fonts].some(font => font.family.includes('Zhuque Fangsong'));
     }));
     assert.equal(await page.locator('.reading-col article > *').count(), 2);
     await page.locator('.side-toc').hover();
@@ -248,8 +252,19 @@ try {
     await visit(page, routes.games);
     const showcase = page.locator('.goty-showcase').first();
     assert.equal(await showcase.locator('.goty-kicker').innerText(), '年度游戏');
-    assert.equal((await showcase.locator('.goty-cover-box').boundingBox())?.width, 212);
-    assert(await showcase.evaluate(node => getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)' && getComputedStyle(node).borderTopWidth === '0px'));
+    assert(await showcase.evaluate(node => {
+      const frame = node.getBoundingClientRect();
+      const section = node.parentElement!.getBoundingClientRect();
+      const cover = node.querySelector('.goty-cover-box')!.getBoundingClientRect();
+      const detail = node.querySelector('.game-detail')!.getBoundingClientRect();
+      const head = node.querySelector('.goty-head')!.getBoundingClientRect();
+      const body = node.querySelector('.goty-body')!.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      return frame.width === 720 && Math.abs((frame.left + frame.right) - (section.left + section.right)) < 1
+        && cover.width === 248 && cover.height === 372 && detail.height === cover.height
+        && detail.left - cover.right === 44 && head.top - detail.top === 14 && detail.bottom - body.bottom === 10
+        && style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderTopWidth === '0px' && style.borderBottomWidth === '0px';
+    }));
     assert.equal(await page.locator('.game-item .status-dot').count(), 0);
     assert.equal(await page.getByText('在玩', { exact: true }).count(), 0);
     await page.getByRole('link', { name: '2025', exact: true }).click();
@@ -328,7 +343,7 @@ try {
     assert.equal(await page.locator('.photo-essay-prose figcaption .frame-meta').count(), 2);
     await capture(page, `1920-${nextTheme}-album-kyoto`);
     await visit(page, routes.about);
-    assert(!await page.locator('.prose').evaluate(node => getComputedStyle(node).fontFamily.includes('Zhuque Fangsong')));
+    assert(await page.locator('.prose').evaluate(node => getComputedStyle(node).fontFamily.includes('Inter')));
     await page.getByRole('columnheader', { name: '项目', exact: true }).waitFor();
     await visit(page, '/writing/outer-wilds-reflection/');
     const wideImage = page.locator('.prose > figure[data-wide-media]');
@@ -348,7 +363,7 @@ try {
     await visit(medium, `/en${routes.projects}`);
     assert.equal(await medium.locator('.prose h2').count(), 2);
     assert.equal(await medium.locator('.prose a').count(), 2);
-    assert(!await medium.locator('.prose').evaluate(node => getComputedStyle(node).fontFamily.includes('Zhuque Fangsong')));
+    assert(await medium.locator('.prose').evaluate(node => getComputedStyle(node).fontFamily.includes('Inter')));
     await capture(medium, `1440-${colorScheme}-english-projects`);
     await medium.locator('.prose a').first().hover();
     await capture(medium, `1440-${colorScheme}-english-projects-hover`);
@@ -413,7 +428,11 @@ try {
     await mobile.touchscreen.tap(20, 20);
     await gameDialog.waitFor({ state: 'hidden' });
     await visit(mobile, routes.reading);
-    assert.equal(await mobile.locator('.reading-page .prose').evaluate(node => getComputedStyle(node).fontSize), '17px');
+    assert(await mobile.locator('.reading-page .prose').evaluate(node => {
+      const { fontSize, fontFamily } = getComputedStyle(node);
+      return fontSize === '16.5px' && fontFamily.includes('Newsreader Variable') && fontFamily.includes('Noto Serif SC Variable')
+        && [...document.fonts].some(font => font.family.includes('Noto Serif SC Variable') && font.status === 'loaded');
+    }));
     await capture(mobile, `390-${colorScheme}-reading`);
     const contents = mobile.getByRole('dialog', { name: '目录' });
     await mobile.locator('.reading-tools .reading-toc-toggle').click();
