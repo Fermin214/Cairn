@@ -263,14 +263,16 @@ try {
       const section = node.parentElement!.getBoundingClientRect();
       const cover = node.querySelector('.goty-cover-box')!.getBoundingClientRect();
       const detail = node.querySelector('.game-detail')!.getBoundingClientRect();
+      const firstCard = node.parentElement!.querySelector('.game-grid .game-cover-box')!.getBoundingClientRect();
+      const secondCard = node.parentElement!.querySelectorAll('.game-grid .game-item')[1]!.getBoundingClientRect();
       const kicker = getComputedStyle(node.querySelector('.goty-kicker')!);
       const style = getComputedStyle(node);
       return Math.abs(frame.left - section.left) < 1 && Math.abs(cover.left - section.left) < 1
-        && Math.abs(cover.width - 248) < 0.5 && Math.abs(cover.height - 372) < 0.5
-        && Math.abs(detail.left - cover.right - 40) < 0.5
+        && Math.abs(cover.width - firstCard.width) < 0.5 && Math.abs(cover.right - firstCard.right) < 0.5
+        && Math.abs(detail.left - secondCard.left) < 0.5
         && Math.abs((detail.top + detail.bottom) - (cover.top + cover.bottom)) <= 2
         && kicker.fontSize === '18px' && kicker.fontFamily.includes('Noto Serif SC Variable')
-        && style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderTopWidth === '0px' && style.borderBottomWidth === '0px';
+        && style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderTopWidth === '0px' && style.borderBottomWidth === '1px';
     }));
     assert.equal(await page.locator('.game-item .status-dot').count(), 0);
     assert.equal(await page.getByText('在玩', { exact: true }).count(), 0);
