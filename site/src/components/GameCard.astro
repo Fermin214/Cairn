@@ -4,6 +4,7 @@ import type { Game, Locale } from '@cairn/shared';
 import { articleFor, imageFor, mediaUrl } from '../lib/content.ts';
 import { editable } from '../lib/editable.ts';
 import { copy, href, translated } from '../lib/i18n.ts';
+import Icon from './Icon.astro';
 interface Props { game: Game; locale: Locale; home?: boolean; featured?: boolean; }
 const { game, locale, home, featured } = Astro.props;
 const t = copy(locale);
@@ -40,15 +41,15 @@ const selection = editable({ kind: 'games', id: game.id });
         : <span class="game-cover-typo">{game.typoChar ?? title[0]}</span>}
     </CoverLink>
     <div class="game-detail">
-      {featured && <div class="goty-kicker"><span class="tabular">{game.year}</span><span>{t.gotyBadge}</span></div>}
+      {featured && <div class="goty-kicker">{t.gotyBadge}</div>}
       <CoverLink class={featured ? 'goty-title' : 'game-title'} href={cardUrl} data-open-game-note={note && !articleUrl ? '' : undefined}>{title}</CoverLink>
       {featured && quote && <p class="goty-quote">{quote}</p>}
       {note && <p class="game-note" id={noteId}><a {...excerptAttrs} data-open-game-note>{notePreview}</a></p>}
     </div>
-    {note && <dialog class="game-note-dialog" id={dialogId} aria-labelledby={`${dialogId}-title`}>
-      <div class="game-note-paper">
-        <form method="dialog"><button class="game-note-close" aria-label={translated(locale, '关闭', 'Close')} autofocus>
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+    {note && <dialog class="paper-dialog game-note-dialog" id={dialogId} aria-labelledby={`${dialogId}-title`}>
+      <div class="paper-dialog-content game-note-paper">
+        <form method="dialog"><button class="paper-dialog-close game-note-close" aria-label={translated(locale, '关闭', 'Close')} autofocus>
+          <Icon name="close" />
         </button></form>
         <div class="game-note-head">
           <div class="game-cover">
@@ -60,8 +61,10 @@ const selection = editable({ kind: 'games', id: game.id });
             {game.playedAt ? <time class="tabular" datetime={game.playedAt}>{game.playedAt}</time> : <span class="tabular">{game.year}</span>}
           </div>
         </div>
-        <p class="game-note-body">{note}</p>
-        {articleUrl && <a class="section-label-link game-note-article" href={articleUrl}>{translated(locale, '阅读关联文章', 'Read the related article')}</a>}
+        <div class="paper-dialog-scroll">
+          <p class="game-note-body">{note}</p>
+          {articleUrl && <a class="section-label-link game-note-article" href={articleUrl}>{translated(locale, '阅读关联文章', 'Read the related article')}</a>}
+        </div>
       </div>
     </dialog>}
   </Card>

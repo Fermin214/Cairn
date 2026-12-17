@@ -191,7 +191,7 @@ it('now add 接受 UTF-8 @文件、stdin 和内联 JSON，双语追加可幂等�
   const inputPath = '近况 输入.json';
   writeFileSync(join(root, inputPath), `\uFEFF${JSON.stringify(input)}`);
   const { data: added } = await cli(['now', 'add', '--input', `@${inputPath}`]);
-  expect(added).toMatchObject({ id: expect.any(String), created: true, visible: false, preview: { route: '/#nowSignalRow' } });
+  expect(added).toMatchObject({ id: expect.any(String), created: true, visible: true, preview: { route: '/#nowSignalRow' } });
   const saved = readFileSync(store.path('now.json'), 'utf8');
   expect(await cli(['now', 'add', '--input', '-'], input)).toMatchObject({ code: 0, data: { id: added.id, created: false } });
   expect(await cli(['now', 'add', '--input', JSON.stringify(input)])).toMatchObject({ code: 0, data: { id: added.id, created: false } });

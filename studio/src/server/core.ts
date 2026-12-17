@@ -1,14 +1,14 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
 import { z } from 'zod';
-import { collections, gameSchema, mediaReferenceFile, operationId, resolveHomeConfig, siteSchema, themeModes } from '@cairn/shared';
+import { collections, gameSchema, mediaReferenceFile, operationId, siteSchema, themeModes } from '@cairn/shared';
 import { localMediaPath } from '@cairn/shared/node';
 import { sessionSchema } from '@cairn/shared/operations';
 import { introDescription } from '@cairn/shared/text';
 import type { Entry, MediaImportResult, Overview, PublishProgress, WorkspaceEvent } from '../contracts.ts';
 import { canonicalJson, homeFields, setHomeField } from '../home-fields.ts';
 import { assertInsideRoot, hash, StudioError, withEditLock } from './fs-utils.ts';
-import { prepareMoerise, moeriseConfigured, moeriseNotes, translate } from './external.ts';
+import { prepareMoerise, moeriseNotes, translate } from './external.ts';
 import { integrations, sitePulse, testIntegration } from './insights.ts';
 import { obsidianVaultRoot, readSettings, saveSettings, settingsSchema } from './local-settings.ts';
 import { MediaLibrary, mediaFile, r2Client } from './media.ts';
@@ -183,7 +183,6 @@ export class CairnCore {
     const { id, ...fields } = nowAddInput.parse(body);
     const result = await withEditLock(store.root, () => {
       const current = new ContentStore(store.root);
-      const { cardOnly, showNow } = resolveHomeConfig(current.site());
       const existing = current.get('now', 'index')!.data;
       const sameContent = ({ id: _id, ...item }: typeof existing[number]) => canonicalJson(item) === canonicalJson(fields);
       const key = id ?? `now-${hash(canonicalJson(fields)).slice(0, 24)}`;
@@ -196,7 +195,7 @@ export class CairnCore {
         if (fields.postId && !current.get('articles', fields.postId)) throw new StudioError(404, '关联文章不存在');
         store.save('now', 'index', { data: [...existing, { ...fields, id: key }] });
       }
-      const visible = !cardOnly && showNow && fields.status === 'published';
+      const visible = fields.status === 'published';
       const route = '/#nowSignalRow';
       return { id: idToReport, created: !match, visible, preview: { route, url: this.preview.url && new URL(route, this.preview.url).href } };
     });
@@ -499,21 +498,10 @@ export class CairnCore {
   async saveSiteSettings(body: unknown) {
     const { store } = this;
     const patch = z.object({ name: z.unknown(), url: z.unknown(), bilingual: z.unknown(),
-      showReadTime: z.unknown(), sections: z.record(z.string(), z.record(z.string(), z.unknown())).optional() }).partial().parse(body);
+      showReadTime: z.unknown() }).partial().parse(body);
     const saved = await withEditLock(store.root, () => {
       const current = new ContentStore(store.root).site();
-      let mergedSections = current.sections;
-      if (patch.sections) {
-        const nextSections: Record<string, unknown> = { ...(current.sections ?? {}) };
-        for (const [key, value] of Object.entries(patch.sections)) {
-          const prev = (nextSections[key] && typeof nextSections[key] === 'object' ? nextSections[key] : {}) as Record<string, unknown>;
-          const merged = { ...prev, ...value };
-          if (merged.label === undefined) delete merged.label;
-          nextSections[key] = merged;
-        }
-        mergedSections = nextSections as typeof current.sections;
-      }
-      return store.save('site', 'index', { data: siteSchema.parse({ ...current, ...patch, ...(patch.sections ? { sections: mergedSections } : {}) }) });
+      return store.save('site', 'index', { data: siteSchema.parse({ ...current, ...patch }) });
     });
     await this.notifyChange();
     return saved;
@@ -547,9 +535,11 @@ export class CairnCore {
 
   testIntegration(body: unknown) {
     const { fetcher, options } = this;
-    const { service, config, umami } = z.object({ service: z.enum(integrations), config: settingsSchema,
+    const { service, config, umami } = z.object({ service: z.enum(integrations), config: z.record(z.string(), z.unknown()),
       umami: siteSchema.shape.umami.optional() }).parse(body);
-    return testIntegration(service, config, umami ?? { mode: 'disabled' }, fetcher, options.makeR2);
+    const local = settingsSchema.parse(service === 'umami' ? { umamiToken: config.umamiToken }
+      : { [service]: { ...z.record(z.string(), z.unknown()).parse(config[service] ?? {}), enabled: false } });
+    return testIntegration(service, local, umami ?? { mode: 'disabled' }, fetcher, options.makeR2);
   }
 
   appearance() {

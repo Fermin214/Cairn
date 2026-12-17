@@ -179,7 +179,7 @@ export function loadContent(directory = contentDirectory(), { draft, preview = f
   const publicTrees = ({ entry, markdown }: ReturnType<typeof prepare>) =>
     (site.bilingual ? Object.values(markdown) : [markdown[resolveTranslation(entry.body, 'zh').locale]])
       .filter(tree => tree !== undefined);
-  addReferences({ avatarMediaId: site.avatarMediaId, hero: site.home?.mode === 'card' ? undefined : site.hero, visibleGames, publicNotes }, [], '');
+  addReferences({ avatarMediaId: site.avatarMediaId, hero: site.hero, visibleGames, publicNotes }, [], '');
   for (const [folder, documents] of [['articles', articleDocuments], ['gallery', albumDocuments]] as const) {
     for (const document of documents) addReferences({ cover: document.entry.cover }, publicTrees(document), `${folder}/${document.entry.slug}`);
   }

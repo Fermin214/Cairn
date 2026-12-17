@@ -1,9 +1,10 @@
 import { HeadBucketCommand } from '@aws-sdk/client-s3';
 import { z } from 'zod';
-import { artalkBaseUrl, countWords } from '@cairn/shared';
+import { artalkBaseUrl, artalkEnabled, countWords, siteSchema, umamiEnabled } from '@cairn/shared';
 import type { Site } from '@cairn/shared';
 import type { Entry, LocalSettings, Pulse } from '../contracts.ts';
 import { fetchJson, StudioError } from './fs-utils.ts';
+import { r2Connection, translationConnection } from './local-settings.ts';
 import { r2Client } from './media.ts';
 import { markdownBody } from './store.ts';
 
@@ -38,8 +39,8 @@ const stats = z.object({ visitors: metric, pageviews: metric });
 const comments = z.object({ data: z.array(z.object({ nick: z.string(), content: z.string(), date: z.string(),
   is_pending: z.boolean().optional(), visible: z.boolean().optional() })) });
 
-async function umamiStats(umami: Site['umami'], token: string | undefined, fetcher: typeof fetch) {
-  if (umami.mode === 'disabled' || !token) throw new StudioError(400, '请填写 Umami 网站标识和 API Token');
+async function umamiStats(umami: Exclude<Site['umami'], { mode: 'disabled' }>, token: string | undefined, fetcher: typeof fetch) {
+  if (!token) throw new StudioError(400, '请填写 Umami 网站标识和 API Token');
   const endpoint = umami.mode === 'cloud' ? 'https://api.umami.is/v1' : `${new URL(umami.scriptUrl).origin}/api`;
   const headers: Record<string, string> = umami.mode === 'cloud' ? { 'x-umami-api-key': token } : { Authorization: `Bearer ${token}` };
   const endAt = Date.now();
@@ -58,7 +59,7 @@ function plainText(html: string) {
 }
 
 async function artalkComments(site: Site, fetcher: typeof fetch) {
-  if (!site.artalk?.server) return;
+  if (!artalkEnabled(site)) return;
   const query = new URLSearchParams({ site_name: site.artalk.site ?? site.name, limit: '3' });
   const data = await fetchJson(`${artalkBaseUrl(site.artalk.server)}/api/v2/stats/latest_comments?${query}`, {
     fetcher, service: 'Artalk', timeout: 3000,
@@ -69,7 +70,8 @@ async function artalkComments(site: Site, fetcher: typeof fetch) {
 
 export async function sitePulse(site: Site, config: LocalSettings, fetcher: typeof fetch): Promise<Pulse> {
   const [comments, umami] = await Promise.all([
-    artalkComments(site, fetcher).catch(() => undefined), umamiStats(site.umami, config.umamiToken, fetcher).catch(() => undefined),
+    artalkComments(site, fetcher).catch(() => undefined),
+    umamiEnabled(site) ? umamiStats(site.umami, config.umamiToken, fetcher).catch(() => undefined) : undefined,
   ]);
   return { comments, umami };
 }
@@ -77,13 +79,14 @@ export async function sitePulse(site: Site, config: LocalSettings, fetcher: type
 export async function testIntegration(service: typeof integrations[number], config: LocalSettings, umami: Site['umami'], fetcher: typeof fetch,
   makeR2 = r2Client) {
   if (service === 'r2') {
-    if (!config.r2) throw new StudioError(400, '请填写 R2 连接信息');
-    const client = makeR2(config.r2);
-    try { await client.send(new HeadBucketCommand({ Bucket: config.r2.bucket }), { abortSignal: AbortSignal.timeout(3000) }); }
+    const result = r2Connection.omit({ publicBaseUrl: true }).safeParse(config.r2);
+    if (!result.success) throw new StudioError(400, '请填写 R2 账户、存储桶和密钥');
+    const client = makeR2(result.data);
+    try { await client.send(new HeadBucketCommand({ Bucket: result.data.bucket }), { abortSignal: AbortSignal.timeout(3000) }); }
     catch (error) { throw new StudioError(502, `R2：${(error as Error).message}`); }
     finally { client.destroy(); }
   } else if (service === 'moerise') {
-    if (!config.moerise?.enabled) throw new StudioError(400, '请启用并填写 Moerise 连接信息');
+    if (!config.moerise?.baseUrl || !config.moerise.token) throw new StudioError(400, '请填写 Moerise 服务地址和令牌');
     const invalidJson = 'Moerise 未返回动态列表';
     const result = await fetchJson<{ notes?: unknown } | null>(`${base(config.moerise.baseUrl)}/api/ext/v1/notes?state=NORMAL&page_size=1`, {
       fetcher, service: 'Moerise', timeout: 3000, timeoutMessage: 'Moerise 连接超时', invalidJson,
@@ -91,8 +94,9 @@ export async function testIntegration(service: typeof integrations[number], conf
     });
     if (!Array.isArray(result?.notes)) throw new StudioError(502, invalidJson);
   } else if (service === 'translation') {
-    if (!config.translation) throw new StudioError(400, '请填写英文翻译服务连接信息');
-    const { baseUrl, apiKey, model } = config.translation;
+    const resultConfig = translationConnection.safeParse(config.translation);
+    if (!resultConfig.success) throw new StudioError(400, '请填写翻译接口地址和模型');
+    const { baseUrl, apiKey, model } = resultConfig.data;
     const invalidJson = '英文翻译服务未返回译文';
     const result = await fetchJson<{ choices?: { message?: { content?: string } }[] } | null>(`${base(baseUrl)}/chat/completions`, {
       fetcher, service: '英文翻译服务', timeout: 3000, timeoutMessage: '英文翻译服务 连接超时', invalidJson,
@@ -102,6 +106,10 @@ export async function testIntegration(service: typeof integrations[number], conf
       },
     });
     if (!result?.choices?.[0]?.message?.content) throw new StudioError(502, invalidJson);
-  } else await umamiStats(umami, config.umamiToken, fetcher);
+  } else {
+    const result = siteSchema.shape.umami.safeParse(umami.mode === 'disabled' ? { ...umami, mode: umami.lastMode ?? 'cloud' } : umami);
+    if (!result.success || result.data.mode === 'disabled') throw new StudioError(400, '请填写 Umami 网站标识和统计脚本地址');
+    await umamiStats(result.data, config.umamiToken, fetcher);
+  }
   return { message: '连接成功' };
 }

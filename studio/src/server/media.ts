@@ -10,6 +10,7 @@ import sharp from 'sharp';
 import type { LocalSettings, RemoteMedia } from '../contracts.ts';
 import { hash, readJson, StudioError, withEditLock, withPublishLock, writeJson } from './fs-utils.ts';
 import { runFile } from './ffmpeg.ts';
+import { r2Configured } from './local-settings.ts';
 import { publishedMediaUsage } from './receipt.ts';
 import type { ContentStore } from './store.ts';
 
@@ -26,7 +27,7 @@ export function videoExtension(name: string, header?: Buffer) {
   if (videoBrands.includes(brand)) return brand === 'qt  ' ? '.mov' : '.mp4';
 }
 
-export function r2Client(config: NonNullable<LocalSettings['r2']>) {
+export function r2Client(config: Pick<NonNullable<LocalSettings['r2']>, 'accountId' | 'accessKeyId' | 'secretAccessKey'>) {
   return new S3Client({ region: 'auto', endpoint: `https://${config.accountId}.r2.cloudflarestorage.com`,
     credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey } });
 }
@@ -143,7 +144,7 @@ export class MediaLibrary {
     const item = this.remoteItems().find(item => item.objectKey === objectKey);
     if (!item) throw new StudioError(404, '找不到 R2 对象');
     if (item.protectedBy) throw new StudioError(409, `${item.protectedBy}仍在使用这项媒体`);
-    if (!r2) throw new StudioError(400, '请先在设置中启用 R2');
+    if (!r2Configured(r2)) throw new StudioError(400, '请先在设置中启用 R2');
     if (!item.url.startsWith(`${r2.publicBaseUrl.replace(/\/$/, '')}/`)) throw new StudioError(400, '此对象属于其他 R2 公开地址');
     const client = this.makeR2(r2);
     try { await client.send(new DeleteObjectCommand({ Bucket: r2.bucket, Key: objectKey })); }

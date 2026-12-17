@@ -90,7 +90,7 @@ export function mediaFigures({ media, assetPaths, allowMissing = false, mediaUrl
             controls: true, loop: true, preload: 'metadata', playsInline: true, ariaLabel: caption }, []),
           element('a', { ...lightbox, className: ['clip-expand-btn'], 'data-video': mediaUrl(poster), 'data-duration': item.duration }, [text(caption)]),
         ]), ...figcaption,
-      ]) : element('figure', { className: ['media-figure'] }, [
+      ]) : element('figure', { className: ['media-figure'], ...(width >= 640 ? { 'data-wide-media': true } : {}) }, [
         element('a', { ...lightbox, ...(caption ? { ariaLabel: caption } : {}) }, [img]), ...figcaption,
       ]);
     }

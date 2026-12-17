@@ -14,6 +14,8 @@ const localized = translations.refine(value => value.zh || value.en, 'At least o
 const id = z.string().regex(SLUG_PATTERN);
 const date = z.iso.date();
 const url = z.url({ protocol: /^https?$/ });
+const serviceUrl = z.string().trim().pipe(url);
+const websiteId = z.string().trim().pipe(z.uuid());
 const asset = z.string().regex(/^[^./\\:?#][^/\\:?#]*$/, 'Use a filename in assets/');
 const publication = z.enum(['draft', 'published']).default('published');
 const categoryId = id.refine(value => value !== 'all', 'all is reserved for the category filter');
@@ -31,13 +33,10 @@ const heroImage = z.object({ mediaId: id, x: z.number().min(0).max(100).default(
 
 export function resolveHomeConfig(site: Pick<Site, 'home' | 'sections'>) {
   const defaults = homeContentBlocks.map(key => ({ key, limit: SECTIONS[key].defaultHomeLimit }));
-  const home = site.home;
-  const cardOnly = home?.mode === 'card';
-  const showNow = home?.showNow ?? true;
-  const blocks = home?.mode === 'manual'
-    ? home.blocks.map(block => ({ key: block.key, limit: block.limit ?? SECTIONS[block.key].defaultHomeLimit }))
+  const blocks = site.home?.blocks
+    ? site.home.blocks.map(block => ({ key: block.key, limit: block.limit ?? SECTIONS[block.key].defaultHomeLimit }))
     : defaults.filter(block => sectionVisibility(site, block.key).public);
-  return { cardOnly, showNow, blocks };
+  return { blocks };
 }
 
 export function sectionVisibility(site: Pick<Site, 'sections'>, key: Section) {
@@ -46,9 +45,10 @@ export function sectionVisibility(site: Pick<Site, 'sections'>, key: Section) {
   const navPosition: NavPosition = movable
     ? ((section && 'navPosition' in section && section.navPosition) || 'footer')
     : 'header';
+  const enabled = section?.public !== false && section?.nav !== false;
   return {
-    public: section?.public ?? true,
-    nav: section?.nav ?? true,
+    public: enabled,
+    nav: enabled,
     navPosition,
   };
 }
@@ -71,11 +71,11 @@ export const siteSchema = z.object({
   hero: z.object({ light: heroImage.optional(), dark: heroImage.optional() }).optional(),
   copyright: z.object({ hidden: z.boolean().optional(), startYear: z.number().int().min(1970).max(9999).optional() }).optional(),
   home: z.object({
-    mode: z.enum(['card', 'manual']),
-    blocks: z.array(homeBlock).default([])
-      .refine(blocks => new Set(blocks.map(block => block.key)).size === blocks.length, '首页区块不能重复'),
+    mode: z.enum(['card', 'manual']).optional(),
+    blocks: z.array(homeBlock)
+      .refine(blocks => new Set(blocks.map(block => block.key)).size === blocks.length, '首页区块不能重复').optional(),
     showNow: z.boolean().optional(),
-  }).optional(),
+  }).transform(({ mode, blocks }) => ({ blocks: mode === 'manual' ? blocks ?? [] : blocks })).optional(),
   whispers: z.array(localized).default([]),
   articleCategories: z.array(albumCategory).min(1).refine(uniqueCategories, 'Category identifiers must be unique').prefault([
     { id: 'essay', label: { zh: '随笔', en: 'Essay' } },
@@ -97,11 +97,13 @@ export const siteSchema = z.object({
     url,
   })).default([]),
   footer: z.array(z.object({ label: text, url })).default([]),
-  artalk: z.object({ server: url.optional(), site: text.optional() }).optional(),
+  artalk: z.object({ enabled: z.boolean().optional(), server: serviceUrl.optional(), site: text.optional() })
+    .refine(value => value.enabled !== true || !!value.server, { path: ['server'], message: '请填写 Artalk 服务地址' }).optional(),
   umami: z.discriminatedUnion('mode', [
-    z.object({ mode: z.literal('disabled') }),
-    z.object({ mode: z.literal('cloud'), websiteId: z.uuid() }),
-    z.object({ mode: z.literal('self-hosted'), websiteId: z.uuid(), scriptUrl: url }),
+    z.object({ mode: z.literal('disabled'), lastMode: z.enum(['cloud', 'self-hosted']).optional(),
+      websiteId: z.string().trim().optional(), scriptUrl: z.string().trim().optional() }),
+    z.object({ mode: z.literal('cloud'), websiteId, scriptUrl: z.string().trim().optional() }),
+    z.object({ mode: z.literal('self-hosted'), websiteId, scriptUrl: serviceUrl }),
   ]).default({ mode: 'disabled' }),
 });
 
@@ -191,6 +193,14 @@ export const mediaSchema = z.object({
 }).refine(item => item.kind !== 'video' || !!item.posterMediaId && !!item.duration, '视频需要封面与时长');
 
 export type Site = z.infer<typeof siteSchema>;
+
+export function artalkEnabled(site: Pick<Site, 'artalk'>): site is { artalk: NonNullable<Site['artalk']> & { server: string } } {
+  return site.artalk?.enabled !== false && !!site.artalk?.server;
+}
+
+export function umamiEnabled(site: Pick<Site, 'umami'>): site is { umami: Exclude<Site['umami'], { mode: 'disabled' }> } {
+  return site.umami.mode !== 'disabled';
+}
 export type AlbumCategory = z.infer<typeof albumCategory>;
 export type Article = z.infer<typeof articleSchema>;
 export type Album = z.infer<typeof albumSchema>;

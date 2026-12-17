@@ -401,7 +401,7 @@ it('holds the publication lock through R2 deletion and metadata cleanup', async 
   const library = new MediaLibrary(store, false, undefined, () => r2);
   const entry = (await library.prepareImage(readFileSync(join(exampleContentDirectory, 'assets/pine.jpg'))))();
   const objectKey = `media/${entry.data.file}`;
-  const settings = { accountId: 'r2', bucket: 'r2', publicBaseUrl: 'https://cdn.example', accessKeyId: 'key', secretAccessKey: 'secret' };
+  const settings = { enabled: true, accountId: 'r2', bucket: 'r2', publicBaseUrl: 'https://cdn.example', accessKeyId: 'key', secretAccessKey: 'secret' };
   store.save('media', entry.key, { data: { ...entry.data, objectKey, url: `${settings.publicBaseUrl}/${objectKey}` } });
 
   const operation = library.removeRemote(objectKey, settings);
@@ -797,11 +797,12 @@ it('合并重复前景对比度告警并应用首页布局配置', () => {
   expect(css).toContain('.home-shelf-section');
   expect(css).not.toContain('.main-wrap');
   const manual = siteSchema.parse({ name: '松间', home: { mode: 'manual', showNow: false, blocks: [{ key: 'gallery', limit: 3 }] } });
-  expect(resolveHomeConfig(manual)).toEqual({ cardOnly: false, showNow: false, blocks: [{ key: 'gallery', limit: 3 }] });
+  expect(resolveHomeConfig(manual)).toEqual({ blocks: [{ key: 'gallery', limit: 3 }] });
+  const legacyCard = siteSchema.parse({ name: '松间', home: { mode: 'card', showNow: false, blocks: [] } });
+  expect(legacyCard.home).toEqual({ blocks: [] });
+  expect(resolveHomeConfig(legacyCard)).toEqual({ blocks: [] });
   const defaultSite = siteSchema.parse({ name: '松间' });
   expect(resolveHomeConfig(defaultSite)).toEqual({
-    cardOnly: false,
-    showNow: true,
     blocks: [{ key: 'writing', limit: 5 }, { key: 'games', limit: 4 }, { key: 'gallery', limit: 2 }],
   });
 });

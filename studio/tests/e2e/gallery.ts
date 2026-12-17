@@ -7,7 +7,7 @@ import type { r2Client } from '../../src/server/media.ts';
 import { assertBook, button, checkLayout, drag, examples, field, observe, put, view, withSuite } from './harness.ts';
 
 export function gallery(browser: Browser) {
-  const r2 = { accountId: 'fixture', bucket: 'fixture', accessKeyId: 'fixture', secretAccessKey: 'fixture', publicBaseUrl: 'https://r2.example.test' };
+  const r2 = { enabled: true, accountId: 'fixture', bucket: 'fixture', accessKeyId: 'fixture', secretAccessKey: 'fixture', publicBaseUrl: 'https://r2.example.test' };
   const removedObjects: string[] = [];
   return withSuite(browser, 'gallery', {
     settings: { r2 },

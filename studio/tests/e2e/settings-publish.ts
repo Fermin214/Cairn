@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { bundleMediaPath, writeBundleFile } from '@cairn/shared';
 import { loadContent } from '@cairn/shared/node';
-import { button, checkLayout, deployment, field, mockFetch, navigation, observe, publishDialog, put, view, withSuite } from './harness.ts';
+import { button, canvas, checkLayout, deployment, field, mockFetch, navigation, observe, publishDialog, put, view, withSuite } from './harness.ts';
 
 export function settingsPublish(browser: Browser) {
   let beginBuild!: (source: string) => void;
@@ -46,39 +46,132 @@ export function settingsPublish(browser: Browser) {
     const page = await open({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
     await view(page, 'settings');
     const nav = page.getByRole('navigation', { name: '工作台导航' });
-    await field(page, '文章显示名').fill('案头随记');
+    await field(page, '站点名称').waitFor();
+    assert.equal(await page.getByRole('heading', { name: '导航栏目', exact: true }).count(), 0);
+    assert.equal(await page.locator('.service-section:not([open])').count(), 5);
+    await capture(page, '1440-settings');
+    const saveHome = (field: string, value: string | boolean) => observe(page.waitForResponse(response => response.url().endsWith('/api/home') &&
+      response.request().method() === 'PATCH' && response.ok() &&
+      response.request().postDataJSON().changes.some((change: { field: string; value: unknown }) => change.field === field && change.value === value)));
+    const saveSite = (field: string, value: string | boolean) => observe(page.waitForResponse(response => response.url().endsWith('/api/settings/site') &&
+      response.request().method() === 'PATCH' && response.ok() && response.request().postDataJSON()[field] === value));
+    const preview = canvas(page);
+    await view(page, 'home');
+    await button(page, '结构').click();
+    assert.equal(await page.getByRole('checkbox', { name: /仅展示个人名片|在首页显示近况/ }).count(), 0);
+    await field(page, '文章栏目名').fill('案头随记');
     await nav.getByRole('link', { name: '案头随记' }).click();
     await page.waitForURL('**/#articles');
     await button(page, '写新文章').waitFor();
-    await view(page, 'settings');
-    await field(page, '文章显示名').fill('');
+    await view(page, 'home');
+    await button(page, '结构').click();
+    await preview.locator('html.cairn-canvas[lang="zh-CN"]').waitFor();
+    await field(page, '文章栏目名').fill('');
     await button(page, 'EN').click();
-    await field(page, '文章显示名').fill('Field Journal');
-    await field(page, '显示动态').uncheck();
-    await capture(page, '1440-settings');
-    await field(page, 'Artalk 评论').check();
+    await preview.locator('html.cairn-canvas[lang="en"]').waitFor();
+    await field(page, '文章栏目名').fill('Field Journal');
+    await button(page, '中').click();
+    const chineseHeader = preview.locator('html.cairn-canvas[lang="zh-CN"] .site-header');
+    await chineseHeader.getByRole('link', { name: '文章', exact: true }).waitFor();
+    const notes = page.locator('.structure-nav-item').filter({ has: field(page, '动态栏目名') });
+    await field(notes, '启用').click();
+    const stopNotes = page.getByRole('dialog', { name: '停用动态' });
+    const notesDisabled = saveHome('sections.notes.public', false);
+    await button(stopNotes, '停用').click();
+    await notesDisabled;
+    assert.deepEqual(store.site().sections?.notes, { nav: false, public: false });
+    await button(page, '手机').click();
+    await chineseHeader.getByRole('link', { name: '动态', exact: true }).waitFor({ state: 'detached' });
+    const { links, origin, centers } = await chineseHeader.evaluate(async header => {
+      await header.ownerDocument.fonts.ready;
+      const nav = [...header.querySelectorAll('.nav-link')];
+      return {
+        links: nav.map(link => link.textContent?.trim()),
+        origin: header.ownerDocument.location.origin,
+        centers: [header.querySelector('.brand-btn')!, ...nav].map(node => {
+          const { y, height } = node.getBoundingClientRect();
+          return Math.round(y + height / 2);
+        }),
+      };
+    });
+    assert.deepEqual(links, ['文章', '游戏', '相册']);
+    assert(centers.every(center => center === centers[0]), '手机画布的站名与三个导航链接同排');
+    const notesUrl = new URL('/notes/', origin).href;
+    assert.equal((await page.request.get(notesUrl)).status(), 404);
+    await button(page, '桌面').click();
+    await capture(page, '1440-structure');
+    await view(page, 'settings');
+    const service = (title: string) => page.locator('.service-section').filter({ has: page.locator('summary').getByText(title, { exact: true }) });
+    const titles = ['Artalk 评论', 'Umami 访问统计', 'Cloudflare R2 媒体存储', 'Moerise 导入', '英文翻译服务'];
+    for (const title of titles) {
+      await service(title).locator('summary').click();
+      assert(await button(service(title), '保存').isDisabled());
+      await field(service(title), '启用此服务').check();
+    }
     await field(page, 'Artalk 服务地址').fill('https://artalk.test');
-    await field(page, 'Umami 访问统计').check();
     await field(page, '统计模式').selectOption('cloud');
     await field(page, '网站标识').fill('d84237be-37cb-4095-a4bc-fdde3350193f');
-    await field(page, 'Moerise 导入').check();
     await field(page, 'Moerise 服务地址').fill('https://moerise.test');
     await field(page, '只读令牌').fill('fixture-token');
-    await field(page, '英文翻译服务').check();
     await field(page, '翻译接口地址').fill('http://127.0.0.1:3000/v1');
-    await field(page, '模型名称').fill('fixture-model');
-    await field(page, 'Umami 访问令牌').fill('fixture-umami');
+    await field(page, '模型名称').fill(' fixture-model ');
+    await field(page, 'Umami 访问令牌').fill(' fixture-umami ');
+    await field(page, '账户标识').fill('fixture');
+    await field(page, '存储桶').fill('fixture-bucket');
+    await field(page, '访问密钥标识').fill('fixture-id');
+    await field(page, '访问密钥').fill('fixture-key');
+    await field(page, '公开媒体域名').fill('https://media.test');
     await button(page, '测试 Umami连接').click();
-    await page.getByText('连接成功', { exact: true }).last().waitFor();
-    for (const title of ['Artalk 评论', 'Umami 访问统计', 'Moerise 导入', '英文翻译服务']) {
-      const service = page.locator('section').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
-      await button(service, '应用').click();
-      await service.getByText('已应用', { exact: true }).waitFor();
+    const analytics = service('Umami 访问统计');
+    await analytics.getByText('连接成功', { exact: true }).waitFor();
+    const translation = service('英文翻译服务');
+    const translationTest = button(translation, '测试翻译服务连接');
+    let releaseTest!: () => void;
+    const testResponse = new Promise<void>(resolve => { releaseTest = resolve; });
+    await page.route('**/api/integrations/test', async route => {
+      const response = await route.fetch();
+      await testResponse;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    await translationTest.click();
+    await translation.getByText('正在测试…', { exact: true }).waitFor();
+    for (const title of titles) {
+      await button(service(title), '保存').click();
+      await service(title).getByText('已保存', { exact: true }).waitFor();
     }
+    assert.equal(await field(page, '模型名称').inputValue(), 'fixture-model');
+    releaseTest();
+    await translation.getByText('正在测试…', { exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(await translation.getByText('连接成功', { exact: true }).count(), 0);
+    await translationTest.click();
+    await translation.getByText('连接成功', { exact: true }).waitFor();
+    assert.equal(await field(page, 'Umami 访问令牌').inputValue(), 'fixture-umami');
+    await field(analytics, '启用此服务').uncheck();
+    assert.equal(await analytics.locator('[role="status"]').count(), 0);
+    await button(analytics, '保存').click();
+    await analytics.getByText('已停用', { exact: true }).waitFor();
+    assert.equal(await field(analytics, 'Umami 访问令牌').inputValue(), 'fixture-umami');
+    assert.equal(await field(analytics, '网站标识').inputValue(), 'd84237be-37cb-4095-a4bc-fdde3350193f');
+    await button(page, '测试 Umami连接').click();
+    await analytics.getByText('连接成功', { exact: true }).waitFor();
+    await field(analytics, '启用此服务').check();
+    await button(analytics, '保存').click();
+    await analytics.getByText('已启用', { exact: true }).waitFor();
+    const r2 = service('Cloudflare R2 媒体存储');
+    await field(r2, '启用此服务').uncheck();
+    await button(r2, '保存').click();
+    await r2.getByText('已停用', { exact: true }).waitFor();
+    assert.equal(await field(r2, '访问密钥').inputValue(), 'fixture-key');
+    await nav.getByRole('link', { name: '相册', exact: true }).click();
+    await button(page, '媒体库').click();
+    assert.equal(await button(page, '清理 R2').count(), 0);
+    await view(page, 'settings');
+    await analytics.locator('summary').click();
     await field(page, 'Umami 访问令牌').scrollIntoViewIfNeeded();
     await capture(page, '1440-settings-services');
     await page.getByText('本机路径', { exact: true }).scrollIntoViewIfNeeded();
     await checkLayout(page, '1440-settings-paths');
+    await service('英文翻译服务').locator('summary').click();
     await field(page, '翻译密钥').fill('unapplied-fixture-key');
     await button(page, '修改 Obsidian 仓库目录').click();
     const obsidian = page.getByRole('dialog', { name: 'Obsidian 仓库目录' });
@@ -96,18 +189,18 @@ export function settingsPublish(browser: Browser) {
     await button(leave, '放弃并离开').click();
     await button(page, '名片').waitFor();
     assert.equal(await nav.getByRole('link', { name: '动态' }).getAttribute('data-disabled'), 'true');
-    const siteAfterSettings = store.site();
-    const writingSection = siteAfterSettings.sections?.writing;
-    const englishLabel = writingSection?.label?.en;
-    assert.equal(englishLabel, 'Field Journal');
-    await atomicWriteFile(join(directory, 'site.json'), JSON.stringify({ ...siteAfterSettings, sections: {
-      ...siteAfterSettings.sections, writing: { ...writingSection, label: { en: englishLabel } },
-    } }));
+    assert.equal(store.site().sections?.writing?.label?.en, 'Field Journal');
+    await button(page, '结构').click();
+    const notesRestored = saveHome('sections.notes.public', true);
+    await field(notes, '启用').click();
+    await notesRestored;
+    assert.equal((await page.request.get(notesUrl)).status(), 200);
 
     await view(page, 'settings');
+    const readingTimeDisabled = saveSite('showReadTime', false);
     await field(page, '启用英文版（双语站）').uncheck();
     await field(page, '文章显示预计阅读时间').uncheck();
-    await page.waitForFunction(async () => (await (await fetch('/api/overview')).json()).bilingual === false);
+    await readingTimeDisabled;
     await nav.getByRole('link', { name: '文章', exact: true }).click();
     await button(page, '写新文章').waitFor();
     assert.equal(await button(page, '待补英文').count(), 0);
@@ -115,8 +208,7 @@ export function settingsPublish(browser: Browser) {
     await field(page, '正文').waitFor();
     assert.equal(await page.getByRole('group', { name: '编辑语言' }).count(), 0);
     await view(page, 'settings');
-    const readingTimeSaved = observe(page.waitForResponse(response => response.url().endsWith('/api/settings/site') &&
-      response.request().method() === 'PATCH' && response.ok() && response.request().postDataJSON().showReadTime === true));
+    const readingTimeSaved = saveSite('showReadTime', true);
     await field(page, '启用英文版（双语站）').check();
     await field(page, '文章显示预计阅读时间').check();
     await readingTimeSaved;
@@ -129,38 +221,43 @@ export function settingsPublish(browser: Browser) {
       await route.continue();
     });
     await Promise.all([
-      page.waitForResponse(response => response.url().endsWith('/api/settings/site') &&
-        response.request().method() === 'PATCH' && response.ok() && response.request().postDataJSON().name === savedName),
+      saveSite('name', savedName),
       siteName.fill(temporaryName),
     ]);
     await page.unroute('**/api/settings/site');
     assert.equal(store.site().name, savedName);
 
-    const saveSite = () => observe(page.waitForResponse(response => response.url().endsWith('/api/settings/site') &&
-      response.request().method() === 'PATCH' && response.ok()));
     const domain = field(page, '站点公开网址（选填）');
     assert.match(await domain.getAttribute('placeholder') ?? '', /Cloudflare 默认地址/);
-    const domainSaved = saveSite();
+    const domainSaved = saveSite('url', '');
     await domain.fill('');
     await domainSaved;
     assert.equal(store.site().url, '');
-    const projects = page.locator('.nav-setting').filter({ has: field(page, '项目导航位置') });
-    for (const position of ['header', 'footer']) {
-      const saved = saveSite();
-      await field(projects, '项目导航位置').selectOption(position);
-      await saved;
-      assert.equal(store.site().sections?.projects?.navPosition, position);
+    await view(page, 'home');
+    await button(page, '结构').click();
+    for (const [key, name] of [['projects', '项目'], ['about', '关于']] as const) {
+      const group = page.getByRole('group', { name: `${name}导航位置` });
+      for (const [position, label, selector] of [['header', '顶栏', '.nav-links'], ['footer', '页脚', '.footer-links']] as const) {
+        const saved = saveHome(`sections.${key}.navPosition`, position);
+        await button(group, label).click();
+        await saved;
+        assert.equal(store.site().sections?.[key]?.navPosition, position);
+        await preview.locator(selector).getByRole('link', { name, exact: true }).waitFor();
+      }
+      await button(group, '停用').click();
+      const stop = page.getByRole('dialog', { name: `停用${name}` });
+      await button(stop, '取消').click();
+      assert.equal(loadContent(directory).sections[key], true);
+      await button(group, '停用').click();
+      const stopped = saveHome(`sections.${key}.public`, false);
+      await button(stop, '停用').click();
+      await stopped;
+      assert.equal((await page.request.get(new URL(`/${key}/`, origin).href)).status(), 404);
+      const restored = saveHome(`sections.${key}.public`, true);
+      await button(group, '页脚').click();
+      await restored;
+      assert.equal((await page.request.get(new URL(`/${key}/`, origin).href)).status(), 200);
     }
-    await button(projects, '停止公开').click();
-    const stopProjects = page.getByRole('dialog', { name: '停止公开项目' });
-    const stopped = saveSite();
-    await button(stopProjects, '停止公开').click();
-    await stopped;
-    assert.equal(loadContent(directory).sections.projects, false);
-    const restored = saveSite();
-    await button(projects, '恢复公开').click();
-    await restored;
-    assert.equal(loadContent(directory).sections.projects, true);
 
     const exampleGame = store.get('games', 'g-observatory')!.data;
     await atomicWriteFile(join(directory, 'games', 'published-game.json'), JSON.stringify({ ...exampleGame, id: 'published-game',
@@ -246,9 +343,11 @@ export function settingsPublish(browser: Browser) {
     for (const colorScheme of ['light', 'dark'] as const) {
       const wide = await open({ viewport: { width: 1920, height: 1080 }, colorScheme });
       await view(wide, 'settings');
-      await field(wide, '文章显示名').waitFor();
-      await field(wide, 'Umami 访问令牌').scrollIntoViewIfNeeded();
+      await field(wide, '站点名称').waitFor();
+      await capture(wide, `1920-${colorScheme}-settings-collapsed`);
+      await wide.locator('.service-section summary').filter({ hasText: 'Umami 访问统计' }).click();
       await checkLayout(wide, `1920-${colorScheme}-settings-integrations`);
+      await capture(wide, `1920-${colorScheme}-settings-integrations`);
       await wide.context().close();
     }
 
@@ -269,7 +368,7 @@ export function settingsPublish(browser: Browser) {
     assert.deepEqual(await mobile.getByRole('dialog').getByRole('navigation').getByRole('link').allTextContents(), navigation);
     await mobile.keyboard.press('Escape');
     await view(mobile, 'settings');
-    await field(mobile, '文章显示名').waitFor();
+    await field(mobile, '站点名称').waitFor();
     assert.equal(await field(mobile, '站点公开网址（选填）').getAttribute('placeholder'), `留空则使用 ${url}`);
     await capture(mobile, '390-settings');
     await atomicWriteFile(projectEnglish, originalEnglish);
@@ -306,12 +405,16 @@ export function settingsPublish(browser: Browser) {
         await button(dialog, '更改发布目标').hover();
         await checkLayout(shot, `${tag}-publish`);
         await button(shot, '关闭').click();
-        await view(shot, 'settings');
-        await shot.locator('.nav-setting').first().getByRole('button', { name: '停止公开' }).click();
-        const stop = shot.getByRole('dialog', { name: '停止公开文章' });
-        await button(stop, '停止公开').hover();
+        await view(shot, 'home');
+        await button(shot, '结构').click();
+        const writing = shot.locator('.structure-nav-item').filter({ has: field(shot, '文章栏目名') });
+        await field(writing, '启用').click();
+        const stop = shot.getByRole('dialog', { name: '停用文章' });
+        await button(stop, '停用').hover();
         await checkLayout(shot, `${tag}-visibility`);
         await button(stop, '取消').click();
+        await view(shot, 'settings');
+        await shot.locator('.service-section summary').filter({ hasText: '英文翻译服务' }).click();
         await field(shot, '翻译密钥').fill('unapplied-visual-fixture');
         await shot.evaluate(() => { location.hash = 'home'; });
         const leave = shot.getByRole('dialog', { name: '服务设置尚未应用' });

@@ -1,5 +1,5 @@
 import type { Locale, Site } from './schemas.ts';
-import type { HOME_COPY_FIELDS, HomeContentBlock, Section } from './sections.ts';
+import type { HOME_COPY_FIELDS, HomeContentBlock } from './sections.ts';
 import type { ColorMode } from './theme.ts';
 import type { EditTarget } from './operations.ts';
 
@@ -22,8 +22,7 @@ export type StudioToCanvasMessage =
   | { type: 'cairn:sync-copy'; values: Partial<Record<CanvasCopyField, string>> }
   | { type: 'cairn:hero-position'; x: number; y: number }
   | { type: 'cairn:copyright'; copyright: NonNullable<Site['copyright']> }
-  | { type: 'cairn:home-layout'; order: HomeContentBlock[]; cardOnly: boolean; showNow: boolean }
-  | { type: 'cairn:nav'; items: { section: Section; visibleInHeader: boolean; label: string }[] };
+  | { type: 'cairn:home-layout'; order: HomeContentBlock[] };
 
 export type SelectionFrameMessage = { type: 'cairn:selection-cleared'; session?: string };
 

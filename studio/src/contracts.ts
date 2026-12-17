@@ -50,9 +50,9 @@ export interface WorkspaceEvent {
 
 export interface LocalSettings {
   obsidianDirectory?: string;
-  r2?: { accountId: string; bucket: string; accessKeyId: string; secretAccessKey: string; publicBaseUrl: string };
+  r2?: { enabled: boolean; accountId: string; bucket: string; accessKeyId: string; secretAccessKey: string; publicBaseUrl: string };
   moerise?: { enabled: boolean; baseUrl: string; token: string; tag: string };
-  translation?: { baseUrl: string; apiKey: string; model: string };
+  translation?: { enabled: boolean; baseUrl: string; apiKey: string; model: string };
   umamiToken?: string;
   dashboards?: { artalk?: string; umami?: string; r2?: string };
 }

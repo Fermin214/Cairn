@@ -1,7 +1,6 @@
 import type { CanvasCopyField, CanvasToStudioMessage, StudioToCanvasMessage } from '@cairn/shared/frame-messages';
 import type { Locale } from '@cairn/shared';
 import { formatCopyrightYear, HOME_COPY_FIELDS, homeContentBlocks } from '@cairn/shared';
-import { parsePublicRoute } from '@cairn/shared/routes';
 import { parseIntroMarkdown } from '@cairn/shared/text';
 
 export function initStudioCanvas() {
@@ -286,7 +285,7 @@ export function initStudioCanvas() {
   function align() {
     clearTimeout(timer);
     if (!stale || navigating || document.activeElement?.matches('.cairn-canvas-copy')) return;
-    const delay = Math.max(180, changedAt + 750 - performance.now());
+    const delay = Math.max(180, Math.max(changedAt + 750, inlineSyncAt + 900) - performance.now());
     timer = setTimeout(() => { void patchFromServer(); }, delay);
   }
 
@@ -350,12 +349,11 @@ export function initStudioCanvas() {
       }
     } else if (data.type === 'cairn:home-layout' && Array.isArray(data.order)) {
       const blocksWrap = document.querySelector('.home-blocks');
-      if (blocksWrap && !data.cardOnly) {
-        let allPresent = true;
+      if (blocksWrap) {
         const desired = new Set(data.order);
         for (const key of data.order) {
           const node = blocksWrap.querySelector<HTMLElement>(`:scope > [data-home-block="${key}"]`);
-          if (!node) { allPresent = false; continue; }
+          if (!node) continue;
           node.hidden = false;
           blocksWrap.appendChild(node);
         }
@@ -364,30 +362,10 @@ export function initStudioCanvas() {
           const node = blocksWrap.querySelector<HTMLElement>(`:scope > [data-home-block="${key}"]`);
           if (node) node.hidden = true;
         }
-        const nowRow = document.querySelector<HTMLElement>('#nowSignalRow');
-        if (nowRow && typeof data.showNow === 'boolean') nowRow.hidden = !data.showNow;
-        if (allPresent) inlineSyncAt = performance.now();
-      }
-    } else if (data.type === 'cairn:nav' && Array.isArray(data.items)) {
-      const navLinks = document.querySelector('.nav-links');
-      if (navLinks) {
-        let handledAll = true;
-        for (const item of data.items) {
-          const link = [...navLinks.querySelectorAll<HTMLAnchorElement>('a.nav-link')]
-            .find(a => parsePublicRoute(new URL(a.href).pathname).route === item.section);
-          if (link) {
-            link.hidden = !item.visibleInHeader;
-            if (item.label) link.textContent = item.label;
-          } else if (item.visibleInHeader) {
-            handledAll = false;
-          }
-        }
-        if (handledAll) inlineSyncAt = performance.now();
       }
     }
   });
   addEventListener('cairn:content-changed', () => {
-    if (performance.now() - inlineSyncAt < 900) return;
     stale = true;
     align();
   });

@@ -2,7 +2,6 @@ import { useId, useRef, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import type { Locale, NowItem, Site } from '@cairn/shared';
 import type { StudioToCanvasMessage } from '@cairn/shared/frame-messages';
-import type { resolveHomeConfig } from '@cairn/shared/schemas';
 import { socialIcons, socialIconPaths } from '@cairn/shared/icons';
 import { introDescription } from '@cairn/shared/text';
 import type { Entry } from '../../contracts.ts';
@@ -11,11 +10,11 @@ import { CoverFrame } from '../components/CoverFrame.tsx';
 import { Button, Localized, newKey, Select, showText, TextField } from '../components/ui.tsx';
 import { SortableList } from '../components/SortableList.tsx';
 import { formatIntroSelection, isFooterRowEmpty, isNowRowIncomplete, isSocialRowEmpty, normalizeFooterRow, normalizeSocialRow } from './home-helpers.ts';
-import type { HomeConfigPatch, useHomeRows } from './home-helpers.ts';
+import type { useHomeRows } from './home-helpers.ts';
 
 const platforms = new Map(socialIcons);
 
-export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, locale, resolvedHome, updateHomeConfig,
+export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, locale,
   rows, postToCanvas, setShowEmptyCard, trackUpload, nowEntry, setNowEntry, savedNowIds }: {
   hidden: boolean;
   data: Site;
@@ -23,8 +22,6 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
   setSiteEntry(update: (entry: Entry<'site'>) => Entry<'site'>): void;
   invalid: ReadonlySet<string>;
   locale: Locale;
-  resolvedHome: ReturnType<typeof resolveHomeConfig>;
-  updateHomeConfig(patch: HomeConfigPatch): void;
   rows: ReturnType<typeof useHomeRows>['edit'];
   postToCanvas(message: StudioToCanvasMessage): void;
   setShowEmptyCard(show: boolean): void;
@@ -56,12 +53,10 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
   };
 
   const hero = data.hero ?? {};
-  const hasAnyHero = !!(hero.light?.mediaId || hero.dark?.mediaId);
 
   const updateHeroSlot = (
     mode: 'light' | 'dark',
     updater: (current: NonNullable<Site['hero']>['light']) => NonNullable<Site['hero']>['light'],
-    extra?: Partial<Site>,
   ) => {
     setSiteEntry(previous => {
       const prevHero = previous.data.hero ?? {};
@@ -71,7 +66,6 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
         ...previous,
         data: {
           ...previous.data,
-          ...extra,
           hero: nextHero.light || nextHero.dark ? nextHero : undefined,
         },
       };
@@ -134,27 +128,6 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
       <CoverFrame ratio="square" label="头像" trackUpload={trackUpload} media={media}
         value={data.avatarMediaId} onChange={avatarMediaId => update({ avatarMediaId })} />
 
-      {resolvedHome.cardOnly ? (
-        <div className="form-stack card-mode-hero">
-          <p className="meta">已开启仅展示个人名片，首页不显示主图。</p>
-          {hasAnyHero ? (
-            <Button type="button" className="align-start" onClick={() => updateHomeConfig({ cardOnly: false })}>关闭仅名片以显示主图</Button>
-          ) : (
-            <CoverFrame ratio="square" label="主图" primaryText="显示完整首页并添加主图"
-              trackUpload={trackUpload} media={media} value={undefined}
-              onChange={id => {
-                if (!id) return;
-                updateHeroSlot('light', () => ({ mediaId: id, x: 50, y: 50 }), {
-                  home: {
-                    mode: 'manual',
-                    showNow: resolvedHome.showNow,
-                    blocks: resolvedHome.blocks,
-                  },
-                });
-              }} />
-          )}
-        </div>
-      ) : (
         <div className="hero-slots form-stack">
           {(['light', 'dark'] as const).map(mode => {
             const own = hero[mode];
@@ -204,7 +177,6 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
             </div>;
           })}
         </div>
-      )}
     </div>
 
     <div className="inspector-divider form-stack" data-anchor="now">

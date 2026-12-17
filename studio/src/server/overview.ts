@@ -1,13 +1,12 @@
 import { existsSync, statSync } from 'node:fs';
 import { visit } from 'unist-util-visit';
-import { artalkBaseUrl, collections, parseMarkdown, writingPages } from '@cairn/shared';
+import { artalkBaseUrl, artalkEnabled, collections, parseMarkdown, umamiEnabled, writingPages } from '@cairn/shared';
 import type { Collection } from '@cairn/shared';
 import { parsePublicRoute } from '@cairn/shared/routes';
 import type { Entry, Overview, PendingChange } from '../contracts.ts';
-import { moeriseConfigured } from './external.ts';
 import { hash } from './fs-utils.ts';
 import { overviewStats } from './insights.ts';
-import { readSettings } from './local-settings.ts';
+import { moeriseConfigured, r2Configured, readSettings, translationConfigured } from './local-settings.ts';
 import { describeChange, planPublish, validate } from './publish.ts';
 import { kinds, markdownBody } from './store.ts';
 import type { ContentStore } from './store.ts';
@@ -127,7 +126,7 @@ export function overview(store: ContentStore, id: string, example: boolean, ffmp
       if (kind !== 'media') continue;
       mediaSummary.total++;
       if (data.objectKey) mediaSummary.r2Published++;
-      else if (config.r2 && publication?.publicMedia.has(data.id)) mediaSummary.r2Pending++;
+      else if (r2Configured(config.r2) && publication?.publicMedia.has(data.id)) mediaSummary.r2Pending++;
       else mediaSummary.local++;
     }
     const albumDates = new Map<string, string>();
@@ -170,22 +169,23 @@ export function overview(store: ContentStore, id: string, example: boolean, ffmp
       || (projectsEntry ? Object.values(projectsEntry.body ?? {}).some(body => body.trim().length > 0) : false)
     );
 
-    const umami = site?.umami;
-    const artalk = site?.artalk?.server && artalkBaseUrl(site.artalk.server);
-    const services = {
+    const umami = site && umamiEnabled(site) ? site.umami : undefined;
+    const artalk = site && artalkEnabled(site) ? artalkBaseUrl(site.artalk.server) : undefined;
+    const r2 = r2Configured(config.r2) ? config.r2 : undefined;
+    const services: Overview['services'] = {
       artalkUrl: artalk ? config.dashboards?.artalk ?? artalk : undefined,
-      artalkSite: artalk ? site.artalk?.site ?? site.name : undefined,
+      artalkSite: artalk ? site?.artalk?.site ?? site?.name : undefined,
       umamiMode: umami?.mode ?? 'disabled',
-      umamiUrl: umami && umami.mode !== 'disabled' ? config.dashboards?.umami ??
+      umamiUrl: umami ? config.dashboards?.umami ??
         (umami.mode === 'cloud' ? 'https://cloud.umami.is/' : new URL(umami.scriptUrl).origin) : undefined,
-      r2Bucket: config.r2?.bucket,
-      r2DashboardUrl: config.r2 ? config.dashboards?.r2 ?? 'https://dash.cloudflare.com/' : undefined,
+      r2Bucket: r2?.bucket,
+      r2DashboardUrl: r2 ? config.dashboards?.r2 ?? 'https://dash.cloudflare.com/' : undefined,
     };
     return { contentDirectory: store.root, workspaceId: id, usingExampleContent: example, siteName: site?.name, siteUrl: site?.url, avatarMediaId: site?.avatarMediaId,
       profileReady, hasContent,
       bilingual: site?.bilingual ?? true, mediaSummary, recent: recent.slice(0, 8), services,
       counts, ...overviewStats(entries, albumDates), issues, sections: site?.sections, pending,
       publication: plan,
-      ffmpeg, r2: !!config.r2, moerise: moeriseConfigured(config.moerise), translation: !!config.translation };
+      ffmpeg, r2: !!r2, moerise: moeriseConfigured(config.moerise), translation: translationConfigured(config.translation) };
   }
 }

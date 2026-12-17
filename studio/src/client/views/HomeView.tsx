@@ -21,7 +21,6 @@ import { HomeCardPanel } from './HomeCardPanel.tsx';
 import { HomeStructurePanel } from './HomeStructurePanel.tsx';
 import { HomeAppearancePanel } from './HomeAppearancePanel.tsx';
 import { isNowRowIncomplete, prepareNow, scrollInspectorAnchor, useHomeRows } from './home-helpers.ts';
-import type { HomeConfigPatch } from './home-helpers.ts';
 type DeviceMode = 'desktop' | 'mobile';
 type DesktopPref = { open: boolean; panel: DesignPanel };
 const cardCopyFields = ['greeting', 'description'];
@@ -89,7 +88,7 @@ async function saveHome(entry: Entry<'site'>, previous: Entry<'site'>, baseRevis
 }
 
 function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNow: Entry<'now'> }) {
-  const { overview, bilingual, refresh, switchHint, clearSwitchHint, navigate } = useStudio();
+  const { overview, bilingual, refresh, switchHint, clearSwitchHint, navigate, setSectionDraft } = useStudio();
   const workspaceId = overview!.workspaceId;
   const isEmptySite = !overview?.profileReady && !overview?.hasContent && !overview?.publication?.last;
 
@@ -287,25 +286,13 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const gallery = useEntries('gallery');
 
   const data = site.entry.data;
+  useEffect(() => { setSectionDraft(data.sections); }, [data.sections, setSectionDraft]);
+  useEffect(() => () => setSectionDraft(undefined), [setSectionDraft]);
   const update = (value: Partial<Site>) => site.setEntry(previous => ({ ...previous, data: { ...previous.data, ...value } }));
   const resolvedHome = resolveHomeConfig(data);
-  const updateHomeConfig = (patch: HomeConfigPatch) => {
-    const nextCardOnly = patch.cardOnly ?? resolvedHome.cardOnly;
-    const nextShowNow = patch.showNow ?? resolvedHome.showNow;
-    const nextBlocks = patch.blocks ?? resolvedHome.blocks;
-    postToCanvas({
-      type: 'cairn:home-layout',
-      cardOnly: nextCardOnly,
-      showNow: nextShowNow,
-      order: nextBlocks.map(item => item.key),
-    });
-    update({
-      home: {
-        mode: nextCardOnly ? 'card' : 'manual',
-        showNow: nextShowNow,
-        blocks: nextBlocks,
-      },
-    });
+  const updateHomeConfig = (blocks: typeof resolvedHome.blocks) => {
+    postToCanvas({ type: 'cairn:home-layout', order: blocks.map(item => item.key) });
+    update({ home: { blocks } });
   };
   const uploads = useWritingUploads();
   const save = async (leaving = false) => await uploads.finish() && (await Promise.all([site.flush(leaving), now.flush(leaving)])).every(Boolean);
@@ -499,7 +486,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
             onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) { site.composition.onBlur(); now.composition.onBlur(); } }}>
 
             <HomeCardPanel hidden={panel !== 'card'} data={data} update={update} setSiteEntry={site.setEntry}
-              invalid={invalid} locale={locale} resolvedHome={resolvedHome} updateHomeConfig={updateHomeConfig}
+              invalid={invalid} locale={locale}
               rows={rows.edit} postToCanvas={postToCanvas} setShowEmptyCard={setShowEmptyCard} trackUpload={uploads.track}
               nowEntry={now.entry} setNowEntry={now.setEntry} savedNowIds={savedNowIds} />
 
