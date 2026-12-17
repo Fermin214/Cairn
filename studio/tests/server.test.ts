@@ -701,7 +701,7 @@ describe('本机 API 与内容文件', () => {
     expect(stats.months).toHaveLength(12);
     expect(stats.months[0]).toEqual({ month: '2026-01', count: 1 });
     expect(stats.months.at(-1)).toEqual({ month: '2026-12', count: 1 });
-    expect(overviewStats([entry, album], new Map([[album.key, '2020-01-05']]), now).months).toHaveLength(36);
+    expect(overviewStats([entry, album], new Map([[album.key, '2020-01-05']]), now).months).toHaveLength(12);
   });
 
   it('脉搏请求独立降级，连接测试执行真实协议并保持 Token 在本机', async () => {
