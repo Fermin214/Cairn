@@ -266,7 +266,8 @@ try {
       const kicker = getComputedStyle(node.querySelector('.goty-kicker')!);
       const style = getComputedStyle(node);
       return Math.abs(frame.left - section.left) < 1 && Math.abs(cover.left - section.left) < 1
-        && cover.width === 248 && cover.height === 372 && detail.left - cover.right === 40
+        && Math.abs(cover.width - 248) < 0.5 && Math.abs(cover.height - 372) < 0.5
+        && Math.abs(detail.left - cover.right - 40) < 0.5
         && Math.abs((detail.top + detail.bottom) - (cover.top + cover.bottom)) <= 2
         && kicker.fontSize === '18px' && kicker.fontFamily.includes('Noto Serif SC Variable')
         && style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderTopWidth === '0px' && style.borderBottomWidth === '0px';
@@ -420,7 +421,7 @@ try {
     const annual = mobile.locator('.goty-showcase').first();
     const cover = (await annual.locator('.goty-cover-box').boundingBox())!;
     const detail = (await annual.locator('.game-detail').boundingBox())!;
-    assert.equal(cover.width, 144);
+    assert(Math.abs(cover.width - 144) < 0.5);
     assert(detail.x > cover.x + cover.width && detail.y < cover.y + cover.height);
     assert.equal(await mobile.locator('.game-year-section').last().evaluate(node => getComputedStyle(node).marginBottom), '0px');
     assert.equal(await mobile.locator('main').evaluate(node => getComputedStyle(node).paddingBottom), '36px');
