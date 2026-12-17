@@ -15,6 +15,7 @@ const kinds: Record<PendingChange['kind'], string> = {
 const counts = ['articles', 'games', 'gallery', 'notes'] as const;
 const destinations = { now: 'home?panel=card&focus=now', site: 'settings', about: 'about', projects: 'projects' } as const;
 const shortDate = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' });
+const pulseCache = new Map<string, { pulse?: Pulse; loaded: boolean }>();
 
 function editHref(kind: Kind, key: string) {
   if (kind === 'now' || kind === 'site' || kind === 'about' || kind === 'projects') return `#${destinations[kind]}`;
@@ -59,14 +60,24 @@ export function OverviewView() {
   const showMetrics = !!overview && (hasContent || live || overview.usingExampleContent);
   const visibleCounts = counts.filter(kind => (overview?.counts[kind] ?? 0) > 0);
   const months = overview?.months ?? [];
-  const [pulse, setPulse] = useState<Pulse>();
+  const workspaceId = overview?.workspaceId;
+  const { umamiUrl, artalkUrl } = services ?? {};
+  const pulseKey = `${workspaceId ?? ''}|${umamiUrl ?? ''}|${artalkUrl ?? ''}`;
+  const [pulseState, setPulseState] = useState(() => ({ key: pulseKey, ...pulseCache.get(pulseKey) }));
+  const { pulse, loaded } = (pulseState.key === pulseKey ? pulseState : pulseCache.get(pulseKey)) ?? {};
   useEffect(() => {
-    if (!services?.artalkUrl && !services?.umamiUrl) return;
+    if (!artalkUrl && !umamiUrl) return;
     let active = true;
-    setPulse(undefined);
-    void api<Pulse>('/overview/pulse').then(result => { if (active) setPulse(result); }).catch(() => {});
+    function update(pulse?: Pulse) {
+      if (!active) return;
+      const result = { pulse, loaded: true };
+      pulseCache.set(pulseKey, result);
+      setPulseState({ key: pulseKey, ...result });
+    }
+    void api<Pulse>('/overview/pulse', 'GET', undefined, false, workspaceId)
+      .then(update, () => update(pulseCache.get(pulseKey)?.pulse));
     return () => { active = false; };
-  }, [services?.artalkUrl, services?.umamiUrl, revision]);
+  }, [artalkUrl, umamiUrl, pulseKey, workspaceId, revision]);
 
   function pendingRow(item: PendingChange) {
     const key = `${item.kind}/${item.key}`;
@@ -106,7 +117,7 @@ export function OverviewView() {
 
   return <>
     <Header title="概览" actions={<>
-      {live?.url && <a className="button text-button" href={live.url} target="_blank" rel="noreferrer">访问线上站</a>}
+      {live?.url && <a className="button" href={live.url} target="_blank" rel="noreferrer">访问线上站</a>}
       {!overview?.usingExampleContent && <Button primary={!live || pending.length > 0 || issues.length > 0} disabled={!overview} onClick={() => setPublicationOpen(true)}>发布</Button>}
     </>} />
     <div className="overview">
@@ -180,7 +191,7 @@ export function OverviewView() {
           {services.umamiUrl && <li className="split overview-row">
             <div><strong>Umami 统计</strong><div className="meta">{pulse?.umami ?
               `近 7 天 · ${pulse.umami.visitors} 访客 · ${pulse.umami.views} 浏览`
-              : services.umamiMode === 'cloud' ? 'Umami Cloud' : '自建 Umami'}</div></div>
+              : !loaded ? '\u00A0' : services.umamiMode === 'cloud' ? 'Umami Cloud' : '自建 Umami'}</div></div>
             <a className="button text-button" href={services.umamiUrl} target="_blank" rel="noreferrer">面板</a>
           </li>}
           {services.artalkUrl && <li className="overview-row">

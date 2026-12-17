@@ -21,7 +21,7 @@
     --radius-lg: 18px;
 
     --font-serif: "Newsreader Variable", "Noto Serif SC Variable", "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
-    --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --font-sans: "Inter", "Noto Sans SC Variable", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
     --reading-width: 640px;
 
@@ -30,7 +30,8 @@
     --text-section: 22px;
     --text-body: 18px;
     --text-ui: 14.5px;
-    --text-reading: 18.5px;
+    --text-article-title: 28px;
+    --text-reading: 17px;
 
     --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   }
@@ -962,25 +963,21 @@ a.signal-highlight:hover {
 
 .goty-showcase {
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
-  align-items: stretch;
-  gap: 44px;
-  max-width: 720px;
-  margin-inline: auto;
+  grid-template-columns: 248px minmax(0, 440px);
+  align-items: center;
+  gap: 40px;
   margin-bottom: 44px;
   text-align: left;
   width: 100%;
   transition: transform 0.25s var(--ease-out);
 }
 
-.goty-cover-box { align-self: start; }
-
 .goty-showcase .game-detail {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 24px;
-  padding: 14px 0 10px;
+  justify-content: center;
+  gap: 18px;
+  padding: 0;
 }
 
 .goty-showcase:last-child {
@@ -988,12 +985,12 @@ a.signal-highlight:hover {
 }
 
 .goty-kicker {
-  font-family: var(--font-sans);
-  font-size: var(--text-ui);
+  font-family: var(--font-serif);
+  font-size: var(--text-body);
   color: var(--accent);
-  letter-spacing: 0.12em;
+  letter-spacing: 0.16em;
   font-weight: 500;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
 .goty-title {
@@ -1259,9 +1256,9 @@ html:has(.paper-dialog:modal) {
 
 .article-title {
   font-family: var(--font-serif);
-  font-size: var(--text-page);
-  font-weight: 500;
-  line-height: 1.28;
+  font-size: var(--text-article-title);
+  font-weight: 400;
+  line-height: 1.36;
   letter-spacing: 0.01em;
   color: var(--ink);
 }
@@ -1306,15 +1303,16 @@ html:has(.paper-dialog:modal) {
 }
 
 .reading-page .prose {
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: var(--text-reading);
-  font-weight: 420;
+  font-weight: 400;
   line-height: 1.88;
-  color: color-mix(in srgb, var(--ink) 88%, var(--bg));
+  color: var(--ink-secondary);
 }
 
 .reading-page .prose blockquote {
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
+  font-size: var(--text-reading);
 }
 
 .reading-page .prose > :last-child {
@@ -1334,13 +1332,6 @@ html:has(.paper-dialog:modal) {
 
 .reading-page .prose figcaption {
   text-align: start;
-}
-
-@media (min-width: 860px) {
-  .reading-page .prose > figure[data-wide-media] {
-    margin-inline: -32px;
-    max-width: calc(100vw - 56px);
-  }
 }
 
 .prose h2 {
@@ -2156,9 +2147,31 @@ p.missing-media { padding: 12px; text-align: center; }
     grid-template-columns: 1fr;
     gap: 16px;
   }
+  .goty-showcase {
+    grid-template-columns: 144px minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
+  }
+  .goty-showcase .game-detail {
+    justify-content: flex-start;
+    gap: 8px;
+  }
+  .goty-kicker {
+    font-size: var(--text-ui);
+    letter-spacing: 0.12em;
+  }
+  .goty-title {
+    font-size: var(--text-section);
+  }
 }
 
 @media (max-width: 640px) {
+  @layer base {
+    :root {
+      --text-article-title: 24px;
+      --text-reading: 16px;
+    }
+  }
   :root {
     --text-hero: 1.875rem;
     --text-page: 26px;
@@ -2221,9 +2234,6 @@ p.missing-media { padding: 12px; text-align: center; }
   .reading-page .main-wrap {
     padding-inline: 24px;
   }
-  .reading-page .prose > figure[data-wide-media] {
-    margin-inline: -10px;
-  }
   .hero-portrait-col {
     width: 100%;
     max-width: none;
@@ -2262,20 +2272,6 @@ p.missing-media { padding: 12px; text-align: center; }
     min-height: 44px;
     display: inline-flex;
     align-items: center;
-  }
-  .goty-showcase {
-    grid-template-columns: 144px minmax(0, 1fr);
-    gap: 18px;
-    max-width: none;
-    align-items: start;
-  }
-  .goty-showcase .game-detail {
-    justify-content: flex-start;
-    gap: 8px;
-    padding: 0;
-  }
-  .goty-title {
-    font-size: var(--text-section);
   }
   .game-note-dialog {
     inset: auto 0 0;
@@ -2454,7 +2450,6 @@ button .hero-portrait-wrap { display: block; }
 .atk-layer-wrap .atk-auth-plugin-dialog .atk-methods-page .atk-method-text { font-size: var(--text-ui); }
 
 @media (max-width: 640px) {
-  @layer base { :root { --text-reading: 16.5px; } }
   html[lang="en"] .nav-group { flex-wrap: wrap; }
   html[lang="en"] .nav-link { padding-inline: 1px; }
   html[lang="en"] .tool-btn { min-width: 32px; }

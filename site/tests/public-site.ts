@@ -220,10 +220,16 @@ try {
     assert(await page.locator('.reading-page .prose').evaluate(async node => {
       await document.fonts.ready;
       const { fontSize, fontFamily } = getComputedStyle(node);
-      return node.clientWidth === 640 && fontSize === '18.5px'
-        && fontFamily.includes('Newsreader Variable') && fontFamily.includes('Noto Serif SC Variable')
-        && [...document.fonts].some(font => font.family.includes('Noto Serif SC Variable') && font.status === 'loaded')
-        && ![...document.fonts].some(font => font.family.includes('Zhuque Fangsong'));
+      const fonts = [...document.fonts];
+      return node.clientWidth === 640 && fontSize === '17px'
+        && fontFamily.includes('Inter') && fontFamily.includes('Noto Sans SC Variable') && !fontFamily.includes('Zhuque Fangsong')
+        && fonts.some(font => font.family.includes('Inter') && font.status === 'loaded')
+        && fonts.some(font => font.family.includes('Noto Sans SC Variable') && font.status === 'loaded')
+        && !fonts.some(font => font.family.includes('Zhuque Fangsong'));
+    }));
+    assert(await page.locator('.article-title').evaluate(node => {
+      const { fontSize, fontWeight } = getComputedStyle(node);
+      return fontSize === '28px' && fontWeight === '400';
     }));
     assert.equal(await page.locator('.reading-col article > *').count(), 2);
     await page.locator('.side-toc').hover();
@@ -257,12 +263,12 @@ try {
       const section = node.parentElement!.getBoundingClientRect();
       const cover = node.querySelector('.goty-cover-box')!.getBoundingClientRect();
       const detail = node.querySelector('.game-detail')!.getBoundingClientRect();
-      const head = node.querySelector('.goty-head')!.getBoundingClientRect();
-      const body = node.querySelector('.goty-body')!.getBoundingClientRect();
+      const kicker = getComputedStyle(node.querySelector('.goty-kicker')!);
       const style = getComputedStyle(node);
-      return frame.width === 720 && Math.abs((frame.left + frame.right) - (section.left + section.right)) < 1
-        && cover.width === 248 && cover.height === 372 && detail.height === cover.height
-        && detail.left - cover.right === 44 && head.top - detail.top === 14 && detail.bottom - body.bottom === 10
+      return Math.abs(frame.left - section.left) < 1 && Math.abs(cover.left - section.left) < 1
+        && cover.width === 248 && cover.height === 372 && detail.left - cover.right === 40
+        && Math.abs((detail.top + detail.bottom) - (cover.top + cover.bottom)) <= 2
+        && kicker.fontSize === '18px' && kicker.fontFamily.includes('Noto Serif SC Variable')
         && style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderTopWidth === '0px' && style.borderBottomWidth === '0px';
     }));
     assert.equal(await page.locator('.game-item .status-dot').count(), 0);
@@ -346,8 +352,18 @@ try {
     assert(await page.locator('.prose').evaluate(node => getComputedStyle(node).fontFamily.includes('Inter')));
     await page.getByRole('columnheader', { name: '项目', exact: true }).waitFor();
     await visit(page, '/writing/outer-wilds-reflection/');
-    const wideImage = page.locator('.prose > figure[data-wide-media]');
-    assert((await wideImage.boundingBox())!.width > (await page.locator('.prose').boundingBox())!.width);
+    const prose = page.locator('.reading-page .prose');
+    assert(await prose.locator('blockquote').evaluate(node => {
+      const { fontSize, fontFamily } = getComputedStyle(node);
+      return fontSize === '17px' && fontFamily.includes('Inter') && fontFamily.includes('Noto Sans SC Variable');
+    }));
+    const wideFigure = page.locator('.reading-page .prose > figure[data-wide-media]');
+    const [proseBox, figureBox, imageBox] = await Promise.all([
+      prose.boundingBox(), wideFigure.boundingBox(), wideFigure.locator('img').boundingBox(),
+    ]);
+    for (const box of [figureBox, imageBox]) {
+      assert(Math.abs(box!.width - proseBox!.width) < 1 && Math.abs(box!.x - proseBox!.x) < 1);
+    }
     await page.locator('.prose figure [data-lightbox]').click();
     await modal.waitFor();
     assert.equal(await next.isVisible(), false);
@@ -428,10 +444,11 @@ try {
     await mobile.touchscreen.tap(20, 20);
     await gameDialog.waitFor({ state: 'hidden' });
     await visit(mobile, routes.reading);
-    assert(await mobile.locator('.reading-page .prose').evaluate(node => {
+    assert(await mobile.locator('.reading-page .prose').evaluate(async node => {
+      await document.fonts.ready;
       const { fontSize, fontFamily } = getComputedStyle(node);
-      return fontSize === '16.5px' && fontFamily.includes('Newsreader Variable') && fontFamily.includes('Noto Serif SC Variable')
-        && [...document.fonts].some(font => font.family.includes('Noto Serif SC Variable') && font.status === 'loaded');
+      return fontSize === '16px' && fontFamily.includes('Inter') && fontFamily.includes('Noto Sans SC Variable')
+        && [...document.fonts].some(font => font.family.includes('Noto Sans SC Variable') && font.status === 'loaded');
     }));
     await capture(mobile, `390-${colorScheme}-reading`);
     const contents = mobile.getByRole('dialog', { name: '目录' });
