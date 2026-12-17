@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { exampleContentDirectory, loadContent } from '@cairn/shared/node';
+import type { CommentData } from 'artalk';
 import { chromium } from 'playwright';
 import type { BrowserContextOptions, Page } from 'playwright';
+import { ensureSiteEngine } from '../engine.ts';
 
 const baseURL = process.env.CAIRN_PREVIEW_URL || 'http://127.0.0.1:4321';
 const screenshots = process.env.CAIRN_SCREENSHOTS && resolve(process.env.CAIRN_SCREENSHOTS);
@@ -43,6 +47,114 @@ const routes = {
   gallery: '/gallery/', wall: '/gallery/all/', album: '/gallery/outer-wilds/',
   notes: '/notes/', projects: '/projects/', about: '/about/',
 };
+
+async function checkCommentAndGameFixtures() {
+  const content = loadContent(exampleContentDirectory);
+  const server = new URL('/mock-artalk', baseURL).href;
+  content.site.artalk = { server };
+  const fullNote = '每一次推开新区域的大门都像初见。'.repeat(12);
+  content.games.find(game => game.id === 'g-elden-ring')!.note.zh = fullNote;
+  const { render } = await ensureSiteEngine();
+  const options = { content, siteUrl: baseURL, previewMode: false, studioCanvas: false };
+  const about = await (await render(new Request(new URL(routes.about, baseURL)), options)).text();
+  const games = await (await render(new Request(new URL(routes.games, baseURL)), options)).text();
+  const script = fileURLToPath(import.meta.resolve('artalk/dist/Artalk.js'));
+  const stylesheet = fileURLToPath(import.meta.resolve('artalk/Artalk.css'));
+  const authPlugin = join(fileURLToPath(import.meta.resolve('@artalk/plugin-auth')), '..', 'artalk-plugin-auth.js');
+  const pluginPath = '/dist/plugins/artalk-plugin-auth.js';
+  const providers = ['Google', 'GitHub', 'Steam', 'skip'].map(label => ({
+    name: label.toLowerCase(), label, path: `${server}/auth/${label.toLowerCase()}`, icon: '',
+  }));
+  const comments = [
+    { nick: '松间主人', badge_name: '管理员', is_verified: true },
+    { nick: '拾叶', is_verified: true, email_encrypted: 'verified-visitor' },
+    ...Array.from({ length: 6 }, (_, index) => ({ nick: `访客 ${index + 1}`, email_encrypted: `visitor${index}` })),
+  ].map((comment, index) => ({
+    id: index + 1, user_id: index + 1, rid: 0, date: '2026-12-17T00:00:00Z',
+    content: '在这里留个脚印。', content_marked: '<p>在这里留个脚印。</p>',
+    link: '', ua: '', email_encrypted: '', badge_name: '', badge_color: '',
+    is_collapsed: false, is_pending: false, is_pinned: false, is_verified: false, is_allow_reply: true,
+    visible: true, vote_up: 0, vote_down: 0, page_key: routes.about, page_url: new URL(routes.about, baseURL).href,
+    site_name: content.site.name, ...comment,
+  } satisfies CommentData & { content_marked: string; user_id: number }));
+
+  for (const colorScheme of ['light', 'dark'] as const) {
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      const mobile = viewport.width === 390;
+      const label = `${viewport.width}-${colorScheme}`;
+      const page = await open({ viewport, colorScheme, isMobile: mobile, hasTouch: mobile });
+      await page.route(new URL(routes.games, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: games }));
+      await visit(page, routes.games);
+      const card = page.locator('#game-g-elden-ring[data-note-ready]');
+      const excerpt = card.locator('.game-note a[aria-haspopup="dialog"]');
+      await excerpt.waitFor();
+      const { text, lineCount, nextCharacterOverflows } = await excerpt.evaluate((link, fullNote) => {
+        const note = link.parentElement!;
+        const text = link.textContent!;
+        const lineHeight = parseFloat(getComputedStyle(note).lineHeight);
+        const lineCount = Math.round(note.getBoundingClientRect().height / lineHeight);
+        link.textContent = text + fullNote[text.length];
+        const nextCharacterOverflows = note.scrollHeight > Math.ceil(lineHeight * 2 + 1);
+        link.textContent = text;
+        return { text, lineCount, nextCharacterOverflows };
+      }, fullNote);
+      assert.equal(lineCount, 2);
+      assert(nextCharacterOverflows && fullNote.startsWith(text) && text.length < fullNote.length);
+      assert.match((await card.locator('.game-title').getAttribute('href'))!, /elden-ring-reflection/);
+      await capture(page, `${label}-game-note-two-lines`);
+      await excerpt.click();
+      const dialog = card.locator('dialog[open]');
+      await dialog.waitFor();
+      assert.equal(await dialog.locator('.game-note-body').innerText(), fullNote);
+      await dialog.getByRole('button', { name: '关闭' }).click();
+
+      await page.route(new URL(routes.about, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: about }));
+      await page.route(`${server}/**`, async route => {
+        const path = new URL(route.request().url()).pathname.slice(new URL(server).pathname.length);
+        switch (path) {
+          case '/dist/Artalk.js': return route.fulfill({ path: script });
+          case '/dist/Artalk.css': return route.fulfill({ path: stylesheet });
+          case pluginPath: return route.fulfill({ path: authPlugin });
+          case '/api/v2/conf': return route.fulfill({ json: { frontend_conf: { pluginURLs: [pluginPath], vote: true, emoticons: true, uaBadge: true } } });
+          case '/api/v2/conf/auth/providers': return route.fulfill({ json: { providers, anonymous: true } });
+          case '/api/v2/comments': return route.fulfill({ json: { comments, count: comments.length, roots_count: comments.length,
+            page: { key: routes.about, url: new URL(routes.about, baseURL).href } } });
+          default: throw new Error(`Unexpected Artalk request: ${path}`);
+        }
+      });
+      assert.equal((await page.goto(routes.about))?.status(), 200);
+      const section = page.locator('.artalk-section');
+      const mount = section.locator('#artalk-comments');
+      const login = mount.getByRole('button', { name: '登录', exact: true });
+      await login.waitFor();
+      assert.equal(await mount.locator('.atk-vote-up:visible, .atk-emoticons:visible, .atk-ua:visible').count(), 0);
+      const presets: string[] = JSON.parse((await section.getAttribute('data-avatars'))!);
+      assert.equal(presets.length, 6);
+      assert(presets.every(url => /^\/.*\.webp$/.test(url)));
+      const avatars = mount.locator('.atk-comment .atk-avatar img');
+      await page.waitForFunction(count => {
+        const images = [...document.querySelectorAll<HTMLImageElement>('.atk-comment .atk-avatar img')];
+        return images.length === count && images.every(image => image.complete && image.naturalWidth > 0);
+      }, comments.length);
+      const sources = await avatars.evaluateAll(images => images.map(image => (image as HTMLImageElement).src));
+      const localPresets = new Set(presets.map(url => new URL(url, baseURL).href));
+      assert.equal(sources[0], new URL('/assets/pine.jpg', baseURL).href);
+      assert(localPresets.has(sources[1]));
+      assert.deepEqual(new Set(sources.slice(2)), localPresets);
+      assert.equal((await avatars.first().boundingBox())?.width, 36);
+      await login.scrollIntoViewIfNeeded();
+      await capture(page, `${label}-comments`);
+      await login.click();
+      const auth = page.locator('.atk-auth-plugin-dialog');
+      for (const provider of ['Google', 'GitHub', 'Steam']) await auth.getByText(provider, { exact: true }).waitFor();
+      assert.doesNotMatch(`${await section.innerText()} ${await auth.innerText()}`, /不登录|自动分配|选填|接收回复|小动物/);
+      await capture(page, `${label}-comment-login`);
+      await auth.getByText('跳过验证', { exact: true }).click();
+      await mount.getByPlaceholder('邮箱', { exact: true }).waitFor();
+      await page.context().close();
+    }
+  }
+}
 
 try {
   for (const colorScheme of ['light', 'dark'] as const) {
@@ -96,10 +208,13 @@ try {
     await page.locator('[data-filter="all"]').first().click();
     await page.getByRole('link', { name: /为什么我重新搭了/ }).click();
     await page.locator('.article-meta-row').getByText(/约 \d+ 分钟/).waitFor();
+    await page.locator('.article-meta-row').getByText('折腾', { exact: true }).waitFor();
+    assert.equal(await page.locator('.article-meta-row time').count(), 1);
     assert.deepEqual(await page.locator('.article-header > *').evaluateAll(nodes => nodes.map(node => node.className)),
-      ['article-kicker', 'article-title', 'article-subtitle', 'article-meta-row']);
+      ['article-title', 'article-subtitle', 'article-meta-row']);
     assert(await page.locator('.reading-page .prose').evaluate(node => {
-      return node.clientWidth === 640 && getComputedStyle(node).fontFamily.includes('Zhuque Fangsong')
+      return node.clientWidth === 640 && getComputedStyle(node).fontSize === '19px'
+        && getComputedStyle(node).fontFamily.startsWith('"Newsreader Variable"') && getComputedStyle(node).fontFamily.includes('Zhuque Fangsong')
         && [...document.fonts].some(font => font.family.replace(/['"]/g, '') === 'Zhuque Fangsong' && font.status === 'loaded');
     }));
     assert.equal(await page.locator('.reading-col article > *').count(), 2);
@@ -129,7 +244,7 @@ try {
     await visit(page, routes.games);
     const showcase = page.locator('.goty-showcase').first();
     assert.equal(await showcase.locator('.goty-kicker').innerText(), '年度游戏');
-    assert.equal((await showcase.locator('.goty-cover-box').boundingBox())?.width, 272);
+    assert.equal((await showcase.locator('.goty-cover-box').boundingBox())?.width, 212);
     assert(await showcase.evaluate(node => getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)' && getComputedStyle(node).borderTopWidth === '0px'));
     assert.equal(await page.locator('.game-item .status-dot').count(), 0);
     assert.equal(await page.getByText('在玩', { exact: true }).count(), 0);
@@ -294,6 +409,7 @@ try {
     await mobile.touchscreen.tap(20, 20);
     await gameDialog.waitFor({ state: 'hidden' });
     await visit(mobile, routes.reading);
+    assert.equal(await mobile.locator('.reading-page .prose').evaluate(node => getComputedStyle(node).fontSize), '17px');
     await capture(mobile, `390-${colorScheme}-reading`);
     const contents = mobile.getByRole('dialog', { name: '目录' });
     await mobile.locator('.reading-tools .reading-toc-toggle').click();
@@ -355,6 +471,7 @@ try {
     assert.doesNotMatch(await (await mono.request.get('/sitemap-0.xml')).text(), /\/en\//);
     await mono.context().close();
   }
+  await checkCommentAndGameFixtures();
   assert.deepEqual(errors, [], 'Browser console errors');
   console.log('Public site passed at 1920×1080, 1440×900, and 390×844 in light and dark themes.');
 } finally {

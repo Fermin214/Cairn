@@ -23,7 +23,7 @@
     --font-serif: "Newsreader Variable", "Noto Serif SC Variable", "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
     --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-    --font-reading: "Inter", "Zhuque Fangsong", "Noto Serif SC Variable", "Noto Serif SC", "Songti SC", Georgia, serif;
+    --font-reading: "Newsreader Variable", "Zhuque Fangsong", "Noto Serif SC Variable", "Noto Serif SC", "Songti SC", Georgia, serif;
     --reading-width: 640px;
 
     --text-hero: clamp(2.5rem, 2.2rem + 0.55vw, 2.75rem);
@@ -31,6 +31,7 @@
     --text-section: 22px;
     --text-body: 18px;
     --text-ui: 14.5px;
+    --text-reading: 19px;
 
     --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   }
@@ -962,16 +963,18 @@ a.signal-highlight:hover {
 
 .goty-showcase {
   display: grid;
-  grid-template-columns: 272px minmax(0, 1fr);
-  align-items: center;
-  gap: 48px;
-  padding: 4px 0 46px;
-  margin-bottom: 46px;
+  grid-template-columns: 212px minmax(0, 1fr);
+  align-items: start;
+  gap: 36px;
+  padding: 4px 0 36px;
+  margin-bottom: 36px;
   border-bottom: 1px solid var(--ink-ghost);
   text-align: left;
   width: 100%;
   transition: transform 0.25s var(--ease-out);
 }
+
+.goty-showcase .game-detail { padding-top: 10px; }
 
 .goty-showcase:last-child {
   padding-bottom: 0;
@@ -980,6 +983,7 @@ a.signal-highlight:hover {
 }
 
 .goty-kicker {
+  font-family: var(--font-sans);
   font-size: var(--text-ui);
   color: var(--accent);
   letter-spacing: 0.12em;
@@ -1014,7 +1018,7 @@ a.signal-highlight:hover {
   line-height: 1.75;
   color: var(--ink);
   max-width: 520px;
-  margin-top: 14px;
+  margin-top: 16px;
 }
 
 .game-grid {
@@ -1072,12 +1076,20 @@ a.signal-highlight:hover {
   scroll-margin-top: 132px;
 }
 
-[data-note-ready] .game-note {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+.goty-showcase .game-note {
+  font-family: var(--font-sans);
+  color: var(--ink-muted);
+  max-width: 480px;
+  margin-top: 12px;
+  line-height: 1.78;
+}
+
+game-note-card:not([data-note-ready]) .game-note {
+  max-block-size: 2lh;
   overflow: hidden;
 }
+
+.goty-showcase:not([data-note-ready]) .game-note { max-block-size: 6lh; }
 
 .game-note a[href]:is(:hover, :focus-visible) {
   color: var(--accent);
@@ -1224,7 +1236,6 @@ html:has(.paper-dialog:modal) {
   border-bottom: 1px solid var(--ink-ghost);
 }
 
-.article-kicker,
 .article-meta-row {
   display: flex;
   align-items: center;
@@ -1232,16 +1243,12 @@ html:has(.paper-dialog:modal) {
   font-size: var(--text-ui);
   color: var(--ink-faint);
   flex-wrap: wrap;
-}
-
-.article-kicker {
-  color: var(--accent);
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.article-meta-row {
   margin-top: 16px;
+}
+
+.article-category {
+  color: var(--accent);
+  font-weight: 500;
 }
 
 .article-title {
@@ -1251,7 +1258,6 @@ html:has(.paper-dialog:modal) {
   line-height: 1.28;
   letter-spacing: 0.01em;
   color: var(--ink);
-  text-wrap: balance;
 }
 
 .article-subtitle {
@@ -1295,8 +1301,9 @@ html:has(.paper-dialog:modal) {
 
 .reading-page .prose {
   font-family: var(--font-reading);
-  line-height: 1.86;
-  color: color-mix(in srgb, var(--ink) 86%, var(--bg));
+  font-size: var(--text-reading);
+  line-height: 1.88;
+  color: color-mix(in srgb, var(--ink) 88%, var(--bg));
 }
 
 .reading-page .prose blockquote {
@@ -2304,10 +2311,6 @@ p.missing-media { padding: 12px; text-align: center; }
   .note-img {
     max-width: 100%;
   }
-  .article-title {
-  }
-  .prose {
-  }
 }
 
 @layer base {
@@ -2365,12 +2368,13 @@ button .hero-portrait-wrap { display: block; }
 .about-prose td, .about-prose th { padding: 14px 0; border-bottom: 1px solid var(--ink-ghost); font-size: var(--text-ui); }
 .about-prose td:first-child { width: 164px; padding-right: 16px; font: 12.5px var(--font-mono); color: var(--ink-faint); }
 
-#artalk-comments {
+#artalk-comments, .atk-layer-wrap:has(.atk-auth-plugin-dialog) {
   --at-color-font: var(--ink-secondary);
   --at-color-deep: var(--ink);
   --at-color-grey: var(--ink-faint);
   --at-color-border: var(--ink-ghost);
   --at-color-bg: var(--bg);
+  --at-color-bg-grey: var(--surface);
   --at-color-main: var(--accent);
 }
 #artalk-comments .atk-main-editor { background: transparent; border: 0; border-radius: 0; margin-bottom: 38px; }
@@ -2406,17 +2410,39 @@ button .hero-portrait-wrap { display: block; }
 }
 #artalk-comments .atk-main-editor .atk-send-btn.ready { background: var(--accent); color: var(--bg); }
 #artalk-comments .atk-main-editor .atk-send-btn:hover { opacity: 0.85; }
-#artalk-comments :is(.atk-avatar, .atk-header [name="link"], .atk-list-header, .atk-list-no-comment, .atk-copyright) { display: none; }
+#artalk-comments .atk-main-editor:has(.atk-header[style*="display: none"]):not(:has(.atk-editor-user)) .atk-send-btn {
+  background: transparent; color: var(--accent);
+}
+#artalk-comments .atk-main-editor:has(.atk-header[style*="display: none"]):not(:has(.atk-editor-user)) .atk-send-btn:hover {
+  background: var(--accent-wash);
+}
+#artalk-comments :is(.atk-header [name="link"], .atk-list-header, .atk-list-no-comment, .atk-copyright, .atk-icon-verified) { display: none; }
 #artalk-comments .atk-list-body { min-height: 0; }
 #artalk-comments .atk-comment { padding: 20px 0; }
 #artalk-comments .atk-comment-wrap:not(:last-child) { border-color: var(--ink-ghost); }
 #artalk-comments .atk-comment-wrap:first-child > .atk-comment { padding-top: 4px; }
-#artalk-comments .atk-comment .atk-main { margin-left: 0; }
+#artalk-comments .atk-comment { --comment-avatar-size: 36px; }
+#artalk-comments .atk-comment-children .atk-comment { --comment-avatar-size: 30px; }
+#artalk-comments .atk-comment > .atk-avatar img {
+  display: block; inline-size: var(--comment-avatar-size); block-size: var(--comment-avatar-size);
+  border: 1px solid var(--ink-ghost); border-radius: 50%; object-fit: cover;
+}
+[data-theme="dark"] #artalk-comments .atk-avatar img { filter: brightness(.92); }
+#artalk-comments .atk-comment > .atk-main { margin-left: calc(var(--comment-avatar-size) + 12px); }
 #artalk-comments .atk-comment .atk-nick { font: 500 15px var(--font-serif); color: var(--ink); }
 #artalk-comments .atk-comment .atk-date { margin-left: auto; font: 11.5px var(--font-mono); color: var(--ink-faint); }
 #artalk-comments .atk-comment .atk-content { font-size: var(--text-ui); line-height: 1.78; color: var(--ink-secondary); }
+.atk-layer-wrap .atk-auth-plugin-dialog {
+  max-width: calc(100vw - 32px); font-family: var(--font-sans); border-radius: var(--radius-lg);
+}
+.atk-layer-wrap .atk-auth-plugin-dialog .atk-auth-dialog-title { font-size: var(--text-section); }
+.atk-layer-wrap .atk-auth-plugin-dialog .atk-methods-page .atk-method-item { border: 0; border-radius: var(--radius-sm); }
+.atk-layer-wrap .atk-auth-plugin-dialog .atk-methods-page .atk-method-item:hover { background: var(--accent-wash); }
+.atk-layer-wrap .atk-auth-plugin-dialog .atk-methods-page .atk-method-icon { width: 24px; height: 24px; }
+.atk-layer-wrap .atk-auth-plugin-dialog .atk-methods-page .atk-method-text { font-size: var(--text-ui); }
 
 @media (max-width: 640px) {
+  @layer base { :root { --text-reading: 17px; } }
   html[lang="en"] .nav-group { flex-wrap: wrap; }
   html[lang="en"] .nav-link { padding-inline: 1px; }
   html[lang="en"] .tool-btn { min-width: 32px; }

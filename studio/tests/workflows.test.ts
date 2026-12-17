@@ -392,6 +392,53 @@ it('publishes a fixed public input, retains local R2 files, and confirms changes
     .rejects.toMatchObject({ code: 'publish_changed', plan: { verification: { state: 'replace' } } });
 });
 
+it('counts an R2 upload as a pending change and clears it after publication', async () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: '' } }));
+  const library = new MediaLibrary(store, false);
+  const media = (await library.prepareImage(readFileSync(join(exampleContentDirectory, 'assets/pine.jpg'))))();
+  store.save('site', 'index', { data: { ...store.site(), avatarMediaId: media.key } });
+  const r2 = new S3Client({ region: 'auto' });
+  const send = vi.spyOn(r2, 'send').mockResolvedValue(undefined);
+  const cloud = new CloudflareClient();
+  const inspect = vi.spyOn(cloud, 'inspectWorker').mockResolvedValue(undefined);
+  vi.spyOn(cloud, 'getSubdomain').mockResolvedValue('fixture');
+  vi.spyOn(cloud, 'deployStaticAssets').mockImplementation(async (_account, _worker, _files, confirm) => {
+    await confirm();
+    inspect.mockResolvedValue({ createdOn: undefined, version });
+    return version;
+  });
+  const receive = vi.fn();
+  async function publish() {
+    const plan = await preparePublish(store, target, cloud);
+    assertVerification(plan.verification);
+    await executePublish(library, { ...target, expectedDigest: plan.contentDigest,
+      expectedConfirmation: plan.verification.confirmation, confirmOverwrite: false }, cloud, receive, () => r2, async (_source, dist) => {
+      mkdirSync(dist);
+    }, async () => new Response());
+  }
+  function assertVerification(verification: Awaited<ReturnType<typeof preparePublish>>['verification']): asserts verification is { state: 'new' | 'update'; confirmation: string } {
+    if (verification?.state !== 'new' && verification?.state !== 'update') throw new Error('Expected a publishable target');
+  }
+  const summary = () => overview(new ContentStore(root), 'test', false, false).mediaSummary;
+  await publish();
+  expect(planPublish(store).changes).toEqual([]);
+  saveSettings(root, { r2: { accountId: 'r2', bucket: 'r2', publicBaseUrl: 'https://cdn.example', accessKeyId: 'key', secretAccessKey: 'secret' } });
+  expect(planPublish(store)).toMatchObject({ r2PendingMediaIds: [media.key], changes: [{ key: `media/${media.key}`, action: 'update' }] });
+  expect(summary()).toMatchObject({ r2Pending: 1, r2Published: 0 });
+  await publish();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(receive).toHaveBeenCalledWith(expect.objectContaining({ stage: 'uploading', message: '正在同步媒体 1 / 1' }));
+  expect(planPublish(store)).toMatchObject({ changes: [], r2PendingMediaIds: [] });
+  expect(summary()).toMatchObject({ r2Pending: 0, r2Published: 1 });
+  const replacement = await library.prepareImage(readFileSync(join(exampleContentDirectory, 'assets/outer-wilds.jpg')));
+  const other = replacement().data;
+  writeFileSync(store.path(`assets/${media.data.file}`), readFileSync(store.path(`assets/${other.file}`)));
+  expect(planPublish(store).r2PendingMediaIds).toEqual([media.key]);
+  expect(summary()).toMatchObject({ r2Pending: 1, r2Published: 0 });
+  await publish();
+  expect(planPublish(store)).toMatchObject({ changes: [], r2PendingMediaIds: [] });
+});
+
 it('holds the publication lock through R2 deletion and metadata cleanup', async () => {
   const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: '' } }));
   let completeDeletion!: (value: undefined) => void;

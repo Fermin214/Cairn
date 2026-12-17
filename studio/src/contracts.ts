@@ -1,7 +1,7 @@
 import type { Album, Article, Game, Locale, Media, Note, NowItem, Site } from '@cairn/shared';
 import type { Collection } from '@cairn/shared';
 import type { siteSchema } from '@cairn/shared/schemas';
-import type { z } from 'zod';
+import { z } from 'zod';
 
 export interface ContentData {
   articles: Article;
@@ -48,14 +48,27 @@ export interface WorkspaceEvent {
   at: number;
 }
 
-export interface LocalSettings {
-  obsidianDirectory?: string;
-  r2?: { enabled: boolean; accountId: string; bucket: string; accessKeyId: string; secretAccessKey: string; publicBaseUrl: string };
-  moerise?: { enabled: boolean; baseUrl: string; token: string; tag: string };
-  translation?: { enabled: boolean; baseUrl: string; apiKey: string; model: string };
-  umamiToken?: string;
-  dashboards?: { artalk?: string; umami?: string; r2?: string };
-}
+const url = z.string().trim().pipe(z.url({ protocol: /^https?$/ }));
+const text = z.string().trim().min(1);
+const field = z.string().trim().default('');
+const r2Fields = z.object({ accountId: field, bucket: field, accessKeyId: field, secretAccessKey: field, publicBaseUrl: field });
+const translationFields = z.object({ baseUrl: field, apiKey: field, model: field });
+export const r2Connection = r2Fields.extend({ accountId: text, bucket: text, accessKeyId: text, secretAccessKey: text, publicBaseUrl: url });
+export const translationConnection = translationFields.extend({ baseUrl: url, model: text });
+
+export const settingsSchema = z.object({
+  obsidianDirectory: text.optional(),
+  r2: r2Fields.extend({ enabled: z.boolean().default(true) })
+    .refine(value => !value.enabled || r2Connection.safeParse(value).success, '启用 R2 时须填写账户、存储桶、密钥和公开媒体域名').optional(),
+  moerise: z.object({ enabled: z.boolean(), baseUrl: z.union([url, z.literal('')]), token: z.string().trim(), tag: z.string().trim().default('公开') })
+    .refine(value => !value.enabled || (value.baseUrl && value.token), '启用 Moerise 时须填写服务地址和令牌').optional(),
+  translation: translationFields.extend({ enabled: z.boolean().default(true) })
+    .refine(value => !value.enabled || translationConnection.safeParse(value).success, '启用翻译服务时须填写接口地址和模型').optional(),
+  umamiToken: text.optional(),
+  dashboards: z.object({ artalk: url.optional(), umami: url.optional(), r2: url.optional() }).optional(),
+});
+
+export type LocalSettings = z.infer<typeof settingsSchema>;
 
 export interface PendingChange { kind: Kind | 'file'; key: string; label: string; deleted?: boolean }
 export interface RecentEdit {
@@ -109,6 +122,7 @@ export interface PublicationPlan {
   defaultUrl: boolean;
   contentDigest: string;
   changes: PublishChange[];
+  r2PendingMediaIds: string[];
   issues: string[];
   verification?: PublishVerification;
 }

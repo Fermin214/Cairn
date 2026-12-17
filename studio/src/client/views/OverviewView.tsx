@@ -106,8 +106,8 @@ export function OverviewView() {
 
   return <>
     <Header title="概览" actions={<>
-      {live?.url && <a className="button" href={live.url} target="_blank" rel="noreferrer">访问线上站</a>}
-      {!overview?.usingExampleContent && <Button primary disabled={!overview} onClick={() => setPublicationOpen(true)}>发布</Button>}
+      {live?.url && <a className="button text-button" href={live.url} target="_blank" rel="noreferrer">访问线上站</a>}
+      {!overview?.usingExampleContent && <Button primary={!live || pending.length > 0 || issues.length > 0} disabled={!overview} onClick={() => setPublicationOpen(true)}>发布</Button>}
     </>} />
     <div className="overview">
       {overview?.usingExampleContent && showSetup && <section className="workspace-intro split">
@@ -158,7 +158,7 @@ export function OverviewView() {
       {!!issues.length && <div className="paper-section health-issues" role="status"><h2>发布前需修正</h2>
         <ul>{issues.map((issue, i) => <li key={i}>{issue}</li>)}</ul></div>}
 
-      {pending.length > 0 && <section className="paper-section">
+      {!publishRunning && pending.length > 0 && <section className="paper-section">
         <div className="section-head"><h2>待发布变更</h2></div>
         {works.length > 0 && <ul className="rows pending-list">{works.map(pendingRow)}</ul>}
         {media.length > 0 && <details className="pending-media"><summary>媒体库 <span className="meta">{media.length} 项变更</span></summary>
@@ -181,17 +181,18 @@ export function OverviewView() {
             <div><strong>Umami 统计</strong><div className="meta">{pulse?.umami ?
               `近 7 天 · ${pulse.umami.visitors} 访客 · ${pulse.umami.views} 浏览`
               : services.umamiMode === 'cloud' ? 'Umami Cloud' : '自建 Umami'}</div></div>
-            <a className="button" href={services.umamiUrl} target="_blank" rel="noreferrer">面板</a>
+            <a className="button text-button" href={services.umamiUrl} target="_blank" rel="noreferrer">面板</a>
           </li>}
           {services.artalkUrl && <li className="overview-row">
             <div className="split"><div><strong>Artalk 评论</strong><div className="meta">{services.artalkSite}</div></div>
-              <a className="button" href={services.artalkUrl} target="_blank" rel="noreferrer">后台</a></div>
+              <a className="button text-button" href={services.artalkUrl} target="_blank" rel="noreferrer">后台</a></div>
             {!!pulse?.comments?.length && <ul className="rows pulse-comments">{pulse.comments.map(({ nick, date, excerpt }, index) =>
               <li key={index}><div className="split meta"><span>{nick}</span><time>{date.slice(0, 10)}</time></div><p>{excerpt}</p></li>)}</ul>}
           </li>}
           {services.r2DashboardUrl && <li className="split overview-row">
-            <div><strong>Cloudflare R2</strong><div className="meta">{services.r2Bucket} · 已托管 {overview.mediaSummary.r2Published} 项 · 待上传 {overview.mediaSummary.r2Pending} 项</div></div>
-            <a className="button" href={services.r2DashboardUrl} target="_blank" rel="noreferrer">控制台</a>
+            <div><strong>Cloudflare R2</strong><div className="meta">{services.r2Bucket} · 已托管 {overview.mediaSummary.r2Published} 项
+              {overview.mediaSummary.r2Pending > 0 && ` · 待上传 ${overview.mediaSummary.r2Pending} 项`}</div></div>
+            <a className="button text-button" href={services.r2DashboardUrl} target="_blank" rel="noreferrer">控制台</a>
           </li>}
         </ul>
       </section>}

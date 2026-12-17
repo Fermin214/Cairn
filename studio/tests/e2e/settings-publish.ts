@@ -102,8 +102,13 @@ export function settingsPublish(browser: Browser) {
     await capture(page, '1440-structure');
     await view(page, 'settings');
     const service = (title: string) => page.locator('.service-section').filter({ has: page.locator('summary').getByText(title, { exact: true }) });
+    const applyService = (section: ReturnType<typeof service>, enabled: boolean) => Promise.all([
+      page.waitForResponse(response => response.url().endsWith('/api/settings/service') && response.request().method() === 'PATCH' && response.ok()),
+      field(section, '启用此服务').setChecked(enabled),
+    ]);
     const titles = ['Artalk 评论', 'Umami 访问统计', 'Cloudflare R2 媒体存储', 'Moerise 导入', '英文翻译服务'];
     for (const title of titles) {
+      await service(title).locator('summary').getByText('配置', { exact: true }).waitFor();
       await service(title).locator('summary').click();
       assert(await button(service(title), '保存').isDisabled());
       await field(service(title), '启用此服务').check();
@@ -116,6 +121,8 @@ export function settingsPublish(browser: Browser) {
     await field(page, '翻译接口地址').fill('http://127.0.0.1:3000/v1');
     await field(page, '模型名称').fill(' fixture-model ');
     await field(page, 'Umami 访问令牌').fill(' fixture-umami ');
+    assert.equal(await field(page, '账户标识').inputValue(), '0123456789abcdef'.repeat(2));
+    assert.equal(await field(page, 'R2 控制台地址').count(), 0);
     await field(page, '账户标识').fill('fixture');
     await field(page, '存储桶').fill('fixture-bucket');
     await field(page, '访问密钥标识').fill('fixture-id');
@@ -146,22 +153,27 @@ export function settingsPublish(browser: Browser) {
     await translationTest.click();
     await translation.getByText('连接成功', { exact: true }).waitFor();
     assert.equal(await field(page, 'Umami 访问令牌').inputValue(), 'fixture-umami');
-    await field(analytics, '启用此服务').uncheck();
-    assert.equal(await analytics.locator('[role="status"]').count(), 0);
-    await button(analytics, '保存').click();
-    await analytics.getByText('已停用', { exact: true }).waitFor();
+    await analytics.locator('summary').click();
+    await analytics.locator('summary').getByText('管理', { exact: true }).waitFor();
+    await analytics.locator('summary').click();
+    await applyService(analytics, false);
+    await analytics.locator('summary').click();
+    await analytics.locator('summary').getByText('配置', { exact: true }).waitFor();
+    await analytics.locator('summary').click();
     assert.equal(await field(analytics, 'Umami 访问令牌').inputValue(), 'fixture-umami');
     assert.equal(await field(analytics, '网站标识').inputValue(), 'd84237be-37cb-4095-a4bc-fdde3350193f');
     await button(page, '测试 Umami连接').click();
     await analytics.getByText('连接成功', { exact: true }).waitFor();
-    await field(analytics, '启用此服务').check();
-    await button(analytics, '保存').click();
-    await analytics.getByText('已启用', { exact: true }).waitFor();
+    await applyService(analytics, true);
+    await analytics.locator('summary').click();
+    await analytics.locator('summary').getByText('管理', { exact: true }).waitFor();
     const r2 = service('Cloudflare R2 媒体存储');
-    await field(r2, '启用此服务').uncheck();
-    await button(r2, '保存').click();
-    await r2.getByText('已停用', { exact: true }).waitFor();
+    await applyService(r2, false);
+    await r2.locator('summary').click();
+    await r2.locator('summary').getByText('配置', { exact: true }).waitFor();
+    await r2.locator('summary').click();
     assert.equal(await field(r2, '访问密钥').inputValue(), 'fixture-key');
+    assert.equal(await field(r2, '账户标识').inputValue(), 'fixture');
     await nav.getByRole('link', { name: '相册', exact: true }).click();
     await button(page, '媒体库').click();
     assert.equal(await button(page, '清理 R2').count(), 0);
@@ -375,6 +387,9 @@ export function settingsPublish(browser: Browser) {
     await view(mobile, 'overview');
     const unchanged = await publishDialog(mobile);
     assert.equal(await unchanged.getByText('项目页', { exact: true }).count(), 0);
+    const republish = button(unchanged, '重新发布');
+    await republish.click({ trial: true });
+    assert.equal(await unchanged.locator('button.primary').count(), 0);
     await button(unchanged, '关闭').click();
     await view(mobile, 'projects');
     const projectBody = field(mobile, '正文');

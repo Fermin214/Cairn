@@ -188,7 +188,7 @@ function MediaView({ media }: { media?: MediaListEntry[] }) {
 
   return <>
     <div className="split list-bar media-filters">{hasVideo && <Tabs items={mediaFilters} label="筛选媒体" value={filter} onChange={setFilter} />}
-      <div className="actions">{!!workingMedia?.length && <Check label={`未使用 ${unused.size}`} value={unusedOnly} onChange={setUnusedOnly} />}
+      <div className="actions">{(unused.size > 0 || unusedOnly) && <Check label={`未使用 ${unused.size}`} value={unusedOnly} onChange={setUnusedOnly} />}
         {unusedOnly && <Button disabled={!filtered?.length} onClick={() => setSelection(filtered?.map(item => item.key) ?? [])}>全选未使用</Button>}
         {!!selection.length && <Button onClick={() => remove(selection)}>从本机移除 {selection.length} 项</Button>}
         {overview?.r2 && <Button className="text-button" onClick={() => setRemote(true)}>清理 R2</Button>}

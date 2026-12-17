@@ -45,6 +45,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: var(--text-ui)
 h1 { font-size: var(--text-page); }
 h2 { font-size: var(--text-section); }
 h3 { font-size: var(--text-body); }
+strong { font-weight: 600; }
 :where(a) { color: inherit; }
 :where(button, input, select, textarea) { font: inherit; color: inherit; }
 :where(button, summary, input[type="checkbox"], select) { cursor: pointer; }
@@ -117,25 +118,25 @@ input[type="checkbox"] { inline-size: 16px; block-size: 16px; flex: none; accent
 .row-with-image { min-width: 0; gap: 14px; }
 
 .button {
-  min-height: 36px;
-  padding: 6px 12px;
+  min-height: 30px;
+  padding: 4px 11px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: var(--radius-sm);
-  background: var(--bg);
+  background: var(--surface);
   text-decoration: none;
-  color: var(--ink);
+  color: var(--ink-secondary);
   white-space: nowrap;
 }
+.button.primary { min-height: 32px; padding: 5px 13px; background: var(--accent); color: var(--bg); font-weight: 500; }
+.text-button, .icon-button { min-height: 28px; padding: 2px 6px; border-radius: var(--radius-sm); background: transparent; color: var(--accent); }
+.button.icon-button { min-height: 30px; min-inline-size: 30px; color: var(--ink-secondary); }
 .button:hover:not(:disabled), .icon-button[aria-pressed="true"] { color: var(--accent); background: var(--accent-wash); }
-.button.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); }
 .button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 86%, var(--ink)); color: var(--bg); }
 .button:disabled { opacity: .53; }
-.button.icon-button { min-inline-size: 36px; padding-inline: 6px; }
-.text-button { color: var(--accent); border-color: transparent; background: transparent; }
 .back { padding-inline: 0; margin-bottom: 5px; }
 .back:hover:not(:disabled) { text-decoration: underline; }
 .meta { color: var(--ink-faint); font-variant-numeric: tabular-nums; }
@@ -157,7 +158,6 @@ input[type="checkbox"] { inline-size: 16px; block-size: 16px; flex: none; accent
 .overview-counts a:is(:hover, :focus-visible) :is(strong, .meta) { color: inherit; }
 .recent-link:hover { color: var(--accent); text-decoration: underline; }
 .overview-row { padding-block: 10px; }
-.overview-row strong { font-weight: 500; }
 .recent-link .row-meta { flex: none; }
 .paper-section { border-top: 1px solid var(--ink-ghost); padding: 20px 0 0; }
 .page-head + .paper-section { border-top: 0; padding-top: 0; }
@@ -189,7 +189,7 @@ input[type="checkbox"] { inline-size: 16px; block-size: 16px; flex: none; accent
 .content-rows { border-top: 0; }
 .content-row { border: 0; background: transparent; padding: 16px 0; text-align: left; width: 100%; }
 .content-row:hover strong, .content-row:hover .note-row { color: var(--accent); }
-.content-row strong, .album-card strong { display: block; font: 500 var(--text-body)/1.4 var(--font-serif); }
+.content-row strong, .album-card strong { display: block; font: 600 var(--text-body)/1.4 var(--font-sans); }
 .row-summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 4px; }
 .row-meta { display: flex; gap: 14px; flex-wrap: wrap; justify-content: flex-end; white-space: nowrap; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
 .row-meta > .row-category { flex: 0 1 auto; white-space: normal; overflow-wrap: anywhere; }
@@ -292,7 +292,8 @@ dialog::backdrop { background: color-mix(in srgb, #181E1A 32%, transparent); ove
   @keyframes backdrop-in { from { opacity: 0; } }
 }
 .modal-head { display: flex; align-items: start; justify-content: space-between; gap: 12px; margin-bottom: 15px; }
-.modal-head h1 { font-size: var(--text-section); padding-block: 3px; }
+.modal-head h1 { font-family: var(--font-sans); font-size: var(--text-section); padding-block: 3px; }
+.settings-stack h2, .overview h2, .modal h2 { font-family: var(--font-sans); }
 .modal-head .actions { flex-wrap: nowrap; }
 .modal-head .icon-button { background: transparent; }
 .modal-actions { margin-top: 14px; }
@@ -349,6 +350,8 @@ dialog .toast { position: sticky; margin-top: 12px; inset: auto 0 0; max-width: 
 }
 @media (pointer: coarse) {
   .button, .tabs button, .nav-item, .field > :is(input, select), .article-search input { min-height: 44px; }
+  .button:is(.primary, .icon-button), .intro-format .text-button { min-height: 44px; }
+  .button.icon-button { min-inline-size: 44px; }
 }
 
 .nav-item[data-disabled] { color: var(--ink-faint); }
@@ -370,8 +373,8 @@ dialog .toast { position: sticky; margin-top: 12px; inset: auto 0 0; max-width: 
 
 .quick-composer { margin-block-end: 24px; }
 .quick-composer .form-stack { gap: 9px; }
-.quick-composer .composer-text { border: 0; border-block-end: 1px solid var(--border); border-radius: var(--radius-xs) var(--radius-xs) 0 0;
-  background: var(--sidebar); resize: none; field-sizing: content; min-block-size: 4em; min-width: 0; width: 100%; padding: 8px 9px; font-size: var(--text-body); }
+.quick-composer .composer-text { border: 0; border-block-end: 1px solid var(--ink-ghost); border-radius: 0;
+  background: transparent; resize: none; field-sizing: content; min-block-size: 4em; min-width: 0; width: 100%; padding: 8px 0; font-size: var(--text-body); }
 .quick-composer .composer-text:focus { outline: none; border-block-end-color: var(--accent); }
 .quick-composer .form-stack > .text-button { justify-self: start; }
 .composer-bar, .composer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -497,6 +500,9 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .date-navigation { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
 .date-heading { display: inline-flex; align-items: center; gap: 2px; }
 .date-switch.button { color: var(--ink); padding: 4px 8px; min-block-size: 32px; font-weight: 500; }
+@media (pointer: coarse) {
+  .date-switch.button { min-block-size: 44px; }
+}
 .date-switch.button[aria-pressed="true"] { color: var(--accent); background: var(--accent-wash); }
 .date-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; }
 .date-days > span { padding-block: 4px; }
@@ -515,12 +521,12 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .link-group + .link-group { margin-block-start: 5px; }
 .social-edit-row[data-custom] { grid-template-columns: auto minmax(110px, .8fr) minmax(0, 1fr) minmax(0, 2fr) auto; }
 .platform-icon { align-self: center; color: var(--ink-muted); }
-.service-section + .service-section { border-top: 1px solid var(--ink-ghost); }
-.service-head { display: flex; align-items: center; gap: 8px 16px; min-height: 44px; cursor: pointer; list-style: none; }
-.service-head::-webkit-details-marker { display: none; }
-.service-expand, .service-collapse { margin-inline-start: auto; color: var(--accent); white-space: nowrap; }
+.service-section > .service-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
+.service-head::before { content: none; }
+.service-head .text-button { display: inline-flex; align-items: center; white-space: nowrap; }
+.service-head:is(:hover, :focus-visible) .text-button { background: var(--accent-wash); }
 .service-section:not([open]) .service-collapse, .service-section[open] .service-expand { display: none; }
-.service-fields { padding-block: 8px 16px; }
+.service-fields { padding: 8px 12px 16px; }
 .service-actions .button { white-space: nowrap; }
 .service-actions .meta { white-space: pre-wrap; }
 .setting-checks { gap: 8px 24px; }
@@ -528,7 +534,6 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .workspace-paths h2 { font: 500 var(--text-ui)/1.65 var(--font-sans); }
 .path-item { display: flex; align-items: baseline; gap: 8px; min-inline-size: 0; }
 .path-name { max-inline-size: 180px; overflow-wrap: anywhere; }
-.path-item .button { min-block-size: 32px; }
 .directory-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
 .directory-field .button { min-block-size: 39px; }
 @media (max-width: 520px) {

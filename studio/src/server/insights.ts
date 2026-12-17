@@ -4,7 +4,7 @@ import { artalkBaseUrl, artalkEnabled, countWords, siteSchema, umamiEnabled } fr
 import type { Site } from '@cairn/shared';
 import type { Entry, LocalSettings, Pulse } from '../contracts.ts';
 import { fetchJson, StudioError } from './fs-utils.ts';
-import { r2Connection, translationConnection } from './local-settings.ts';
+import { r2Connection, translationConnection } from '../contracts.ts';
 import { r2Client } from './media.ts';
 import { markdownBody } from './store.ts';
 

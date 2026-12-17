@@ -25,3 +25,4 @@ description: 用户要用 Cairn 建个人网站、编辑站点内容与外观、
 
 - `publish plan` 默认返回紧凑摘要并保留全部异常，`--full` 查看全部明细。DSH 用 `publish-plan`，传 `full: true` 查看明细。
 - 由作者在概览确认发布，或在交互终端用 `publish login` 授权、`publish run` 核对并确认。先用默认 `workers.dev` 网址发布，随后到 Cloudflare 的 Worker 绑定自有域名，再填入「站点公开网址（选填）」并重新发布。域名绑定与访问核对见[部署指南](../../docs/DEPLOYMENT.md)。
+- 配置 Cloudflare R2 时，可用内置 `npm exec -- cf ...` 创建存储桶、绑定自定义域名，再填入工作台的 R2 配置。默认 `cairn` 授权仅用于 Workers 发布，不要扩大权限；建桶和绑域名另用有相应权限的 `cf` 登录，该管理授权与 Cairn 上传媒体所用的 R2 S3 访问密钥独立。

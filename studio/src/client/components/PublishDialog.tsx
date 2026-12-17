@@ -28,6 +28,7 @@ export function PublishDialog({ close }: { close(): void }) {
   const verification = plan?.verification;
   const verified = verification && verification.state !== 'unavailable';
   const overwrite = verification?.state === 'replace';
+  const republish = plan?.last && !plan.changes.length && !overwrite;
   const displayedTarget = plan?.target ?? initialTarget;
   const accountName = (accounts ?? cachedAccounts).find(item => item.id === displayedTarget?.accountId)?.name;
 
@@ -190,7 +191,7 @@ export function PublishDialog({ close }: { close(): void }) {
         {checking && <p className="meta" role="status">正在检查线上状态…</p>}
         <div className="actions modal-actions">
           {checking ? <Button primary disabled>正在检查…</Button>
-            : verified ? <Button primary disabled={busy || !plan?.contentDigest || (overwrite && !confirmed)} onClick={publish}>确认发布</Button>
+            : verified ? <Button primary={!republish} disabled={busy || !plan?.contentDigest || (overwrite && !confirmed)} onClick={publish}>{republish ? '重新发布' : '确认发布'}</Button>
             : displayedTarget && (verification?.state === 'unavailable' || error) && <Button disabled={busy} onClick={() => void task(async () => {
               if (await flushEdits()) await checkTarget({ accountId: displayedTarget.accountId, worker: displayedTarget.worker });
             })}>重试检查</Button>}
