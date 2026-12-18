@@ -146,13 +146,17 @@ export function notesGames(browser: Browser) {
     await field(page, '动态内容').waitFor();
     assert.equal(await field(page, '动态内容').innerText(), '把今天的星光收好。');
     await page.locator('.composer-thumb img').waitFor();
+    const draftImage = await page.locator('.composer-thumb img').getAttribute('src');
     await view(page, 'games');
+    await button(page, '新增游戏').waitFor();
     await view(page, 'notes');
     await field(page, '动态内容').waitFor();
     assert.equal(await field(page, '动态内容').innerText(), '把今天的星光收好。');
+    assert.equal(await page.locator('.composer-thumb img').getAttribute('src'), draftImage);
     await page.reload();
     await field(page, '动态内容').waitFor();
     assert.equal(await field(page, '动态内容').innerText(), '把今天的星光收好。');
+    assert.equal(await page.locator('.composer-thumb img').getAttribute('src'), draftImage);
     await button(page, '编辑配图 1 说明').click();
     await field(page, '配图说明').fill('星光');
     assert.equal(await page.getByRole('dialog', { name: '从媒体库选择' }).count(), 0);
@@ -200,7 +204,7 @@ export function notesGames(browser: Browser) {
     await button(page, '撤销').click();
     await page.getByText(`${notesBefore + 1} 条`, { exact: true }).waitFor();
     assert.equal(noteDeletions.length, 2);
-    await page.waitForFunction(() => !document.querySelector('[contenteditable][aria-label="动态内容"]')?.textContent);
+    await page.waitForFunction(() => document.querySelector('[contenteditable][aria-label="动态内容"]')?.textContent === '');
     assert.equal(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('cairn:note-draft:'))), false);
     const savedNote = store.list('notes').find(({ data }) => data.text.zh === '把今天的星光收好。');
     assert.equal(savedNote?.data.status, 'published');
