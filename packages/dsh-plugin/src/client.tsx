@@ -65,11 +65,11 @@ function CairnHeaderButton({ open }: { open: () => void }) {
   return <Tooltip label="打开 Cairn 工作台" side="bottom" delayMs={500}>
     <Button size="sm" variant="ghost" data-cairn-header aria-label="打开 Cairn 工作台" onClick={open}
       style={{ flexShrink: 0, width: 28, minWidth: 28, height: 28, padding: 0 }}>
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2"
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25"
         strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M6 4.4C5.8 3.4 7 2.6 8.2 2.6S10.4 3.5 10.2 4.4Q8.2 5.4 6 4.4Z" />
-        <path d="M3.9 8.1C3 7 5.9 6.2 8 6.2S12.6 7 12 8.1Q8 9.2 3.9 8.1Z" />
-        <path d="M2.6 12.4C2.6 11.1 5.3 10.3 8 10.3S13.4 11.1 13.4 12.4Q13.4 13.4 8 13.4T2.6 12.4Z" />
+        <path d="M2 12.25L6.25 5.25L9.5 10.25L11.5 7.5L14 12.25" />
+        <path d="M2 12.25H14" />
+        <circle cx="11.25" cy="4.25" r="0.9" fill="currentColor" stroke="none" />
       </svg>
     </Button>
   </Tooltip>;

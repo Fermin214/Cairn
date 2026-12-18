@@ -290,9 +290,9 @@ try {
       ['article-title', 'article-subtitle', 'article-meta-row']);
     assert(await page.locator('.reading-page .prose').evaluate(async node => {
       await document.fonts.ready;
-      const { fontSize, fontFamily } = getComputedStyle(node);
+      const { fontSize, fontFamily, fontWeight } = getComputedStyle(node);
       const fonts = [...document.fonts];
-      return node.clientWidth === 640 && fontSize === '17.5px'
+      return node.clientWidth === 640 && fontSize === '17.5px' && fontWeight === '530'
         && fontFamily.includes('Newsreader Variable') && fontFamily.includes('Noto Serif SC Variable') && !fontFamily.includes('Zhuque Fangsong')
         && fonts.some(font => font.family.includes('Inter') && font.status === 'loaded')
         && fonts.some(font => font.family.includes('Noto Serif SC Variable') && font.status === 'loaded')
@@ -300,7 +300,7 @@ try {
     }));
     assert(await page.locator('.article-title').evaluate(node => {
       const { fontSize, fontWeight } = getComputedStyle(node);
-      return fontSize === '30px' && fontWeight === '580';
+      return fontSize === '30px' && fontWeight === '640';
     }));
     assert.equal(await page.locator('.reading-col article > *').count(), 2);
     await page.locator('.side-toc').hover();
@@ -526,8 +526,8 @@ try {
     assert.equal(await articleTitle.evaluate(node => getComputedStyle(node).fontWeight), '600');
     assert(await mobile.locator('.reading-page .prose').evaluate(async node => {
       await document.fonts.ready;
-      const { fontSize, fontFamily } = getComputedStyle(node);
-      return fontSize === '17px' && fontFamily.includes('Newsreader Variable') && fontFamily.includes('Noto Serif SC Variable')
+      const { fontSize, fontFamily, fontWeight } = getComputedStyle(node);
+      return fontSize === '17px' && fontWeight === '450' && fontFamily.includes('Newsreader Variable') && fontFamily.includes('Noto Serif SC Variable')
         && [...document.fonts].some(font => font.family.includes('Noto Serif SC Variable') && font.status === 'loaded');
     }));
     await capture(mobile, `390-${colorScheme}-reading`);

@@ -159,7 +159,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
       const { entry, contentDirectory, node } = target;
       const child = spawn(node, [entry, 'serve', '--dir', contentDirectory], {
         windowsHide: true,
-        detached: true,
+        detached: process.platform !== 'win32',
         stdio: 'ignore',
         env: { ...process.env, CAIRN_SERVICE_OWNER: 'plugin' },
       });

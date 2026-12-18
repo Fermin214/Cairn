@@ -36,9 +36,10 @@
     --text-technical: 11.5px;
     --hero-weight: 460;
     --hero-tracking: 0.02em;
-    --article-title-weight: 580;
+    --article-title-weight: 640;
+    --prose-heading-weight: 620;
     --article-title-tracking: 0.01em;
-    --reading-weight: 450;
+    --reading-weight: 530;
     --reading-line-height: 1.9;
 
     --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
@@ -1359,7 +1360,7 @@ html:has(.paper-dialog:modal) {
 .prose h2 {
   font-family: var(--font-content);
   font-size: var(--text-section);
-  font-weight: 580;
+  font-weight: var(--prose-heading-weight);
   color: var(--ink);
   margin: 46px 0 18px;
   scroll-margin-top: 84px;
@@ -2266,7 +2267,9 @@ p.missing-media { padding: 12px; text-align: center; }
     :root {
       --text-article-title: 25px;
       --article-title-weight: 600;
+      --prose-heading-weight: 580;
       --text-reading: 17px;
+      --reading-weight: 450;
     }
   }
   :root {
