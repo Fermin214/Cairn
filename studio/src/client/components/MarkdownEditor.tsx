@@ -11,11 +11,12 @@ import { NodeSelection, Plugin } from '@milkdown/kit/prose/state';
 import type { EditorState } from '@milkdown/kit/prose/state';
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view';
 import { $prose } from '@milkdown/kit/utils';
-import { bundleMediaPath, mediaReferenceFile, missingImageName, splitMarkdown, videoFilePath } from '@cairn/shared/markdown';
+import { bundleMediaPath, mediaReferenceFile, missingImageName, parseMediaAlt, splitMarkdown, videoFilePath } from '@cairn/shared/markdown';
+import { localize } from '@cairn/shared';
 import type { Media } from '@cairn/shared';
 import type { MediaImportResult } from '../../contracts.ts';
 import { assetUrl, importMedia, importSingleMedia, mediaImportMessage } from '../api.ts';
-import { useStudio } from '../context.ts';
+import { useEntries, useStudio } from '../context.ts';
 import { EditorToolbar, slashMenu } from './EditorFormat.tsx';
 import { imageFiles, mediaFiles } from './MediaPickerModal.tsx';
 
@@ -49,7 +50,8 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
   const instance = useRef<Crepe>(null);
   const context = useRef<Ctx>(null);
   const [format, setFormat] = useState<string[]>([]);
-  const { notify, refresh } = useStudio();
+  const { notify, refresh, bilingual } = useStudio();
+  const games = useEntries('games')?.filter(({ data }) => localize(data.title, english ? 'en' : 'zh').trim());
   const { frontmatter, markdownText } = splitMarkdown(value);
   const latest = useRef({ onChange, notify, refresh, frontmatter, pickMedia, trackUpload });
   const source = useRef(markdownText);
@@ -120,6 +122,34 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
     });
     crepe.editor.use(slashMenu(pick, mediaLabel));
     crepe.editor.config(ctx => {
+      ctx.update(imageBlockSchema.key, previous => schemaCtx => {
+        const schema = previous(schemaCtx);
+        return {
+          ...schema,
+          attrs: { ...schema.attrs, width: { default: null, validate: 'number|null' } },
+          parseMarkdown: {
+            ...schema.parseMarkdown,
+            runner(state, node, type) {
+              const { alt, width, ratio } = parseMediaAlt(String(node.alt ?? ''));
+              state.addNode(type, { src: node.url, caption: node.title ?? '', alt: alt || (ratio ? null : ''), width: width ?? null, ratio: ratio ?? 1 });
+            },
+          },
+          toMarkdown: {
+            ...schema.toMarkdown,
+            runner(state, node) {
+              if (!node.attrs.width) {
+                schema.toMarkdown.runner(state, node);
+                return;
+              }
+              state.openNode('paragraph');
+              state.addNode('image', undefined, undefined, {
+                url: node.attrs.src, title: node.attrs.caption, alt: `${node.attrs.alt ?? ''}|${node.attrs.width}`,
+              });
+              state.closeNode();
+            },
+          },
+        };
+      });
       ctx.set(listenerConfigCtx, { debounce: 0 });
       ctx.update(editorViewOptionsCtx, previous => ({ ...previous, attributes: {
         id, 'aria-label': english ? 'English body' : '正文', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'false',
@@ -193,6 +223,12 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
       props: { decorations({ doc }) {
         const decorations: Decoration[] = [];
         doc.descendants((node, start) => {
+          if (node.type.name === 'image-block' && node.attrs.width) {
+            decorations.push(Decoration.node(start, start + node.nodeSize, {
+              class: 'pixel-width-image',
+              style: `max-width: min(100%, ${node.attrs.width}px); margin-inline: auto`,
+            }));
+          }
           if (node.type.name === 'table_header_row' && !node.textContent.trim()) {
             decorations.push(Decoration.node(start, start + node.nodeSize, { class: 'empty-table-header' }));
           }
@@ -264,7 +300,23 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
   }, [markdownText]);
 
   return <div className="markdown-editor">
-    <EditorToolbar context={() => context.current ?? undefined} label={english ? '英文格式' : '正文格式'} state={format} pick={pick} mediaLabel={mediaLabel} chooseFromLibrary={chooseFromLibrary} />
+    <EditorToolbar context={() => context.current ?? undefined} label={english ? '英文格式' : '正文格式'} state={format} pick={pick} mediaLabel={mediaLabel} chooseFromLibrary={chooseFromLibrary}
+      gamePicker={games?.length ? <select aria-label="引用游戏" value="" onChange={event => {
+        const game = games.find(entry => entry.key === event.target.value)?.data;
+        const view = context.current?.get(editorViewCtx);
+        if (!game || !view) return;
+        const { schema, selection: { $from, to } } = view.state;
+        const empty = $from.depth === 1 && $from.parent.type.name === 'paragraph' && !$from.parent.content.size;
+        const start = $from.depth ? (empty ? $from.before(1) : $from.after(1)) : to;
+        const end = empty ? $from.after(1) : start;
+        const title = localize(game.title, english ? 'en' : 'zh');
+        const href = `${english && bilingual ? '/en' : ''}/games#game-${game.id}`;
+        const paragraph = schema.nodes.paragraph.create(null, schema.text(title, [schema.marks.link.create({ href })]));
+        view.dispatch(view.state.tr.replaceWith(start, end, paragraph));
+        view.focus();
+      }}><option value="" disabled>引用游戏</option>
+        {games.map(({ key, data }) => <option key={key} value={key}>{localize(data.title, english ? 'en' : 'zh')}</option>)}
+      </select> : undefined} />
     <input ref={fileInput} type="file" multiple hidden accept={video ? mediaFiles : imageFiles} onChange={event => {
       const view = context.current?.get(editorViewCtx);
       const transfer = new DataTransfer();
@@ -280,6 +332,34 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
       event.currentTarget.value = '';
       if (file) replaceImage.current?.(file);
     }} />
-    <div ref={host} className="markdown-paper" />
+    <div ref={host} className="markdown-paper" onPointerDownCapture={event => {
+      const handle = (event.target as HTMLElement).closest<HTMLElement>('.pixel-width-image .image-resize-handle');
+      const block = handle?.closest<HTMLElement>('.pixel-width-image');
+      const image = block?.querySelector('img');
+      const view = context.current?.get(editorViewCtx);
+      if (!handle || !block || !image?.naturalWidth || !view?.editable || event.button !== 0) return;
+      const pos = view.posAtDOM(block, 0);
+      const node = view.state.doc.nodeAt(pos);
+      if (!node?.attrs.width) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const start = image.getBoundingClientRect().width;
+      const startY = event.clientY;
+      const original = block.style.maxWidth;
+      const limit = Math.min(1200, image.naturalWidth, block.parentElement!.clientWidth);
+      handle.setPointerCapture(event.pointerId);
+      handle.onpointermove = move => {
+        const width = Math.min(limit, Math.max(60, start + (move.clientY - startY) * image.naturalWidth / image.naturalHeight));
+        block.style.maxWidth = `min(100%, ${width}px)`;
+      };
+      const finish = (save: boolean) => {
+        const width = Math.round(image.getBoundingClientRect().width);
+        block.style.maxWidth = original;
+        handle.onpointermove = handle.onpointerup = handle.onpointercancel = null;
+        if (save && width !== Math.round(start)) view.dispatch(view.state.tr.setNodeAttribute(pos, 'width', Math.min(1200, Math.max(60, width))));
+      };
+      handle.onpointerup = () => finish(true);
+      handle.onpointercancel = () => finish(false);
+    }} />
   </div>;
 }

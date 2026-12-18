@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Input, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client';
+import { Button, Input, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client';
 import { callCairnApi } from './client-helpers.ts';
 import type { CairnStatusReply, GetStatus } from './client-helpers.ts';
 
@@ -9,13 +9,6 @@ type ConfigPageProps = {
   openCairnPreview: () => void;
 };
 
-type ActivationProps = {
-  packageName: string;
-  onDismiss: () => void;
-  onOpenDetails: () => void;
-  getStatus: GetStatus;
-  openCairnPreview: () => void;
-};
 
 export function CairnConfigPanel(props: ConfigPageProps) {
   const { view, getStatus, openCairnPreview } = props;
@@ -114,29 +107,5 @@ export function CairnConfigPanel(props: ConfigPageProps) {
         <Button variant="outline" size="sm" onClick={openCairnPreview}>打开侧栏预览</Button>
       </div>
     </div>
-  );
-}
-
-export function CairnActivationDialog(props: ActivationProps) {
-  const { onDismiss, onOpenDetails, getStatus, openCairnPreview } = props;
-  const [status, setStatus] = useState<CairnStatusReply>();
-
-  useEffect(() => {
-    void getStatus().then(setStatus).catch(() => {});
-  }, [getStatus]);
-
-  return (
-    <Modal open onClose={onDismiss} title="Cairn 个人站点已启用" closeLabel="关闭"
-      description={status?.ready
-        ? `已发现站点：${status.contentDirectory}。可直接在右侧栏打开预览与选区助手，或按下 Ctrl/Cmd+Alt+Shift+O 随时呼出。`
-        : '请先填写本机 Cairn 程序目录与站点内容目录，或点击自动发现扫描站点。'}
-      footer={(
-        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-          <Button variant="outline" size="sm" onClick={onDismiss}>稍后</Button>
-          <Button variant="outline" size="sm" onClick={onOpenDetails}>插件配置</Button>
-          {status?.ready && <Button variant="primary" size="sm" onClick={() => { onDismiss(); openCairnPreview(); }}>打开侧栏预览</Button>}
-        </div>
-      )}
-    />
   );
 }

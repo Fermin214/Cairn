@@ -3,7 +3,7 @@ import { closeSync, openSync, readFileSync, readSync, readdirSync, realpathSync,
 import { posix, relative, resolve, sep } from 'node:path';
 import { parseDocument } from 'yaml';
 import { articleSchema, bundleMediaPath, decodeImagePath, imageFilePath, imageReferencePath, localImageReferencePath, markdownReferences, mediaReferenceFile, missingImageName, missingImageUrl, markdownPlainText, parseMarkdown, splitMarkdown } from '@cairn/shared';
-import { obsidianAttachmentReference, obsidianCoverTarget } from '@cairn/shared/markdown';
+import { mediaAlt, obsidianAttachmentReference, obsidianCoverTarget } from '@cairn/shared/markdown';
 import type { Locale, Media, Reference } from '@cairn/shared';
 import type { LocalSettings, ObsidianImageMatch, ObsidianScanRow } from '../contracts.ts';
 import { assertInsideRoot, hash, identifier, lf, StudioError } from './fs-utils.ts';
@@ -316,7 +316,7 @@ export class ObsidianMigration {
         const { ref } = match;
         if (ref.kind !== 'image' || match.url) continue;
         const raw = imageReferencePath(ref.target);
-        const image: ObsidianImageMatch = { id: ref.start, line: ref.line, name: raw, alt: ref.label, state: 'missing', cover: match.cover };
+        const image: ObsidianImageMatch = { id: ref.start, line: ref.line, name: raw, alt: mediaAlt(ref.label), state: 'missing', cover: match.cover };
         if (videoExtension(image.name)) image.video = true;
         match.image = image;
         match.asset = undefined;

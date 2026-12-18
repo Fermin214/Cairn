@@ -39,22 +39,21 @@
 }
 .lightbox-colophon-left { min-width: 0; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .lightbox-colophon-left[hidden], .lightbox-colophon :is(.lightbox-title, .lightbox-note, .lightbox-meta, .lightbox-counter):empty { display: none; }
-.lightbox-title { color: #E7E4DC; font: 400 14.5px var(--font-serif); letter-spacing: 0.02em; }
-.lightbox-note { color: rgba(231, 228, 220, 0.52); font-size: var(--text-ui); }
+.lightbox-title { color: #E7E4DC; font: 400 var(--text-ui) var(--font-content); letter-spacing: 0.02em; }
+.lightbox-note { color: rgba(231, 228, 220, 0.52); font: var(--text-ui) var(--font-content); }
 .lightbox-colophon-right {
   display: inline-flex;
   gap: 14px;
   flex-shrink: 0;
   margin-inline-start: auto;
-  font: 11.5px var(--font-mono);
+  font: var(--text-ui) var(--font-sans);
   color: rgba(231, 228, 220, 0.5);
   white-space: nowrap;
 }
+.lightbox-meta { font: var(--text-technical) var(--font-mono); }
 
 .lightbox-clip-wrap {
   position: absolute;
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
   border-radius: var(--radius-sm);
   overflow: hidden;
   border: 1px solid rgba(231, 228, 220, 0.16);
@@ -62,10 +61,6 @@
   background: #121613;
 }
 .lightbox-clip-wrap .clip-video { width: 100%; height: 100%; object-fit: contain; }
-.lightbox-clip-wrap .clip-controls { background: #181E1A; border-color: rgba(231, 228, 220, 0.14); color: #E7E4DC; }
-.lightbox-clip-wrap .clip-play-btn { background: rgba(231, 228, 220, 0.1); border-color: rgba(231, 228, 220, 0.22); color: #E7E4DC; }
-.lightbox-clip-wrap .clip-time { color: #96A099; }
-.lightbox-clip-wrap .clip-range { accent-color: #7EB09B; }
 
 @media (max-width: 640px) {
   .darkroom .pswp__button--arrow--prev { left: 4px; }

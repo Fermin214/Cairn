@@ -1,6 +1,6 @@
 import { Button, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client';
-import { CairnActivationDialog, CairnConfigPanel } from './client-config.tsx';
-import { apiRoute, callCairnApi } from './client-helpers.ts';
+import { CairnConfigPanel } from './client-config.tsx';
+import { callCairnApi } from './client-helpers.ts';
 import type { CairnSelection, CairnStatusReply, CairnToolEvent, DshSidebarRight } from './client-helpers.ts';
 import { CairnConversationPane } from './client-sidebar.tsx';
 
@@ -65,11 +65,11 @@ function CairnHeaderButton({ open }: { open: () => void }) {
   return <Tooltip label="打开 Cairn 工作台" side="bottom" delayMs={500}>
     <Button size="sm" variant="ghost" data-cairn-header aria-label="打开 Cairn 工作台" onClick={open}
       style={{ flexShrink: 0, width: 28, minWidth: 28, height: 28, padding: 0 }}>
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1"
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2"
         strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M4.5 5.9 10.5 1 8.6 7 4.5 5.9 6.1 8.1" />
-        <path d="M9.2 5.4 11.5 6.1 3.1 9.2 8.9 10.5 11.5 6.1 M3.1 9.2 5.1 12" />
-        <path d="M10.1 8.8 12.6 9.6 1.4 13.7 9.3 15 14.6 13 12.6 9.6 9.3 15" />
+        <path d="M6 4.4C5.8 3.4 7 2.6 8.2 2.6S10.4 3.5 10.2 4.4Q8.2 5.4 6 4.4Z" />
+        <path d="M3.9 8.1C3 7 5.9 6.2 8 6.2S12.6 7 12 8.1Q8 9.2 3.9 8.1Z" />
+        <path d="M2.6 12.4C2.6 11.1 5.3 10.3 8 10.3S13.4 11.1 13.4 12.4Q13.4 13.4 8 13.4T2.6 12.4Z" />
       </svg>
     </Button>
   </Tooltip>;
@@ -80,8 +80,8 @@ export const inject = ['slots'];
 export function apply(ctx: ClientContext) {
   ctx.effect(() => {
     const style = document.createElement('style');
-    style.textContent = `[data-cairn-header] { color: var(--dsw-alias-label-secondary); }
-      [data-cairn-header]:is(:hover, :focus-visible) { color: var(--dsw-alias-label-primary); }`;
+    style.textContent = `button[data-cairn-header] { color: var(--dsw-alias-label-secondary); }
+      button[data-cairn-header]:is(:hover, :focus-visible) { color: var(--dsw-alias-label-primary); }`;
     document.head.append(style);
     return () => style.remove();
   }, 'cairn: header button style');
@@ -104,16 +104,33 @@ export function apply(ctx: ClientContext) {
   };
 
   ctx.effect(() => {
-    const events = new EventSource(`${apiRoute()}/events`);
-    events.onmessage = ({ data }: MessageEvent<string>) => {
-      const { sessionId, action } = JSON.parse(data) as CairnToolEvent;
-      if (sessionId !== currentSession()) return;
-      const openedKey = `cairn:opened:${sessionId}`;
-      if (action !== 'preview' && sessionStorage.getItem(openedKey)) return;
-      sessionStorage.setItem(openedKey, '1');
-      openCairnPreview();
+    const seen = new Map<string, number>();
+    let pending: AbortController | undefined;
+    const poll = async () => {
+      const sessionId = currentSession();
+      if (!sessionId || document.hidden || pending) return;
+      const controller = pending = new AbortController();
+      try {
+        const { event } = await callCairnApi<{ event: CairnToolEvent | null }>('tool-event', { sessionId },
+          AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]));
+        const previous = seen.get(sessionId) ?? 0;
+        if (!event || controller.signal.aborted || sessionId !== currentSession() || previous === event.seq) return;
+        seen.set(sessionId, event.seq);
+        const openedKey = `cairn:opened:${sessionId}`;
+        if (event.previewSeq <= previous && sessionStorage.getItem(openedKey)) return;
+        sessionStorage.setItem(openedKey, '1');
+        openCairnPreview();
+      } catch {} finally { pending = undefined; }
     };
-    return () => events.close();
+    const visibility = () => { if (document.hidden) pending?.abort(); else void poll(); };
+    const timer = setInterval(poll, 2000);
+    document.addEventListener('visibilitychange', visibility);
+    void poll();
+    return () => {
+      clearInterval(timer);
+      pending?.abort();
+      document.removeEventListener('visibilitychange', visibility);
+    };
   }, 'cairn: tool events');
 
   const shareToComposer = (sessionId: string, selection: CairnSelection): boolean => {
@@ -188,11 +205,6 @@ export function apply(ctx: ClientContext) {
       inject: configProps,
     }, CairnConfigPanel)), 'cairn: row config');
 
-    scope.effect(() => scope.slots!.inject('plugins.bundle.activation', () => scope.slots!.register({
-      name: 'plugins.bundle.activation',
-      key: CAIRN_PACKAGE_ID,
-      inject: () => ({ getStatus, openCairnPreview }),
-    }, CairnActivationDialog)), 'cairn: bundle activation');
   });
 
   ctx.inject(['shortcuts', 'sidebarRight'], scope => {

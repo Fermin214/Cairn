@@ -366,8 +366,8 @@ function Editor({
 
     <div className="appearance-group form-stack">
       <div className="split">
-        <span className="field-label">标题字体</span>
-        <div className="segmented" role="group" aria-label="标题字体">
+        <span className="field-label">字体风格</span>
+        <div className="segmented" role="group" aria-label="字体风格">
           <button type="button" aria-pressed={(value.theme.typography ?? 'paper') === 'paper'} onClick={() => updateTheme({ typography: 'paper' })}>宋体</button>
           <button type="button" aria-pressed={value.theme.typography === 'sans'} onClick={() => updateTheme({ typography: 'sans' })}>黑体</button>
         </div>

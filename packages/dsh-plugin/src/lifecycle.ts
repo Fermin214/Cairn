@@ -27,12 +27,14 @@ export class LocalStudio {
   private async drain(binding: Promise<Binding> | undefined, sessions: string[]) {
     const active = await binding?.catch(() => undefined);
     if (!active) return;
-    for (const session of sessions) await this.cleanup(active.connection, { method: 'POST', path: '/end-session', body: { session } });
+    await Promise.all(sessions.map(session => this.cleanup(active.connection, { method: 'POST', path: '/end-session', body: { session } })));
     if (active.owned) await this.cleanup(active.connection, { method: 'POST', path: '/shutdown' });
   }
 
   private async cleanup(connection: Connection, request: ApiRequest) {
-    return this.options.call(connection, request).catch(error => { if (!disconnected(error)) throw error; });
+    return this.options.call(connection, request).catch(error => {
+      if (!disconnected(error) && !(error instanceof Error && error.name === 'TimeoutError')) throw error;
+    });
   }
 
   reset() {

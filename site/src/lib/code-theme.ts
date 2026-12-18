@@ -27,7 +27,7 @@ export const codeTheme: RehypeExpressiveCodeOptions = {
     codeLineHeight: '1.72',
     codePaddingBlock: '18px',
     codePaddingInline: '20px',
-    uiFontFamily: 'var(--font-mono)',
+    uiFontFamily: 'var(--font-sans)',
     uiFontSize: '12px',
     uiPaddingBlock: '10px',
     uiPaddingInline: '16px',

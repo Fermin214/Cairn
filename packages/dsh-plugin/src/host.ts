@@ -47,9 +47,9 @@ class CairnError extends Error {
 const pluginPackageRoot = resolve(import.meta.dirname, '..');
 
 export function apply(ctx: Context, initialConfig: Configuration = {}) {
-  const eventStreams = new Map<ReadableStreamDefaultController<Uint8Array>, () => void>();
-  const encoder = new TextEncoder();
+  const lastToolEvent = new Map<string, CairnToolEvent>();
   let seq = 0;
+  let disposed = false;
   let config: Configuration = { ...initialConfig };
   let generation = 0;
   let setupError: string | undefined;
@@ -110,15 +110,29 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
   }
 
   const call = async (connection: Connection, { method, path, body }: ApiRequest) => {
-    const reply = await fetch(`http://127.0.0.1:${connection.port}/api${path}`, {
-      method,
-      headers: { Authorization: `Bearer ${connection.token}`, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
-      body: JSON.stringify(body),
-    });
-    const result = await reply.json().catch(() => { throw new ConnectionRejected('Cairn 本机连接已失效。'); });
-    if (reply.status === 403 && /站点连接已失效/.test(result.message)) throw new ConnectionRejected(result.message);
-    if (!reply.ok) throw new CairnError(reply.status, result.message);
-    return result;
+    const cleanup = path === '/end-session' || path === '/shutdown';
+    const longWrite = ['/media/import', '/media/import-batch', '/obsidian/apply'].includes(path);
+    const signal = AbortSignal.timeout(cleanup ? 1500 : longWrite ? 600_000 : path === '/preview' && method === 'POST' ? 120_000 : 4000);
+    try {
+      const reply = await fetch(`http://127.0.0.1:${connection.port}/api${path}`, {
+        method,
+        headers: { Authorization: `Bearer ${connection.token}`, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+        body: JSON.stringify(body),
+        signal,
+      });
+      const result = await reply.json().catch(() => {
+        if (signal.aborted) throw signal.reason;
+        throw new ConnectionRejected('Cairn 本机连接已失效。');
+      });
+      if (reply.status === 403 && /站点连接已失效/.test(result.message)) throw new ConnectionRejected(result.message);
+      if (!reply.ok) throw new CairnError(reply.status, result.message);
+      return result;
+    } catch (error) {
+      if (!cleanup && error instanceof Error && error.name === 'TimeoutError') {
+        throw new Error(isReadOnlyRequest({ method, path, body }) ? 'Cairn 请求超时，请重试。' : 'Cairn 操作超时，结果待确认。请先查看工作稿。');
+      }
+      throw error;
+    }
   };
 
   async function checkSite(connection: Connection, target: ReturnType<typeof location>) {
@@ -140,19 +154,22 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
       }
     },
     async start() {
+      if (disposed) throw new Error('Cairn 插件正在关闭。');
       const target = location();
       const { entry, contentDirectory, node } = target;
       const child = spawn(node, [entry, 'serve', '--dir', contentDirectory], {
         windowsHide: true,
+        detached: true,
         stdio: 'ignore',
         env: { ...process.env, CAIRN_SERVICE_OWNER: 'plugin' },
       });
       let failure: Error | undefined;
       child.on('error', error => { failure = error; });
-      for (let i = 0; i < 600 && !failure && child.exitCode === null; i++) {
+      child.unref();
+      for (let i = 0; i < 600 && !disposed && !failure && child.exitCode === null; i++) {
         const connection = readConnection(contentDirectory);
         if (connection && connection.pid === child.pid) {
-          try { await checkSite(connection, target); child.unref(); return connection; }
+          try { await checkSite(connection, target); return connection; }
           catch (error) { child.kill(); throw error; }
         }
         await delay(100);
@@ -223,9 +240,9 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
       const supported: readonly string[] | undefined = args.action === 'list' ? collections : args.action === 'get' ? getKinds : undefined;
       if (supported && !supported.some(value => value === kind)) throw new Error(`${args.action} 支持的 kind：${supported.join('、')}`);
       if (args.action !== 'preview' || !data.stop) {
-        const event: CairnToolEvent = { sessionId: id, action: args.action, seq: ++seq };
-        const message = encoder.encode(`data: ${JSON.stringify(event)}\n\n`);
-        for (const stream of eventStreams.keys()) stream.enqueue(message);
+        const event: CairnToolEvent = { sessionId: id, action: args.action, seq: ++seq,
+          previewSeq: args.action === 'preview' ? seq : lastToolEvent.get(id)?.previewSeq ?? 0 };
+        lastToolEvent.set(id, event);
       }
       const run = (method: ApiRequest['method'], path: string, body?: unknown) => callStudio(session, { method, path, body });
       const route = () => {
@@ -307,36 +324,6 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
   }));
 
   ctx.inject(['connection'], scope => {
-    scope.effect(() => {
-      const unregisterEvents = scope.connection.fetch.register({
-        path: '/api/cairn/events',
-        methods: ['GET'],
-        requestBody: 'buffered',
-        async fetch({ signal }) {
-          let stream: ReadableStreamDefaultController<Uint8Array>;
-          const remove = () => {
-            eventStreams.delete(stream);
-            signal.removeEventListener('abort', close);
-          };
-          const close = () => { remove(); stream.close(); };
-          const body = new ReadableStream<Uint8Array>({
-            start(controller) {
-              stream = controller;
-              if (signal.aborted) { stream.close(); return; }
-              eventStreams.set(stream, close);
-              signal.addEventListener('abort', close, { once: true });
-            },
-            cancel: remove,
-          });
-          return new Response(body, { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' } });
-        },
-      });
-      return () => {
-        unregisterEvents();
-        for (const close of eventStreams.values()) close();
-      };
-    }, 'cairn: /api/cairn/events');
-
     scope.effect(() => scope.connection.fetch.register({
       path: '/api/cairn',
       methods: ['GET', 'POST'],
@@ -349,6 +336,10 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
             : { action: url.searchParams.get('action') ?? 'status', sessionId: url.searchParams.get('sessionId') ?? undefined };
           const action = String(payload.action ?? 'status');
           const session = typeof payload.sessionId === 'string' && payload.sessionId ? sessionKey(payload.sessionId) : 'local';
+
+          if (action === 'tool-event') {
+            return Response.json({ event: lastToolEvent.get(String(payload.sessionId ?? '')) ?? null });
+          }
 
           if (action === 'status' || action === 'discover' || action === 'sidebar-status') {
             const setup = action === 'discover' ? resolved = resolveSetup() : currentSetup();
@@ -420,7 +411,10 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
 
   ctx.on('session/disposed', session => {
     const id = (session as { id?: string })?.id;
-    if (id) void studio.end(sessionKey(id)).catch(() => {});
+    if (id) {
+      lastToolEvent.delete(id);
+      void studio.end(sessionKey(id)).catch(() => {});
+    }
   });
-  ctx.effect(() => () => { unregister(); return studio.dispose(); });
+  ctx.effect(() => () => { disposed = true; unregister(); return studio.dispose(); });
 }

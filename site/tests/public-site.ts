@@ -3,6 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { exampleContentDirectory, loadContent } from '@cairn/shared/node';
+import { themeCss } from '@cairn/shared';
 import type { CommentData } from 'artalk';
 import { chromium } from 'playwright';
 import type { BrowserContextOptions, Page } from 'playwright';
@@ -215,6 +216,17 @@ async function checkCommentAndGameFixtures() {
         await contents.waitFor({ state: 'hidden' });
         assert.equal((await title.boundingBox())!.x, titleLeft);
       }
+      await page.locator('#cairn-appearance').evaluate((node, css) => { node.textContent = css; }, themeCss({ version: 1, typography: 'sans' }));
+      assert(await page.locator('.article-title').evaluate((node, mobile) => {
+        const { fontFamily, fontSize, fontWeight } = getComputedStyle(node);
+        return fontFamily.includes('Noto Sans SC Variable') && fontSize === (mobile ? '23px' : '28px')
+          && fontWeight === (mobile ? '560' : '540');
+      }, mobile));
+      assert(await page.locator('.reading-page .prose').evaluate((node, mobile) => {
+        const { fontFamily, fontSize, fontWeight, lineHeight } = getComputedStyle(node);
+        return fontFamily.includes('Noto Sans SC Variable') && fontSize === (mobile ? '16px' : '16.5px')
+          && fontWeight === '400' && Math.abs(parseFloat(lineHeight) / parseFloat(fontSize) - 1.88) < 0.01;
+      }, mobile));
       await page.context().close();
     }
   }
@@ -280,15 +292,15 @@ try {
       await document.fonts.ready;
       const { fontSize, fontFamily } = getComputedStyle(node);
       const fonts = [...document.fonts];
-      return node.clientWidth === 640 && fontSize === '17px'
-        && fontFamily.includes('Inter') && fontFamily.includes('Noto Sans SC Variable') && !fontFamily.includes('Zhuque Fangsong')
+      return node.clientWidth === 640 && fontSize === '17.5px'
+        && fontFamily.includes('Newsreader Variable') && fontFamily.includes('Noto Serif SC Variable') && !fontFamily.includes('Zhuque Fangsong')
         && fonts.some(font => font.family.includes('Inter') && font.status === 'loaded')
-        && fonts.some(font => font.family.includes('Noto Sans SC Variable') && font.status === 'loaded')
+        && fonts.some(font => font.family.includes('Noto Serif SC Variable') && font.status === 'loaded')
         && !fonts.some(font => font.family.includes('Zhuque Fangsong'));
     }));
     assert(await page.locator('.article-title').evaluate(node => {
       const { fontSize, fontWeight } = getComputedStyle(node);
-      return fontSize === '28px' && fontWeight === '450';
+      return fontSize === '30px' && fontWeight === '580';
     }));
     assert.equal(await page.locator('.reading-col article > *').count(), 2);
     await page.locator('.side-toc').hover();
@@ -330,7 +342,7 @@ try {
         && Math.abs(cover.width - firstCard.width) < 0.5 && Math.abs(cover.right - firstCard.right) < 0.5
         && Math.abs(detail.left - secondCard.left) < 0.5
         && Math.abs((detail.top + detail.bottom) - (cover.top + cover.bottom)) <= 2
-        && kicker.fontSize === '18px' && kicker.fontFamily.includes('Noto Serif SC Variable')
+        && kicker.fontSize === '18px' && kicker.fontFamily.includes('Noto Sans SC Variable')
         && style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderTopWidth === '0px' && style.borderBottomWidth === '1px';
     }));
     assert.equal(await page.locator('.game-item .status-dot').count(), 0);
@@ -385,7 +397,7 @@ try {
     await page.keyboard.press('ArrowRight');
     assert.equal(await modal.locator('.lightbox-counter').innerText(), '3 / 3');
     const modalVideo = modal.locator('.pswp__item[aria-hidden="false"] video');
-    await modal.getByRole('button', { name: '▶ 播放' }).click();
+    await modal.locator('.pswp__item[aria-hidden="false"] .clip-start').click();
     await page.waitForFunction(() => {
       const video = document.querySelector<HTMLVideoElement>('.pswp__item[aria-hidden="false"] video');
       return video && !video.paused && video.currentTime > 0;
@@ -397,10 +409,11 @@ try {
     const inPageClip = page.locator('.clip-card video');
     const posterRect = (await inPageClip.boundingBox())!;
     assert(Math.abs(posterRect.width / posterRect.height - 16 / 9) < 0.05);
-    await page.locator('.clip-card .clip-play-btn').click();
+    await page.locator('.clip-card .clip-start').click();
     await page.waitForFunction(() => document.querySelector<HTMLVideoElement>('.clip-card video')!.currentTime > 0);
     assert.equal((await inPageClip.boundingBox())?.height, posterRect.height);
     await capture(page, `1920-${nextTheme}-album-playing`);
+    await inPageClip.hover();
     await page.locator('.clip-expand-btn').click();
     await modal.waitFor();
     assert.equal(await page.locator('.clip-card video').evaluate(video => (video as HTMLVideoElement).paused), true);
@@ -411,13 +424,13 @@ try {
     assert.equal(await page.locator('.photo-essay-prose figcaption .frame-meta').count(), 2);
     await capture(page, `1920-${nextTheme}-album-kyoto`);
     await visit(page, routes.about);
-    assert(await page.locator('.prose').evaluate(node => getComputedStyle(node).fontFamily.includes('Inter')));
+    assert(await page.locator('.prose').evaluate(node => getComputedStyle(node).fontFamily.includes('Noto Serif SC Variable')));
     await page.getByRole('columnheader', { name: '项目', exact: true }).waitFor();
     await visit(page, '/writing/outer-wilds-reflection/');
     const prose = page.locator('.reading-page .prose');
     assert(await prose.locator('blockquote').evaluate(node => {
       const { fontSize, fontFamily } = getComputedStyle(node);
-      return fontSize === '17px' && fontFamily.includes('Inter') && fontFamily.includes('Noto Sans SC Variable');
+      return fontSize === '17.5px' && fontFamily.includes('Newsreader Variable') && fontFamily.includes('Noto Serif SC Variable');
     }));
     const wideFigure = page.locator('.reading-page .prose > figure[data-wide-media]');
     const [proseBox, figureBox, imageBox] = await Promise.all([
@@ -441,7 +454,7 @@ try {
     await visit(medium, `/en${routes.projects}`);
     assert.equal(await medium.locator('.prose h2').count(), 2);
     assert.equal(await medium.locator('.prose a').count(), 2);
-    assert(await medium.locator('.prose').evaluate(node => getComputedStyle(node).fontFamily.includes('Inter')));
+    assert(await medium.locator('.prose').evaluate(node => getComputedStyle(node).fontFamily.includes('Noto Serif SC Variable')));
     await capture(medium, `1440-${colorScheme}-english-projects`);
     await medium.locator('.prose a').first().hover();
     await capture(medium, `1440-${colorScheme}-english-projects-hover`);
@@ -510,12 +523,12 @@ try {
     await gameDialog.waitFor({ state: 'hidden' });
     await visit(mobile, routes.reading);
     const articleTitle = mobile.locator('.article-title');
-    assert.equal(await articleTitle.evaluate(node => getComputedStyle(node).fontWeight), '500');
+    assert.equal(await articleTitle.evaluate(node => getComputedStyle(node).fontWeight), '600');
     assert(await mobile.locator('.reading-page .prose').evaluate(async node => {
       await document.fonts.ready;
       const { fontSize, fontFamily } = getComputedStyle(node);
-      return fontSize === '16px' && fontFamily.includes('Inter') && fontFamily.includes('Noto Sans SC Variable')
-        && [...document.fonts].some(font => font.family.includes('Noto Sans SC Variable') && font.status === 'loaded');
+      return fontSize === '17px' && fontFamily.includes('Newsreader Variable') && fontFamily.includes('Noto Serif SC Variable')
+        && [...document.fonts].some(font => font.family.includes('Noto Serif SC Variable') && font.status === 'loaded');
     }));
     await capture(mobile, `390-${colorScheme}-reading`);
     const contents = mobile.getByRole('dialog', { name: '目录' });

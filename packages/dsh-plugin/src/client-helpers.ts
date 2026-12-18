@@ -10,7 +10,7 @@ export type DshSidebarRight = {
 export type CairnViewState = { route?: string; locale?: 'zh' | 'en'; scrollY?: number } | null;
 export type CairnSelectionRef = { target: EditTarget; route: string } | null;
 
-export type CairnToolEvent = { sessionId: string; action: string; seq: number };
+export type CairnToolEvent = { sessionId: string; action: string; seq: number; previewSeq: number };
 
 type DiscoveredSite = { directory: string; name: string; active: boolean };
 export type CairnSelection = {
@@ -44,11 +44,12 @@ export type GetStatus = (discover?: boolean) => Promise<CairnStatusReply>;
 
 export const apiRoute = () => new URL('api/cairn', typeof document !== 'undefined' ? document.baseURI : 'http://127.0.0.1/').href;
 
-export async function callCairnApi<T = Record<string, unknown>>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
+export async function callCairnApi<T = Record<string, unknown>>(action: string, payload: Record<string, unknown> = {}, signal?: AbortSignal): Promise<T> {
   const response = await fetch(apiRoute(), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action, ...payload }),
+    signal,
   });
   const data = await response.json().catch(() => ({})) as T & { message?: string };
   if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
