@@ -41,7 +41,7 @@ const config = {
     : translated(locale, '评论暂时不可用', 'Comments are temporarily unavailable.')}</p>
   <script>
     import { commentAvatar, type CommentAvatar } from '../lib/comment-avatar.ts';
-    import { anonymousCommentAuth, oauthIconPaths, openCommentOAuth } from '../lib/comment-auth.ts';
+    import { anonymousCommentAuth, completeCommentOAuth, oauthIconPaths, openCommentOAuth } from '../lib/comment-auth.ts';
     import type ArtalkClient from 'artalk';
 
     const section = document.querySelector<HTMLElement>('.artalk-section');
@@ -179,12 +179,7 @@ const config = {
                 button.addEventListener('click', () => {
                   closeLogin?.();
                   closeLogin = openCommentOAuth(config.server, provider, auth.callback_origin, token => {
-                    user.update({ token });
-                    ctx.getApi().user.getUser().then(({ data: { user: profile } }) => {
-                      if (!profile || ctx.isDestroyed()) return;
-                      const { name, email, link, is_admin } = profile;
-                      user.update({ name, email, link, is_admin });
-                    }).catch(() => {});
+                    void completeCommentOAuth(ctx, token);
                   });
                 });
                 quick.append(button);

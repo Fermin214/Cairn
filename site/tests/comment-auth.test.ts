@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { anonymousCommentAuth, openCommentOAuth } from '../src/lib/comment-auth.ts';
+import type { Context, LocalUser } from 'artalk';
+import { anonymousCommentAuth, completeCommentOAuth, openCommentOAuth } from '../src/lib/comment-auth.ts';
 
 const github = { name: 'github', label: 'GitHub', path: '/auth/github' };
 const other = { name: 'other', label: 'Other', path: 'https://auth.example/login', icon: 'ignored' };
@@ -14,6 +15,73 @@ describe('anonymous comment auth', () => {
     expect(anonymousCommentAuth({ providers })).toBeUndefined();
     expect(anonymousCommentAuth({ ...data, providers: providers.slice(2) })).toBeUndefined();
     expect(anonymousCommentAuth(undefined)).toBeUndefined();
+  });
+});
+
+describe('OAuth login completion', () => {
+  const profile = { name: 'Platform visitor', email: 'platform@example.com', link: '', is_admin: false };
+
+  function login() {
+    const data: LocalUser = { token: '', name: 'Guest', email: 'guest@example.com', link: '', is_admin: false };
+    const user = {
+      getData: () => data,
+      update: (patch: Partial<LocalUser>) => Object.assign(data, patch),
+      logout: () => Object.assign(data, { token: '', is_admin: false }),
+    };
+    const getProfile = vi.fn(async (): Promise<{ data: { is_login: boolean; user?: typeof profile } }> =>
+      ({ data: { is_login: true, user: profile } }));
+    const checkDataMerge = vi.fn(async () => ({ data: { need_merge: false, user_names: [] as string[] } }));
+    const applyDataMerge = vi.fn(async () => ({ data: { user_token: 'merged-token' } }));
+    const ctx = {
+      getUser: () => user,
+      getApi: () => ({ user: { getUser: getProfile }, auth: { checkDataMerge, applyDataMerge } }),
+      isDestroyed: () => false,
+      $t: (key: string) => key,
+    } as unknown as Context;
+    return { ctx, data, user, getProfile, checkDataMerge, applyDataMerge };
+  }
+
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('restores guest status when the profile request fails or the session is invalid', async () => {
+    const { ctx, data, getProfile, checkDataMerge } = login();
+    getProfile.mockRejectedValueOnce(new Error('offline'));
+    await completeCommentOAuth(ctx, 'token');
+    expect(data).toMatchObject({ token: '', name: 'Guest', email: 'guest@example.com' });
+    getProfile.mockResolvedValueOnce({ data: { is_login: false } });
+    await completeCommentOAuth(ctx, 'token');
+    expect(data.token).toBe('');
+    expect(checkDataMerge).not.toHaveBeenCalled();
+  });
+
+  it('does not write a late profile response after the user logs out', async () => {
+    const { ctx, data, user, getProfile, checkDataMerge } = login();
+    let respond!: (response: { data: { is_login: boolean; user: typeof profile } }) => void;
+    getProfile.mockReturnValueOnce(new Promise(resolve => { respond = resolve; }));
+    const pending = completeCommentOAuth(ctx, 'token');
+    user.update({ token: '', name: '', email: '', link: '', is_admin: false });
+    respond({ data: { is_login: true, user: profile } });
+    await pending;
+    expect(data).toMatchObject({ token: '', name: '', email: '' });
+    expect(checkDataMerge).not.toHaveBeenCalled();
+  });
+
+  it('checks the original account merge requirement and only merges after confirmation', async () => {
+    const { ctx, data, getProfile, checkDataMerge, applyDataMerge } = login();
+    const prompt = vi.fn().mockReturnValue('Guest');
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.stubGlobal('window', { prompt, confirm });
+    checkDataMerge.mockResolvedValue({ data: { need_merge: true, user_names: ['Guest', profile.name] } });
+    await completeCommentOAuth(ctx, 'token');
+    expect(data).toMatchObject({ token: 'token', ...profile });
+    expect(applyDataMerge).not.toHaveBeenCalled();
+    expect(prompt).toHaveBeenCalledWith(expect.stringContaining('Guest'));
+    getProfile.mockResolvedValueOnce({ data: { is_login: true, user: profile } });
+    getProfile.mockResolvedValueOnce({ data: { is_login: true, user: { ...profile, name: 'Guest' } } });
+    await completeCommentOAuth(ctx, 'token');
+    expect(applyDataMerge).toHaveBeenCalledExactlyOnceWith({ user_name: 'Guest' });
+    expect(data).toMatchObject({ token: 'merged-token', name: 'Guest' });
+    expect(checkDataMerge).toHaveBeenCalledTimes(2);
   });
 });
 

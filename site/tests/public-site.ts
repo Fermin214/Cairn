@@ -139,6 +139,7 @@ async function checkCommentAndGameFixtures() {
           case pluginPath: return route.fulfill({ path: authPlugin });
           case '/api/v2/conf': return route.fulfill({ json: { frontend_conf: { pluginURLs: [pluginPath], vote: true, emoticons: true, uaBadge: true } } });
           case '/api/v2/conf/auth/providers': return route.fulfill({ json: { providers, anonymous } });
+          case '/api/v2/auth/merge': return route.fulfill({ json: { need_merge: false, user_names: [] } });
           case '/api/v2/user': return route.fulfill({ json: {
             is_login: !!route.request().headers()['authorization'], notifies: [], notifies_count: 0,
             user: { name: '平台访客', email: 'platform@example.com', link: '', is_admin: false },
