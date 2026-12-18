@@ -67,9 +67,11 @@ async function checkCommentAndGameFixtures() {
   content.games.find(game => game.id === 'g-elden-ring')!.note.zh = fullNote;
   const longNote = content.notes.find(note => note.id === '2026-11-29')!;
   longNote.text = {
-    zh: Array.from({ length: 15 }, (_, index) => `第 ${index + 1} 段散步记录。${'日光照在石阶上，蕨类和青苔的颜色层层叠叠。'.repeat(3)}`).join('\n\n'),
+    zh: Array.from({ length: 15 }, (_, index) => `第 ${index + 1} 段散步记录。${'日光照在石阶上，蕨类和青苔的颜色层层叠叠。'.repeat(3)}`).join('\n\n') + '\n\n[散步记录链接](https://example.com/walk)',
     en: Array.from({ length: 15 }, (_, index) => `Walk ${index + 1}. ${'Sunlight falls across the stone steps, with layers of ferns and moss. '.repeat(3)}`).join('\n\n'),
   };
+  const markdownMediaNote = content.notes.find(note => note.id === '2026-11-12')!;
+  markdownMediaNote.text.zh += '\n\n![石阶](../assets/alley.jpg)';
   const { render } = await ensureSiteEngine();
   const options = { content, siteUrl: baseURL, previewMode: false, studioCanvas: false };
   const about = await (await render(new Request(new URL(routes.about, baseURL)), options)).text();
@@ -143,6 +145,9 @@ async function checkCommentAndGameFixtures() {
       await expand.waitFor();
       assert.equal(await shortNote.locator('.note-expand-btn').isVisible(), false);
       assert(await shortNote.locator('.note-markdown').evaluate(node => node.scrollHeight === node.clientHeight));
+      const markdownMedia = page.locator(`#note-${markdownMediaNote.id}`);
+      await markdownMedia.locator('.note-body > figure.media-figure img').waitFor();
+      assert.equal(await markdownMedia.locator('.note-expand-btn').isVisible(), false);
       assert(await markdown.evaluate(node => node.clientHeight === 320 && node.scrollHeight > 360));
       assert.equal(await expand.getAttribute('aria-expanded'), 'false');
       const media = longEntry.locator('.note-media-grid');
@@ -159,6 +164,10 @@ async function checkCommentAndGameFixtures() {
       assert.equal(await expand.getAttribute('aria-expanded'), 'false');
       assert(await markdown.evaluate(node => node.clientHeight === 320 && node.scrollHeight > 360));
       if (!mobile && colorScheme === 'light') {
+        await longEntry.getByRole('link', { name: '散步记录链接', exact: true }).focus();
+        await collapse.waitFor();
+        assert.equal(await collapse.getAttribute('aria-expanded'), 'true');
+        assert(await markdown.evaluate(node => node.scrollTop === 0 && node.scrollHeight === node.clientHeight));
         await page.route(new URL(`/en${routes.notes}`, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: englishNotes }));
         await visit(page, `/en${routes.notes}`);
         await longEntry.getByRole('button', { name: 'Read more', exact: true }).click();

@@ -23,11 +23,11 @@ const notes = await Promise.all(content.notes.map(async note => ({
       return <article id={`note-${note.id}`} class="note-entry" {...editable({ kind: 'notes', id: note.id })}>
         <time class="note-date tabular" datetime={note.date}>{note.date.replaceAll('-', '.')}</time>
         <div class="note-body prose" data-lightbox-group>
-          {html && <div class="note-text">
+          {html && <note-text class="note-text">
             <div class="note-markdown" id={`note-text-${note.id}`}><Fragment set:html={html} /></div>
             <button type="button" class="note-expand-btn" hidden aria-expanded="false" aria-controls={`note-text-${note.id}`}
               data-expand={translated(locale, '展开全文', 'Read more')} data-collapse={translated(locale, '收起', 'Show less')}>{translated(locale, '展开全文', 'Read more')}</button>
-          </div>}
+          </note-text>}
           {video ? <figure class="clip-card note-media">
             <div class="clip-stage" data-clip>
               <video class="clip-video" src={video.src} poster={video.preview} width={video.width} height={video.height}
@@ -47,25 +47,56 @@ const notes = await Promise.all(content.notes.map(async note => ({
 </div>
 {notes.some(({ frames, html }) => frames.length || /data-lightbox|data-clip/.test(html)) && <Lightbox locale={locale} />}
 <script>
-  for (const entry of document.querySelectorAll<HTMLElement>('.note-entry')) {
-    const text = entry.querySelector<HTMLElement>('.note-markdown');
-    const button = entry.querySelector<HTMLButtonElement>('.note-expand-btn');
-    if (!text || !button) continue;
-    const update = () => {
-      const long = text.scrollHeight > 360;
-      button.hidden = !long;
-      text.classList.toggle('note-text-clamped', long && button.getAttribute('aria-expanded') !== 'true');
-    };
-    button.addEventListener('click', () => {
-      const expanded = button.getAttribute('aria-expanded') !== 'true';
-      button.setAttribute('aria-expanded', String(expanded));
-      button.textContent = expanded ? button.dataset.collapse! : button.dataset.expand!;
-      update();
-      if (!expanded && entry.getBoundingClientRect().top < 0) {
-        entry.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' });
+  class NoteText extends HTMLElement {
+    private resize?: () => void;
+
+    constructor() {
+      super();
+      this.addEventListener('focusin', event => {
+        const text = this.querySelector<HTMLElement>('.note-text-clamped');
+        const target = event.target;
+        if (!text || !(target instanceof HTMLElement) || !text.contains(target)) return;
+        if (text.scrollTop || target.getBoundingClientRect().bottom > text.getBoundingClientRect().bottom) {
+          this.querySelector<HTMLButtonElement>('.note-expand-btn')!.click();
+          target.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+        }
+      });
+    }
+
+    connectedCallback() {
+      const entry = this.closest<HTMLElement>('.note-entry')!;
+      const text = this.querySelector<HTMLElement>('.note-markdown')!;
+      const button = this.querySelector<HTMLButtonElement>('.note-expand-btn')!;
+      while (text.lastElementChild?.matches('figure.media-figure') || (
+        text.lastElementChild?.matches('p:has(> img:only-child, > a:only-child > img:only-child)') &&
+        !text.lastElementChild.textContent?.trim()
+      )) {
+        this.after(text.lastElementChild!);
       }
-    });
-    void document.fonts.ready.then(update);
-    window.addEventListener('resize', update);
+      this.hidden = !text.children.length && !text.textContent?.trim();
+      const update = () => {
+        const long = text.scrollHeight > 360;
+        button.hidden = !long;
+        text.classList.toggle('note-text-clamped', long && button.getAttribute('aria-expanded') !== 'true');
+      };
+      button.onclick = () => {
+        const expanded = button.getAttribute('aria-expanded') !== 'true';
+        button.setAttribute('aria-expanded', String(expanded));
+        button.textContent = expanded ? button.dataset.collapse! : button.dataset.expand!;
+        update();
+        text.scrollTop = 0;
+        if (!expanded && entry.getBoundingClientRect().top < 0) {
+          entry.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' });
+        }
+      };
+      this.resize = update;
+      window.addEventListener('resize', update);
+      void document.fonts.ready.then(update);
+    }
+
+    disconnectedCallback() {
+      if (this.resize) window.removeEventListener('resize', this.resize);
+    }
   }
+  customElements.define('note-text', NoteText);
 </script>

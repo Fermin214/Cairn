@@ -354,6 +354,14 @@ export function notesGames(browser: Browser) {
     }
     assert.equal(await longBody.locator('p').count(), 15);
     assert(await longBody.evaluate(node => node.clientHeight <= 440 && node.scrollHeight > node.clientHeight && getComputedStyle(node).overflowY === 'auto'));
+    await button(longComposer, '从媒体库选择').click();
+    const longPicker = page.getByRole('dialog', { name: '从媒体库选择' });
+    for (let index = 0; index < 6; index++) {
+      await button(longPicker, '图片').nth(index).click();
+    }
+    await button(longPicker, '插入 6 项').click();
+    await longComposer.locator('.composer-image').nth(5).waitFor();
+    await page.evaluate(() => window.scrollTo(0, 0));
     const saveLongNote = button(longComposer, '保存');
     const saveBounds = (await saveLongNote.boundingBox())!;
     assert(saveBounds.y >= 0 && saveBounds.y + saveBounds.height <= 900);
@@ -376,7 +384,10 @@ export function notesGames(browser: Browser) {
     await inlineBody.locator('p').last().waitFor({ state: 'attached' });
     assert.equal(await inlineBody.locator('p').count(), 15);
     assert(await inlineBody.evaluate(node => node.clientHeight <= 440 && node.scrollHeight > node.clientHeight));
-    await button(longInline, '完成').click();
+    const finishLongNote = button(longInline, '完成');
+    const finishBounds = (await finishLongNote.boundingBox())!;
+    assert(finishBounds.y >= 0 && finishBounds.y + finishBounds.height <= 900);
+    await finishLongNote.click();
     await longRow.waitFor();
     await page.context().close();
 

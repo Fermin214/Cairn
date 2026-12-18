@@ -34,6 +34,10 @@ function QuickNote({ media, draftKey }: { media: Entry<'media'>[]; draftKey: str
 
 function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; close(): void; draftKey?: string }) {
   const quick = !!draftKey;
+  const composer = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!quick) composer.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  }, [quick]);
   const prepare = (entry: Entry<'notes'>) => {
     const text = optionalText(entry.data.text);
     const images = noteMedia(entry.data).map(frame => ({ ...frame, title: optionalText(frame.title) ?? {} }));
@@ -129,7 +133,7 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
     setFrames(images);
     setCaption(to);
   }
-  return <section className={`quick-composer${quick ? '' : ' composer-inline'}`} data-typography={appearance?.theme.typography}
+  return <section ref={composer} className={`quick-composer${quick ? '' : ' composer-inline'}`} data-typography={appearance?.theme.typography}
     onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={event => {
       if (!event.dataTransfer.files.length) return;
       event.preventDefault();

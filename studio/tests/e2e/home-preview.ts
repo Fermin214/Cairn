@@ -268,6 +268,16 @@ export function homePreview(browser: Browser) {
     await sample.waitFor({ state: 'hidden' });
     const publicContent = loadContent(directory);
     assert(publicContent.now.some(item => item.text.zh === '新增近况测试'));
+    await canvas(page).locator('.nav-link[href*="/notes/"]').click();
+    const externalNote = store.get('notes', '2026-12-08')!;
+    const canvasNote = canvas(page).locator('#note-2026-12-08');
+    await canvasNote.waitFor();
+    const noteFile = join(directory, 'notes', `${externalNote.key}.json`);
+    const noteText = Array.from({ length: 15 }, (_, index) => `画布更新动态 ${index + 1}。${'日光照在石阶上，蕨类和青苔的颜色层层叠叠。'.repeat(3)}`).join('\n\n');
+    await atomicWriteFile(noteFile, JSON.stringify({ ...externalNote.data, text: { ...externalNote.data.text, zh: noteText } }));
+    await button(canvasNote, '展开全文').click();
+    await button(canvasNote, '收起').waitFor();
+    await atomicWriteFile(noteFile, JSON.stringify(externalNote.data));
     await page.context().close();
 
     for (const colorScheme of ['light', 'dark'] as const) {

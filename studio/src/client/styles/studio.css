@@ -421,6 +421,7 @@ dialog .toast { position: sticky; margin-top: 12px; inset: auto 0 0; max-width: 
 .composer-image-actions .button { min-inline-size: 28px; min-block-size: 28px; padding: 2px; }
 .note-editor > .text-button { justify-self: start; }
 .composer-bar, .composer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.composer-bar { position: sticky; inset-block-end: 0; z-index: 2; background: var(--bg); }
 .composer-media-tools, .composer-formats > div { display: flex; align-items: center; gap: 1px; }
 .composer-divider { flex: none; inline-size: 1px; block-size: 15px; background: var(--border); }
 .composer-bar .button.icon-button { min-inline-size: 30px; min-block-size: 30px; padding: 4px; color: var(--ink-muted); }

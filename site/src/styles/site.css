@@ -1762,6 +1762,7 @@ p.missing-media { padding: 12px; text-align: center; }
 .note-body.prose :is(p, ul, ol, blockquote, figure, .game-embed-card) { margin: 0 0 .85em; }
 .note-body.prose > :last-child { margin-bottom: 0; }
 .note-body.prose .note-text { margin-bottom: .85em; }
+.note-text:not([hidden]) { display: block; }
 .note-body.prose .note-text:last-child, .note-body.prose .note-markdown > :last-child { margin-bottom: 0; }
 .note-markdown { display: flow-root; }
 .note-markdown.note-text-clamped { max-height: 320px; overflow: hidden; }
