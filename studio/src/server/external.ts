@@ -1,9 +1,11 @@
+import { existsSync } from 'node:fs';
 import { markdownMedia } from '@cairn/shared';
 import { z } from 'zod';
 import type { LocalSettings, MoeriseNote } from '../contracts.ts';
-import { fetchJson, fetchResponse, hash, StudioError } from './fs-utils.ts';
+import { fetchJson, fetchResponse, hash, readJson, StudioError } from './fs-utils.ts';
 import { moeriseConfigured, translationConfigured } from './local-settings.ts';
 import type { MediaLibrary } from './media.ts';
+import type { ContentStore } from './store.ts';
 
 const canonicalBase = (url: string) => url.replace(/\/+$/, '');
 
@@ -15,9 +17,14 @@ interface RemoteNote {
   attachments?: { name: string; filename: string; type: string; content_url?: string; externalLink?: string; url?: string }[];
 }
 
+export function dismissedMoeriseIds(store: ContentStore) {
+  const file = store.path('.cairn/moerise-dismissed.json');
+  return existsSync(file) ? z.object({ sourceIds: z.array(z.string()) }).parse(readJson(file)).sourceIds : [];
+}
+
 export async function moeriseNotes(config: NonNullable<LocalSettings['moerise']>, library: MediaLibrary, fetcher = fetch) {
   if (!moeriseConfigured(config)) throw new StudioError(400, '请先在设置中启用 Moerise');
-  const known = new Set(library.store.list('notes').map(entry => entry.data.sourceId));
+  const known = new Set([...library.store.list('notes').map(entry => entry.data.sourceId), ...dismissedMoeriseIds(library.store)]);
   const notes: MoeriseNote[] = [];
   const tag = (config.tag || '公开').trim().replace(/^#/, '');
   let token = '';
@@ -44,14 +51,14 @@ export async function moeriseNotes(config: NonNullable<LocalSettings['moerise']>
   return notes;
 }
 
-export async function prepareMoerise(ids: string[], settings: LocalSettings, library: MediaLibrary, fetcher = fetch) {
+export async function prepareMoerise(ids: string[] | undefined, settings: LocalSettings, library: MediaLibrary, fetcher = fetch) {
   const config = settings.moerise;
   if (!moeriseConfigured(config)) throw new StudioError(400, '请先在设置中启用 Moerise');
-  const selected = new Set(ids);
+  const selected = ids && new Set(ids);
   const notes = await moeriseNotes(config, library, fetcher);
   const missing: string[] = [];
   const prepared: { id: string; note: MoeriseNote; images: Awaited<ReturnType<MediaLibrary['prepareImage']>>[] }[] = [];
-  for (const note of notes.filter(note => selected.has(note.sourceId))) {
+  for (const note of notes.filter(note => !selected || selected.has(note.sourceId))) {
     const images: Awaited<ReturnType<MediaLibrary['prepareImage']>>[] = [];
     if (note.images.length > 9) missing.push(`${note.date}：动态最多导入 9 张图片，其余图片已忽略`);
     for (const attachment of note.images.slice(0, 9)) {

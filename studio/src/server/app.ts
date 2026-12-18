@@ -229,6 +229,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.post('/api/articles/categories', assistant, request => core.assignArticleCategories(request.body));
   app.get('/api/moerise', assistant, () => core.moerise());
   app.post('/api/moerise/import', assistant, request => core.importMoerise(request.body));
+  app.post('/api/moerise/sync', assistant, () => core.syncMoerise());
   app.post('/api/translate', request => core.translate(request.body));
   app.get('/api/preferences', assistant, () => core.preferences());
   app.put('/api/preferences', assistant, request => core.savePreferences(request.body));

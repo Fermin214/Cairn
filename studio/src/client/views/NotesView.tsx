@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, ImagePlus, Trash2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ImagePlus, Images, Trash2, X } from 'lucide-react';
 import { markdownPlainText, noteMedia, videoFilePath } from '@cairn/shared';
 import type { Frame, Media, Note, Theme } from '@cairn/shared';
-import type { Entry, MediaListEntry, MoeriseNote } from '../../contracts.ts';
+import type { Entry, MediaListEntry } from '../../contracts.ts';
 import { api, entryPath, importMedia, mediaImportMessage } from '../api.ts';
 import { useData, useDataState, useEntries, useEntrySelection, useNavigationGuard, useStudio } from '../context.ts';
 import { DateField } from '../components/DateField.tsx';
 import { DraftCheck, Publication, RowDraft } from '../components/EntryControls.tsx';
 import { mediaFiles, MediaPickerModal, MediaThumb } from '../components/MediaPickerModal.tsx';
 import { MarkdownEditor } from '../components/MarkdownEditor.tsx';
-import { Button, Check, Header, Language, Localized, newKey, optionalText, SaveConflict, SaveState, showText, today, TranslateButton, useLanguageChoice } from '../components/ui.tsx';
+import { Button, Header, Language, Localized, newKey, optionalText, SaveConflict, SaveState, showText, today, TranslateButton, useLanguageChoice } from '../components/ui.tsx';
 import { useAutosave } from '../components/useAutosave.ts';
 import { useEntryAction } from '../components/useEntryAction.ts';
 import { useWritingUploads } from '../components/useWritingUploads.ts';
@@ -142,7 +142,8 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
         <fieldset className="form-stack note-fields" disabled={action.busy}>
         <MarkdownEditor key={`${entry.key}:${locale}`} mode="note" value={data.text[locale] ?? ''} english={locale === 'en'}
           onChange={text => update(note => ({ text: { ...note.text, [locale]: text } }))} trackUpload={track}
-          placeholder={quick ? '写点此刻的想法……' : undefined} onSubmit={() => void save()} onAttachFiles={uploadFiles} disabled={action.busy} />
+          placeholder={quick ? '写点此刻的想法……' : undefined} onSubmit={() => void save()} onAttachFiles={uploadFiles} disabled={action.busy}
+          footer={(gamePicker, formats) => <>
         <TranslateButton visible={locale === 'en'} text={data.text.zh} translation={data.text.en} onResult={en => update(note => ({ text: { ...note.text, en } }))} />
         {(frames.length > 0 || previews.length > 0) && <div className="composer-media">
           {frames.map((frame, index) => {
@@ -176,16 +177,25 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
             const files = [...event.currentTarget.files ?? []]; event.currentTarget.value = '';
             uploadFiles(files);
           }} />
-          <Button className="text-button icon-button" title="配图" aria-label="配图" onClick={() => fileInput.current?.click()} disabled={uploading}><ImagePlus size={19} aria-hidden="true" /></Button>
-          <Button className="text-button" onClick={() => setPicker(true)} disabled={uploading}>从媒体库选择</Button>
+          <div className="composer-media-tools">
+            <Button className="text-button icon-button" title="上传图片或视频" aria-label="配图" onClick={() => fileInput.current?.click()} disabled={uploading}><ImagePlus size={17} aria-hidden="true" /></Button>
+            <Button className="text-button icon-button" title="从媒体库选择" aria-label="从媒体库选择" onClick={() => setPicker(true)} disabled={uploading}><Images size={17} aria-hidden="true" /></Button>
+            {gamePicker}
+          </div>
+          <span className="composer-divider" aria-hidden="true" />
+          {formats}
+          <span className="composer-divider" aria-hidden="true" />
           <DateField label="日期" value={data.date} onChange={date => update({ date })} />
-          <div className="composer-actions">{language}
+          <div className="composer-actions">
+            {quick && dirty && <Button className="text-button" disabled={uploading} onClick={clear}>清空</Button>}
+            {language}
             <DraftCheck value={data.status} onChange={status => update({ status })} />
-            {quick ? <>{dirty && <Button className="text-button" disabled={uploading} onClick={clear}>清空</Button>}<Button type="submit" primary disabled={empty || action.busy || uploading}>保存</Button></> : <>
+            {quick ? <Button type="submit" primary disabled={empty || action.busy || uploading}>保存</Button> : <>
               <SaveConflict {...pending} /><SaveState status={uploading ? 'saving' : pending.status} retry={() => void pending.flush()} />
               <Button type="submit" disabled={uploading}>完成</Button></>}
           </div>
         </div>
+        </>} />
         </fieldset>
       </form>
     </Language.Provider>
@@ -194,39 +204,44 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
   </section>;
 }
 
-function MoeriseImport({ back }: { back(): void }) {
-  const { notify, refresh } = useStudio();
-  const list = useData<MoeriseNote[]>('/moerise');
-  const [selected, setSelected] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
-
-  async function importSelected() {
-    setBusy(true);
-    try {
-      const result = await api<{ count: number; missing: string[] }>('/moerise/import', 'POST', selected);
-      back(); refresh();
-      notify([`已导入 ${result.count} 条动态`, ...result.missing].join('\n'), !!result.missing.length);
-    } catch (error) { notify((error as Error).message, true); }
-    finally { setBusy(false); }
-  }
-
-  return <><Header title="从 Moerise 导入" back={{ label: '返回动态', go: back }} actions={<Button primary disabled={!selected.length || busy}
-    onClick={() => void importSelected()}>{busy ? '正在导入' : `导入选中条目${selected.length ? `（${selected.length}）` : ''}`}</Button>} />
-    {list?.length ? <ul className="rows content-rows">{list.map(item => <li className="moerise-row" key={item.sourceId}>
-      <Check label={item.text || item.images[0]?.name} value={selected.includes(item.sourceId)} onChange={checked => setSelected(current =>
-        checked ? [...current, item.sourceId] : current.filter(id => id !== item.sourceId))} />
-      <div className="row-meta"><span>{item.date}</span>{item.images.length > 0 && <span>{item.images.length} 张配图</span>}</div>
-    </li>)}</ul> : list && <p className="empty">没有符合标签且尚未导入的动态</p>}
-  </>;
-}
+const lastMoeriseSync = new Map<string, number>();
 
 export function NotesView() {
   const [notes, setNotes] = useDataState<Entry<'notes'>[]>('/entities/notes');
   const media = useEntries('media');
   const { overview, notify, notifyUndo, refresh, flushEdits } = useStudio();
   const [entry, setEntry] = useEntrySelection(notes);
-  const [importing, setImporting] = useState(false);
   const [hidden, setHidden] = useState<string[]>([]);
+  const [syncStatus, setSyncStatus] = useState<'syncing' | 'failed'>();
+  const [retrySync, setRetrySync] = useState(0);
+  const workspaceId = overview?.workspaceId;
+  const moerise = overview?.moerise;
+
+  useEffect(() => {
+    if (!moerise || !workspaceId) return;
+    let active = true;
+    let syncing = false;
+    async function sync() {
+      if (!workspaceId || syncing || Date.now() - (lastMoeriseSync.get(workspaceId) ?? 0) < 30_000) return;
+      syncing = true;
+      setSyncStatus('syncing');
+      try {
+        const result = await api<{ count: number; missing: string[] }>('/moerise/sync', 'POST', undefined, false, workspaceId);
+        lastMoeriseSync.set(workspaceId, Date.now());
+        if (!active) return;
+        setSyncStatus(undefined);
+        if (result.count > 0) {
+          refresh();
+          notify([`已从 Moerise 同步 ${result.count} 条新动态`, ...result.missing].join('\n'), !!result.missing.length);
+        }
+      } catch {
+        if (active) setSyncStatus('failed');
+      } finally { syncing = false; }
+    }
+    void sync();
+    window.addEventListener('focus', sync);
+    return () => { active = false; window.removeEventListener('focus', sync); };
+  }, [moerise, workspaceId, retrySync, refresh]);
 
   function remove(item: Entry<'notes'>) {
     const restore = () => setHidden(current => current.filter(key => key !== item.key));
@@ -239,15 +254,15 @@ export function NotesView() {
     });
   }
 
-  if (importing) return <MoeriseImport back={() => setImporting(false)} />;
   const shown = notes?.filter(({ key }) => !hidden.includes(key)).sort((a, b) => b.data.date.localeCompare(a.data.date) ||
     (b.data.createdAt ?? '').localeCompare(a.data.createdAt ?? '') || b.data.id.localeCompare(a.data.id));
   return <>
-    <Header title={overview?.sections?.notes?.label?.zh ?? '动态'} actions={overview?.moerise && <Button onClick={async () => {
-      if (await flushEdits()) setImporting(true);
-    }}>从 Moerise 导入</Button>} />
+    <Header title={overview?.sections?.notes?.label?.zh ?? '动态'} />
     {media && <QuickNote media={media} draftKey={`cairn:note-draft:${overview!.workspaceId}`} />}
-    {shown && <div className="list-bar meta">{shown.length} 条</div>}
+    {shown && <div className="list-bar meta split"><span>{shown.length} 条</span>
+      {moerise && syncStatus === 'syncing' && <span role="status">正在同步 Moerise…</span>}
+      {moerise && syncStatus === 'failed' && <span>Moerise 同步失败 <Button className="text-button" onClick={() => setRetrySync(value => value + 1)}>重试</Button></span>}
+    </div>}
     <ul className="rows content-rows">{shown?.map(item => {
       const frames = noteMedia(item.data);
       const first = media?.find(entry => entry.data.id === frames[0]?.mediaId)?.data;

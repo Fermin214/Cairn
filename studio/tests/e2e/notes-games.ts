@@ -25,12 +25,37 @@ export function notesGames(browser: Browser) {
     }
     const page = await open({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
     await view(page, 'overview');
+    let releaseSync!: () => void;
+    const pendingSync = new Promise<void>(resolve => { releaseSync = resolve; });
+    await page.route('**/api/moerise/sync', async route => { await pendingSync; await route.continue(); }, { times: 1 });
     await page.locator('.recent-link[href="#notes/2026-12-08"]').click();
     await page.locator('.composer-inline').waitFor();
+    await page.getByText('正在同步 Moerise…', { exact: true }).waitFor();
+    assert.equal(await button(page, '从 Moerise 导入').count(), 0);
+    releaseSync();
+    await page.getByText('已从 Moerise 同步 1 条新动态', { exact: true }).waitFor();
+    await page.locator('.row-with-delete').filter({ hasText: '用于导入的散步记录。' }).waitFor();
     assert.equal(await page.getByRole('group', { name: '筛选动态' }).count(), 0);
     await field(page.locator('.composer-inline'), '动态内容').press('Control+Enter');
     await page.locator('.composer-inline').waitFor({ state: 'hidden' });
     assert.equal(JSON.parse(await readFile(pendingNote, 'utf8')).status, 'draft');
+    const composer = page.locator('.quick-composer');
+    assert.equal(await composer.locator('.editor-toolbar').count(), 0);
+    assert.deepEqual(await composer.locator('.composer-formats [data-format]').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))),
+      ['加粗', '删除线', '链接', '引用', '无序列表']);
+    assert.equal(await button(composer, '从媒体库选择').locator('.lucide-images').count(), 1);
+    const noteBody = field(composer, '动态内容');
+    await noteBody.focus();
+    await button(composer, '插入游戏卡片').click();
+    const gamePicker = composer.getByRole('menu', { name: '插入游戏卡片' });
+    await gamePicker.waitFor();
+    await capture(page, '1440-notes-game-picker');
+    await gamePicker.getByRole('menuitem', { name: '艾尔登法环 2026' }).click();
+    await gamePicker.waitFor({ state: 'hidden' });
+    await noteBody.locator('p > a[href="/games#game-g-elden-ring"]').waitFor();
+    assert.equal(await noteBody.evaluate(element => element === document.activeElement), true);
+    await button(composer, '清空').click();
+    await noteBody.waitFor();
     await checkLayout(page, '1440-notes-ready');
 
     await view(page, 'games');
@@ -113,21 +138,7 @@ export function notesGames(browser: Browser) {
     await button(page, '关闭撤销提示').click();
     assert((await deletedNote).ok());
     assert.equal(noteDeletions.length, 1);
-    const importedNote = page.locator('.row-with-delete').filter({ hasText: '用于导入的散步记录。' });
-    async function importNote() {
-      await button(page, '从 Moerise 导入').click();
-      await field(page, '用于导入的散步记录。').check();
-      await button(page, '导入选中条目（1）').click();
-      await page.getByText('已导入 1 条动态', { exact: true }).waitFor();
-      await importedNote.waitFor();
-    }
-    await importNote();
-    const deleteImported = observe(page.waitForResponse(response => response.request().method() === 'DELETE' && response.ok()));
-    await importedNote.hover();
-    await button(importedNote, '删除用于导入的散步记录。').click();
-    await button(page, '关闭撤销提示').click();
-    await deleteImported;
-    await importNote();
+    await page.locator('.row-with-delete').filter({ hasText: '用于导入的散步记录。' }).waitFor();
     await field(page, '动态内容').fill('把今天的星光收好。');
     const noteFiles = observe(page.waitForEvent('filechooser'));
     let releaseQuickImage!: () => void;
@@ -138,11 +149,11 @@ export function notesGames(browser: Browser) {
     await (await noteFiles).setFiles({ name: '星光.jpg', mimeType: 'image/jpeg', buffer: picture });
     await quickImageRequest;
     await page.locator('.composer-image img[src^="blob:"]').waitFor();
-    await button(page, '从 Moerise 导入').click();
+    await view(page, 'games');
     assert.equal(await field(page, '动态内容').innerText(), '把今天的星光收好。');
     releaseQuickImage();
-    await page.getByRole('heading', { name: '从 Moerise 导入' }).waitFor();
-    await button(page, '返回动态').click();
+    await button(page, '新增游戏').waitFor();
+    await view(page, 'notes');
     await field(page, '动态内容').waitFor();
     assert.equal(await field(page, '动态内容').innerText(), '把今天的星光收好。');
     await page.locator('.composer-thumb img').waitFor();
@@ -203,7 +214,7 @@ export function notesGames(browser: Browser) {
     await checkLayout(page, '1440-review-undo-with-notice');
     await button(page, '撤销').click();
     await page.getByText(`${notesBefore + 1} 条`, { exact: true }).waitFor();
-    assert.equal(noteDeletions.length, 2);
+    assert.equal(noteDeletions.length, 1);
     await page.waitForFunction(() => document.querySelector('[contenteditable][aria-label="动态内容"]')?.textContent === '');
     assert.equal(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('cairn:note-draft:'))), false);
     const savedNote = store.list('notes').find(({ data }) => data.text.zh === '把今天的星光收好。');
@@ -362,11 +373,15 @@ export function notesGames(browser: Browser) {
     assert((await noteOnLeave).ok());
     await mobile.getByRole('group', { name: '设计分区', exact: true }).waitFor();
     await view(mobile, 'notes');
+    await field(mobile, '动态内容').waitFor();
+    assert.equal(await mobile.locator('.row-with-delete').filter({ hasText: expiringNote.data.text.zh }).count(), 0);
     const notesBeforeReload = await readdir(join(directory, 'notes'));
     assert.equal(notesBeforeReload.length, mobileNotes.length - 2);
     await button(mobile, `删除${reloadingNote.data.text.zh}`).click();
     await mobile.getByText('已移除动态', { exact: true }).waitFor();
+    const resync = observe(mobile.waitForResponse(response => response.url().endsWith('/api/moerise/sync') && response.ok()));
     await mobile.reload();
+    assert.equal((await (await resync).json()).count, 0);
     await mobile.getByText(`${notesBeforeReload.length - 1} 条`, { exact: true }).waitFor();
     assert.equal((await readdir(join(directory, 'notes'))).length, notesBeforeReload.length - 1);
     await mobile.context().close();

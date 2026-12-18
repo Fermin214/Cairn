@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Bold, CodeXml, Heading2, Heading3, ImagePlus, Italic, Link, List, ListOrdered, Quote, Strikethrough, Table2, Code } from 'lucide-react';
+import { Bold, CodeXml, Gamepad2, Heading2, Heading3, ImagePlus, Images, Italic, Link, List, ListOrdered, Quote, Strikethrough, Table2, Code } from 'lucide-react';
 
 function TextIcon({ size = 17 }: { size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -55,38 +55,59 @@ function apply(format: Format, ctx: Ctx, pick: () => void) {
   else pick();
 }
 
+export function GamePickerButton({ games, select }: { games: { key: string; title: string; year: number }[]; select(key: string): void }) {
+  const id = useId();
+  const popover = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  return <>
+    <Button className="text-button icon-button" aria-label="插入游戏卡片" title="插入游戏卡片" aria-haspopup="menu"
+      aria-expanded={open} popoverTarget={id} onMouseDown={event => event.preventDefault()}>
+      <Gamepad2 size={17} aria-hidden="true" />
+    </Button>
+    <div id={id} ref={popover} className="game-picker" popover="auto" role="menu" aria-label="插入游戏卡片"
+      onToggle={event => setOpen(event.newState === 'open')}>
+      <div className="meta game-picker-heading">插入游戏卡片</div>
+      {games.map(game => <Button key={game.key} className="text-button game-picker-item" role="menuitem" onClick={() => {
+        popover.current?.hidePopover();
+        select(game.key);
+      }}><span>{game.title}</span><span className="meta tabular">{game.year}</span></Button>)}
+    </div>
+  </>;
+}
+
 export function EditorToolbar({ context, label, state, pick, mediaLabel, chooseFromLibrary, gamePicker, note = false }: {
   context(): Ctx | undefined; label: string; state: string[]; pick(): void; mediaLabel: string; chooseFromLibrary(): void;
   gamePicker?: ReactNode; note?: boolean;
 }) {
   const [index, setIndex] = useState(0);
   const nativeFocus = 'focusGroup' in HTMLElement.prototype;
-  const pressed = ['text', 'h2', 'h3', 'bold', 'italic', 'strike', 'inline-code'];
-  const shown = note ? [[], formats.filter(format => ['bold', 'link', 'strike', 'inline-code'].includes(format.id)), groups[2], []] : groups;
+  const pressed = ['text', 'h2', 'h3', 'bold', 'italic', 'strike', 'inline-code', 'link', 'quote', 'ul'];
+  const shown = note ? [['bold', 'strike', 'link', 'quote', 'ul'].map(id => formats.find(format => format.id === id)!)] : groups;
   const buttons = shown.flat();
-  return <div className="editor-toolbar" role="toolbar" aria-label={label} {...{ focusgroup: 'toolbar wrap' }}
+  return <div className={note ? 'composer-formats' : 'editor-toolbar'} role="toolbar" aria-label={label} {...{ focusgroup: 'toolbar wrap' }}
     onKeyDown={event => {
-      if (nativeFocus || event.target instanceof HTMLSelectElement || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      if (nativeFocus || !(event.target instanceof HTMLButtonElement) || !event.target.hasAttribute('data-format') || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
         (index + buttons.length + (event.key === 'ArrowLeft' ? -1 : 1)) % buttons.length;
-      event.currentTarget.querySelectorAll('button')[next].focus();
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-format]')[next].focus();
     }}>
-    {shown.map((group, number) => (group.length || number === 3 && gamePicker) ? <div key={groupNames[number]} role="group" aria-label={groupNames[number]}>
+    {shown.map((group, number) => <div key={groupNames[number]} role="group" aria-label={note ? '常用格式' : groupNames[number]}>
       {group.map(format => {
         const { id, Icon } = format;
         const name = id === 'media' ? mediaLabel : format.label;
         const position = buttons.indexOf(format);
-        return <Button key={id} className="text-button icon-button" aria-label={id === 'text' ? '设为正文' : name} title={name}
+        return <Button key={id} data-format={id} className="text-button icon-button" aria-label={id === 'text' ? '设为正文' : name} title={name}
           tabIndex={nativeFocus || position === index ? undefined : -1} onFocus={() => setIndex(position)}
           aria-pressed={pressed.includes(id) ? state.includes(id) : undefined}
           onMouseDown={event => event.preventDefault()} onClick={() => { const ctx = context(); if (ctx) apply(format, ctx, pick); }}>
           <Icon size={17} aria-hidden="true" />
         </Button>;
       })}
-      {groupNames[number] === '插入' && !note && <Button className="text-button" onMouseDown={event => event.preventDefault()} onClick={chooseFromLibrary}>从媒体库选择</Button>}
+      {groupNames[number] === '插入' && <Button className="text-button icon-button" aria-label="从媒体库选择" title="从媒体库选择"
+        onMouseDown={event => event.preventDefault()} onClick={chooseFromLibrary}><Images size={17} aria-hidden="true" /></Button>}
       {groupNames[number] === '插入' && gamePicker}
-    </div> : null)}
+    </div>)}
   </div>;
 }
 

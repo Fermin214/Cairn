@@ -1042,6 +1042,36 @@ describe('外部只读集成', () => {
     expect(note.images).toHaveLength(9);
     expect(fetcher).toHaveBeenCalledTimes(10);
   });
+
+  it('Moerise 自动同步单飞导入，保留本地修改并记住已删除条目', async () => {
+    const image = await png();
+    const fetcher = vi.fn<typeof fetch>(async input => String(input).includes('/notes?') ? Response.json({ notes: [{
+      name: 'memos/auto', content: '自动同步\n#公开', tags: ['公开'], create_time: '2026-12-10T12:34:56Z',
+      attachments: [{ filename: '图.png', type: 'image/png', content_url: '/cover' }],
+    }] }) : asResponse(image));
+    const changed = vi.fn();
+    const core = new CairnCore(directory, { ffmpeg: false, fetcher, changed });
+    expect(await core.syncMoerise()).toEqual({ count: 0, missing: [] });
+    expect(fetcher).not.toHaveBeenCalled();
+    saveSettings(directory, { moerise: { enabled: true, baseUrl: 'https://moerise.example', token: 'fixture', tag: '公开' } });
+    const first = core.syncMoerise();
+    expect(core.syncMoerise()).toBe(first);
+    expect(await first).toEqual({ count: 1, missing: [] });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(changed).toHaveBeenCalledExactlyOnceWith(core.store, expect.objectContaining({ kind: 'notes' }));
+    const note = core.store.list('notes').find(entry => entry.data.sourceId === 'memos/auto')!;
+    expect(note.data).toMatchObject({ status: 'published', createdAt: '2026-12-10T12:34:56.000Z', images: [{ mediaId: expect.any(String) }] });
+    await core.save('notes', note.key, { data: { ...note.data, text: { zh: '本地修改' } } });
+    expect(await core.syncMoerise()).toEqual({ count: 0, missing: [] });
+    expect(core.store.get('notes', note.key)?.data.text.zh).toBe('本地修改');
+    await core.delete('notes', note.key);
+    expect(JSON.parse(readFileSync(join(directory, '.cairn/moerise-dismissed.json'), 'utf8'))).toEqual({ sourceIds: ['memos/auto'] });
+    expect(await core.moerise()).toEqual([]);
+    expect(await core.syncMoerise()).toEqual({ count: 0, missing: [] });
+    expect(await core.importMoerise(['memos/auto'])).toEqual({ count: 0, missing: [] });
+    expect(loadContent(directory).notes.some(item => item.sourceId === 'memos/auto')).toBe(false);
+  });
+
   it('OpenAI 兼容翻译保留 Markdown 媒体引用并拦截丢图译文', async () => {
     const cfg = { enabled: true, baseUrl: 'http://127.0.0.1:3000/v1/', apiKey: 'translation-token', model: 'local' };
     const source = '**你好**\n\n![树](../../assets/pine.jpg)';
