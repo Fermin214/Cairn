@@ -9,6 +9,7 @@ import { WritingPaper } from '../src/client/components/WritingPaper.tsx';
 import { selectedFiles } from '../src/client/components/ObsidianImport.tsx';
 import { savedDraft } from '../src/client/components/useAutosave.ts';
 import { runNavigationGuards, Studio } from '../src/client/context.ts';
+import * as studioContext from '../src/client/context.ts';
 import { formatIntroSelection, scrollInspectorAnchor } from '../src/client/views/home-helpers.ts';
 
 vi.mock('../src/client/components/editor-loader.ts', () => ({
@@ -76,7 +77,9 @@ it('awaits the active editor save before applying a new selection and stops on f
   expect(outer).not.toHaveBeenCalled();
 });
 
-it('opens picked English article, about and project bodies on a monolingual site', () => {
+it('opens picked English article, about and project bodies on a monolingual site', ({ onTestFinished }) => {
+  const appearance = vi.spyOn(studioContext, 'useData').mockReturnValue(undefined);
+  onTestFinished(() => { appearance.mockRestore(); });
   const render = (selection?: EditTarget, en = 'English body.') => renderToStaticMarkup(createElement(Studio.Provider, {
     value: { bilingual: false, revision: 0, switchHint: selection ? { selection, locale: 'en' } : undefined,
       clearSwitchHint: vi.fn(), refresh: vi.fn(), reloadWorkspace: vi.fn(), navigate: vi.fn(), setSavedBilingual: vi.fn(),
@@ -94,7 +97,11 @@ it('opens picked English article, about and project bodies on a monolingual site
   }
   for (const paper of [render(), render(article, ''), render({ ...article, field: 'title' })]) {
     expect(paper).toContain('class="writing-paper" lang="zh"');
+    expect(paper).not.toContain('data-typography=');
   }
+  appearance.mockReturnValue({ theme: { version: 1, typography: 'sans' } });
+  expect(render(article)).toContain('data-typography="sans"');
+  expect(appearance).toHaveBeenCalledWith('/appearance');
 });
 
 it('measures the footer after the panel is shown and scrolls the inspector immediately', () => {
