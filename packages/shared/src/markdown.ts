@@ -93,8 +93,20 @@ export function markdownMedia(body: Markdown) {
   return items;
 }
 
+export function parseMediaAlt(value?: string | null): { alt: string; width?: number; ratio?: number } {
+  const source = (value ?? '').trim();
+  const match = /^(?:(.*?)\|)?(\d+(?:\.\d+)?)$/.exec(source);
+  if (match) {
+    const size = Number(match[2]);
+    const alt = (match[1] ?? '').trim();
+    if (!match[2].includes('.') && size >= 60 && size <= 1200) return { alt, width: size };
+    if (match[2].includes('.') || size === 1) return { alt, ratio: Math.min(1, Math.max(0.15, size)) };
+  }
+  return { alt: source };
+}
+
 export function mediaAlt(value?: string | null) {
-  return (value ?? '').replace(/^\d+\.\d+$|\|\d+\.\d{2}$/, '').trim();
+  return parseMediaAlt(value).alt;
 }
 
 export function albumFramesFromMarkdown(body: Partial<Record<Locale, Markdown>>, bilingual: boolean, mediaByFile: ReadonlyMap<string, Media>, caseInsensitive?: boolean): Frame[] {
@@ -284,9 +296,9 @@ export function markdownReferences(markdown: string): Reference[] {
       for (const match of source.matchAll(/(?<![\\\[])!?\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/g)) {
         const [whole, target, alias] = match;
         const embed = whole.startsWith('!');
-        const size = alias && /^\d+(?:x\d+)?$/i.test(alias.trim());
+        const size = alias && /^(\d+)(?:x\d+)?$/i.exec(alias.trim());
         matches.push({ start: start.offset + match.index, end: start.offset + match.index + whole.length,
-          line: start.line + source.slice(0, match.index).split('\n').length - 1, target, label: alias && !(embed && size) ? alias : (embed ? '' : target.split('#')[0].replaceAll('\\', '/').split('/').at(-1)!.replace(/\.md$/i, '')),
+          line: start.line + source.slice(0, match.index).split('\n').length - 1, target, label: embed && size ? `|${size[1]}` : alias || (embed ? '' : target.split('#')[0].replaceAll('\\', '/').split('/').at(-1)!.replace(/\.md$/i, '')),
           kind: embed ? (obsidianImage(target) || videoFilePath(imageReferencePath(target)) ? 'image' : 'embed') : 'link' });
       }
     }

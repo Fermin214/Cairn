@@ -11,7 +11,7 @@
 .writing-left, .writing-right { display: flex; gap: 8px; align-items: center; }
 .writing-left { position: relative; min-width: 0; }
 .writing-left > .button { padding-inline: 8px; }
-.writing-label { font: 500 var(--text-body)/1.3 var(--font-serif); }
+.writing-label { font: 500 var(--text-body)/1.3 var(--font-sans); }
 .writing-top .save-state { position: absolute; inset-inline-start: calc(100% + 12px); }
 .writing-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
 .writing-desk { display: grid; justify-items: center; min-block-size: calc(100dvb - var(--writing-bar-height) - var(--top-offset));
@@ -25,8 +25,8 @@
 .writing-compare .writing-paper + .writing-paper { border-inline-start: 1px solid var(--border); }
 .compare-caption { color: var(--ink-faint); margin-block-end: 12px; }
 .paper-title, .paper-subtitle { display: block; width: 100%; min-width: 0; padding: 0; border: 0; background: transparent; field-sizing: content; resize: none; }
-.paper-title { margin-block-end: 5px; font: 500 var(--text-page)/1.3 var(--font-serif); }
-.paper-subtitle { margin-block-end: 9px; font: var(--text-ui)/1.6 var(--font-sans); color: var(--ink-muted); }
+.paper-title { margin-block-end: 5px; font: 500 var(--text-page)/1.3 var(--font-content); }
+.paper-subtitle { margin-block-end: 9px; font: var(--text-ui)/1.6 var(--font-content); color: var(--ink-muted); }
 .paper-title:focus-visible, .paper-subtitle:focus-visible { outline: none; }
 .paper-title::placeholder, .paper-subtitle::placeholder { color: var(--ink-faint); }
 .writing-compare .paper-title { font-size: var(--text-section); }
@@ -111,8 +111,8 @@
   --crepe-color-selected: color-mix(in srgb, var(--accent) 23%, var(--bg));
   --crepe-color-inline-area: var(--surface);
   --crepe-base-font-size: var(--text-ui);
-  --crepe-font-default: var(--font-sans);
-  --crepe-font-title: var(--font-serif);
+  --crepe-font-default: var(--font-content);
+  --crepe-font-title: var(--font-content);
   --crepe-font-code: var(--font-mono);
   --crepe-shadow-1: 0 6px 18px color-mix(in srgb, var(--ink) 10%, transparent);
   --crepe-shadow-2: var(--crepe-shadow-1);
@@ -131,7 +131,7 @@
 .markdown-paper .ProseMirror > p + p { margin-block-start: .55em; }
 .markdown-paper .ProseMirror > :is(ul, ol):not(:first-child) { margin-block-start: .45em; }
 .markdown-paper .ProseMirror > :first-child { margin-block-start: 0; }
-.markdown-paper .ProseMirror blockquote { padding-inline-start: 16px; color: var(--ink-muted); font-family: var(--font-serif); }
+.markdown-paper .ProseMirror blockquote { padding-inline-start: 16px; color: var(--ink-muted); font-family: var(--font-content); }
 .markdown-paper .ProseMirror a { color: var(--accent); }
 .markdown-paper .ProseMirror code, .markdown-paper .cm-editor { font-size: var(--text-ui); }
 .markdown-paper .cm-editor :is(.cm-activeLine, .cm-activeLineGutter) { background: var(--accent-wash); }
@@ -140,6 +140,15 @@
 .markdown-paper .cm-editor .cm-selectionLayer .cm-selectionBackground { background: var(--crepe-color-selected); }
 .markdown-paper .ProseMirror:focus-visible { outline: none; }
 .markdown-paper .ProseMirror .crepe-placeholder::before { color: var(--ink-faint); }
+.markdown-paper .milkdown :is(button, input, .milkdown-slash-menu, .milkdown-toolbar, .milkdown-link-preview, .milkdown-link-edit) {
+  --crepe-font-default: var(--font-sans);
+  font-family: var(--font-sans);
+}
+.markdown-paper .milkdown .milkdown-image-block > .image-wrapper { min-width: 0; max-width: 100%; }
+.markdown-paper .milkdown .milkdown-image-block > .image-wrapper img { min-height: 0; object-fit: contain; }
+.markdown-paper .milkdown .pixel-width-image > .image-wrapper img { height: auto !important; }
+.markdown-paper .milkdown .pixel-width-image .image-resize-handle { touch-action: none; }
+.editor-toolbar select { max-width: 140px; font: var(--text-btn)/1.5 var(--font-sans); color: var(--accent); padding: 2px 4px; }
 .markdown-paper .milkdown :is(button, input, [tabindex]:not(.ProseMirror)):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .markdown-paper .milkdown :is(.milkdown-toolbar, .milkdown-slash-menu) {
   border: 1px solid var(--border); border-radius: var(--radius-md);

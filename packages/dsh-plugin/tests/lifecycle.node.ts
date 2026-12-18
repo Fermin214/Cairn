@@ -33,6 +33,18 @@ test('concurrent callers share one startup and close their own process on dispos
   assert.deepEqual(requests.slice(2), [{ method: 'POST', path: '/end-session', body: { session: 'a' } }, { method: 'POST', path: '/end-session', body: { session: 'b' } }, { method: 'POST', path: '/shutdown' }]);
 });
 
+test('disposal continues to shutdown after an end-session timeout', async () => {
+  const calls: string[] = [];
+  const studio = new LocalStudio({ find: async () => undefined, start: async () => connection,
+    call: async (_, request) => {
+      calls.push(request.path);
+      if (request.path !== '/status') throw new DOMException('Timed out', 'TimeoutError');
+    } });
+  await studio.call('session-a', { method: 'GET', path: '/status' });
+  await studio.dispose();
+  assert.deepEqual(calls, ['/status', '/end-session', '/shutdown']);
+});
+
 test('ending a session during its first preview waits for the call and shuts down the unused Studio', async () => {
   const start = Promise.withResolvers<Connection>();
   const opening = Promise.withResolvers<void>();
@@ -188,16 +200,15 @@ test('supports DSH 0.3.0-rc.1 compatibility, site discovery, switch URL mapping,
 test('client mounts the header and right pane and opens once per foreground session or on preview', async () => {
   const { wrappedClientCode } = await import('../build.ts');
   let registered: { id: string; factory: (require: (name: string) => unknown) => Record<string, unknown> } | undefined;
-  let events: ToolEvents;
-  class ToolEvents {
-    onmessage?: (event: { data: string }) => void;
-    closed = false;
-    constructor(url: string) {
-      assert.equal(url, 'http://127.0.0.1/api/cairn/events');
-      events = this;
-    }
-    close() { this.closed = true; }
-  }
+  const events = new Map<string, { sessionId: string; action: string; seq: number; previewSeq: number }>();
+  let poll: (() => Promise<void>) | undefined;
+  let visibility: (() => void) | undefined;
+  let requests = 0;
+  const document = {
+    baseURI: 'http://127.0.0.1/', hidden: false, createElement: () => ({ remove() {} }), head: { append() {} },
+    addEventListener: (name: string, callback: () => void) => { if (name === 'visibilitychange') visibility = callback; },
+    removeEventListener: () => { visibility = undefined; },
+  };
   const stored = new Map<string, string>();
   const sandbox = {
     window: {
@@ -206,8 +217,18 @@ test('client mounts the header and right pane and opens once per foreground sess
       },
     },
     globalThis: {} as Record<string, unknown>,
-    document: { baseURI: 'http://127.0.0.1/', createElement: () => ({ remove() {} }), head: { append() {} } },
-    EventSource: ToolEvents,
+    document,
+    setInterval: (callback: () => Promise<void>) => { poll = callback; return 1; },
+    clearInterval: () => { poll = undefined; },
+    AbortController, AbortSignal,
+    fetch: async (url: string, init: RequestInit) => {
+      assert.equal(url, 'http://127.0.0.1/api/cairn');
+      const body = JSON.parse(String(init.body));
+      assert.equal(body.action, 'tool-event');
+      assert(init.signal instanceof AbortSignal);
+      requests++;
+      return Response.json({ event: events.get(body.sessionId) ?? null });
+    },
     sessionStorage: {
       getItem: (key: string) => stored.get(key) ?? null,
       setItem: (key: string, value: string) => stored.set(key, value),
@@ -263,7 +284,7 @@ test('client mounts the header and right pane and opens once per foreground sess
           assert.equal(icon.props.height, '16');
           assert.equal(icon.props.viewBox, '0 0 16 16');
           assert.equal(icon.props.stroke, 'currentColor');
-          assert.equal(icon.props.strokeWidth, '1');
+          assert.equal(icon.props.strokeWidth, '1.2');
           const paths = icon.props.children as Element[];
           assert.deepEqual(Array.from(paths, path => path.type), ['path', 'path', 'path']);
         }
@@ -286,31 +307,47 @@ test('client mounts the header and right pane and opens once per foreground sess
   assert(!registeredSlots.includes('main'));
   assert(registeredSlots.includes('plugins.bundle.config'));
   assert(registeredSlots.includes('plugins.row.config'));
-  assert(registeredSlots.includes('plugins.bundle.activation'));
+  assert(!registeredSlots.includes('plugins.bundle.activation'));
   assert.deepEqual(registeredTabs, ['cairn']);
   assert.deepEqual(registeredShortcuts.map(c => c.id), ['cairn.open']);
 
   let seq = 0;
-  const send = (sessionId: string, action: string) => events.onmessage?.({ data: JSON.stringify({ sessionId, action, seq: ++seq }) });
-  send('other-session', 'preview');
+  await new Promise(setImmediate);
+  const send = async (sessionId: string, action: string, immediate = true) => {
+    events.set(sessionId, { sessionId, action, seq: ++seq,
+      previewSeq: action === 'preview' ? seq : events.get(sessionId)?.previewSeq ?? 0 });
+    if (immediate) await poll?.();
+  };
+  await send('other-session', 'preview');
   assert.deepEqual(openedTabs, []);
-  send('chat-session', 'status');
+  await send('chat-session', 'status');
   assert.deepEqual(openedTabs, ['cairn']);
   openedTabs.pop();
-  send('chat-session', 'list');
+  await send('chat-session', 'list');
   assert.deepEqual(openedTabs, []);
   for (const cleanup of cleanups.splice(0)) cleanup();
-  assert(events!.closed);
+  assert.equal(poll, undefined);
+  assert.equal(visibility, undefined);
   loadClient()(mockCtx);
-  send('chat-session', 'status');
+  await new Promise(setImmediate);
+  await send('chat-session', 'status');
   assert.deepEqual(openedTabs, []);
-  send('chat-session', 'preview');
+  await send('chat-session', 'preview', false);
+  await send('chat-session', 'status');
+  assert.deepEqual(openedTabs, ['cairn']);
+  await poll?.();
   assert.deepEqual(openedTabs, ['cairn']);
   foreground = 'other-session';
-  send('other-session', 'status');
+  document.hidden = true;
+  const before = requests;
+  await send('other-session', 'status');
+  assert.equal(requests, before);
+  document.hidden = false;
+  visibility?.();
+  await new Promise(setImmediate);
   assert.deepEqual(openedTabs, ['cairn', 'cairn']);
   for (const cleanup of cleanups) cleanup();
-  assert(events!.closed);
+  assert.equal(poll, undefined);
 
   const reservedCodes = new Set(['KeyC', 'KeyV', 'KeyX', 'KeyZ', 'KeyY', 'KeyQ', 'KeyH']);
   const linux = registeredShortcuts[0].defaults['desktop:linux'];
@@ -320,13 +357,19 @@ test('client mounts the header and right pane and opens once per foreground sess
   }
 });
 
-test('host streams tool events and an invalid settings save pauses writes until corrected', async () => {
+test('host returns the latest tool event and an invalid settings save pauses writes until corrected', async t => {
   const { apply } = await import('../src/host.ts');
   const home = mkdtempSync(join(tmpdir(), 'cairn-dsh-settings-'));
   const homeVar = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
   const previousHome = process.env[homeVar];
   process.env[homeVar] = home;
   const previousFetch = globalThis.fetch;
+  const timeout = AbortSignal.timeout;
+  const timeouts: number[] = [];
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => {
+    timeouts.push(ms);
+    return timeout(ms);
+  });
   try {
     const program = join(home, 'Cairn');
     const site = join(home, '站点');
@@ -343,6 +386,7 @@ test('host streams tool events and an invalid settings save pauses writes until 
     globalThis.fetch = async (url, init) => {
       const path = new URL(String(url)).pathname;
       assert.equal(new Headers(init?.headers).get('authorization'), `Bearer ${'0'.repeat(64)}`);
+      assert(init?.signal instanceof AbortSignal);
       calls.push(`${init?.method} ${path}`);
       if (path === '/api/connection') return Response.json({ id: siteIdOf(site), name: '站点' });
       if (path === '/api/preview' && init?.method === 'DELETE') return Response.json({ stopped: true });
@@ -368,22 +412,23 @@ test('host streams tool events and an invalid settings save pauses writes until 
     }));
     assert.equal((await request('preview')).status, 200);
     const exec = { agent: { session: { id: 'chat-session' } } };
-    const abort = new AbortController();
-    const response = await endpoints.get('/api/cairn/events')!.fetch(new Request('http://127.0.0.1/api/cairn/events', { signal: abort.signal }));
-    assert.equal(response.headers.get('Content-Type'), 'text/event-stream');
-    const events = response.body!.getReader();
+    assert(!endpoints.has('/api/cairn/events'));
+    assert.deepEqual(await (await request('tool-event')).json(), { event: null });
     assert.equal(await tool.execute({ action: 'preview', args: { stop: true } }, exec), '{"stopped":true}');
     assert.equal((await request('save-setup', { contentDirectory: join(home, 'typo') })).status, 400);
     assert.deepEqual(readPluginOverride(home), { contentDirectory: site });
     const rule = { subaction: 'save', raw: '## 翻译\n- 保留小标题\n' };
     await assert.rejects(tool.execute({ action: 'preferences', args: rule }, exec), /修正并保存/);
-    assert.equal(new TextDecoder().decode((await events.read()).value), 'data: {"sessionId":"chat-session","action":"preferences","seq":1}\n\n');
-    abort.abort();
-    assert.equal((await events.read()).done, true);
+    assert.deepEqual(await (await request('tool-event')).json(), { event: { sessionId: 'chat-session', action: 'preferences', seq: 1, previewSeq: 0 } });
+    assert.deepEqual(await (await request('tool-event', { sessionId: 'other-session' })).json(), { event: null });
     await tool.execute({ action: 'preferences' }, exec);
     assert.equal((await request('save-setup', { contentDirectory: site })).status, 200);
     await tool.execute({ action: 'preferences', args: rule }, exec);
     assert.deepEqual(calls, ['GET /api/connection', 'POST /api/preview', 'DELETE /api/preview', 'GET /api/preferences', 'PUT /api/preferences']);
+    assert.deepEqual(timeouts, [4000, 120_000, 4000, 4000, 4000]);
+    await tool.execute({ action: 'preview' }, exec);
+    await tool.execute({ action: 'status' }, exec);
+    assert.deepEqual(await (await request('tool-event')).json(), { event: { sessionId: 'chat-session', action: 'status', seq: 5, previewSeq: 4 } });
     const rows = [{ path: '旅行.md', category: 'essay' }];
     for (const flag of [{}, { apply: false }, { apply: 'true' }]) {
       const scan = JSON.parse(await tool.execute({ action: 'import-notes', args: { rows, ...flag } }, exec) as string);
@@ -395,6 +440,13 @@ test('host streams tool events and an invalid settings save pauses writes until 
     const report = await tool.execute({ action: 'import-notes', args: { rows: rows.map(row => ({ ...row, revision })), apply: true } }, exec);
     assert.deepEqual(JSON.parse(report as string), [{ path: '旅行.md', id: 'trip' }]);
     assert.deepEqual(calls.slice(-2), ['POST /api/obsidian/scan', 'POST /api/obsidian/apply']);
+    assert.equal(timeouts.at(-1), 600_000);
+    await tool.execute({ action: 'import-media', args: { path: 'video.mp4' } }, exec);
+    assert.equal(timeouts.at(-1), 600_000);
+    await tool.execute({ action: 'import-media', args: { paths: ['video.mp4'] } }, exec);
+    assert.equal(timeouts.at(-1), 600_000);
+    globalThis.fetch = async () => { throw new DOMException('Timed out', 'TimeoutError'); };
+    await assert.rejects(tool.execute({ action: 'import-media', args: { path: 'video.mp4' } }, exec), /结果待确认/);
   } finally {
     if (previousHome === undefined) delete process.env[homeVar];
     else process.env[homeVar] = previousHome;

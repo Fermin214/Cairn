@@ -5,7 +5,7 @@ description: 用户要用 Cairn 建个人网站、编辑站点内容与外观、
 
 # Cairn
 
-官方仓库 `https://github.com/Fermin214/Cairn`。本机未安装时，按 [建站与部署指南](../../docs/DEPLOYMENT.md) 获取固定版本源码并运行 `npm ci`。
+源码仓库 `https://github.com/Fermin214/Cairn`。本机未安装时，按 [建站与部署指南](../../docs/DEPLOYMENT.md) 获取固定版本源码并运行 `npm ci`。
 
 ## 开始
 

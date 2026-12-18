@@ -22,8 +22,8 @@ export const strings = {
     "artalkOfflineLink": "发邮件给我",
     "emptyListMsg": "这一栏尚留白，不妨先去别处看看",
     "emptyListReset": "回到全部文章",
-    "clipPlay": "▶ 播放",
-    "clipPause": "❚❚ 暂停",
+    "clipPlay": "播放",
+    "clipPause": "暂停",
     "clipFullscreen": "全屏"
   },
   "en": {
@@ -49,8 +49,8 @@ export const strings = {
     "artalkOfflineLink": "email me",
     "emptyListMsg": "Nothing shelved here yet—wander elsewhere for a moment.",
     "emptyListReset": "View all writing",
-    "clipPlay": "▶ Play",
-    "clipPause": "❚❚ Pause",
+    "clipPlay": "Play",
+    "clipPause": "Pause",
     "clipFullscreen": "Lightbox"
   }
 };

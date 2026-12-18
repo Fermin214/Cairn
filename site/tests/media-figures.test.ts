@@ -1,6 +1,8 @@
 import type { Element, Root } from 'hast';
 import { expect, it } from 'vitest';
 import { mediaFigures } from '../src/lib/media-figures.ts';
+import { gameSchema, parseMediaAlt, mediaAlt, markdownReferences, themeCss } from '@cairn/shared';
+import { replaceReference } from '../../studio/src/server/migration.ts';
 
 const transform = mediaFigures({ assetPaths: new Map(),
   media: [{ id: 'alley', kind: 'image', file: 'alley.jpg', width: 800, height: 600 }],
@@ -63,6 +65,69 @@ it.each([
     expect(figure.children[0]).not.toHaveProperty('properties.data-title');
     expect(figure.children).toHaveLength(1);
   }
+});
+
+it.each([
+  ['说明|300', { alt: '说明', width: 300 }, '300px'],
+  ['300', { alt: '', width: 300 }, '300px'],
+  ['|300', { alt: '', width: 300 }, '300px'],
+  ['说明|0.45', { alt: '说明', ratio: 0.45 }, '45%'],
+  ['0.45', { alt: '', ratio: 0.45 }, '45%'],
+  ['说明|1.25', { alt: '说明', ratio: 1 }, '100%'],
+])('parses and renders explicit Markdown image size %s', (source, expected, size) => {
+  expect(parseMediaAlt(source)).toEqual(expected);
+  expect(mediaAlt(source)).toBe(expected.alt);
+  const img = image();
+  img.properties.alt = source;
+  const tree: Root = { type: 'root', children: [element('p', img)] };
+  transform(tree);
+  expect(tree.children[0]).toMatchObject({ properties: { style: `max-width: min(100%, ${size}); width: ${'width' in expected ? expected.width : 800 * expected.ratio}px`, 'data-sized-media': true } });
+  expect(img.properties.alt).toBe(expected.alt);
+});
+
+it('preserves Obsidian image width when importing a reference', () => {
+  const body = '![[山路.png|300]]';
+  const [ref] = markdownReferences(body);
+  expect(replaceReference(body, ref, '../../assets/road.png')).toBe('![|300](../../assets/road.png)');
+  expect(mediaAlt(ref.label)).toBe('');
+  expect(parseMediaAlt('说明|5000')).toEqual({ alt: '说明|5000' });
+});
+
+it('marks portrait figures for the desktop height cap only without an explicit size', () => {
+  const portrait = mediaFigures({ assetPaths: new Map(), media: [{ id: 'alley', kind: 'image', file: 'alley.jpg', width: 600, height: 1000 }] });
+  const sized = image();
+  sized.properties.alt = '|300';
+  const tree: Root = { type: 'root', children: [element('p', image()), element('p', sized)] };
+  portrait(tree);
+  expect(tree.children[0]).toMatchObject({ properties: { 'data-portrait-media': true } });
+  expect(tree.children[1]).not.toHaveProperty('properties.data-portrait-media');
+});
+
+it('renders standalone game links and leaves missing, external and inline links intact', () => {
+  const game = gameSchema.parse({ id: 'pine', title: { zh: '松林', en: 'Pine' }, status: 'published', year: 2026, note: { zh: '林间漫步' }, coverMediaId: 'alley' });
+  const link = (href: string): Element => ({ ...element('a', { type: 'text', value: '链接' }), properties: { href } });
+  const inline = element('p', { type: 'text', value: '试试 ' }, link('/games#game-pine'));
+  const missing = element('p', link('/games#game-missing'));
+  const external = element('p', link('https://example.com/games#game-pine'));
+  const tree: Root = { type: 'root', children: [element('p', link('/games#game-pine')), element('p', link('/en/games#game-pine')),
+    element('p', link('games#game-pine')), missing, external, inline] };
+  mediaFigures({ assetPaths: new Map(), games: [game], media: [{ id: 'alley', kind: 'image', file: 'alley.jpg', width: 800, height: 600 }] })(tree);
+  expect(tree.children[0]).toMatchObject({ tagName: 'a', properties: { className: ['game-embed-card'], href: '/games/#game-pine' },
+    children: [{ children: [{ tagName: 'img', properties: { src: '/assets/alley.jpg' } }] }, { children: [{ children: [{ value: '松林' }] }, { children: [{ value: '2026' }, { value: ' · 林间漫步' }] }] }] });
+  expect(tree.children[1]).toMatchObject({ properties: { href: '/en/games/#game-pine' } });
+  expect(tree.children[2]).toMatchObject({ properties: { href: '/games/#game-pine' } });
+  expect(tree.children.slice(3)).toEqual([missing, external, inline]);
+});
+
+it('emits independent sans typography parameters while preserving the serif family', () => {
+  const css = themeCss({ version: 1, typography: 'sans' });
+  expect(css).toContain('--font-content:var(--font-sans)');
+  expect(css).toContain('--hero-weight:370');
+  expect(css).toContain('--text-article-title:28px');
+  expect(css).toContain('--article-title-weight:560');
+  expect(css).toContain('--text-reading:16.5px');
+  expect(css).not.toContain('--font-serif:');
+  expect(themeCss({ version: 1, typography: 'paper' })).not.toContain('--font-content:');
 });
 
 it('keeps EXIF without generating a caption from the asset filename', () => {

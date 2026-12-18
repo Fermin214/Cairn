@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { Bold, CodeXml, Heading2, Heading3, ImagePlus, Italic, Link, List, ListOrdered, Quote, Table2 } from 'lucide-react';
 
 function TextIcon({ size = 17 }: { size?: number }) {
@@ -52,15 +53,16 @@ function apply(format: Format, ctx: Ctx, pick: () => void) {
   else pick();
 }
 
-export function EditorToolbar({ context, label, state, pick, mediaLabel, chooseFromLibrary }: {
+export function EditorToolbar({ context, label, state, pick, mediaLabel, chooseFromLibrary, gamePicker }: {
   context(): Ctx | undefined; label: string; state: string[]; pick(): void; mediaLabel: string; chooseFromLibrary(): void;
+  gamePicker?: ReactNode;
 }) {
   const [index, setIndex] = useState(0);
   const nativeFocus = 'focusGroup' in HTMLElement.prototype;
   const pressed = ['text', 'h2', 'h3', 'bold', 'italic'];
   return <div className="editor-toolbar" role="toolbar" aria-label={label} {...{ focusgroup: 'toolbar wrap' }}
     onKeyDown={event => {
-      if (nativeFocus || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      if (nativeFocus || event.target instanceof HTMLSelectElement || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? formats.length - 1 :
         (index + formats.length + (event.key === 'ArrowLeft' ? -1 : 1)) % formats.length;
@@ -79,6 +81,7 @@ export function EditorToolbar({ context, label, state, pick, mediaLabel, chooseF
         </Button>;
       })}
       {groupNames[number] === '插入' && <Button className="text-button" onMouseDown={event => event.preventDefault()} onClick={chooseFromLibrary}>从媒体库选择</Button>}
+      {groupNames[number] === '插入' && gamePicker}
     </div>)}
   </div>;
 }

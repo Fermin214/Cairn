@@ -13,7 +13,7 @@ export function articles(browser: Browser) {
     const articleData = store.get('articles', 'quiet-web-reading')!.data;
     const articleFile = (body: string) => writeBundleFile(articleData, 'zh', body, frontmatter);
     const table = '| 景物 | 时间 |\n| --- | --- |\n| [松枝](https://cairn.example/) | **傍晚** |';
-    const sample = `## 夜读\n\n这里有 **粗体**、*斜体* 与 \`行内代码\`。\n\n> 纸上有一间安静的屋子。\n\n${table}\n\n\`\`\`ts\nconst light = "pine";\n\`\`\`\n\n![松枝](../../assets/pine.jpg)\n\n继续正文。`;
+    const sample = `## 夜读\n\n这里有 **粗体**、*斜体* 与 \`行内代码\`。\n\n> 纸上有一间安静的屋子。\n\n${table}\n\n\`\`\`ts\nconst light = "pine";\n\`\`\`\n\n![松枝|1200](../../assets/pine.jpg)\n\n继续正文。`;
     await atomicWriteFile(article, articleFile(sample));
     const englishArticle = join(directory, 'articles/quiet-web-reading/index.en.md');
     const articleEnglishSource = await readFile(englishArticle, 'utf8');
@@ -103,6 +103,28 @@ export function articles(browser: Browser) {
       await button(page, '对照').click();
       await field(page, 'English body').waitFor();
       await checkLayout(page, `1920-${colorScheme}-writing-compare`);
+      if (colorScheme === 'dark') {
+        const image = prose.locator('.pixel-width-image img');
+        const handle = prose.locator('.pixel-width-image .image-resize-handle');
+        await image.evaluate(node => (node as HTMLImageElement).decode());
+        await handle.scrollIntoViewIfNeeded();
+        const original = (await image.boundingBox())!;
+        const resize = (await handle.boundingBox())!;
+        assert(original.width < 1200 && original.width > 120);
+        const saved = put(page);
+        await page.mouse.move(resize.x + resize.width / 2, resize.y + resize.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(resize.x + resize.width / 2, resize.y + resize.height / 2 - original.height / 2);
+        await page.mouse.up();
+        await saved;
+        const width = Math.round((await image.boundingBox())!.width);
+        assert(Math.abs(width - original.width / 2) <= 1);
+        assert((await readFile(article, 'utf8')).includes(`![松枝|${width}](../../assets/pine.jpg)`));
+        await page.reload();
+        await image.waitFor();
+        await image.evaluate(node => (node as HTMLImageElement).decode());
+        assert(Math.abs((await image.boundingBox())!.width - width) <= 1);
+      }
       await button(page, '文章').click();
       await button(page, '写新文章').click();
       await field(page, '正文').waitFor();

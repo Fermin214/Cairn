@@ -1,6 +1,6 @@
 # Cairn for DeepSeek Harness
 
-官方 Cairn DSH 插件，兼容 **DeepSeek Harness `0.3.0-rc.1` 候选版起**。在 DSH 侧栏打开 Cairn 本机预览与工作台，把页面点选内容引用到对话。
+Cairn 的 DeepSeek Harness 插件，兼容 **DeepSeek Harness `0.3.0-rc.1` 候选版起**。在 DSH 侧栏打开 Cairn 本机预览与工作台，把页面点选内容引用到对话。
 
 ## 构建与安装
 

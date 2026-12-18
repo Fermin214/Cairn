@@ -1,7 +1,8 @@
-import { mediaReferenceFile, mediaAlt } from '@cairn/shared/markdown';
-import { publicMediaUrl, resolveMedia } from '@cairn/shared';
-import type { Media } from '@cairn/shared';
+import { mediaReferenceFile, parseMediaAlt } from '@cairn/shared/markdown';
+import { localize, publicMediaUrl, resolveMedia } from '@cairn/shared';
+import type { Game, Locale, Media } from '@cairn/shared';
 import type { Element, ElementContent, Root } from 'hast';
+import { href } from './i18n.ts';
 
 const element = (tagName: string, properties: Element['properties'], children: ElementContent[]): Element => ({
   type: 'element', tagName, properties, children,
@@ -9,8 +10,11 @@ const element = (tagName: string, properties: Element['properties'], children: E
 
 const text = (value: string) => ({ type: 'text' as const, value });
 
-export function mediaFigures({ media, assetPaths, allowMissing = false, mediaUrl = publicMediaUrl }: {
+const gameLink = /^(?:\/(en\/)?|\.\/)?games\/?#game-([\w-]+)$/;
+
+export function mediaFigures({ media, assetPaths, games = [], locale = 'zh', allowMissing = false, mediaUrl = publicMediaUrl }: {
   media: Media[]; assetPaths: ReadonlyMap<string, string>; allowMissing?: boolean;
+  games?: Game[]; locale?: Locale;
   mediaUrl?: (item: Pick<Media, 'file' | 'url'>) => string;
 }) {
   const items = new Map(media.map(item => [item.id, item]));
@@ -29,21 +33,50 @@ export function mediaFigures({ media, assetPaths, allowMissing = false, mediaUrl
         }
       }
       const img = node.tagName === 'p' && node.children.length === 1 ? node.children[0] : node;
+      if (node !== img && img.type === 'element' && img.tagName === 'a') {
+        const match = gameLink.exec(String(img.properties.href ?? ''));
+        const game = match && games.find(item => item.id === match[2]);
+        if (game) {
+          const language = match[1] ? 'en' : locale;
+          const title = localize(game.title, language);
+          const media = game.coverMediaId ? resolveMedia(game.coverMediaId, items) : undefined;
+          const cover = media?.poster ?? media?.item;
+          const note = localize(game.note, language);
+          parent.children[index] = element('a', { className: ['game-embed-card'], href: `${href(language, 'games')}#game-${game.id}` }, [
+            element('span', { className: ['game-embed-cover'] }, [
+              cover ? element('img', { src: mediaUrl(cover), alt: '', loading: 'lazy' }, [])
+                : element('span', { className: ['game-cover-typo'] }, [text(game.typoChar ?? title[0] ?? '')]),
+            ]),
+            element('span', { className: ['game-embed-copy'] }, [
+              element('span', { className: ['game-embed-title'] }, [text(title)]),
+              element('span', { className: ['game-embed-meta'] }, [text(String(game.playedAt ?? game.year)), ...(note ? [text(` · ${note}`)] : [])]),
+            ]),
+          ]);
+          continue;
+        }
+      }
       if (img.type !== 'element' || img.tagName !== 'img') {
         visit(node, inParagraph || node.tagName === 'p', linked || node.tagName === 'a');
         continue;
       }
       const reference = String(img.properties.src ?? '');
       const file = localFile(reference);
-      if (!file) continue;
+      const { alt, width: sizedWidth, ratio } = parseMediaAlt(String(img.properties.alt ?? ''));
+      const size = sizedWidth ? `${sizedWidth}px` : ratio ? `${ratio * 100}%` : undefined;
+      const sizing = size ? { style: `max-width: min(100%, ${size})`, 'data-sized-media': true } : {};
+      img.properties.alt = alt;
+      if (!file) {
+        if (size) Object.assign(img.properties, sizing);
+        continue;
+      }
       const registered = byFile.get(file);
       if (!registered && assetPaths.has(file)) {
         img.properties.src = mediaUrl({ file });
         img.properties.loading = 'lazy';
+        if (size) Object.assign(img.properties, sizing);
         continue;
       }
       const media = registered && resolveMedia(registered.id, items);
-      const alt = mediaAlt(String(img.properties.alt ?? ''));
       const caption = String(img.properties.title ?? '').trim() || alt;
       if (!media) {
         if (!allowMissing) throw new Error(`正文找不到媒体「${file}」`);
@@ -57,6 +90,7 @@ export function mediaFigures({ media, assetPaths, allowMissing = false, mediaUrl
       const { item, poster } = media;
       const src = mediaUrl(item);
       const { width, height } = item;
+      const displaySizing = size ? { ...sizing, style: `${sizing.style}; width: ${Math.min(width, sizedWidth ?? width * (ratio ?? 1))}px` } : sizing;
       const exif = item.exif?.trim();
       const lightbox = { href: src, 'data-lightbox': true, 'data-width': width, 'data-height': height,
         ...(caption ? { 'data-title': caption } : {}), ...(exif ? { 'data-meta': exif } : {}) };
@@ -66,6 +100,7 @@ export function mediaFigures({ media, assetPaths, allowMissing = false, mediaUrl
       ];
       img.properties = { ...img.properties, src: poster ? mediaUrl(poster) : src, width, height, loading: 'lazy' };
       if (node === img) {
+        if (size) Object.assign(img.properties, displaySizing);
         if (parent.type !== 'element' || parent.tagName !== 'li' || parent.children.length !== 1) {
           img.properties['data-inline-media'] = true;
         }
@@ -75,7 +110,8 @@ export function mediaFigures({ media, assetPaths, allowMissing = false, mediaUrl
         if (inParagraph) {
           img.properties.alt = alt;
           delete img.properties.title;
-          parent.children[index] = element('span', { className: ['inline-media'] }, [link,
+          if (size) { delete img.properties.style; delete img.properties['data-sized-media']; }
+          parent.children[index] = element('span', { className: ['inline-media'], ...displaySizing }, [link,
             ...(credit.length ? [element('span', { className: ['inline-media-caption'] }, credit)] : []),
           ]);
         } else parent.children[index] = link;
@@ -90,7 +126,7 @@ export function mediaFigures({ media, assetPaths, allowMissing = false, mediaUrl
             controls: true, loop: true, preload: 'metadata', playsInline: true, ariaLabel: caption }, []),
           element('a', { ...lightbox, className: ['clip-expand-btn'], 'data-video': mediaUrl(poster), 'data-duration': item.duration }, [text(caption)]),
         ]), ...figcaption,
-      ]) : element('figure', { className: ['media-figure'], ...(width >= 640 ? { 'data-wide-media': true } : {}) }, [
+      ]) : element('figure', { className: ['media-figure'], ...displaySizing, ...(!size && height > width ? { 'data-portrait-media': true } : {}), ...(width >= 640 ? { 'data-wide-media': true } : {}) }, [
         element('a', { ...lightbox, ...(caption ? { ariaLabel: caption } : {}) }, [img]), ...figcaption,
       ]);
     }
