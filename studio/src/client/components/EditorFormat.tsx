@@ -61,7 +61,7 @@ export function GamePickerButton({ games, select }: { games: { key: string; titl
   const [open, setOpen] = useState(false);
   return <>
     <Button className="text-button icon-button" aria-label="插入游戏卡片" title="插入游戏卡片" aria-haspopup="menu"
-      aria-expanded={open} popoverTarget={id} onMouseDown={event => event.preventDefault()}>
+      aria-expanded={open} popoverTarget={id}>
       <Gamepad2 size={17} aria-hidden="true" />
     </Button>
     <div id={id} ref={popover} className="game-picker" popover="auto" role="menu" aria-label="插入游戏卡片"

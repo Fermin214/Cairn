@@ -61,6 +61,9 @@ export function notesGames(browser: Browser) {
     const gamePicker = composer.getByRole('menu', { name: '插入游戏卡片' });
     await gamePicker.waitFor();
     await capture(page, '1440-notes-game-picker');
+    await page.keyboard.press('Escape');
+    await gamePicker.waitFor({ state: 'hidden' });
+    await button(composer, '插入游戏卡片').click();
     await gamePicker.getByRole('menuitem', { name: '艾尔登法环 2026' }).click();
     await gamePicker.waitFor({ state: 'hidden' });
     await noteBody.locator('p > a[href="/games#game-g-elden-ring"]').waitFor();

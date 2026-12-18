@@ -129,6 +129,12 @@ export function articles(browser: Browser) {
       await button(page, '写新文章').click();
       await field(page, '正文').waitFor();
       await checkLayout(page, `1920-${colorScheme}-article-blank`);
+      await field(page, '正文').focus();
+      await button(toolbar, '插入游戏卡片').click();
+      const gamePicker = toolbar.getByRole('menu', { name: '插入游戏卡片' });
+      await gamePicker.waitFor();
+      await page.keyboard.press('Escape');
+      await gamePicker.waitFor({ state: 'hidden' });
       await page.context().close();
     }
     await atomicWriteFile(englishArticle, articleEnglishSource);
