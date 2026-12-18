@@ -62,6 +62,8 @@
 
 html {
   scroll-behavior: smooth;
+  scrollbar-gutter: stable;
+  -webkit-tap-highlight-color: var(--accent-soft);
   background-color: var(--bg);
   color: var(--ink);
   font-family: var(--font-sans);
@@ -100,6 +102,14 @@ button {
   background: none;
   border: none;
   cursor: pointer;
+}
+
+:is(.game-cover, .home-game-card, .album-cover-card, .stream-card, .stream-wall-item, .hero-portrait-hit, a[data-lightbox]:has(> img)) {
+  -webkit-tap-highlight-color: transparent;
+}
+
+:is(.game-cover, .home-game-card, .album-cover-card, .stream-card, .stream-wall-item, a[data-lightbox]:has(> img)):active {
+  opacity: 0.92;
 }
 
 input, textarea {
@@ -283,6 +293,10 @@ input, textarea {
   max-width: 1040px;
   margin: 0 auto;
   padding: 64px 28px 64px;
+}
+
+.main-wrap:has(.artalk-section) {
+  padding-bottom: 32px;
 }
 
 .narrow-col {
@@ -1263,7 +1277,7 @@ html:has(.paper-dialog:modal) {
 .article-title {
   font-family: var(--font-serif);
   font-size: var(--text-article-title);
-  font-weight: 400;
+  font-weight: 450;
   line-height: 1.36;
   letter-spacing: 0.01em;
   color: var(--ink);
@@ -1435,7 +1449,7 @@ p.missing-media { padding: 12px; text-align: center; }
 .artalk-section {
   max-width: 660px;
   margin-top: 52px;
-  padding-top: 38px;
+  padding-top: 34px;
   position: relative;
 }
 
@@ -1446,14 +1460,14 @@ p.missing-media { padding: 12px; text-align: center; }
   left: 0;
   right: 0;
   height: 1px;
-  background: linear-gradient(90deg, transparent, var(--border) 10%, var(--border) 90%, transparent);
+  background: var(--ink-ghost);
 }
 
 .artalk-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  margin-bottom: 24px;
+  margin-bottom: 18px;
 }
 
 .artalk-title {
@@ -2157,26 +2171,37 @@ p.missing-media { padding: 12px; text-align: center; }
     grid-template-columns: 1fr;
     gap: 16px;
   }
+  .game-grid {
+    grid-template-columns: repeat(2, 1fr);
+    column-gap: 16px;
+  }
   .goty-showcase {
-    grid-template-columns: 144px minmax(0, 1fr);
-    gap: 18px;
-    align-items: start;
-    padding-bottom: 28px;
-    margin-bottom: 28px;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 16px;
+    align-items: center;
+    padding-bottom: 32px;
+    margin-bottom: 32px;
   }
   .goty-showcase .game-detail {
     grid-column: auto;
     max-width: none;
-    justify-content: flex-start;
-    gap: 8px;
+    justify-content: center;
+    gap: 12px;
   }
   .goty-kicker {
     font-size: var(--text-ui);
-    letter-spacing: 0.12em;
+    letter-spacing: 0.14em;
+    margin-bottom: 4px;
   }
   .goty-title {
     font-size: var(--text-section);
+    line-height: 1.28;
   }
+  .goty-quote {
+    font-size: var(--text-body);
+    line-height: 1.6;
+  }
+  .goty-quote + .game-note { margin-top: 8px; }
 }
 
 @media (max-width: 640px) {
@@ -2223,6 +2248,9 @@ p.missing-media { padding: 12px; text-align: center; }
     align-items: center;
     font-size: var(--text-ui);
   }
+  .nav-link::after {
+    bottom: 8px;
+  }
   .nav-divider {
     margin: 0 2px;
   }
@@ -2247,6 +2275,19 @@ p.missing-media { padding: 12px; text-align: center; }
   }
   .reading-page .main-wrap {
     padding-inline: 24px;
+  }
+  .main-wrap:has(.artalk-section) {
+    padding-bottom: 18px;
+  }
+  .article-title {
+    font-weight: 500;
+  }
+  .artalk-section {
+    margin-top: 34px;
+    padding-top: 24px;
+  }
+  .artalk-head {
+    margin-bottom: 14px;
   }
   .hero-portrait-col {
     width: 100%;
@@ -2307,8 +2348,7 @@ p.missing-media { padding: 12px; text-align: center; }
     transform: translateX(-50%);
   }
   .game-grid {
-    grid-template-columns: repeat(2, 1fr);
-    gap: 34px 16px;
+    row-gap: 34px;
   }
   .album-grid {
     grid-template-columns: 1fr;
@@ -2399,18 +2439,21 @@ button .hero-portrait-wrap { display: block; }
   --at-color-bg-grey: var(--surface);
   --at-color-main: var(--accent);
 }
-#artalk-comments .atk-main-editor { background: transparent; border: 0; border-radius: 0; margin-bottom: 38px; }
-#artalk-comments .atk-main-editor .atk-header { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; border: 0; margin-bottom: 10px; padding: 0; }
+#artalk-comments.artalk { min-height: 0; }
+#artalk-comments .atk-main-editor { background: transparent; border: 0; border-radius: 0; margin-bottom: 0; }
+#artalk-comments:has(.atk-comment) .atk-main-editor { margin-bottom: 36px; }
+#artalk-comments .atk-main-editor .atk-header { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; border: 0; margin-bottom: 8px; padding: 0; }
 #artalk-comments .atk-main-editor .atk-header input, #artalk-comments .atk-main-editor .atk-textarea {
   background: transparent;
   border: 0;
   border-bottom: 1px solid var(--border);
   border-radius: 0;
   color: var(--ink);
-  font: 14px / 1.65 var(--font-sans);
+  font: 14px / 1.5 var(--font-sans);
   margin: 0;
   outline: 0;
-  padding: 10px 2px;
+  padding: 12px 2px 4px;
+  min-height: 36px;
   width: 100%;
 }
 #artalk-comments .atk-main-editor :is(input, textarea)::placeholder { color: var(--ink-faint); }
@@ -2419,8 +2462,8 @@ button .hero-portrait-wrap { display: block; }
   box-shadow: 0 1px var(--accent);
 }
 #artalk-comments .atk-main-editor .atk-textarea-wrap { padding: 0; min-height: 0; }
-#artalk-comments .atk-main-editor .atk-textarea { padding: 8px 0 6px; min-height: 36px; resize: none; overflow: hidden; }
-#artalk-comments .atk-main-editor .atk-bottom { border: 0; padding: 0; margin-top: 14px; }
+#artalk-comments .atk-main-editor .atk-textarea { resize: none; overflow: hidden; }
+#artalk-comments .atk-main-editor .atk-bottom { border: 0; padding: 0; margin-top: 10px; }
 #artalk-comments .atk-main-editor .atk-send-btn {
   min-width: 0;
   background: transparent;
@@ -2472,7 +2515,8 @@ button .hero-portrait-wrap { display: block; }
   .about-prose td { display: block; border: 0; padding: 4px 0; }
   .about-prose td:first-child { width: auto; }
   .about-prose tr { display: block; padding: 10px 0; border-bottom: 1px solid var(--ink-ghost); }
-  #artalk-comments .atk-main-editor .atk-header { grid-template-columns: 1fr; gap: 10px; }
+  #artalk-comments .atk-main-editor .atk-header { grid-template-columns: 1fr; gap: 6px; }
+  #artalk-comments .atk-main-editor :is(.atk-header input, .atk-textarea) { padding: 16px 2px 4px; min-height: 44px; }
   #artalk-comments .atk-main-editor .atk-send-btn { min-height: 44px; padding: 10px 18px; }
   .clip-controls { flex-wrap: wrap; gap: 6px 8px; }
   .clip-progress-wrap { min-width: 48px; }

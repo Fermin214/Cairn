@@ -23,7 +23,7 @@ const config = {
   placeholder: guestbook ? t.guestbookPlaceholder : t.commentPlaceholder,
   sendBtn: t.commentSubmit,
   name: translated(locale, '昵称', 'Name'),
-  email: translated(locale, '邮箱', 'Email'),
+  email: translated(locale, '邮箱（仅用于接收回复，不公开）', 'Email (for replies only, never shown)'),
 };
 ---
 {server && <section class="artalk-section" aria-labelledby="comments-title"
@@ -33,7 +33,7 @@ const config = {
   <div id="artalk-comments" hidden></div>
   <p class="artalk-offline" role="status" hidden>{site.email ? <>{t.artalkOfflineMsg}{locale === 'en' && ' '}
     <a class="artalk-offline-link ink-link" href={`mailto:${site.email}`}>{t.artalkOfflineLink}</a></>
-    : translated(locale, '留言册此刻正在小憩', 'The guestbook is taking a nap.')}</p>
+    : translated(locale, '评论暂时不可用', 'Comments are temporarily unavailable.')}</p>
   <script>
     import { commentAvatar, type CommentAvatar } from '../lib/comment-avatar.ts';
 
@@ -53,6 +53,13 @@ const config = {
     const mount = section.querySelector<HTMLElement>('#artalk-comments')!;
     const offline = section.querySelector<HTMLElement>('.artalk-offline')!;
     const count = section.querySelector<HTMLElement>('#artalk-count')!;
+    let total = 0;
+    let loaded = false;
+    const syncCount = (n: number) => {
+      total = Math.max(0, n);
+      count.textContent = String(total);
+      count.hidden = !loaded || total === 0;
+    };
     let instance: ArtalkInstance | undefined;
     let theme: MutationObserver | undefined;
     const mountStatus = new MutationObserver(() => {
@@ -96,17 +103,18 @@ const config = {
         });
         mountStatus.observe(mount, { childList: true, subtree: true });
         instance.on('list-failed', fail);
-        instance.on('list-fetched', ({ data }) => { if (data) count.textContent = String(data.count); });
-        instance.on('comment-inserted', () => { count.textContent = String(Number(count.textContent) + 1); });
-        instance.on('comment-deleted', () => { count.textContent = String(Number(count.textContent) - 1); });
+        instance.on('list-fetched', ({ data }) => { if (data) syncCount(data.count); });
+        instance.on('comment-inserted', () => syncCount(total + 1));
+        instance.on('comment-deleted', () => syncCount(total - 1));
         const comments = instance;
         instance.on('mounted', () => {
           mountStatus.disconnect();
           const input = mount.querySelector<HTMLTextAreaElement>('.atk-textarea')!;
           const submit = mount.querySelector<HTMLButtonElement>('.atk-send-btn')!;
+          input.rows = 1;
           const fit = () => {
             input.style.height = 'auto';
-            input.style.height = `${input.scrollHeight}px`;
+            input.style.height = `${input.scrollHeight + (input.offsetHeight - input.clientHeight)}px`;
             submit.classList.toggle('ready', !!input.value.trim());
           };
           queueMicrotask(() => {
@@ -114,10 +122,13 @@ const config = {
             mount.querySelector('[name="email"]')?.setAttribute('placeholder', config.email);
           });
           input.addEventListener('input', fit);
+          window.addEventListener('resize', fit);
+          comments.on('unmounted', () => window.removeEventListener('resize', fit));
           comments.on('editor-submitted', fit);
           comments.on('list-loaded', () => {
             mount.hidden = false;
-            count.hidden = false;
+            loaded = true;
+            syncCount(total);
             fit();
           });
         });

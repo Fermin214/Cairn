@@ -12,7 +12,10 @@ const baseURL = process.env.CAIRN_PREVIEW_URL || 'http://127.0.0.1:4321';
 const screenshots = process.env.CAIRN_SCREENSHOTS && resolve(process.env.CAIRN_SCREENSHOTS);
 const screenshotFilter = process.env.CAIRN_SCREENSHOT_FILTER && new RegExp(process.env.CAIRN_SCREENSHOT_FILTER);
 if (screenshots) await mkdir(screenshots, { recursive: true });
-const browser = await chromium.launch({ executablePath: process.env.CAIRN_BROWSER_PATH });
+const browser = await chromium.launch({
+  executablePath: process.env.CAIRN_BROWSER_PATH,
+  ignoreDefaultArgs: ['--hide-scrollbars'],
+});
 const errors: string[] = [];
 
 async function open(options: BrowserContextOptions) {
@@ -43,6 +46,12 @@ async function capture(page: Page, name: string, fullPage = false) {
   if (screenshots && (!screenshotFilter || screenshotFilter.test(name))) await page.screenshot({ path: join(screenshots, `${name}.jpg`), fullPage, quality: 86, animations: 'disabled' });
 }
 
+async function useClassicScrollbar(page: Page) {
+  await page.addStyleTag({ content: 'html::-webkit-scrollbar { width: 16px; }' });
+  assert(await page.evaluate(() => innerWidth > document.documentElement.clientWidth && document.documentElement.scrollHeight > innerHeight),
+    'Expected a vertical scrollbar that takes up layout width');
+}
+
 const routes = {
   home: '/', writing: '/writing/', reading: '/writing/rebuilding-cairn-site/', games: '/games/',
   gallery: '/gallery/', wall: '/gallery/all/', album: '/gallery/outer-wilds/',
@@ -58,6 +67,7 @@ async function checkCommentAndGameFixtures() {
   const { render } = await ensureSiteEngine();
   const options = { content, siteUrl: baseURL, previewMode: false, studioCanvas: false };
   const about = await (await render(new Request(new URL(routes.about, baseURL)), options)).text();
+  const reading = await (await render(new Request(new URL(routes.reading, baseURL)), options)).text();
   const games = await (await render(new Request(new URL(routes.games, baseURL)), options)).text();
   const script = fileURLToPath(import.meta.resolve('artalk/dist/Artalk.js'));
   const stylesheet = fileURLToPath(import.meta.resolve('artalk/Artalk.css'));
@@ -104,31 +114,49 @@ async function checkCommentAndGameFixtures() {
       assert(nextCharacterOverflows && fullNote.startsWith(text) && text.length < fullNote.length);
       assert.match((await card.locator('.game-title').getAttribute('href'))!, /elden-ring-reflection/);
       await capture(page, `${label}-game-note-two-lines`);
+      const main = page.locator('.main-wrap');
+      if (!mobile) await useClassicScrollbar(page);
+      const mainLeft = (await main.boundingBox())!.x;
       await excerpt.click();
       const dialog = card.locator('dialog[open]');
       await dialog.waitFor();
+      assert.equal((await main.boundingBox())!.x, mainLeft);
       assert.equal(await dialog.locator('.game-note-body').innerText(), fullNote);
       await dialog.getByRole('button', { name: '关闭' }).click();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.equal((await main.boundingBox())!.x, mainLeft);
 
       await page.route(new URL(routes.about, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: about }));
+      await page.route(new URL(routes.reading, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: reading }));
       await page.route(`${server}/**`, async route => {
-        const path = new URL(route.request().url()).pathname.slice(new URL(server).pathname.length);
+        const url = new URL(route.request().url());
+        const path = url.pathname.slice(new URL(server).pathname.length);
         switch (path) {
           case '/dist/Artalk.js': return route.fulfill({ path: script });
           case '/dist/Artalk.css': return route.fulfill({ path: stylesheet });
           case pluginPath: return route.fulfill({ path: authPlugin });
           case '/api/v2/conf': return route.fulfill({ json: { frontend_conf: { pluginURLs: [pluginPath], vote: true, emoticons: true, uaBadge: true } } });
           case '/api/v2/conf/auth/providers': return route.fulfill({ json: { providers, anonymous: true } });
-          case '/api/v2/comments': return route.fulfill({ json: { comments, count: comments.length, roots_count: comments.length,
-            page: { key: routes.about, url: new URL(routes.about, baseURL).href } } });
+          case '/api/v2/comments': {
+            const key = url.searchParams.get('page_key')!;
+            const listed = key === routes.about ? comments : [];
+            return route.fulfill({ json: { comments: listed, count: listed.length, roots_count: listed.length,
+              page: { key, url: new URL(key, baseURL).href } } });
+          }
           default: throw new Error(`Unexpected Artalk request: ${path}`);
         }
       });
       assert.equal((await page.goto(routes.about))?.status(), 200);
       const section = page.locator('.artalk-section');
       const mount = section.locator('#artalk-comments');
+      const count = section.locator('#artalk-count');
+      const editor = mount.locator('.atk-main-editor');
       const login = mount.getByRole('button', { name: '登录', exact: true });
+      const auth = page.locator('.atk-auth-plugin-dialog');
       await login.waitFor();
+      await count.waitFor();
+      assert.equal(await count.innerText(), String(comments.length));
+      assert.equal(await editor.evaluate(node => getComputedStyle(node).marginBottom), '36px');
       assert.equal(await mount.getByText(/^赞同 \(\d+\)$/).count(), 0);
       assert.equal(await mount.getByRole('img', { name: '表情', exact: true }).count(), 0);
       assert.equal(await mount.locator('.atk-ua').count(), 0);
@@ -149,13 +177,44 @@ async function checkCommentAndGameFixtures() {
       await login.scrollIntoViewIfNeeded();
       await capture(page, `${label}-comments`);
       await login.click();
-      const auth = page.locator('.atk-auth-plugin-dialog');
       for (const provider of ['Google', 'GitHub', 'Steam']) await auth.getByText(provider, { exact: true }).waitFor();
-      assert.doesNotMatch(`${await section.innerText()} ${await auth.innerText()}`, /不登录|自动分配|选填|接收回复|小动物/);
+      assert.doesNotMatch(`${await section.innerText()} ${await auth.innerText()}`, /不登录|自动分配|选填|小动物/);
       await capture(page, `${label}-comment-login`);
+
+      assert.equal((await page.goto(routes.reading))?.status(), 200);
+      await login.waitFor();
+      assert(await count.isHidden());
+      assert.equal(await mount.evaluate(node => getComputedStyle(node).minHeight), '0px');
+      assert.equal(await editor.evaluate(node => getComputedStyle(node).marginBottom), '0px');
+      assert.equal(await main.evaluate(node => getComputedStyle(node).paddingBottom), mobile ? '18px' : '32px');
+      await login.click();
       await auth.getByText('跳过验证', { exact: true }).click();
       await auth.waitFor({ state: 'hidden' });
-      await mount.getByPlaceholder('邮箱', { exact: true }).waitFor();
+      await mount.getByPlaceholder('邮箱（仅用于接收回复，不公开）', { exact: true }).waitFor();
+      await mount.getByRole('button', { name: '发送', exact: true }).waitFor();
+      const input = editor.locator('.atk-textarea');
+      assert.equal(await input.getAttribute('rows'), '1');
+      const singleLineHeight = (await input.boundingBox())!.height;
+      await input.fill('第一行\n第二行\n第三行');
+      assert((await input.boundingBox())!.height > singleLineHeight);
+      await input.clear();
+      assert.equal((await input.boundingBox())!.height, singleLineHeight);
+      await section.scrollIntoViewIfNeeded();
+      await capture(page, `${label}-reading-comments-empty`);
+
+      if (!mobile) {
+        await page.setViewportSize({ width: 1100, height: viewport.height });
+        await useClassicScrollbar(page);
+        const title = page.locator('.article-title');
+        const titleLeft = (await title.boundingBox())!.x;
+        const contents = page.getByRole('dialog', { name: '目录' });
+        await page.locator('.reading-tools .reading-toc-toggle').click();
+        await contents.waitFor();
+        assert.equal((await title.boundingBox())!.x, titleLeft);
+        await contents.getByRole('button', { name: '关闭' }).click();
+        await contents.waitFor({ state: 'hidden' });
+        assert.equal((await title.boundingBox())!.x, titleLeft);
+      }
       await page.context().close();
     }
   }
@@ -229,7 +288,7 @@ try {
     }));
     assert(await page.locator('.article-title').evaluate(node => {
       const { fontSize, fontWeight } = getComputedStyle(node);
-      return fontSize === '28px' && fontWeight === '400';
+      return fontSize === '28px' && fontWeight === '450';
     }));
     assert.equal(await page.locator('.reading-col article > *').count(), 2);
     await page.locator('.side-toc').hover();
@@ -423,8 +482,11 @@ try {
     const annual = mobile.locator('.goty-showcase').first();
     const cover = (await annual.locator('.goty-cover-box').boundingBox())!;
     const detail = (await annual.locator('.game-detail').boundingBox())!;
-    assert(Math.abs(cover.width - 144) < 0.5);
-    assert(detail.x > cover.x + cover.width && detail.y < cover.y + cover.height);
+    const grid = annual.locator('..').locator('.game-grid');
+    const firstCover = (await grid.locator('.game-cover-box').first().boundingBox())!;
+    const secondCover = (await grid.locator('.game-cover-box').nth(1).boundingBox())!;
+    assert(Math.abs(cover.x - firstCover.x) < 0.5 && Math.abs(cover.width - firstCover.width) < 0.5);
+    assert(Math.abs(detail.x - secondCover.x) < 0.5 && Math.abs(detail.y + detail.height / 2 - cover.y - cover.height / 2) < 1);
     assert.equal(await mobile.locator('.game-year-section').last().evaluate(node => getComputedStyle(node).marginBottom), '0px');
     assert.equal(await mobile.locator('main').evaluate(node => getComputedStyle(node).paddingBottom), '36px');
     await capture(mobile, `390-${colorScheme}-games`);
@@ -447,6 +509,8 @@ try {
     await mobile.touchscreen.tap(20, 20);
     await gameDialog.waitFor({ state: 'hidden' });
     await visit(mobile, routes.reading);
+    const articleTitle = mobile.locator('.article-title');
+    assert.equal(await articleTitle.evaluate(node => getComputedStyle(node).fontWeight), '500');
     assert(await mobile.locator('.reading-page .prose').evaluate(async node => {
       await document.fonts.ready;
       const { fontSize, fontFamily } = getComputedStyle(node);
