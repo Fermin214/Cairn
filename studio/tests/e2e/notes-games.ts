@@ -216,6 +216,8 @@ export function notesGames(browser: Browser) {
     await inlineNote.dispatchEvent('drop', { dataTransfer: await uploadEvent(page, replacementPicture, '动态配图.jpg') });
     await noteImageRequest;
     await inlineNote.locator('.composer-image img[src^="blob:"]').waitFor();
+    await button(inlineNote, '编辑配图 1 说明').click();
+    await field(inlineNote, '配图说明').fill('上传期间修改的图注');
     await noteRows.filter({ hasText: '用于导入的散步记录。' }).click();
     assert.equal(await field(inlineNote, '动态内容').innerText(), '把今天的星光收好。');
     releaseNoteImage();
@@ -223,6 +225,7 @@ export function notesGames(browser: Browser) {
     await page.waitForFunction(() => document.querySelector('.composer-inline [contenteditable]')?.textContent === '用于导入的散步记录。');
     assert.notEqual(noteImage.id, savedNote?.data.images?.[0]?.mediaId);
     assert.deepEqual(store.get('notes', savedNote!.key)?.data.images?.map(frame => frame.mediaId), [savedNote?.data.images?.[0]?.mediaId, noteImage.id]);
+    assert.equal(store.get('notes', savedNote!.key)?.data.images?.[0]?.title.zh, '上传期间修改的图注');
 
     await view(page, 'projects');
     const projectsFile = join(directory, 'pages/projects');

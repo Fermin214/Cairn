@@ -82,6 +82,20 @@ describe('public content', () => {
     expect(result.sameArticle.code).not.toContain('<br');
   });
 
+  it('renders note Markdown with safe links and editor empty paragraphs', async () => {
+    const content = loadContent(demo);
+    const body = '第一段\n\n<br />\n\n第二段\n\n[外链](https://example.com) [站内](../about/) [锚点](#here) [来信](mailto:mail@example.com)\n\n[脚本](javascript:alert(1)) [引用][unsafe] [编码](javascript&#58;alert(1))\n\n[unsafe]: javascript:alert(1)';
+    const result = await siteRequest.run({ content, siteUrl: content.site.url, previewMode: false, studioCanvas: false }, () =>
+      renderNoteMarkdown(body, 'zh'));
+    expect(result.code).toMatch(/<p><br>\s*<\/p>/);
+    expect(result.code).not.toContain('&#x3C;br');
+    for (const target of ['https://example.com', '../about/', '#here', 'mailto:mail@example.com']) {
+      expect(result.code).toContain(`href="${target}"`);
+    }
+    expect(result.code).not.toMatch(/href="[^"]*(?:javascript|alert)/i);
+    for (const label of ['脚本', '引用', '编码']) expect(result.code).toContain(`<a>${label}</a>`);
+  });
+
   it('publishes media-only notes, orders same-day timestamps and scans only effective media', () => {
     const directory = blankSite();
     const image = { mediaId: 'photo', title: {} };
@@ -92,12 +106,28 @@ describe('public content', () => {
     const common = { date: '2026-12-10', text: {} };
     write(['notes', 'a.json'], { ...common, id: 'a', createdAt: '2026-12-10T10:00:00Z', images: [image], image: { mediaId: 'missing', title: {} } });
     write(['notes', 'b.json'], { ...common, id: 'b', createdAt: '2026-12-10T11:00:00Z', images: [video] });
-    write(['notes', 'c.json'], { ...common, id: 'c', text: { zh: '![图片](../assets/inline.jpg)' } });
+    write(['notes', 'c.json'], { ...common, id: 'c', text: { zh: '---\n今天想看一会书。\n---\n\n![图片](../assets/inline.jpg)' } });
     const content = loadContent(directory);
     expect(content.notes.map(note => note.id)).toEqual(['b', 'a', 'c']);
     expect(content.media.map(item => item.id).sort()).toEqual(['clip', 'inline', 'photo']);
     write(['notes', 'b.json'], { ...common, id: 'b', images: [image, video] });
     expect(() => loadContent(directory)).toThrow('动态仅支持 1–9 张图片，或 1 段视频');
+  });
+
+  it('renders missing note body media placeholders in preview and checks files for publishing', async () => {
+    const directory = blankSite();
+    write(['assets', 'available.jpg'], 'image fixture');
+    write(['media', 'registered.json'], { id: 'registered', file: 'registered.jpg', kind: 'image', width: 32, height: 20 });
+    const body = '---\n今天想看一会书。\n---\n\n![照片](../assets/missing.jpg)\n\n![已登记照片](../assets/registered.jpg)\n\n![现有照片](../assets/available.jpg)';
+    write(['notes', 'note.json'], { id: 'note', date: '2026-12-10', text: { zh: body } });
+    const content = loadContent(directory, { preview: true });
+    expect(content.assetPaths.has('available.jpg')).toBe(true);
+    const result = await siteRequest.run({ content, siteUrl: content.site.url, previewMode: true, studioCanvas: false }, () =>
+      renderNoteMarkdown(body, 'zh'));
+    expect(result.code.match(/class="missing-media"/g)).toHaveLength(2);
+    expect(result.code).toContain('今天想看一会书。');
+    expect(result.code).toContain('/assets/available.jpg');
+    expect(() => loadContent(directory)).toThrow('找不到媒体文件');
   });
 
   it('loads the bilingual demo and rejects malformed article metadata', () => {

@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { z } from 'zod';
-import { albumSchema, articleSchema, bundleFiles, ContentValidationError, gameSchema, locales, localize, mediaReferences, mediaSchema, noteMedia, noteSchema, nowSchema, parseBundle, parseContent, siteSchema, splitMarkdown, writeBundleFile } from '@cairn/shared';
+import { albumSchema, articleSchema, bundleFiles, ContentValidationError, gameSchema, locales, localize, mediaReferences, mediaSchema, noteMedia, noteSchema, nowSchema, parseBundle, parseContent, parseMarkdown, siteSchema, splitMarkdown, writeBundleFile } from '@cairn/shared';
 import { loadContent } from '@cairn/shared/node';
 import type { Game, Note, Site } from '@cairn/shared';
 import { collections, isWritingCollection, isWritingPage, writingPages } from '@cairn/shared';
@@ -376,7 +376,7 @@ export class ContentStore {
         const data = markdown ? null : readJson(path);
         const note = dir === 'notes' && !markdown ? noteSchema.parse(data) : undefined;
         const { ids } = mediaReferences(note ? noteMedia(note) : data,
-          markdown ? [readText(path)!] : note ? Object.values(note.text) : [], dir, byId, byFile, process.platform === 'win32');
+          markdown ? [readText(path)!] : note ? Object.values(note.text).map(parseMarkdown) : [], dir, byId, byFile, process.platform === 'win32');
         if (ids.size) sources.set(relative(this.root, path).split(sep).join('/'), ids);
       }
     };

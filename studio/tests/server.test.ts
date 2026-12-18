@@ -78,7 +78,7 @@ describe('本机 API 与内容文件', () => {
     expect(store.save('notes', data.id, { data: { ...data, image: old } }).data).toEqual({ ...data, images: [old] });
     store.writeJson(`notes/${data.id}.json`, { ...data, image: old, images: [next] });
     expect(store.references().get(`notes/${data.id}.json`)).toEqual(new Set(['pine']));
-    const saved = store.save('notes', data.id, { data: { ...data, image: old, images: [next], text: { zh: '![照片](../assets/alley.jpg)' } } });
+    const saved = store.save('notes', data.id, { data: { ...data, image: old, images: [next], text: { zh: '---\n今天想看一会书。\n---\n\n![照片](../assets/alley.jpg)' } } });
     expect(saved.data.image).toBeUndefined();
     expect(store.references().get(`notes/${data.id}.json`)).toEqual(new Set(['pine', 'alley']));
     expect(store.save('notes', data.id, { data: { ...data, image: old, images: [] } }).data.images).toEqual([]);

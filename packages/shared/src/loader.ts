@@ -187,7 +187,9 @@ export function loadContent(directory = contentDirectory(), { draft, preview = f
     (site.bilingual ? Object.values(markdown) : [markdown[resolveTranslation(entry.body, 'zh').locale]])
       .filter(tree => tree !== undefined);
   addReferences({ avatarMediaId: site.avatarMediaId, hero: site.hero, visibleGames }, [], '');
-  for (const note of publicNotes) addReferences(noteMedia(note), publicDocuments(note.text), 'notes');
+  for (const note of publicNotes) {
+    addReferences(noteMedia(note), preview ? [] : publicDocuments(note.text).map(parseMarkdown), 'notes');
+  }
   for (const [folder, documents] of [['articles', articleDocuments], ['gallery', albumDocuments]] as const) {
     for (const document of documents) addReferences({ cover: document.entry.cover }, publicTrees(document), `${folder}/${document.entry.slug}`);
   }
@@ -204,6 +206,15 @@ export function loadContent(directory = contentDirectory(), { draft, preview = f
     const path = contentAssetPath(directory, file);
     if (!existsSync(path)) throw new Error(`assets/${file}: 找不到媒体文件`);
     assetPaths.set(file, path);
+  }
+  if (preview) for (const note of publicNotes) {
+    const refs = mediaReferences(null, publicDocuments(note.text).map(parseMarkdown), 'notes', mediaById, mediaByFile, caseInsensitive);
+    for (const id of refs.ids) referencedIds.add(id);
+    for (const file of refs.files) {
+      if (assetPaths.has(file) || mediaByFile.get(file)?.url) continue;
+      const path = contentAssetPath(directory, file);
+      if (existsSync(path)) assetPaths.set(file, path);
+    }
   }
   const draftAssetPaths = new Map<string, string>();
   const draftBundle = draftArticleDocument ?? draftAlbumDocument;

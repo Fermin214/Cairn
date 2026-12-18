@@ -101,7 +101,7 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
         .map(data => ({ kind: 'media' as const, key: data.id, saved: true, data, updatedAt: Date.now() }))]);
     }
     const images = chosen.map(item => ({ mediaId: item.id, title: {} }));
-    setFrames(hasVideo ? images : [...frames, ...images]);
+    update(note => ({ image: undefined, images: hasVideo ? images : [...noteMedia(note), ...images] }));
     if (!frames.length) setCaption(0);
   }
   const isVideoFile = (file: File) => file.type.startsWith('video/') || videoFilePath(file.name);
