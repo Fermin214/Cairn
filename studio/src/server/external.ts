@@ -1,4 +1,5 @@
 import { markdownMedia } from '@cairn/shared';
+import { z } from 'zod';
 import type { LocalSettings, MoeriseNote } from '../contracts.ts';
 import { fetchJson, fetchResponse, hash, StudioError } from './fs-utils.ts';
 import { moeriseConfigured, translationConfigured } from './local-settings.ts';
@@ -34,7 +35,9 @@ export async function moeriseNotes(config: NonNullable<LocalSettings['moerise']>
       }));
       const text = note.content.replace(/!\[[^\]]*\]\([^\n)]*\)/g, '').replace(/^\s*#[^\s#]+\s*$/gm, '').trim();
       if (!text && !images.length) continue;
-      notes.push({ sourceId: note.name, date: note.create_time.slice(0, 10), text, images });
+      const createdAt = z.iso.datetime({ offset: true }).safeParse(note.create_time);
+      notes.push({ sourceId: note.name, date: note.create_time.slice(0, 10), text, images,
+        createdAt: createdAt.success ? new Date(createdAt.data).toISOString() : undefined });
     }
     token = result.next_page_token ?? '';
   } while (token);
@@ -47,33 +50,32 @@ export async function prepareMoerise(ids: string[], settings: LocalSettings, lib
   const selected = new Set(ids);
   const notes = await moeriseNotes(config, library, fetcher);
   const missing: string[] = [];
-  const prepared: { id: string; note: MoeriseNote; text: string; saveImage?: Awaited<ReturnType<MediaLibrary['prepareImage']>> }[] = [];
+  const prepared: { id: string; note: MoeriseNote; images: Awaited<ReturnType<MediaLibrary['prepareImage']>>[] }[] = [];
   for (const note of notes.filter(note => selected.has(note.sourceId))) {
-    let saveImage;
-    for (const attachment of note.images) {
+    const images: Awaited<ReturnType<MediaLibrary['prepareImage']>>[] = [];
+    if (note.images.length > 9) missing.push(`${note.date}：动态最多导入 9 张图片，其余图片已忽略`);
+    for (const attachment of note.images.slice(0, 9)) {
       try {
         if (!attachment.url) throw new Error('Moerise 未提供只读下载地址');
         const url = new URL(attachment.url, config.baseUrl);
         const headers = url.origin === new URL(config.baseUrl).origin ? { Authorization: `Bearer ${config.token}` } : undefined;
         const response = await fetchResponse(url.href, { fetcher, service: 'Moerise 配图', timeout: 25_000, init: { headers } });
-        saveImage = await library.prepareImage(Buffer.from(await response.arrayBuffer()));
-        break;
+        images.push(await library.prepareImage(Buffer.from(await response.arrayBuffer())));
       } catch (error) {
         missing.push(`${attachment.name}：${(error as Error).message}`);
       }
     }
-    const text = note.text || (saveImage ? '图片' : '');
-    if (!text) continue;
+    if (!note.text && !images.length) continue;
     const id = `moerise-${hash(note.sourceId).slice(0, 24)}`;
-    prepared.push({ id, note, text, saveImage });
+    prepared.push({ id, note, images });
   }
   return () => {
     let count = 0;
-    for (const { id, note, text, saveImage } of prepared) {
+    for (const { id, note, images } of prepared) {
       if (library.store.get('notes', id)) continue;
-      const image = saveImage && { mediaId: saveImage().data.id, title: {} };
       library.store.save('notes', id, { data: {
-        id, status: 'published', date: note.date, sourceId: note.sourceId, text: { zh: text }, image,
+        id, status: 'published', date: note.date, createdAt: note.createdAt, sourceId: note.sourceId,
+        text: note.text ? { zh: note.text } : {}, images: images.map(saveImage => ({ mediaId: saveImage().data.id, title: {} })),
       } });
       count++;
     }

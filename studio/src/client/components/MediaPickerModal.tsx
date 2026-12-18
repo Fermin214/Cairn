@@ -40,38 +40,42 @@ export function MediaMonthGrid({ entries, render, picker }: {
   </section>)}</div>;
 }
 
-export function MediaPickerModal({ close, select, imagesOnly = false, multiple = false, trackUpload }: {
+export function MediaPickerModal({ close, select, imagesOnly = false, multiple = false, trackUpload, videosOnly = false, noteLimit, filterFiles }: {
   close(): void; select(items: Media[]): void; imagesOnly?: boolean; multiple?: boolean;
-  trackUpload?(task: Promise<boolean>): void;
+  trackUpload?(task: Promise<boolean>): void; videosOnly?: boolean; noteLimit?: number; filterFiles?(files: File[]): File[];
 }) {
   const media = useMedia();
   const { refresh } = useStudio();
   const [selected, setSelected] = useState<Media[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const filtered = media?.filter(({ data }) => !imagesOnly || data.kind !== 'video');
+  const filtered = media?.filter(({ data }) => imagesOnly ? data.kind !== 'video' : !videosOnly || data.kind === 'video');
+  const unavailable = (item: Media) => noteLimit !== undefined && !selected.some(media => media.id === item.id) &&
+    (selected.length >= noteLimit || selected.length > 0 && (item.kind === 'video' || selected.some(media => media.kind === 'video')));
   const choose = (item: Media) => {
     if (multiple) setSelected(list => list.some(media => media.id === item.id) ? list.filter(media => media.id !== item.id) : [...list, item]);
     else { select([item]); close(); }
   };
   function importFiles(files: File[]) {
+    files = filterFiles?.(files) ?? files;
+    if (!files.length) return;
     setBusy(true);
     setError('');
     const task = importMedia(files).then(({ imported, failed }) => {
       if (failed.length) setError(mediaImportMessage(failed));
       if (!imported.length) return false;
-      refresh();
       select(imported.map(({ entry }) => entry.data));
+      refresh();
       close();
       return true;
     }).catch(err => { setError((err as Error).message); return false; }).finally(() => setBusy(false));
     trackUpload?.(task);
   }
   return <Modal title="从媒体库选择" close={close} closeDisabled={busy} wide
-    tools={<Files label={busy ? '正在上传…' : '上传文件'} accept={imagesOnly ? imageFiles : mediaFiles} multiple={multiple} onFiles={importFiles} disabled={busy} />}>
+    tools={<Files label={busy ? '正在上传…' : '上传文件'} accept={imagesOnly ? imageFiles : videosOnly ? '.mp4,.mov,.webm' : mediaFiles} multiple={multiple} onFiles={importFiles} disabled={busy} />}>
     {error && <p className="field-error" role="alert">{error}</p>}
     <MediaMonthGrid entries={filtered ?? []} picker render={({ data }) => <button type="button" className="picker-tile" key={data.id} aria-label={mediaType(data)}
-      disabled={busy} aria-pressed={multiple ? selected.some(item => item.id === data.id) : undefined} onClick={() => choose(data)}>
+      disabled={busy || unavailable(data)} aria-pressed={multiple ? selected.some(item => item.id === data.id) : undefined} onClick={() => choose(data)}>
       <MediaThumb media={data} />
     </button>} />
     {filtered?.length === 0 && <p className="empty">媒体库暂无{imagesOnly ? '图片' : '内容'}</p>}

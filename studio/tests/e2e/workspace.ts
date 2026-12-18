@@ -70,7 +70,7 @@ export function workspace(browser: Browser) {
     await oldWrite;
     await stale.getByRole('alert').getByText('内容目录已切换，请刷新工作台。').waitFor();
     await capture(stale, '1920-dark-review-stale-workspace');
-    assert.equal(await field(stale, '动态内容').inputValue(), '旧标签页的动态');
+    assert.equal(await field(stale, '动态内容').innerText(), '旧标签页的动态');
     assert.deepEqual(await readdir(join(newDirectory, 'notes')), []);
     await stale.context().close();
     await atomicWriteFile(join(newDirectory, 'notes', 'first-note.json'), JSON.stringify({

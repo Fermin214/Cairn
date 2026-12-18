@@ -144,6 +144,7 @@ export interface WorkspaceSwitchInput {
 export interface MoeriseNote {
   sourceId: string;
   date: string;
+  createdAt?: string;
   text: string;
   images: { name: string; url?: string }[];
 }

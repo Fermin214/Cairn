@@ -395,9 +395,22 @@ dialog .toast { position: sticky; margin-top: 12px; inset: auto 0 0; max-width: 
 
 .quick-composer { margin-block-end: 24px; }
 .quick-composer .form-stack { gap: 9px; }
-.quick-composer .composer-text { border: 0; border-block-end: 1px solid var(--ink-ghost); border-radius: 0;
-  background: transparent; resize: none; field-sizing: content; min-block-size: 2.2em; min-width: 0; width: 100%; padding: 10px 0 4px; font-size: var(--text-body); }
-.quick-composer .composer-text:focus { outline: none; border-block-end-color: var(--accent); }
+.note-fields { border: 0; min-inline-size: 0; padding: 0; margin: 0; }
+.note-editor .editor-toolbar { position: static; background: transparent; }
+.note-editor .markdown-paper { padding-block-start: 4px; border-block-end: 1px solid var(--ink-ghost); }
+.note-editor .markdown-paper .milkdown { --crepe-color-background: transparent; }
+.note-editor .markdown-paper .ProseMirror { min-block-size: 3lh; padding: 4px 0; }
+.note-editor .markdown-paper .ProseMirror :is(h1, h2, h3, h4, h5, h6) { font-size: var(--text-body); font-weight: 600; }
+.note-editor .markdown-paper:focus-within { border-block-end-color: var(--accent); }
+.composer-media { display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 104px)); gap: 8px; }
+.composer-media .composer-image { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; align-content: start; }
+.composer-thumb { padding: 0; border: 0; background: transparent; text-align: start; position: relative; }
+.composer-thumb[aria-pressed="true"] .media-thumb { outline: 1px solid var(--accent); }
+.composer-thumb:has(> .clip-indicator) .media-thumb .clip-indicator { display: none; }
+.composer-thumb > .clip-indicator { inset: auto 4px 4px auto; width: auto; padding-inline: 4px; }
+.composer-media .media-thumb video { width: 100%; height: 100%; object-fit: cover; }
+.composer-image-actions { display: flex; justify-content: flex-end; }
+.composer-image-actions .button { min-inline-size: 28px; min-block-size: 28px; padding: 2px; }
 .quick-composer .form-stack > .text-button { justify-self: start; }
 .composer-bar, .composer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .composer-actions { justify-content: flex-end; margin-inline-start: auto; }

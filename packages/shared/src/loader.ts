@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import {
   albumSchema, articleSchema, gameSchema, locales, localize, mediaSchema,
-  noteSchema, nowSchema, siteSchema,
+  noteMedia, noteSchema, nowSchema, siteSchema,
 } from './schemas.ts';
 import type { Locale, Media } from './schemas.ts';
 import { albumFramesFromMarkdown, articleDescriptions, articleImageIssue, bundleFiles, mediaReferenceFile, mediaReferences, missingMarkdownImages, parseBundle, parseMarkdown, parseMarkdownFile, readingMinutes } from './markdown.ts';
@@ -128,7 +128,7 @@ export function loadContent(directory = contentDirectory(), { draft, preview = f
       ...visible(games).flatMap(entry => missing(entry.id, localize(entry.title, 'zh') || '未命名游戏', [
         !localize(entry.title, 'zh') && '名称',
       ])),
-      ...visible(notes).flatMap(entry => missing(entry.id, '无内容动态', [!localize(entry.text, 'zh') && '内容'])),
+      ...visible(notes).flatMap(entry => missing(entry.id, '无内容动态', [!localize(entry.text, 'zh') && !noteMedia(entry).length && '内容'])),
     ];
     if (issues.length) throw Object.assign(new Error(issues.join('\n')), { statusCode: 400 });
   }
@@ -147,7 +147,8 @@ export function loadContent(directory = contentDirectory(), { draft, preview = f
   const visibleAlbums = visibleSection('gallery') ? visible(gallery) : [];
   const visibleGames = visibleSection('games') ? visible(games) : [];
   const visibleNow = visible(now);
-  const publicNotes = visibleSection('notes') ? visible(notes).sort(byDate) : [];
+  const publicNotes = visibleSection('notes') ? visible(notes).sort((a, b) =>
+    byDate(a, b) || (b.createdAt ?? '').localeCompare(a.createdAt ?? '') || b.id.localeCompare(a.id)) : [];
   const draftArticle = draft?.kind === 'articles' ? articles.find(entry => entry.slug === draft.slug && entry.status === 'draft') : undefined;
   const draftAlbum = draft?.kind === 'gallery' ? gallery.find(entry => entry.slug === draft.slug && entry.status === 'draft') : undefined;
   for (const [kind, entries] of [['games', visibleGames], ['now', visibleNow]] as const) {
@@ -157,6 +158,12 @@ export function loadContent(directory = contentDirectory(), { draft, preview = f
     }
   }
   const mediaById = new Map(media.map(item => [item.id, item]));
+  for (const note of notes) {
+    const frames = noteMedia(note);
+    if (frames.length > 9 || frames.length > 1 && frames.some(frame => mediaById.get(frame.mediaId)?.kind === 'video')) {
+      throw new Error(`notes/${note.id}: 动态仅支持 1–9 张图片，或 1 段视频`);
+    }
+  }
   const mediaByFile = new Map(media.map(item => [item.file, item]));
   const referencedIds = new Set<string>();
   const referencedFiles = new Set<string>();
@@ -179,7 +186,8 @@ export function loadContent(directory = contentDirectory(), { draft, preview = f
   const publicTrees = ({ entry, markdown }: ReturnType<typeof prepare>) =>
     (site.bilingual ? Object.values(markdown) : [markdown[resolveTranslation(entry.body, 'zh').locale]])
       .filter(tree => tree !== undefined);
-  addReferences({ avatarMediaId: site.avatarMediaId, hero: site.hero, visibleGames, publicNotes }, [], '');
+  addReferences({ avatarMediaId: site.avatarMediaId, hero: site.hero, visibleGames }, [], '');
+  for (const note of publicNotes) addReferences(noteMedia(note), publicDocuments(note.text), 'notes');
   for (const [folder, documents] of [['articles', articleDocuments], ['gallery', albumDocuments]] as const) {
     for (const document of documents) addReferences({ cover: document.entry.cover }, publicTrees(document), `${folder}/${document.entry.slug}`);
   }

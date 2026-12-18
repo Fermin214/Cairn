@@ -12,14 +12,15 @@ const text = (value: string) => ({ type: 'text' as const, value });
 
 const gameLink = /^(?:\/(en\/)?|\.\/)?games\/?#game-([\w-]+)$/;
 
-export function mediaFigures({ media, assetPaths, games = [], locale = 'zh', allowMissing = false, mediaUrl = publicMediaUrl }: {
+export function mediaFigures({ media, assetPaths, games = [], locale = 'zh', allowMissing = false, mediaUrl = publicMediaUrl, docDir }: {
   media: Media[]; assetPaths: ReadonlyMap<string, string>; allowMissing?: boolean;
   games?: Game[]; locale?: Locale;
   mediaUrl?: (item: Pick<Media, 'file' | 'url'>) => string;
+  docDir?: string;
 }) {
   const items = new Map(media.map(item => [item.id, item]));
   const byFile = new Map(media.map(item => [item.file, item]));
-  const localFile = (src: string) => mediaReferenceFile(src, undefined, byFile, process.platform === 'win32');
+  const localFile = (src: string) => mediaReferenceFile(src, docDir, byFile, process.platform === 'win32');
   function visit(parent: Root | Element, inParagraph = false, linked = false) {
     for (let index = 0; index < parent.children.length; index++) {
       const node = parent.children[index];

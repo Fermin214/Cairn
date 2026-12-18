@@ -1,29 +1,43 @@
 ---
-import { localize } from '@cairn/shared';
+import { localize, noteMedia } from '@cairn/shared';
 import { editable } from '../lib/editable.ts';
 import type { Locale } from '@cairn/shared';
 import Lightbox from '../components/Lightbox.astro';
 import LightboxLink from '../components/LightboxLink.astro';
 import { frameFor, sectionLabel } from '../lib/content.ts';
 import { currentRequest } from '../lib/request.ts';
+import { renderNoteMarkdown } from '../lib/markdown.ts';
 const { content } = currentRequest();
 const { locale } = Astro.props as { locale: Locale };
+const notes = await Promise.all(content.notes.map(async note => ({
+  note, frames: noteMedia(note).map(frame => frameFor(frame, locale)).filter(frame => frame !== undefined),
+  html: (await renderNoteMarkdown(localize(note.text, locale), locale)).code,
+})));
 ---
 <div class="narrow-col">
   <div class="page-heading"><h1>{sectionLabel('notes', locale)}</h1></div>
   <div class="notes-timeline">
-    {content.notes.map(note => {
-      const frame = note.image && frameFor(note.image, locale);
-      return <article class="note-entry" {...editable({ kind: 'notes', id: note.id })}>
+    {notes.map(({ note, frames, html }) => {
+      const video = frames.length === 1 && frames[0].duration ? frames[0] : undefined;
+      return <article id={`note-${note.id}`} class="note-entry" {...editable({ kind: 'notes', id: note.id })}>
         <time class="note-date tabular" datetime={note.date}>{note.date.replaceAll('-', '.')}</time>
-        <div class="note-body">
-          <p>{localize(note.text, locale)}</p>
-          {frame && <div data-lightbox-group><LightboxLink frame={frame}>
-            <img class="note-img" src={frame.preview} alt={frame.title} width={frame.width} height={frame.height} loading="lazy" />
-          </LightboxLink></div>}
+        <div class="note-body prose" data-lightbox-group>
+          {html && <Fragment set:html={html} />}
+          {video ? <figure class="clip-card note-media">
+            <div class="clip-stage" data-clip>
+              <video class="clip-video" src={video.src} poster={video.preview} width={video.width} height={video.height}
+                style={`aspect-ratio: ${video.width} / ${video.height}`} controls loop preload="metadata" playsinline aria-label={video.title} />
+              <LightboxLink frame={video} class="clip-expand-btn">{video.title}</LightboxLink>
+            </div>
+            {video.title && <figcaption>{video.title}</figcaption>}
+          </figure> : frames.length > 0 && <div class="note-media-grid" data-count={frames.length}>
+            {frames.map(frame => <LightboxLink frame={frame}>
+              <img class="note-img" src={frame.preview} alt={frame.title} width={frame.width} height={frame.height} loading="lazy" />
+            </LightboxLink>)}
+          </div>}
         </div>
       </article>;
     })}
   </div>
 </div>
-{content.notes.some(note => note.image) && <Lightbox locale={locale} />}
+{notes.some(({ frames, html }) => frames.length || /data-lightbox|data-clip/.test(html)) && <Lightbox locale={locale} />}
