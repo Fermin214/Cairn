@@ -1251,18 +1251,20 @@ html:has(.paper-dialog:modal) {
   content: "";
   position: absolute;
   left: 0;
-  right: 0;
+  right: auto;
+  width: 14px;
   bottom: 1px;
   height: 1px;
   background-color: var(--border);
-  transition: background-color 0.2s ease;
+  transition: width 0.24s var(--ease-out), background-color 0.2s ease;
 }
 
 .back-btn:hover {
   color: var(--accent);
 }
 
-.back-btn:hover::after {
+.back-btn:is(:hover, :focus-visible)::after {
+  width: 100%;
   background-color: var(--accent);
 }
 
@@ -1500,9 +1502,46 @@ p.missing-media { padding: 12px; text-align: center; }
 
 .artalk-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
+  gap: 8px;
   margin-bottom: 18px;
+}
+
+.artalk-head-left {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.artalk-auth-quick {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  font: var(--text-ui) var(--font-sans);
+  color: var(--ink-muted);
+}
+
+.artalk-auth-quick > span {
+  margin-right: 4px;
+  white-space: nowrap;
+}
+
+.artalk-auth-quick button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+}
+
+.artalk-auth-quick button:is(:hover, :focus-visible) {
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .artalk-title {
@@ -2266,10 +2305,10 @@ p.missing-media { padding: 12px; text-align: center; }
   @layer base {
     :root {
       --text-article-title: 25px;
-      --article-title-weight: 600;
-      --prose-heading-weight: 580;
+      --article-title-weight: 620;
+      --prose-heading-weight: 600;
       --text-reading: 17px;
-      --reading-weight: 450;
+      --reading-weight: 500;
     }
   }
   :root {
@@ -2346,6 +2385,10 @@ p.missing-media { padding: 12px; text-align: center; }
   }
   .artalk-head {
     margin-bottom: 14px;
+  }
+  .artalk-auth-quick button {
+    min-width: 34px;
+    height: 34px;
   }
   .hero-portrait-col {
     width: 100%;
