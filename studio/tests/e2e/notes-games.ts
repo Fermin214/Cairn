@@ -27,9 +27,20 @@ export function notesGames(browser: Browser) {
     await view(page, 'overview');
     let releaseSync!: () => void;
     const pendingSync = new Promise<void>(resolve => { releaseSync = resolve; });
-    await page.route('**/api/moerise/sync', async route => { await pendingSync; await route.continue(); }, { times: 1 });
+    let failedSync = true;
+    await page.route('**/api/moerise/sync', async route => {
+      if (failedSync) {
+        failedSync = false;
+        await route.fulfill({ json: { count: 0, missing: ['图.png：无法连接 Moerise 配图'] } });
+        return;
+      }
+      await pendingSync;
+      await route.continue();
+    }, { times: 2 });
     await page.locator('.recent-link[href="#notes/2026-12-08"]').click();
     await page.locator('.composer-inline').waitFor();
+    await page.locator('.list-bar').getByText('Moerise 同步失败').waitFor();
+    await button(page.locator('.list-bar'), '重试').click();
     await page.getByText('正在同步 Moerise…', { exact: true }).waitFor();
     assert.equal(await button(page, '从 Moerise 导入').count(), 0);
     releaseSync();
@@ -174,6 +185,19 @@ export function notesGames(browser: Browser) {
     await button(page, 'EN').click();
     await button(page, 'AI 译自中文').click();
     await page.waitForFunction(() => document.querySelector('[contenteditable][aria-label="动态内容"]')?.textContent?.startsWith('English draft'));
+    let releaseNoteTranslation!: () => void;
+    const pendingNoteTranslation = new Promise<void>(resolve => { releaseNoteTranslation = resolve; });
+    await page.route('**/api/translate', async route => { await pendingNoteTranslation; await route.continue(); }, { times: 1 });
+    const noteTranslation = observe(page.waitForRequest('**/api/translate'));
+    await button(page, 'AI 译自中文').click();
+    await noteTranslation;
+    await button(page, '中文').click();
+    await field(page, '动态内容').getByText('把今天的星光收好。', { exact: true }).waitFor();
+    await button(page, 'EN').click();
+    await field(page, '动态内容').fill('Keep the starlight from today.');
+    releaseNoteTranslation();
+    await page.getByText('英文稿已变化，已保留现有内容。', { exact: true }).waitFor();
+    assert.equal(await field(page, '动态内容').innerText(), 'Keep the starlight from today.');
     await capture(page, '1440-notes-composer');
     const noteDate = page.getByRole('button', { name: /^日期 \d/ });
     await noteDate.click();

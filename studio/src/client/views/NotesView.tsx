@@ -140,7 +140,7 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
         if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void save(); }
       }}>
         <fieldset className="form-stack note-fields" disabled={action.busy}>
-        <MarkdownEditor key={`${entry.key}:${locale}`} mode="note" value={data.text[locale] ?? ''} english={locale === 'en'}
+        <MarkdownEditor editorKey={`${entry.key}:${locale}`} mode="note" value={data.text[locale] ?? ''} english={locale === 'en'}
           onChange={text => update(note => ({ text: { ...note.text, [locale]: text } }))} trackUpload={track}
           placeholder={quick ? '写点此刻的想法……' : undefined} onSubmit={() => void save()} onAttachFiles={uploadFiles} disabled={action.busy}
           footer={(gamePicker, formats) => <>
@@ -227,6 +227,10 @@ export function NotesView() {
       setSyncStatus('syncing');
       try {
         const result = await api<{ count: number; missing: string[] }>('/moerise/sync', 'POST', undefined, false, workspaceId);
+        if (!result.count && result.missing.length) {
+          if (active) setSyncStatus('failed');
+          return;
+        }
         lastMoeriseSync.set(workspaceId, Date.now());
         if (!active) return;
         setSyncStatus(undefined);

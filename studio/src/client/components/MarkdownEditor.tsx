@@ -39,11 +39,12 @@ function preloadImage(url: string, timeoutMs = 3000) {
   });
 }
 
-export function MarkdownEditor({ value, onChange, english, video, pickMedia, trackUpload, ref, mode = 'article', onSubmit, onAttachFiles, placeholder, disabled = false, footer }: {
+export function MarkdownEditor({ value, onChange, english, video, pickMedia, trackUpload, ref, mode = 'article', onSubmit, onAttachFiles, placeholder, disabled = false, footer, editorKey }: {
   value: string; onChange(value: string): void; english: boolean; video?: boolean; pickMedia?(insert: MediaInsert): void;
   trackUpload: TrackUpload; ref?: Ref<EditorHandle>; mode?: 'article' | 'note'; onSubmit?(): void;
   onAttachFiles?(files: File[]): void; placeholder?: string; disabled?: boolean;
   footer?(gamePicker: ReactNode, formats: ReactNode): ReactNode;
+  editorKey?: string;
 }) {
   const note = mode === 'note';
   const id = useId();
@@ -94,6 +95,7 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
   useLayoutEffect(() => {
     let mounted = true;
     let pendingPreviews: File[] = [];
+    source.current = markdownText;
     const crepe = new Crepe({
       root: host.current, defaultValue: source.current, preserveSource: true,
       features: { [feature.Latex]: false, [feature.BlockEdit]: false, [feature.Toolbar]: !note },
@@ -302,7 +304,7 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
       instance.current = context.current = null;
       void ready.then(() => crepe.destroy(), () => crepe.destroy());
     };
-  }, [english, video, id, mode, placeholder]);
+  }, [english, video, id, mode, placeholder, editorKey]);
   useLayoutEffect(() => { instance.current?.setReadonly(disabled); }, [disabled]);
   useLayoutEffect(() => {
     if (source.current.replace(/\r\n?/g, '\n') === markdownText.replace(/\r\n?/g, '\n')) return;
@@ -361,7 +363,7 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
       event.currentTarget.value = '';
       if (file) replaceImage.current?.(file);
     }} />
-    <div ref={host} className="markdown-paper" onPointerDownCapture={event => {
+    <div key={editorKey} ref={host} className="markdown-paper" onPointerDownCapture={event => {
       const handle = (event.target as HTMLElement).closest<HTMLElement>('.pixel-width-image .image-resize-handle');
       const block = handle?.closest<HTMLElement>('.pixel-width-image');
       const image = block?.querySelector('img');
