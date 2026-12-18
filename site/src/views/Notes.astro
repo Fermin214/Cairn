@@ -7,6 +7,7 @@ import LightboxLink from '../components/LightboxLink.astro';
 import { frameFor, sectionLabel } from '../lib/content.ts';
 import { currentRequest } from '../lib/request.ts';
 import { renderNoteMarkdown } from '../lib/markdown.ts';
+import { translated } from '../lib/i18n.ts';
 const { content } = currentRequest();
 const { locale } = Astro.props as { locale: Locale };
 const notes = await Promise.all(content.notes.map(async note => ({
@@ -22,7 +23,11 @@ const notes = await Promise.all(content.notes.map(async note => ({
       return <article id={`note-${note.id}`} class="note-entry" {...editable({ kind: 'notes', id: note.id })}>
         <time class="note-date tabular" datetime={note.date}>{note.date.replaceAll('-', '.')}</time>
         <div class="note-body prose" data-lightbox-group>
-          {html && <Fragment set:html={html} />}
+          {html && <div class="note-text">
+            <div class="note-markdown" id={`note-text-${note.id}`}><Fragment set:html={html} /></div>
+            <button type="button" class="note-expand-btn" hidden aria-expanded="false" aria-controls={`note-text-${note.id}`}
+              data-expand={translated(locale, '展开全文', 'Read more')} data-collapse={translated(locale, '收起', 'Show less')}>{translated(locale, '展开全文', 'Read more')}</button>
+          </div>}
           {video ? <figure class="clip-card note-media">
             <div class="clip-stage" data-clip>
               <video class="clip-video" src={video.src} poster={video.preview} width={video.width} height={video.height}
@@ -41,3 +46,26 @@ const notes = await Promise.all(content.notes.map(async note => ({
   </div>
 </div>
 {notes.some(({ frames, html }) => frames.length || /data-lightbox|data-clip/.test(html)) && <Lightbox locale={locale} />}
+<script>
+  for (const entry of document.querySelectorAll<HTMLElement>('.note-entry')) {
+    const text = entry.querySelector<HTMLElement>('.note-markdown');
+    const button = entry.querySelector<HTMLButtonElement>('.note-expand-btn');
+    if (!text || !button) continue;
+    const update = () => {
+      const long = text.scrollHeight > 360;
+      button.hidden = !long;
+      text.classList.toggle('note-text-clamped', long && button.getAttribute('aria-expanded') !== 'true');
+    };
+    button.addEventListener('click', () => {
+      const expanded = button.getAttribute('aria-expanded') !== 'true';
+      button.setAttribute('aria-expanded', String(expanded));
+      button.textContent = expanded ? button.dataset.collapse! : button.dataset.expand!;
+      update();
+      if (!expanded && entry.getBoundingClientRect().top < 0) {
+        entry.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' });
+      }
+    });
+    void document.fonts.ready.then(update);
+    window.addEventListener('resize', update);
+  }
+</script>

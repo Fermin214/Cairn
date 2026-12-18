@@ -260,7 +260,7 @@ export function NotesView() {
 
   const shown = notes?.filter(({ key }) => !hidden.includes(key)).sort((a, b) => b.data.date.localeCompare(a.data.date) ||
     (b.data.createdAt ?? '').localeCompare(a.data.createdAt ?? '') || b.data.id.localeCompare(a.data.id));
-  return <>
+  return <div className="notes-page">
     <Header title={overview?.sections?.notes?.label?.zh ?? '动态'} />
     {media && <QuickNote media={media} draftKey={`cairn:note-draft:${overview!.workspaceId}`} />}
     {shown && <div className="list-bar meta split"><span>{shown.length} 条</span>
@@ -278,9 +278,9 @@ export function NotesView() {
       if (await flushEdits()) setEntry(item);
     }}><span className="row-with-image note-row">
         {frames.length > 0 && <MediaThumb media={first} />}
-        <span>{summary}<Publication status={item.data.status} /></span></span><span className="row-meta">{video ? <span>视频</span> : frames.length > 1 && <span>{frames.length} 张图</span>}<span>{item.data.date}</span></span>
+        <span className="note-row-summary">{summary}</span></span><span className="row-meta"><Publication status={item.data.status} />{video ? <span>视频</span> : frames.length > 1 && <span>{frames.length} 张图</span>}<span>{item.data.date}</span></span>
       </button><div className="actions row-actions"><RowDraft entry={item} /><Button className="icon-button text-button row-delete" aria-label={`删除${summary}`} title="删除" onClick={() => remove(item)}>
         <Trash2 size={17} aria-hidden="true" />
       </Button></div></div>}</li>; })}</ul>
-  </>;
+  </div>;
 }

@@ -65,11 +65,18 @@ async function checkCommentAndGameFixtures() {
   content.site.artalk = { server };
   const fullNote = '每一次推开新区域的大门都像初见。'.repeat(12);
   content.games.find(game => game.id === 'g-elden-ring')!.note.zh = fullNote;
+  const longNote = content.notes.find(note => note.id === '2026-11-29')!;
+  longNote.text = {
+    zh: Array.from({ length: 15 }, (_, index) => `第 ${index + 1} 段散步记录。${'日光照在石阶上，蕨类和青苔的颜色层层叠叠。'.repeat(3)}`).join('\n\n'),
+    en: Array.from({ length: 15 }, (_, index) => `Walk ${index + 1}. ${'Sunlight falls across the stone steps, with layers of ferns and moss. '.repeat(3)}`).join('\n\n'),
+  };
   const { render } = await ensureSiteEngine();
   const options = { content, siteUrl: baseURL, previewMode: false, studioCanvas: false };
   const about = await (await render(new Request(new URL(routes.about, baseURL)), options)).text();
   const reading = await (await render(new Request(new URL(routes.reading, baseURL)), options)).text();
   const games = await (await render(new Request(new URL(routes.games, baseURL)), options)).text();
+  const notes = await (await render(new Request(new URL(routes.notes, baseURL)), options)).text();
+  const englishNotes = await (await render(new Request(new URL(`/en${routes.notes}`, baseURL)), options)).text();
   const script = fileURLToPath(import.meta.resolve('artalk/dist/Artalk.js'));
   const stylesheet = fileURLToPath(import.meta.resolve('artalk/Artalk.css'));
   const authPlugin = join(fileURLToPath(import.meta.resolve('@artalk/plugin-auth')), '..', 'artalk-plugin-auth.js');
@@ -126,6 +133,38 @@ async function checkCommentAndGameFixtures() {
       await dialog.getByRole('button', { name: '关闭' }).click();
       await dialog.waitFor({ state: 'hidden' });
       assert.equal((await main.boundingBox())!.x, mainLeft);
+
+      await page.route(new URL(routes.notes, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: notes }));
+      await visit(page, routes.notes);
+      const shortNote = page.locator('#note-2026-12-08');
+      const longEntry = page.locator(`#note-${longNote.id}`);
+      const markdown = longEntry.locator('.note-markdown');
+      const expand = longEntry.getByRole('button', { name: '展开全文', exact: true });
+      await expand.waitFor();
+      assert.equal(await shortNote.locator('.note-expand-btn').isVisible(), false);
+      assert(await shortNote.locator('.note-markdown').evaluate(node => node.scrollHeight === node.clientHeight));
+      assert(await markdown.evaluate(node => node.clientHeight === 320 && node.scrollHeight > 360));
+      assert.equal(await expand.getAttribute('aria-expanded'), 'false');
+      const media = longEntry.locator('.note-media-grid');
+      assert((await media.boundingBox())!.y >= (await expand.boundingBox())!.y + (await expand.boundingBox())!.height);
+      await capture(page, `${label}-notes-long-collapsed`);
+      await expand.click();
+      const collapse = longEntry.getByRole('button', { name: '收起', exact: true });
+      await collapse.waitFor();
+      assert.equal(await collapse.getAttribute('aria-expanded'), 'true');
+      assert(await markdown.evaluate(node => node.scrollHeight === node.clientHeight && node.clientHeight > 360));
+      await capture(page, `${label}-notes-long-expanded`);
+      await collapse.click();
+      await expand.waitFor();
+      assert.equal(await expand.getAttribute('aria-expanded'), 'false');
+      assert(await markdown.evaluate(node => node.clientHeight === 320 && node.scrollHeight > 360));
+      if (!mobile && colorScheme === 'light') {
+        await page.route(new URL(`/en${routes.notes}`, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: englishNotes }));
+        await visit(page, `/en${routes.notes}`);
+        await longEntry.getByRole('button', { name: 'Read more', exact: true }).click();
+        await longEntry.getByRole('button', { name: 'Show less', exact: true }).click();
+        await longEntry.getByRole('button', { name: 'Read more', exact: true }).waitFor();
+      }
 
       await page.route(new URL(routes.about, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: about }));
       await page.route(new URL(routes.reading, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: reading }));

@@ -1761,6 +1761,15 @@ p.missing-media { padding: 12px; text-align: center; }
 
 .note-body.prose :is(p, ul, ol, blockquote, figure, .game-embed-card) { margin: 0 0 .85em; }
 .note-body.prose > :last-child { margin-bottom: 0; }
+.note-body.prose .note-text { margin-bottom: .85em; }
+.note-body.prose .note-text:last-child, .note-body.prose .note-markdown > :last-child { margin-bottom: 0; }
+.note-markdown { display: flow-root; }
+.note-markdown.note-text-clamped { max-height: 320px; overflow: hidden; }
+.note-expand-btn { margin-top: 8px; padding: 2px 0; border: 0; background: transparent; color: var(--accent); font: 400 var(--text-ui)/1.5 var(--font-sans); cursor: pointer; }
+.note-expand-btn:hover { text-decoration: underline; }
+@media (pointer: coarse) {
+  .note-expand-btn { min-height: 44px; }
+}
 .note-body.prose :is(h1, h2, h3, h4, h5, h6) { font: 600 var(--text-note)/1.82 var(--font-content); margin: .85em 0 .4em; }
 .note-body.prose blockquote { font-size: inherit; line-height: inherit; padding: 0 0 0 14px; border-left: 1.5px solid color-mix(in srgb, var(--accent) 45%, var(--ink-ghost)); }
 .note-body.prose blockquote > :last-child, .note-body.prose li > p { margin-bottom: 0; }

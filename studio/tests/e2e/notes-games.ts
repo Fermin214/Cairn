@@ -71,6 +71,11 @@ export function notesGames(browser: Browser) {
     await button(composer, '清空').click();
     await noteBody.waitFor();
     await checkLayout(page, '1440-notes-ready');
+    await page.waitForFunction(() => [...document.querySelectorAll('.brand strong, .page-head h1')].every(node => {
+      const { fontFamily, fontWeight } = getComputedStyle(node);
+      return fontFamily.includes('Noto Serif SC Variable') && fontWeight === '550';
+    }));
+    assert.equal((await page.locator('.notes-page').boundingBox())!.width, 760);
 
     await view(page, 'games');
     await button(page, '修改游戏页标题').click();
@@ -337,6 +342,42 @@ export function notesGames(browser: Browser) {
     await page.mouse.move(0, 0);
     await button(page.getByRole('dialog', { name: '删除「星际拓荒测试」？' }), '删除').click();
     await page.getByText('星际拓荒测试', { exact: true }).waitFor({ state: 'hidden' });
+
+    await view(page, 'notes');
+    const longComposer = page.locator('.quick-composer:not(.composer-inline)');
+    const longBody = field(longComposer, '动态内容');
+    const paragraph = (index: number) => `长动态测试第 ${index} 段。${'日光照在石阶上，蕨类和青苔的颜色层层叠叠。'.repeat(3)}`;
+    await longBody.fill(paragraph(1));
+    for (let index = 2; index <= 15; index++) {
+      await longBody.press('Enter');
+      await page.keyboard.insertText(paragraph(index));
+    }
+    assert.equal(await longBody.locator('p').count(), 15);
+    assert(await longBody.evaluate(node => node.clientHeight <= 440 && node.scrollHeight > node.clientHeight && getComputedStyle(node).overflowY === 'auto'));
+    const saveLongNote = button(longComposer, '保存');
+    const saveBounds = (await saveLongNote.boundingBox())!;
+    assert(saveBounds.y >= 0 && saveBounds.y + saveBounds.height <= 900);
+    await field(longComposer, '草稿').check();
+    await capture(page, '1440-notes-long-composer');
+    await saveLongNote.click();
+    const longRow = page.locator('.row-with-delete').filter({ hasText: paragraph(1) });
+    await longRow.waitFor();
+    await page.mouse.move(0, 0);
+    await longRow.getByText('草稿', { exact: true }).waitFor();
+    const summary = longRow.locator('.note-row-summary');
+    assert(await summary.evaluate(node => {
+      const lineHeight = parseFloat(getComputedStyle(node).lineHeight);
+      return Math.abs(node.clientHeight - lineHeight * 3) <= 1 && node.scrollHeight > node.clientHeight;
+    }));
+    await capture(page, '1440-notes-long-row');
+    await longRow.locator('.content-row').click();
+    const longInline = page.locator('.composer-inline');
+    const inlineBody = field(longInline, '动态内容');
+    await inlineBody.locator('p').last().waitFor({ state: 'attached' });
+    assert.equal(await inlineBody.locator('p').count(), 15);
+    assert(await inlineBody.evaluate(node => node.clientHeight <= 440 && node.scrollHeight > node.clientHeight));
+    await button(longInline, '完成').click();
+    await longRow.waitFor();
     await page.context().close();
 
     for (const colorScheme of ['light', 'dark'] as const) {
