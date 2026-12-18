@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Bold, CodeXml, Gamepad2, Heading2, Heading3, ImagePlus, Images, Italic, Link, List, ListOrdered, Quote, Strikethrough, Table2, Code } from 'lucide-react';
 
@@ -59,9 +59,19 @@ export function GamePickerButton({ games, select }: { games: { key: string; titl
   const id = useId();
   const popover = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const close = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !popover.current?.matches(':popover-open')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      popover.current.hidePopover();
+    };
+    window.addEventListener('keydown', close, true);
+    return () => window.removeEventListener('keydown', close, true);
+  }, []);
   return <>
     <Button className="text-button icon-button" aria-label="插入游戏卡片" title="插入游戏卡片" aria-haspopup="menu"
-      aria-expanded={open} popoverTarget={id}>
+      aria-expanded={open} popoverTarget={id} onMouseDown={event => event.preventDefault()}>
       <Gamepad2 size={17} aria-hidden="true" />
     </Button>
     <div id={id} ref={popover} className="game-picker" popover="auto" role="menu" aria-label="插入游戏卡片"
