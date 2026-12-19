@@ -355,11 +355,12 @@ async function checkCommentAndGameFixtures() {
       if (!mobile && colorScheme === 'light') {
         anonymous = false;
         await page.reload();
-        await mount.getByRole('button', { name: '登录', exact: true }).waitFor();
+        const login = mount.getByRole('button', { name: '登录', exact: true });
+        await login.waitFor();
         assert(await quick.isHidden());
         assert(await name.isHidden());
-        await submit.hover();
-        assert(await submit.evaluate(node => {
+        await login.hover();
+        assert(await login.evaluate(node => {
           const style = getComputedStyle(node);
           const probe = document.createElement('span');
           probe.style.backgroundColor = 'var(--accent-soft)';
