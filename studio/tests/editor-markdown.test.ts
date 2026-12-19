@@ -6,6 +6,18 @@ import { markdownExtensions } from '../src/client/components/MarkdownEditor.tsx'
 import { editorToMarkdown, markdownToEditor } from '../src/client/components/editor-markdown.ts';
 
 describe('所见即所得 Markdown 边界', () => {
+  it('剪贴板中的引用式游戏卡片不依赖目标正文的定义', () => {
+    const source = '[纸上游戏][game]\n\n[game]: /en/games#game-pine \'「好玩」 "再玩一次"\'';
+    const schema = getSchema(markdownExtensions);
+    const document = schema.nodeFromJSON(markdownToEditor(source));
+    const output = schema.nodes.gameEmbed.spec.toDOM!(document.firstChild!);
+    const copied = Array.isArray(output) ? String(output[2]) : '';
+    const expected = [{ gameId: 'pine', locale: 'en', title: '纸上游戏', customNote: '「好玩」 "再玩一次"', reference: false }];
+    expect(markdownGameReferences(copied)).toMatchObject(expected);
+    expect(markdownGameReferences(`${copied}\n\n[game]: /games#game-other`)).toMatchObject(expected);
+    expect(editorToMarkdown(document.toJSON()).trimEnd()).toBe(source);
+  });
+
   it('修改真实文章的一段时保留围栏元数据、富对象和原样源码', () => {
     const { body } = parseMarkdownFile(readFileSync(new URL('../../examples/content/articles/rebuilding-cairn-site/index.md', import.meta.url), 'utf8'));
     const customNote = '「重读」时说 "值得一试" \\ again ';

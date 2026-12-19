@@ -71,7 +71,7 @@ function GameEmbed({ node, extension, updateAttributes, deleteNode }: NodeViewPr
   const game = useEntries('games')?.find(({ data }) => data.id === gameId)?.data;
   return <NodeViewWrapper contentEditable={false}>
     <GameWritingCard game={game} title={title} note={customNote} locale={locale} remove={deleteNode} change={note => {
-      updateAttributes({ customNote: note, source: formatGameEmbedMarkdown({ id: gameId, title: { [locale]: title } },
+      updateAttributes({ customNote: note, reference: false, source: formatGameEmbedMarkdown({ id: gameId, title: { [locale]: title } },
         { locale, bilingual: !!language, customNote: note }) });
     }} />
   </NodeViewWrapper>;
@@ -108,14 +108,18 @@ export const MissingImageNode = Node.create<{ replace(file: File, position: numb
 
 export const GameEmbedNode = Node.create<{ locale: Locale }>({
   name: 'gameEmbed', group: 'block', atom: true,
-  addAttributes: () => ({ gameId: { default: '' }, title: { default: '' }, customNote: { default: '' }, locale: { default: null }, source: { default: '' } }),
+  addAttributes: () => ({ gameId: { default: '' }, title: { default: '' }, customNote: { default: '' }, locale: { default: null },
+    source: { default: '' }, reference: { default: false } }),
   parseHTML: () => [{ tag: 'div[data-cairn-game]', getAttrs: element => ({
     gameId: element.getAttribute('data-cairn-game'), title: element.getAttribute('data-title'),
     customNote: element.getAttribute('data-note'), locale: element.getAttribute('data-locale'), source: element.textContent,
   }) }],
-  renderHTML: ({ node: { attrs } }) => ['div', {
-    'data-cairn-game': attrs.gameId, 'data-title': attrs.title, 'data-note': attrs.customNote, 'data-locale': attrs.locale,
-  }, attrs.source],
+  renderHTML: ({ node: { attrs } }) => {
+    const locale = attrs.locale ?? 'zh';
+    const source = attrs.reference ? formatGameEmbedMarkdown({ id: attrs.gameId, title: { [locale]: attrs.title } },
+      { locale, bilingual: locale === 'en', customNote: attrs.customNote }) : attrs.source;
+    return ['div', { 'data-cairn-game': attrs.gameId, 'data-title': attrs.title, 'data-note': attrs.customNote, 'data-locale': attrs.locale }, source];
+  },
   addNodeView: () => ReactNodeViewRenderer(GameEmbed),
 });
 
