@@ -745,11 +745,16 @@ export function articles(browser: Browser) {
 
     const closed = await open({ viewport: { width: 1440, height: 900 } });
     await view(closed, 'articles');
+    const beforeClose = (await folders()).sort();
     await button(closed, '写新文章').click();
-    await closed.route(/\/api\/entities\/articles\/article-[^/?]+(?:\?.*)?$/, route => route.request().method() === 'PUT' ? undefined : route.continue());
-    await field(closed, '文章标题').fill('关闭时尚未落盘的草稿');
-    const unsavedKey = new URL(closed.url()).hash.split('/').at(-1)!;
-    assert(!(await folders()).includes(unsavedKey));
+    const recoveryTitle = '关闭时尚未落盘的草稿';
+    const articlePath = /\/api\/entities\/articles\/article-[^/?]+(?:\?.*)?$/;
+    await closed.route(articlePath, route => route.request().method() === 'PUT' ? undefined : route.continue());
+    const pending = observe(closed.waitForRequest(request => request.method() === 'PUT' && articlePath.test(request.url())));
+    const closingTitle = field(closed, '文章标题');
+    await closingTitle.fill(recoveryTitle);
+    await closingTitle.press('Control+s');
+    assert.equal((await pending).postDataJSON().data.title.zh, recoveryTitle);
     const context = closed.context();
     const closeWarning = observe(closed.waitForEvent('dialog'));
     const closedPage = observe(closed.waitForEvent('close'));
@@ -761,12 +766,15 @@ export function articles(browser: Browser) {
     const reopened = await context.newPage();
     await view(reopened, 'articles');
     await button(reopened, '写新文章').waitFor();
-    assert.equal(await reopened.locator('.content-row').filter({ hasText: '关闭时尚未落盘的草稿' }).count(), 0);
-    assert(!(await folders()).includes(unsavedKey));
+    assert.deepEqual((await folders()).sort(), beforeClose);
     await button(reopened, '写新文章').click();
     const recovery = reopened.getByRole('dialog', { name: '发现尚未落盘的本机草稿' });
+    const restoredDraftSave = observe(reopened.waitForResponse(response => articlePath.test(response.url()) &&
+      response.request().method() === 'PUT' && response.request().postDataJSON().data.title.zh === recoveryTitle && response.ok()));
     await button(recovery, '恢复草稿').click();
-    await reopened.waitForFunction(() => document.querySelector<HTMLInputElement>('[aria-label="文章标题"]')?.value === '关闭时尚未落盘的草稿');
+    await reopened.waitForFunction(title => document.querySelector<HTMLInputElement>('[aria-label="文章标题"]')?.value === title, recoveryTitle);
+    const recovered = await (await restoredDraftSave).json();
+    assert.equal(store.get('articles', recovered.key)?.data.title.zh, recoveryTitle);
     await context.close();
 
     const summaryView = await open({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
