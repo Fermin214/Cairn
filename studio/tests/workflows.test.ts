@@ -473,6 +473,21 @@ it('detects a same-size media replacement after reopening the workspace', () => 
   expect(new ContentStore(directory, true).mediaHash('photo.webp', path)).toBe(hash('new'));
 });
 
+it('概览为公开引用的媒体持久化哈希', async () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: '' } }));
+  store.writeAsset('photo.webp', Buffer.from('published image'));
+  store.save('media', 'photo', { data: { id: 'photo', kind: 'image', file: 'photo.webp', width: 10, height: 10 } });
+  store.save('notes', 'walk', { data: { id: 'walk', date: '2026-12-10', status: 'published', text: { zh: '散步' }, images: [{ mediaId: 'photo', title: {} }] } });
+  const app = await createApp({ directory: store.root, ffmpeg: false });
+  try {
+    const response = await app.inject({ url: '/api/overview', headers: { host: 'localhost' } });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ issues: [], counts: { media: 1 } });
+    const { mtimeMs, size } = statSync(store.path('assets/photo.webp'));
+    expect(readJson(store.path('.cairn/media-hash-cache.json'))).toEqual({ 'photo.webp': { mtimeMs, size, sha256: hash('published image') } });
+  } finally { await app.close(); }
+});
+
 it('keeps the receipt untouched on deployment failure and skips changed media revisions after success', async () => {
   const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: '' } }), true);
   const library = new MediaLibrary(store, false);
@@ -794,7 +809,11 @@ it('同批双语稿重试沿用共享分类', async () => {
   expect((await migration.apply([english], async write => write()))[0].error).toBe(failed.error);
   expect(store.get('articles', saved.id)?.data.category).toBe(first.id);
   expect((await migration.apply([{ ...english, category: first.id }], async write => write()))[0].error).toBeUndefined();
-  expect(store.get('articles', saved.id)?.body?.en).toContain('b.md');
+  const article = store.get('articles', saved.id)!;
+  expect(article.body?.en).toContain('b.md');
+  expect(article.data.status).toBe('draft');
+  expect(planPublish(store).issues).toEqual([]);
+  store.save('articles', article.key, { data: { ...article.data, status: 'published' }, baseRevision: article.revision });
   expect(planPublish(store).issues.join('\n')).toContain('英文正文缺少图片：missing.png');
 });
 

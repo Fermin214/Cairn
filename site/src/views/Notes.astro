@@ -76,14 +76,12 @@ const notes = await Promise.all(content.notes.slice(start, start + notesPageSize
       const text = this.querySelector<HTMLElement>('.note-markdown')!;
       const button = this.querySelector<HTMLButtonElement>('.note-expand-btn')!;
       const update = () => {
-        const long = text.scrollHeight > 360;
-        const clamped = long && button.getAttribute('aria-expanded') !== 'true';
+        text.classList.remove('note-text-clamped');
+        const fullHeight = text.clientHeight;
+        text.classList.add('note-text-clamped');
+        const long = text.clientHeight < fullHeight;
         button.hidden = !long;
-        text.classList.toggle('note-text-clamped', clamped);
-        if (!clamped) {
-          text.style.removeProperty('--note-clamp-height');
-          return;
-        }
+        text.classList.toggle('note-text-clamped', long && button.getAttribute('aria-expanded') !== 'true');
       };
       button.onclick = () => {
         const expanded = button.getAttribute('aria-expanded') !== 'true';
@@ -96,7 +94,6 @@ const notes = await Promise.all(content.notes.slice(start, start + notesPageSize
         }
       };
       update();
-      this.dataset.ready = 'true';
       this.resize = update;
       window.addEventListener('resize', update);
       text.addEventListener('load', update, true);

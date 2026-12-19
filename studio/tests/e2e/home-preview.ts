@@ -125,7 +125,7 @@ export function homePreview(browser: Browser) {
         { label, text: fromCard }, { polling: 100 });
       if (key === 'description') await canvas(page).locator('.hero-description strong').filter({ hasText: '介绍从名片写入画布。' }).waitFor();
 
-      if (key === 'description') await savedState.waitFor({ state: 'hidden' });
+      if (key === 'description') await savedState.waitFor();
       const canvasSaved = waitForCopy(`${key}.zh`, fromCanvas);
       await inline.fill(fromCanvas);
       if (key === 'description') await inline.press('Control+s');

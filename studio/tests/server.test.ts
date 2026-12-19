@@ -916,7 +916,8 @@ describe('本地媒体与 Obsidian', () => {
     const missing = vi.fn(async () => { throw new Error('ENOENT'); });
     expect(await hasFfmpeg(missing as unknown as typeof runFile)).toBe(false);
     expect(missing).toHaveBeenCalledWith('ffmpeg', ['-version']);
-    await expect(library.prepareImport(Buffer.from('fake'), '短 录屏.mov')).rejects.toThrow('winget install Gyan.FFmpeg');
+    const installHint = process.platform === 'win32' ? 'winget install Gyan.FFmpeg' : process.platform === 'darwin' ? 'brew install ffmpeg' : '用系统包管理器安装 ffmpeg';
+    await expect(library.prepareImport(Buffer.from('fake'), '短 录屏.mov')).rejects.toThrow(installHint);
     const image = await png();
     const run = vi.fn(async (command: string, args: string[]) => {
       if (command === 'ffprobe') return { stdout: '{"streams":[{"width":1920,"height":1080}],"format":{"duration":"4.1"}}', stderr: '' };
@@ -938,11 +939,11 @@ describe('本地媒体与 Obsidian', () => {
     expect(run.mock.calls[2][1]).toEqual(expect.arrayContaining(['-frames:v', '1']));
     expect(video.data).toMatchObject({ kind: 'video', duration: 4.1, posterMediaId: expect.stringMatching(/^media-/) });
     const article = store.get('articles', imported.id)!;
-    expect(article.data.status).toBe('published');
+    expect(article.data.status).toBe('draft');
     expect(article.body?.zh?.match(/\.\.\/\.\.\/assets\/[^ )]+\.mp4/g)).toEqual(Array(2).fill(bundleMediaPath(video.data.file)));
     const drafts = new ObsidianMigration(library, {}, { files: [note('备忘.md', '正文。')] });
-    const [draft] = await drafts.apply([{ path: '备忘.md' }], async write => write(), false, true);
-    expect(store.get('articles', draft.id)?.data.status).toBe('draft');
+    const [published] = await drafts.apply([{ path: '备忘.md' }], async write => write(), false, false);
+    expect(store.get('articles', published.id)?.data.status).toBe('published');
   });
 
   it('Obsidian 手选带片段的视频附件并识别越界引用', () => {

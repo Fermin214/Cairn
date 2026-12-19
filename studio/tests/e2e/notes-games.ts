@@ -39,12 +39,12 @@ export function notesGames(browser: Browser) {
     }, { times: 2 });
     await page.locator('.recent-link[href="#notes/2026-12-08"]').click();
     await page.locator('.composer-inline').waitFor();
-    await page.locator('.list-bar').getByText('Moerise 同步失败').waitFor();
+    await page.locator('.list-bar').getByText('Moerise 同步未完成').waitFor();
     await button(page.locator('.list-bar'), '重试').click();
     await page.getByText('正在同步 Moerise…', { exact: true }).waitFor();
     assert.equal(await button(page, '从 Moerise 导入').count(), 0);
     releaseSync();
-    await page.getByText('已从 Moerise 同步 1 条新动态', { exact: true }).waitFor();
+    await page.getByText('已从 Moerise 同步 1 条动态', { exact: true }).waitFor();
     await page.locator('.row-with-delete').filter({ hasText: '用于导入的散步记录。' }).waitFor();
     assert.equal(await page.getByRole('group', { name: '筛选动态' }).count(), 0);
     await field(page.locator('.composer-inline'), '动态内容').press('Control+Enter');
@@ -99,6 +99,8 @@ export function notesGames(browser: Browser) {
     await unsavedGame.waitFor();
     await checkLayout(page, '1440-game-unsaved');
     await button(unsavedGame, '取消').click();
+    assert.equal(await field(game, '草稿').isChecked(), true);
+    await field(game, '草稿').uncheck();
     await button(game, '保存').click();
     await game.waitFor({ state: 'hidden' });
     assert(loadContent(directory).games.some(item => item.title.zh === '星际拓荒测试'));
@@ -152,7 +154,7 @@ export function notesGames(browser: Browser) {
     await button(page, '撤销').click();
     await noteRow.waitFor();
     assert.equal(noteDeletions.length, 0);
-    const deletedNote = observe(page.waitForResponse(response => response.request().method() === 'DELETE' && response.url().endsWith('/api/entities/notes/2026-12-08')));
+    const deletedNote = observe(page.waitForResponse(response => response.request().method() === 'DELETE' && new URL(response.url()).pathname === '/api/entities/notes/2026-12-08'));
     await deleteNote();
     await button(page, '关闭撤销提示').click();
     assert((await deletedNote).ok());
@@ -250,7 +252,7 @@ export function notesGames(browser: Browser) {
     await page.waitForFunction(() => document.querySelector('[contenteditable][aria-label="动态内容"]')?.textContent === '');
     assert.equal(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('cairn:note-draft:'))), false);
     const savedNote = store.list('notes').find(({ data }) => data.text.zh === '把今天的星光收好。');
-    assert.equal(savedNote?.data.status, 'published');
+    assert.equal(savedNote?.data.status, 'draft');
     const noteRows = page.locator('.content-rows .content-row');
     await noteRows.filter({ hasText: '把今天的星光收好。' }).click();
     const inlineNote = page.locator('.composer-inline');
@@ -273,6 +275,10 @@ export function notesGames(browser: Browser) {
     assert.notEqual(noteImage.id, savedNote?.data.images?.[0]?.mediaId);
     assert.deepEqual(store.get('notes', savedNote!.key)?.data.images?.map(frame => frame.mediaId), [savedNote?.data.images?.[0]?.mediaId, noteImage.id]);
     assert.equal(store.get('notes', savedNote!.key)?.data.images?.[0]?.title.zh, '上传期间修改的图注');
+    const savedNoteRow = page.locator('.row-with-delete').filter({ hasText: '把今天的星光收好。' });
+    await savedNoteRow.hover();
+    await button(savedNoteRow, '取消草稿').click();
+    await button(savedNoteRow, '标为草稿').waitFor();
 
     await view(page, 'projects');
     const projectsFile = join(directory, 'pages/projects');
@@ -289,7 +295,7 @@ export function notesGames(browser: Browser) {
     await save;
     assert.match(await readFile(join(projectsFile, 'index.en.md'), 'utf8'), /Notes on my tools/);
     assert.equal(await readFile(join(projectsFile, 'index.md'), 'utf8'), originalProject);
-    await page.locator('.save-state').waitFor({ state: 'hidden' });
+    await page.locator('.save-state').filter({ hasText: /^已保存$/ }).waitFor();
     await view(page, 'about');
     await button(page, '对照').click();
     const english = field(page, 'English body');
@@ -308,10 +314,11 @@ export function notesGames(browser: Browser) {
     }, { times: 1 });
     await button(page, 'AI 译自中文').click();
     assert.equal((await translate).postDataJSON(), aboutChinese);
-    await page.route('**/api/entities/about/index', async route => {
+    const aboutEntry = (url: URL) => url.pathname === '/api/entities/about/index';
+    await page.route(aboutEntry, async route => {
       if (route.request().method() === 'PUT') {
         await route.fulfill({ status: 503, json: { message: '正在发布，请稍后重试。' } });
-        await page.unroute('**/api/entities/about/index');
+        await page.unroute(aboutEntry);
       } else await route.continue();
     });
     renderTranslation();
@@ -458,7 +465,7 @@ export function notesGames(browser: Browser) {
     const notesBeforeReload = await readdir(join(directory, 'notes'));
     assert.equal(notesBeforeReload.length, mobileNotes.length - 2);
     await button(mobile, `删除${reloadingNote.data.text.zh}`).click();
-    await mobile.getByText('已移除动态', { exact: true }).waitFor();
+    await mobile.getByText('已移入回收站', { exact: true }).waitFor();
     const resync = observe(mobile.waitForResponse(response => response.url().endsWith('/api/moerise/sync') && response.ok()));
     await mobile.reload();
     assert.equal((await (await resync).json()).count, 0);

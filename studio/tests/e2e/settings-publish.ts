@@ -399,7 +399,7 @@ export function settingsPublish(browser: Browser) {
     await projectBody.press('Enter');
     await mobile.keyboard.insertText('项目记录。');
     await Promise.all([
-      mobile.waitForResponse(response => response.request().method() === 'PUT' && response.url().endsWith('/api/entities/projects/index') && response.ok()),
+      mobile.waitForResponse(response => response.request().method() === 'PUT' && new URL(response.url()).pathname === '/api/entities/projects/index' && response.ok()),
       projectBody.press('Control+s'),
     ]);
     await view(mobile, 'overview');

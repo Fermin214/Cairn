@@ -72,7 +72,7 @@ export function gallery(browser: Browser) {
     await button(page, '新增影集').click();
     const albumTitle = field(page, '影集标题');
     await albumTitle.waitFor();
-    assert.equal(await field(page, '草稿').isChecked(), false);
+    assert.equal(await field(page, '草稿').isChecked(), true);
     await assertBook(page, false);
     await checkLayout(page, '1440-album-blank');
     await button(page, '相册').click();
@@ -117,7 +117,7 @@ export function gallery(browser: Browser) {
     const picker = page.getByRole('dialog', { name: '从媒体库选择' });
     await albumBody.locator('img[src^="/api/assets/"][alt=""]').nth(11).waitFor();
     await button(page.getByRole('toolbar', { name: '正文格式' }), '从媒体库选择').click();
-    await button(picker, '视频').filter({ has: page.locator('img[src="/api/media/outer-wilds/file"]') }).click();
+    await button(picker, '视频').filter({ has: page.locator('img[src="/api/media/campfire/file?thumb=1"]') }).click();
     await button(picker, '图片').first().click();
     await checkLayout(page, '1440-album-picker');
     await button(picker, '插入 2 项').click();
@@ -152,7 +152,7 @@ export function gallery(browser: Browser) {
     await capture(albumPreview, '1440-darkroom-uncaptioned');
     await albumPreview.close();
     const album = parseMarkdownFile(await readFile(join(albumDirectory, 'pine-road', 'index.md'), 'utf8'));
-    assert.equal(album.fields.status, 'published');
+    assert.equal(album.fields.status, 'draft');
     assert.equal(album.fields.cover, '../../assets/campfire.mp4');
     assert(!Object.hasOwn(album.fields, 'items'));
     assert.match(album.body, /campfire\.mp4/);
@@ -167,11 +167,11 @@ export function gallery(browser: Browser) {
     const albumRow = page.locator('.sortable-album').filter({ hasText: '松间旅途' });
     await button(page, '相册').click();
     await albumRow.hover();
-    await button(albumRow, '标为草稿').click();
-    await albumRow.getByText('草稿', { exact: true }).waitFor();
     await button(albumRow, '取消草稿').click();
     await button(albumRow, '标为草稿').waitFor();
     await albumRow.getByText('草稿', { exact: true }).waitFor({ state: 'hidden' });
+    await button(albumRow, '标为草稿').click();
+    await albumRow.getByText('草稿', { exact: true }).waitFor();
 
     const { data: spare } = store.get('media', 'spare-photo')!;
     const objectKey = `media/${spare.file}`;

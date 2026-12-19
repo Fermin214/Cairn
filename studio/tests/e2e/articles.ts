@@ -54,7 +54,7 @@ export function articles(browser: Browser) {
       assert.equal(await prose.locator('.milkdown-code-block').count(), 1);
       assert.equal(await grid.getByRole('link', { name: '松枝' }).getAttribute('href'), 'https://cairn.example/');
       assert.equal(await grid.locator('td strong').innerText(), '傍晚');
-      assert.equal(await page.locator('.save-state').count(), 0);
+      await page.locator('.save-state').filter({ hasText: /^已保存$/ }).waitFor();
       const toolbar = page.getByRole('toolbar', { name: '正文格式' });
       await button(toolbar, '设为正文').locator('svg').waitFor();
       for (const [label, icon] of [['二级标题', 'heading-2'], ['三级标题', 'heading-3']]) {
@@ -168,7 +168,7 @@ export function articles(browser: Browser) {
     await checkLayout(page, '1440-article-blank');
     assert.equal(await button(page, '随笔').getAttribute('aria-pressed'), 'true');
     await button(page, '选择文章封面').waitFor();
-    assert.equal(await field(page, '草稿').isChecked(), false);
+    assert.equal(await field(page, '草稿').isChecked(), true);
     const coverFiles = observe(page.waitForEvent('filechooser'));
     await button(page, '选择文章封面').click();
     await (await coverFiles).setFiles([]);
@@ -182,7 +182,7 @@ export function articles(browser: Browser) {
     const pause = new Promise<void>(resolve => { unblock = resolve; });
     let writeStarted!: () => void;
     const started = new Promise<void>(resolve => { writeStarted = resolve; });
-    await page.route('**/api/entities/articles/article-*', async route => {
+    await page.route(/\/api\/entities\/articles\/article-[^/?]+(?:\?.*)?$/, async route => {
       const response = await route.fetch();
       writeStarted();
       await pause;
@@ -227,7 +227,7 @@ export function articles(browser: Browser) {
     const picker = page.getByRole('dialog', { name: '从媒体库选择' });
     await picker.waitFor();
     await checkLayout(page, '1440-media-picker');
-    await button(picker, '图片').filter({ has: page.locator('img[src="/api/media/pine/file"]') }).click();
+    await button(picker, '图片').filter({ has: page.locator('img[src="/api/media/pine/file?thumb=1"]') }).click();
     await button(picker, '插入 1 项').click();
     await body.locator('img[alt=""]').first().waitFor();
     await body.press('Control+End');
@@ -310,15 +310,14 @@ export function articles(browser: Browser) {
     const savedState = saveState.filter({ hasText: /^已保存$/ });
     const autosavedTitle = put(page);
     await title.fill('自动保存的标题');
-    assert.equal(await saveState.count(), 0);
+    await saveState.filter({ hasText: /^待保存$/ }).waitFor();
     await autosavedTitle;
-    assert.equal(await saveState.count(), 0);
+    await savedState.waitFor();
     assert.equal(parseMarkdownFile(await readFile(join(directory, 'articles', draft, 'index.md'), 'utf8')).fields.title, '自动保存的标题');
     await title.press('Control+s');
     await savedState.waitFor();
-    await savedState.waitFor({ state: 'hidden' });
 
-    const draftRequest = `**/api/entities/articles/${draft}`;
+    const draftRequest = (url: URL) => url.pathname === `/api/entities/articles/${draft}`;
     let finishSlowSave!: () => void;
     const slowSave = new Promise<void>(resolve => { finishSlowSave = resolve; });
     await page.route(draftRequest, async route => {
@@ -330,7 +329,6 @@ export function articles(browser: Browser) {
       await saveState.filter({ hasText: /^保存中…$/ }).waitFor();
     } finally { finishSlowSave(); }
     await savedState.waitFor();
-    await savedState.waitFor({ state: 'hidden' });
     await page.unroute(draftRequest);
 
     await page.route(draftRequest, async route => {
@@ -382,9 +380,7 @@ export function articles(browser: Browser) {
     }
     page.off('request', recordWritingAction);
     assert.deepEqual(blockedActions, []);
-    const draftedArticle = put(page);
-    await field(page, '草稿').check();
-    await draftedArticle;
+    assert.equal(store.get('articles', draft)?.data.status, 'draft');
 
     const siteFile = join(directory, 'site.json');
     const originalSite = await readFile(siteFile, 'utf8');
@@ -546,7 +542,8 @@ export function articles(browser: Browser) {
     assert.deepEqual(parseMarkdownFile(await readFile(article, 'utf8')).fields.tags, ['观测']);
     assert((await readFile(article, 'utf8')).includes(table));
     await page.locator('.content-row').filter({ hasText: '在安静的网页里慢慢阅读' }).click();
-    await page.route('**/api/entities/articles/quiet-web-reading', async route => {
+    const quietArticle = (url: URL) => url.pathname === '/api/entities/articles/quiet-web-reading';
+    await page.route(quietArticle, async route => {
       if (route.request().method() === 'PUT') await atomicWriteFile(article, articleFile('外部修改'));
       await route.continue();
     });
@@ -555,7 +552,7 @@ export function articles(browser: Browser) {
     const conflictWrite = observe(page.waitForResponse(response => response.request().method() === 'PUT' && response.status() === 409));
     await body.press('Control+s');
     await conflictWrite;
-    await page.unroute('**/api/entities/articles/quiet-web-reading');
+    await page.unroute(quietArticle);
     const conflict = page.getByRole('alert').filter({ hasText: '文件已在外部修改' });
     await conflict.waitFor();
     const banner = (await conflict.boundingBox())!;
@@ -643,7 +640,7 @@ export function articles(browser: Browser) {
     assert.equal(await walkRow.getByText('散步.md', { exact: true }).count(), 0);
     assert.equal(await field(importing, '为未分类稿件指定分类').count(), 0);
     assert.equal(await field(walkRow, '分类').inputValue(), store.site().articleCategories[0].id);
-    assert.equal(await field(importing, '导入为草稿').isChecked(), false);
+    assert.equal(await field(importing, '导入为草稿').isChecked(), true);
     if (ffmpeg) {
       await clipRow.getByText('含 1 段视频').waitFor();
       assert.equal(await clipRow.locator('details').getAttribute('open'), null);
@@ -688,6 +685,17 @@ export function articles(browser: Browser) {
     await page.mouse.move(0, 0);
     await button(deleteDialog, '删除').click();
     await importedRow.waitFor({ state: 'hidden' });
+    await view(page, 'settings');
+    await button(page.locator('section').filter({ has: page.getByRole('heading', { name: '回收站', exact: true }) }), '查看').click();
+    const trash = page.getByRole('dialog', { name: '回收站' });
+    const trashedArticle = trash.getByRole('listitem').filter({ hasText: '散步手记' });
+    await trashedArticle.waitFor();
+    await capture(page, '1440-trash-restore');
+    await button(trashedArticle, '恢复').click();
+    await trashedArticle.waitFor({ state: 'hidden' });
+    await button(trash, '关闭').click();
+    await view(page, 'articles');
+    await importedRow.waitFor();
     await page.context().close();
 
     for (const colorScheme of ['light', 'dark'] as const) {
@@ -725,7 +733,7 @@ export function articles(browser: Browser) {
     await mobileBody.focus();
     await checkLayout(mobile, '390-article-blank');
     await button(mobile, '属性').click();
-    assert.equal(await field(mobile.getByRole('dialog', { name: '文章属性' }), '草稿').isChecked(), false);
+    assert.equal(await field(mobile.getByRole('dialog', { name: '文章属性' }), '草稿').isChecked(), true);
     await mobile.keyboard.press('Escape');
     await mobileBody.focus();
     await mobile.keyboard.type('/');
@@ -738,7 +746,7 @@ export function articles(browser: Browser) {
     const closed = await open({ viewport: { width: 1440, height: 900 } });
     await view(closed, 'articles');
     await button(closed, '写新文章').click();
-    await closed.route('**/api/entities/articles/article-*', route => route.request().method() === 'PUT' ? undefined : route.continue());
+    await closed.route(/\/api\/entities\/articles\/article-[^/?]+(?:\?.*)?$/, route => route.request().method() === 'PUT' ? undefined : route.continue());
     await field(closed, '文章标题').fill('关闭时尚未落盘的草稿');
     const unsavedKey = new URL(closed.url()).hash.split('/').at(-1)!;
     assert(!(await folders()).includes(unsavedKey));
@@ -755,6 +763,10 @@ export function articles(browser: Browser) {
     await button(reopened, '写新文章').waitFor();
     assert.equal(await reopened.locator('.content-row').filter({ hasText: '关闭时尚未落盘的草稿' }).count(), 0);
     assert(!(await folders()).includes(unsavedKey));
+    await button(reopened, '写新文章').click();
+    const recovery = reopened.getByRole('dialog', { name: '发现尚未落盘的本机草稿' });
+    await button(recovery, '恢复草稿').click();
+    await reopened.waitForFunction(() => document.querySelector<HTMLInputElement>('[aria-label="文章标题"]')?.value === '关闭时尚未落盘的草稿');
     await context.close();
 
     const summaryView = await open({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });

@@ -157,9 +157,8 @@ async function checkCommentAndGameFixtures() {
       await markdownMedia.locator('.note-body > figure.media-figure img').waitFor();
       assert.equal(await markdownMedia.locator('.note-expand-btn').isVisible(), false);
       const collapsedHeight = await markdown.evaluate(node => node.clientHeight);
-      assert(collapsedHeight > 0 && collapsedHeight <= 322);
+      assert(collapsedHeight > 0);
       assert(await markdown.evaluate(node => {
-        if (node.scrollHeight <= 360) return false;
         const containerBottom = node.getBoundingClientRect().bottom;
         const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
         const range = document.createRange();
@@ -181,12 +180,12 @@ async function checkCommentAndGameFixtures() {
       const collapse = longEntry.getByRole('button', { name: '收起', exact: true });
       await collapse.waitFor();
       assert.equal(await collapse.getAttribute('aria-expanded'), 'true');
-      assert(await markdown.evaluate(node => node.scrollHeight === node.clientHeight && node.clientHeight > 360));
+      assert(await markdown.evaluate((node, height) => node.scrollHeight === node.clientHeight && node.clientHeight > height, collapsedHeight));
       await capture(page, `${label}-notes-long-expanded`);
       await collapse.click();
       await expand.waitFor();
       assert.equal(await expand.getAttribute('aria-expanded'), 'false');
-      assert(await markdown.evaluate((node, height) => node.clientHeight === height && node.scrollHeight > 360, collapsedHeight));
+      assert.equal(await markdown.evaluate(node => node.clientHeight), collapsedHeight);
       if (!mobile && colorScheme === 'light') {
         await longEntry.getByRole('link', { name: '散步记录链接', exact: true }).focus();
         await collapse.waitFor();

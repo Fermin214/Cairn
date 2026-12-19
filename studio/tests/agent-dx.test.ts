@@ -227,7 +227,8 @@ it('游戏按游玩日期排序，只能在同组重排，日期可以清空', a
     { id: 'dated-b', year: 2026, playedAt: '2026-03-03', order: 5 },
     { id: 'latest', year: 2026, playedAt: '2026-12-16', order: 10, goty: true },
   ];
-  await core.writeGames('add', games.map(game => ({ ...game, title: { en: game.id }, note: {} })));
+  const addedGames = await core.writeGames('add', games.map(game => ({ ...game, title: { en: game.id }, note: {}, status: 'published' })));
+  expect(addedGames.results.map(item => item.status)).toEqual(games.map(() => 'saved'));
   const ids = () => loadContent(store.root).games.map(game => game.id);
   expect(ids()).toEqual(['latest', 'dated-a', 'dated-b', 'year-only', 'previous']);
   const revision = store.get('games', 'year-only')!.revision;
