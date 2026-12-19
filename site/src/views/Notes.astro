@@ -15,6 +15,7 @@ const notes = await Promise.all(content.notes.map(async note => ({
   html: (await renderNoteMarkdown(localize(note.text, locale), locale)).code,
 })));
 ---
+<noscript><style is:inline>note-text:not([data-ready]) .note-markdown { max-height: none; overflow: visible; }</style></noscript>
 <div class="narrow-col">
   <div class="page-heading"><h1>{sectionLabel('notes', locale)}</h1></div>
   <div class="notes-timeline">
@@ -26,7 +27,7 @@ const notes = await Promise.all(content.notes.map(async note => ({
           {html && <note-text class="note-text">
             <div class="note-markdown" id={`note-text-${note.id}`}><Fragment set:html={html} /></div>
             <button type="button" class="note-expand-btn" hidden aria-expanded="false" aria-controls={`note-text-${note.id}`}
-              data-expand={translated(locale, '展开全文', 'Read more')} data-collapse={translated(locale, '收起', 'Show less')}>{translated(locale, '展开全文', 'Read more')}</button>
+              data-expand={translated(locale, '展开', 'More')} data-collapse={translated(locale, '收起', 'Less')}>{translated(locale, '展开', 'More')}</button>
           </note-text>}
           {video ? <figure class="clip-card note-media">
             <div class="clip-stage" data-clip>
@@ -76,8 +77,35 @@ const notes = await Promise.all(content.notes.map(async note => ({
       this.hidden = !text.children.length && !text.textContent?.trim();
       const update = () => {
         const long = text.scrollHeight > 360;
+        const clamped = long && button.getAttribute('aria-expanded') !== 'true';
         button.hidden = !long;
-        text.classList.toggle('note-text-clamped', long && button.getAttribute('aria-expanded') !== 'true');
+        text.classList.toggle('note-text-clamped', clamped);
+        if (!clamped) {
+          text.style.removeProperty('--note-clamp-height');
+          return;
+        }
+        const top = text.getBoundingClientRect().top;
+        const rects: DOMRect[] = [];
+        const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!node.textContent?.trim()) continue;
+          range.selectNodeContents(node);
+          rects.push(...range.getClientRects());
+        }
+        for (const element of text.querySelectorAll('hr, pre, .game-embed-card, img, video')) {
+          rects.push(element.getBoundingClientRect());
+        }
+        let lastBottom = 0;
+        let nextTop = Infinity;
+        for (const rect of rects) {
+          if (!rect.width || !rect.height) continue;
+          const bottom = rect.bottom - top;
+          if (bottom <= 320) lastBottom = Math.max(lastBottom, bottom);
+          else nextTop = Math.min(nextTop, rect.top - top);
+        }
+        const clampedHeight = Math.min(Math.ceil(lastBottom) + 2, Math.floor(nextTop));
+        text.style.setProperty('--note-clamp-height', `${lastBottom > 0 && clampedHeight > 0 ? clampedHeight : 320}px`);
       };
       button.onclick = () => {
         const expanded = button.getAttribute('aria-expanded') !== 'true';
@@ -89,6 +117,8 @@ const notes = await Promise.all(content.notes.map(async note => ({
           entry.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' });
         }
       };
+      update();
+      this.dataset.ready = 'true';
       this.resize = update;
       window.addEventListener('resize', update);
       void document.fonts.ready.then(update);

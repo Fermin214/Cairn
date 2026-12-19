@@ -196,7 +196,7 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
             <DraftCheck value={data.status} onChange={status => update({ status })} />
             {quick ? <Button type="submit" primary disabled={empty || action.busy || uploading}>保存</Button> : <>
               <SaveConflict {...pending} /><SaveState status={uploading ? 'saving' : pending.status} retry={() => void pending.flush()} />
-              <Button type="submit" disabled={uploading}>完成</Button></>}
+              <Button type="submit" disabled={uploading}>保存</Button></>}
           </div>
         </div>
         </>} />

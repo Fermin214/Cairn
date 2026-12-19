@@ -384,10 +384,11 @@ export function notesGames(browser: Browser) {
     await inlineBody.locator('p').last().waitFor({ state: 'attached' });
     assert.equal(await inlineBody.locator('p').count(), 15);
     assert(await inlineBody.evaluate(node => node.clientHeight <= 440 && node.scrollHeight > node.clientHeight));
-    const finishLongNote = button(longInline, '完成');
-    const finishBounds = (await finishLongNote.boundingBox())!;
-    assert(finishBounds.y >= 0 && finishBounds.y + finishBounds.height <= 900);
-    await finishLongNote.click();
+    const saveInlineNote = button(longInline, '保存');
+    const inlineSaveBounds = (await saveInlineNote.boundingBox())!;
+    assert(inlineSaveBounds.y >= 0 && inlineSaveBounds.y + inlineSaveBounds.height <= 900);
+    await capture(page, '1440-notes-long-inline');
+    await saveInlineNote.click();
     await longRow.waitFor();
     await page.context().close();
 

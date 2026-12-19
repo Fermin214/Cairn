@@ -275,7 +275,7 @@ export function homePreview(browser: Browser) {
     const noteFile = join(directory, 'notes', `${externalNote.key}.json`);
     const noteText = Array.from({ length: 15 }, (_, index) => `画布更新动态 ${index + 1}。${'日光照在石阶上，蕨类和青苔的颜色层层叠叠。'.repeat(3)}`).join('\n\n');
     await atomicWriteFile(noteFile, JSON.stringify({ ...externalNote.data, text: { ...externalNote.data.text, zh: noteText } }));
-    await button(canvasNote, '展开全文').click();
+    await button(canvasNote, '展开').click();
     await button(canvasNote, '收起').waitFor();
     await atomicWriteFile(noteFile, JSON.stringify(externalNote.data));
     await page.context().close();

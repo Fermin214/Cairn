@@ -141,17 +141,33 @@ async function checkCommentAndGameFixtures() {
       const shortNote = page.locator('#note-2026-12-08');
       const longEntry = page.locator(`#note-${longNote.id}`);
       const markdown = longEntry.locator('.note-markdown');
-      const expand = longEntry.getByRole('button', { name: '展开全文', exact: true });
+      const expand = longEntry.getByRole('button', { name: '展开', exact: true });
       await expand.waitFor();
       assert.equal(await shortNote.locator('.note-expand-btn').isVisible(), false);
       assert(await shortNote.locator('.note-markdown').evaluate(node => node.scrollHeight === node.clientHeight));
       const markdownMedia = page.locator(`#note-${markdownMediaNote.id}`);
       await markdownMedia.locator('.note-body > figure.media-figure img').waitFor();
       assert.equal(await markdownMedia.locator('.note-expand-btn').isVisible(), false);
-      assert(await markdown.evaluate(node => node.clientHeight === 320 && node.scrollHeight > 360));
+      const collapsedHeight = await markdown.evaluate(node => node.clientHeight);
+      assert(collapsedHeight > 0 && collapsedHeight <= 322);
+      assert(await markdown.evaluate(node => {
+        if (node.scrollHeight <= 360) return false;
+        const containerBottom = node.getBoundingClientRect().bottom;
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+          if (!text.textContent?.trim()) continue;
+          range.selectNodeContents(text);
+          for (const rect of range.getClientRects()) {
+            if (rect.width && rect.height && rect.bottom > containerBottom + 1 && rect.top < containerBottom - 1) return false;
+          }
+        }
+        return true;
+      }), 'Collapsed note should end between complete text lines');
       assert.equal(await expand.getAttribute('aria-expanded'), 'false');
       const media = longEntry.locator('.note-media-grid');
       assert((await media.boundingBox())!.y >= (await expand.boundingBox())!.y + (await expand.boundingBox())!.height);
+      await expand.scrollIntoViewIfNeeded();
       await capture(page, `${label}-notes-long-collapsed`);
       await expand.click();
       const collapse = longEntry.getByRole('button', { name: '收起', exact: true });
@@ -162,7 +178,7 @@ async function checkCommentAndGameFixtures() {
       await collapse.click();
       await expand.waitFor();
       assert.equal(await expand.getAttribute('aria-expanded'), 'false');
-      assert(await markdown.evaluate(node => node.clientHeight === 320 && node.scrollHeight > 360));
+      assert(await markdown.evaluate((node, height) => node.clientHeight === height && node.scrollHeight > 360, collapsedHeight));
       if (!mobile && colorScheme === 'light') {
         await longEntry.getByRole('link', { name: '散步记录链接', exact: true }).focus();
         await collapse.waitFor();
@@ -170,9 +186,9 @@ async function checkCommentAndGameFixtures() {
         assert(await markdown.evaluate(node => node.scrollTop === 0 && node.scrollHeight === node.clientHeight));
         await page.route(new URL(`/en${routes.notes}`, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: englishNotes }));
         await visit(page, `/en${routes.notes}`);
-        await longEntry.getByRole('button', { name: 'Read more', exact: true }).click();
-        await longEntry.getByRole('button', { name: 'Show less', exact: true }).click();
-        await longEntry.getByRole('button', { name: 'Read more', exact: true }).waitFor();
+        await longEntry.getByRole('button', { name: 'More', exact: true }).click();
+        await longEntry.getByRole('button', { name: 'Less', exact: true }).click();
+        await longEntry.getByRole('button', { name: 'More', exact: true }).waitFor();
       }
 
       await page.route(new URL(routes.about, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: about }));
