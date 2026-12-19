@@ -22,7 +22,7 @@ describe('OAuth login completion', () => {
   const profile = { name: 'Platform visitor', email: 'platform@example.com', link: '', is_admin: false };
 
   function login() {
-    const data: LocalUser = { token: '', name: 'Guest', email: 'guest@example.com', link: '', is_admin: false };
+    const data: LocalUser = { token: '', name: 'Guest', email: 'guest@example.com', link: 'https://guest.example', is_admin: false };
     const user = {
       getData: () => data,
       update: (patch: Partial<LocalUser>) => Object.assign(data, patch),
@@ -30,18 +30,14 @@ describe('OAuth login completion', () => {
     };
     const getProfile = vi.fn(async (): Promise<{ data: { is_login: boolean; user?: typeof profile } }> =>
       ({ data: { is_login: true, user: profile } }));
-    const checkDataMerge = vi.fn(async () => ({ data: { need_merge: false, user_names: [] as string[] } }));
-    const applyDataMerge = vi.fn(async () => ({ data: { user_token: 'merged-token' } }));
+    const checkDataMerge = vi.fn(async () => ({ data: { need_merge: false } }));
     const ctx = {
       getUser: () => user,
-      getApi: () => ({ user: { getUser: getProfile }, auth: { checkDataMerge, applyDataMerge } }),
+      getApi: () => ({ user: { getUser: getProfile }, auth: { checkDataMerge } }),
       isDestroyed: () => false,
-      $t: (key: string) => key,
     } as unknown as Context;
-    return { ctx, data, user, getProfile, checkDataMerge, applyDataMerge };
+    return { ctx, data, user, getProfile, checkDataMerge };
   }
-
-  afterEach(() => { vi.unstubAllGlobals(); });
 
   it('restores guest status when the profile request fails or the session is invalid', async () => {
     const { ctx, data, getProfile, checkDataMerge } = login();
@@ -66,22 +62,19 @@ describe('OAuth login completion', () => {
     expect(checkDataMerge).not.toHaveBeenCalled();
   });
 
-  it('checks the original account merge requirement and only merges after confirmation', async () => {
-    const { ctx, data, getProfile, checkDataMerge, applyDataMerge } = login();
-    const prompt = vi.fn().mockReturnValue('Guest');
-    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
-    vi.stubGlobal('window', { prompt, confirm });
-    checkDataMerge.mockResolvedValue({ data: { need_merge: true, user_names: ['Guest', profile.name] } });
-    await completeCommentOAuth(ctx, 'token');
+  it('keeps the signed-in profile when there is no account conflict', async () => {
+    const { ctx, data, checkDataMerge } = login();
+    expect(await completeCommentOAuth(ctx, 'token')).toBe(false);
     expect(data).toMatchObject({ token: 'token', ...profile });
-    expect(applyDataMerge).not.toHaveBeenCalled();
-    expect(prompt).toHaveBeenCalledWith(expect.stringContaining('Guest'));
-    getProfile.mockResolvedValueOnce({ data: { is_login: true, user: profile } });
-    getProfile.mockResolvedValueOnce({ data: { is_login: true, user: { ...profile, name: 'Guest' } } });
-    await completeCommentOAuth(ctx, 'token');
-    expect(applyDataMerge).toHaveBeenCalledExactlyOnceWith({ user_name: 'Guest' });
-    expect(data).toMatchObject({ token: 'merged-token', name: 'Guest' });
-    expect(checkDataMerge).toHaveBeenCalledTimes(2);
+    expect(checkDataMerge).toHaveBeenCalledOnce();
+  });
+
+  it('reports an account conflict and restores the guest profile', async () => {
+    const { ctx, data, checkDataMerge } = login();
+    const guest = { ...data };
+    checkDataMerge.mockResolvedValueOnce({ data: { need_merge: true } });
+    expect(await completeCommentOAuth(ctx, 'token')).toBe(true);
+    expect(data).toEqual(guest);
   });
 });
 

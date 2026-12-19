@@ -93,7 +93,7 @@ export function homePreview(browser: Browser) {
     await button(page, '停止预览').click();
     await page.getByText('已停止预览', { exact: true }).waitFor();
 
-    const patchCopy = async (changes: { field: string; value: string }[]) => {
+    const patchCopy = async (changes: { field: string; value: string | null }[]) => {
       const response = await app.inject({ method: 'PATCH', url: '/api/home', headers: sameOrigin, payload: { changes } });
       assert.equal(response.statusCode, 200, response.body);
     };
@@ -112,7 +112,7 @@ export function homePreview(browser: Browser) {
     const card = page.getByRole('complementary', { name: '网站设计面板' });
     const frame = await (await page.locator('iframe[title="网站编辑预览"]').elementHandle())!.contentFrame();
     const savedState = page.locator('.save-state').filter({ hasText: /^已保存$/ });
-    const waitForCopy = (fieldName: string, text: string) => observe(page.waitForResponse(response =>
+    const waitForCopy = (fieldName: string, text: string | null) => observe(page.waitForResponse(response =>
       response.url().endsWith('/api/home') && response.request().method() === 'PATCH' && response.ok() &&
       response.request().postDataJSON().changes.some((change: { field: string; value: unknown }) => change.field === fieldName && change.value === text)));
     for (const [key, label, fromCard, fromCanvas] of [
@@ -238,22 +238,23 @@ export function homePreview(browser: Browser) {
     const title = field(page, '最近文章');
     const documentStart = await frame!.evaluate(() => performance.timeOrigin);
     assert.equal(await title.inputValue(), '自定义文章标题');
-    const titleCleared = waitForCopy('copy.homeRecentWriting.zh', '');
+    const titleCleared = waitForCopy('copy.homeRecentWriting.zh', null);
     await title.fill('');
     await title.press('Control+s');
     await titleCleared;
     await savedState.waitFor();
+    assert.equal(store.site().copy?.homeRecentWriting?.zh, undefined);
     await canvas(page).getByRole('textbox', { name: '最近文章标题' }).and(canvas(page).getByPlaceholder('最近文章', { exact: true })).waitFor();
 
     const description = store.site().description;
     const renderedIntro = canvas(page).locator('.cairn-intro-render');
-    await patchCopy([{ field: 'description.zh', value: '' }]);
+    await patchCopy([{ field: 'description.zh', value: null }]);
     await renderedIntro.getByText(description.en!, { exact: true }).waitFor();
     await patchCopy([{ field: 'description.en', value: '**Updated English introduction**' }]);
     await renderedIntro.locator('strong').filter({ hasText: /^Updated English introduction$/ }).waitFor();
     assert.equal(await frame!.evaluate(() => performance.timeOrigin), documentStart);
     await patchCopy([{ field: 'description.zh', value: description.zh! }, { field: 'description.en', value: description.en! }]);
-    await renderedIntro.getByText('续写。', { exact: true }).waitFor();
+    await renderedIntro.locator('p').filter({ hasText: /^续写。$/ }).waitFor();
 
     await homePanel(page, '联系与外链');
     await page.getByRole('heading', { name: '社交外链' }).scrollIntoViewIfNeeded();

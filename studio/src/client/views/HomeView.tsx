@@ -137,6 +137,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
 
   const [previewBase, setPreviewBase] = useState<string>();
   const [previewSrc, setPreviewSrc] = useState<string>();
+  const [localeNavigation, setLocaleNavigation] = useState(0);
   const [previewError, setPreviewError] = useState('');
   const frame = useRef<HTMLIFrameElement>(null);
   const workbenchRef = useRef<HTMLDivElement>(null);
@@ -344,6 +345,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     setLocale(nextLocale);
     if (previewBase) {
       setPreviewSrc(buildIframeUrl(previewBase, canvasRoute, nextLocale, showEmptyCard));
+      setLocaleNavigation(value => value + 1);
     }
   };
 
@@ -470,7 +472,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
           <SaveConflict {...now} />
           {previewSrc ? (
             <div className="canvas-viewport" data-device={device}>
-              <iframe ref={frame} title="网站编辑预览" src={previewSrc} />
+              <iframe key={localeNavigation} ref={frame} title="网站编辑预览" src={previewSrc} />
             </div>
           ) : (
             <div className="canvas-message">

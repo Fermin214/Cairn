@@ -222,6 +222,9 @@ async function checkCommentAndGameFixtures() {
             is_login: !!route.request().headers()['authorization'], notifies: [], notifies_count: 0,
             user: { name: '平台访客', email: 'platform@example.com', link: '', is_admin: false },
           } });
+          case '/api/v2/notifies':
+            assert.equal(route.request().method(), 'GET');
+            return route.fulfill({ json: { count: 0, notifies: [] } });
           case '/api/v2/comments': {
             if (route.request().method() === 'POST') return route.fulfill({ json: {
               ...comments[2], id: 100, nick: '游客', content: '游客直接留言', content_marked: '<p>游客直接留言</p>',
