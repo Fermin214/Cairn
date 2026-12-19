@@ -24,7 +24,17 @@ export function SortableList<T>({ items, identify, onChange, render, grid = fals
   const activeIndex = activeId === undefined ? -1 : ids.indexOf(activeId);
   return <DndContext sensors={sensors} collisionDetection={grid ? args => {
     const hits = pointerWithin(args);
-    return hits.length ? hits : closestCenter(args);
+    if (hits.length) return hits;
+    if (grid === 'mixed' && args.pointerCoordinates) {
+      const halfGap = 5;
+      const droppableRects = new Map([...args.droppableRects].map(([id, rect]) => [id, {
+        top: rect.top - halfGap, bottom: rect.bottom + halfGap, left: rect.left - halfGap, right: rect.right + halfGap,
+        width: rect.width + 2 * halfGap, height: rect.height + 2 * halfGap,
+      }] as const));
+      const gapHits = pointerWithin({ ...args, droppableRects });
+      if (gapHits.length) return gapHits;
+    }
+    return closestCenter(args);
   } : closestCenter} accessibility={{
     screenReaderInstructions: { draggable: '按空格拿起，方向键移动，再按空格放下。' },
     announcements: { onDragStart: () => '已拿起条目', onDragOver: ({ over }) => over ? `移至第 ${ids.indexOf(String(over.id)) + 1} 项` : '',

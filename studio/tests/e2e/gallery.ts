@@ -224,7 +224,8 @@ export function gallery(browser: Browser) {
     await page.mouse.move(startX, startY);
     await page.mouse.down();
     await page.mouse.move(startX + 10, startY, { steps: 3 });
-    await page.mouse.move(heading.x + heading.width / 2, heading.y + heading.height / 2, { steps: 12 });
+    const insertX = heading.x + 24;
+    await page.mouse.move(insertX, heading.y + heading.height / 2, { steps: 12 });
     const overlay = order.locator('.sortable-overlay');
     await overlay.waitFor();
     const floated = (await overlay.locator('.sortable-overlay-content').boundingBox())!;
@@ -232,6 +233,14 @@ export function gallery(browser: Browser) {
     await order.locator('.sortable-row[data-insert="after"]').filter({ hasText: '第 2 节' }).waitFor();
     assert.deepEqual(await headingRow.boundingBox(), heading);
     assert.equal(await order.locator('[data-dragging]').evaluate(node => getComputedStyle(node).opacity), '0.3');
+    const lineY = await headingRow.evaluate(node => {
+      const line = getComputedStyle(node, '::after');
+      return node.getBoundingClientRect().bottom - parseFloat(getComputedStyle(node).borderBottomWidth)
+        - parseFloat(line.bottom) - (parseFloat(line.borderTopWidth) + parseFloat(line.borderBottomWidth)) / 2;
+    });
+    assert(lineY > heading.y + heading.height);
+    await page.mouse.move(insertX, lineY, { steps: 4 });
+    assert.equal(await headingRow.getAttribute('data-insert'), 'after');
     await page.mouse.up();
     await page.waitForFunction(() => {
       const animation = document.querySelector('.sortable-overlay')?.getAnimations()[0];
