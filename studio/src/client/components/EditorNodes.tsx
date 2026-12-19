@@ -1,14 +1,20 @@
 import { useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { Node, NodeViewWrapper, ReactNodeViewRenderer } from '@tiptap/react';
-import type { NodeViewProps } from '@tiptap/react';
+import type { Editor, NodeViewProps } from '@tiptap/react';
 import { formatGameEmbedMarkdown, mediaReferenceFile, missingImageName, parseMediaAlt, videoFilePath } from '@cairn/shared/markdown';
 import type { Locale } from '@cairn/shared';
 import { assetUrl } from '../api.ts';
 import { useEntries } from '../context.ts';
 import { Button } from './ui.tsx';
 import { GameWritingCard } from './GamePickerPopover.tsx';
-import { imageFiles } from './MediaPickerModal.tsx';
+
+function editorMediaUrl(src: string, clip: boolean) {
+  const file = mediaReferenceFile(src);
+  if (!file) return src;
+  const url = assetUrl(file);
+  return clip ? url.split('?')[0] : url;
+}
 
 function MediaFigure({ node, updateAttributes }: NodeViewProps) {
   const { src, alt, caption, preview, video } = node.attrs;
@@ -16,9 +22,8 @@ function MediaFigure({ node, updateAttributes }: NodeViewProps) {
   const image = useRef<HTMLImageElement>(null);
   const drag = useRef<{ x: number; width: number }>(undefined);
   const [resizing, setResizing] = useState<number>();
-  const file = mediaReferenceFile(src);
   const clip = video || videoFilePath(src.split(/[?#]/, 1)[0]);
-  const url = preview || (file ? clip ? assetUrl(file).split('?')[0] : assetUrl(file) : src);
+  const url = preview || editorMediaUrl(src, clip);
   return <NodeViewWrapper as="figure" className={preview ? 'editor-media upload-preview' : 'editor-media'} contentEditable={false}>
     <div className="editor-media-image" style={{ width: resizing ?? width ?? (ratio ? `${ratio * 100}%` : undefined) }}>
       {clip ? <video src={url} preload="metadata" controls={!preview} /> : <img ref={image} src={url} alt={description} />}
@@ -45,11 +50,10 @@ function MediaFigure({ node, updateAttributes }: NodeViewProps) {
   </NodeViewWrapper>;
 }
 
-function MissingImage({ node, extension, getPos }: NodeViewProps) {
-  const input = useRef<HTMLInputElement>(null);
+function MissingImage({ node, editor, extension, getPos }: NodeViewProps) {
   const replace = (file?: File) => {
     const position = getPos();
-    if (file && position !== undefined) extension.options.replace(file, position);
+    if (file && position !== undefined) extension.options.replace(editor, file, position);
   };
   return <NodeViewWrapper className="editor-missing" contentEditable={false}
     onDragOver={(event: DragEvent) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
@@ -58,10 +62,7 @@ function MissingImage({ node, extension, getPos }: NodeViewProps) {
       event.preventDefault(); event.stopPropagation(); replace(event.dataTransfer.files[0]);
     }}>
     <span>缺少图片 · {missingImageName(node.attrs.src)}</span>
-    <Button onClick={() => input.current?.click()}>选择图片</Button>
-    <input ref={input} type="file" accept={imageFiles} hidden onChange={event => {
-      replace(event.currentTarget.files?.[0]); event.currentTarget.value = '';
-    }} />
+    <Button onClick={() => extension.options.pickReplacement(getPos)}>选择图片</Button>
   </NodeViewWrapper>;
 }
 
@@ -91,12 +92,18 @@ export const MediaFigureNode = Node.create({
   name: 'mediaFigure', group: 'block', atom: true,
   addAttributes: mediaAttrs,
   parseHTML: () => [{ tag: 'figure[data-cairn-media]', getAttrs: readMedia }],
-  renderHTML: ({ node: { attrs } }) => ['figure', { 'data-cairn-media': '', ...mediaHTML(attrs) },
-    [attrs.video ? 'video' : 'img', { src: attrs.src, alt: attrs.alt, title: attrs.caption }]],
+  renderHTML: ({ node: { attrs } }) => {
+    const clip = attrs.video || videoFilePath(attrs.src.split(/[?#]/, 1)[0]);
+    return ['figure', { 'data-cairn-media': '', ...mediaHTML(attrs) },
+      [clip ? 'video' : 'img', { src: attrs.preview || editorMediaUrl(attrs.src, clip), alt: attrs.alt, title: attrs.caption }]];
+  },
   addNodeView: () => ReactNodeViewRenderer(MediaFigure),
 });
 
-export const MissingImageNode = Node.create<{ replace(file: File, position: number): void }>({
+export const MissingImageNode = Node.create<{
+  pickReplacement(getPos: () => number | undefined): void;
+  replace(editor: Editor, file: File, position: number): void;
+}>({
   name: 'missingImage', group: 'block', atom: true,
   addAttributes: mediaAttrs,
   parseHTML: () => [{ tag: 'div[data-cairn-missing]', getAttrs: readMedia }],

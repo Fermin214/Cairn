@@ -50,10 +50,15 @@ export default function MarkdownEditor({ value, onChange, english, video, pickMe
   useLayoutEffect(() => { latest.current = { onChange, frontmatter, trackUpload, video, notify, refresh }; });
   const source = useRef(markdownText);
   const fileInput = useRef<HTMLInputElement>(null);
+  const replacementInput = useRef<HTMLInputElement>(null);
+  const replacementPosition = useRef<() => number | undefined>(undefined);
   const [sourceMode, setSourceMode] = useState(false);
   const editor = useEditor({
     extensions: [...markdownExtensions.filter(extension => !['missingImage', 'gameEmbed'].includes(extension.name)),
-      MissingImageNode.configure({ replace: (file, position) => upload(editor!, [file], position, true) }),
+      MissingImageNode.configure({
+        pickReplacement: getPos => { replacementPosition.current = getPos; replacementInput.current?.click(); },
+        replace: (instance, file, position) => upload(instance, [file], position, true),
+      }),
       GameEmbedNode.configure({ locale }),
       Placeholder.configure({ placeholder: english ? 'Start writing…' : '从这里开始写……', showOnlyCurrent: false })],
     content: markdownToEditor(markdownText),
@@ -179,6 +184,13 @@ export default function MarkdownEditor({ value, onChange, english, video, pickMe
     <input type="file" accept={video ? mediaFiles : imageFiles} ref={fileInput} hidden multiple onChange={event => {
       if (editor && !sourceMode) upload(editor, [...event.currentTarget.files ?? []]);
       event.currentTarget.value = '';
+    }} />
+    <input type="file" accept={imageFiles} ref={replacementInput} hidden onChange={event => {
+      const position = replacementPosition.current?.();
+      const file = event.currentTarget.files?.[0];
+      replacementPosition.current = undefined;
+      event.currentTarget.value = '';
+      if (editor && !sourceMode && file && position !== undefined) upload(editor, [file], position, true);
     }} />
     <div className="markdown-paper" hidden={sourceMode}>
       <EditorContent editor={editor} />

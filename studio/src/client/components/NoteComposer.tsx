@@ -32,7 +32,7 @@ export function NoteComposer({ value, locale, onChange, onAttachFiles, placehold
     requestAnimationFrame(() => { element.focus(); element.setSelectionRange(caret, caret); });
   };
   return <>
-    <textarea ref={input} className="note-composer-input" aria-label="动态内容" value={value} placeholder={placeholder}
+    <textarea key={locale} ref={input} className="note-composer-input" aria-label="动态内容" value={value} placeholder={placeholder}
       onChange={event => onChange(event.target.value)} onPaste={event => {
         if (!event.clipboardData.files.length) return;
         event.preventDefault(); onAttachFiles([...event.clipboardData.files]);

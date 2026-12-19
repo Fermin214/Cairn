@@ -143,7 +143,7 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
         if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void save(); }
       }}>
         <fieldset className="form-stack note-fields" disabled={action.busy}>
-        <NoteComposer key={`${entry.key}:${locale}`} value={data.text[locale] ?? ''} locale={locale}
+        <NoteComposer key={entry.key} value={data.text[locale] ?? ''} locale={locale}
           onChange={text => update(note => ({ text: { ...note.text, [locale]: text } }))}
           placeholder={quick ? '写点此刻的想法……' : undefined} onAttachFiles={uploadFiles}
           footer={(gamePicker, formats) => <>

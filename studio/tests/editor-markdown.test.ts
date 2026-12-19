@@ -6,6 +6,18 @@ import { markdownExtensions } from '../src/client/components/MarkdownEditor.tsx'
 import { editorToMarkdown, markdownToEditor } from '../src/client/components/editor-markdown.ts';
 
 describe('所见即所得 Markdown 边界', () => {
+  it('媒体的 HTML 使用工作台地址，Markdown 保留正文相对路径', () => {
+    const schema = getSchema(markdownExtensions);
+    const source = '![松林|400](../../assets/pine.jpg "说明")\n\n![篝火](../../assets/campfire.mp4)\n';
+    const document = schema.nodeFromJSON(markdownToEditor(source));
+    const toDOM = schema.nodes.mediaFigure.spec.toDOM!;
+    expect(toDOM(document.firstChild!)).toMatchObject(['figure', { 'data-src': '../../assets/pine.jpg', 'data-caption': '说明' },
+      ['img', { src: '/api/assets/pine.jpg?poster=1' }]]);
+    expect(toDOM(document.lastChild!)).toMatchObject(['figure', { 'data-src': '../../assets/campfire.mp4' },
+      ['video', { src: '/api/assets/campfire.mp4' }]]);
+    expect(editorToMarkdown(document.toJSON())).toBe(source);
+  });
+
   it('剪贴板中的引用式游戏卡片不依赖目标正文的定义', () => {
     const source = '[纸上游戏][game]\n\n[game]: /en/games#game-pine \'「好玩」 "再玩一次"\'';
     const schema = getSchema(markdownExtensions);
