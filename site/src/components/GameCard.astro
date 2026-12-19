@@ -5,8 +5,8 @@ import { gameArticleUrl, imageFor, mediaUrl } from '../lib/content.ts';
 import { editable } from '../lib/editable.ts';
 import { copy, href } from '../lib/i18n.ts';
 import { collectGameNote, currentRequest } from '../lib/request.ts';
-interface Props { game: Game; locale: Locale; home?: boolean; featured?: boolean; }
-const { game, locale, home, featured } = Astro.props;
+interface Props { game: Game; locale: Locale; home?: boolean; featured?: boolean; eagerCover?: boolean; }
+const { game, locale, home, featured, eagerCover } = Astro.props;
 const t = copy(locale);
 const title = localize(game.title, locale);
 const note = localize(game.note, locale).trim();
@@ -25,7 +25,7 @@ const selection = editable({ kind: 'games', id: game.id });
 {home ? (
   <a class="home-game-card" href={cardUrl} {...trigger} {...selection}>
     <div class="home-game-cover game-cover">
-      {cover ? <img src={mediaUrl(cover)} alt="" loading="lazy" />
+      {cover ? <img src={mediaUrl(cover)} alt="" loading="lazy" decoding="async" />
         : <span class="game-cover-typo">{game.typoChar ?? title[0]}</span>}
     </div>
     <div class="home-game-title">{title}</div>
@@ -35,7 +35,7 @@ const selection = editable({ kind: 'games', id: game.id });
     <CoverLink class:list={['game-cover', featured ? 'goty-cover-box' : 'game-cover-box']} href={cardUrl}
       aria-label={cardUrl ? title : undefined} tabindex={cardUrl ? '-1' : undefined}
       {...trigger}>
-      {cover ? <img src={mediaUrl(cover)} alt="" loading="lazy" />
+      {cover ? <img src={mediaUrl(cover)} alt="" loading={eagerCover ? undefined : 'lazy'} decoding="async" />
         : <span class="game-cover-typo">{game.typoChar ?? title[0]}</span>}
     </CoverLink>
     <div class="game-detail">

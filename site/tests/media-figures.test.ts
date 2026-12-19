@@ -129,7 +129,7 @@ it('keeps EXIF without generating a caption from the asset filename', () => {
   const figure = tree.children[0] as Element;
   expect(figure.children[0]).toMatchObject({ properties: { 'data-meta': '35mm' } });
   expect(figure.children[0]).not.toHaveProperty('properties.data-title');
-  expect(figure.children[1]).toMatchObject({ tagName: 'figcaption', children: [{ children: [{ value: '35mm' }] }] });
+  expect(figure.children).toHaveLength(1);
 });
 
 it('rejects unresolved media in nested images', () => {

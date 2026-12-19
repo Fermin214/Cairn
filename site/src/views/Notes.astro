@@ -18,7 +18,7 @@ const notes = await Promise.all(content.notes.slice(start, start + notesPageSize
   return { note, frames: note.images.map(frame => frameFor(frame, locale)).filter(frame => frame !== undefined), html, trailingMedia };
 }));
 ---
-<div class="narrow-col">
+<Fragment>
   <div class="page-heading"><h1>{sectionLabel('notes', locale)}</h1></div>
   <div class="notes-timeline">
     {notes.map(({ note, frames, html, trailingMedia }) => {
@@ -52,7 +52,7 @@ const notes = await Promise.all(content.notes.slice(start, start + notesPageSize
     {number > 1 && <a href={href(locale, notesRoute(number - 1))}>{translated(locale, '上一页', 'Previous')}</a>}
     {start + notesPageSize < content.notes.length && <a href={href(locale, notesRoute(number + 1))}>{translated(locale, '下一页', 'Next')}</a>}
   </nav>}
-</div>
+</Fragment>
 {notes.some(({ frames, html, trailingMedia }) => frames.length || /data-lightbox|data-clip/.test(html + trailingMedia)) && <Lightbox locale={locale} />}
 <script>
   class NoteText extends HTMLElement {
@@ -76,10 +76,8 @@ const notes = await Promise.all(content.notes.slice(start, start + notesPageSize
       const text = this.querySelector<HTMLElement>('.note-markdown')!;
       const button = this.querySelector<HTMLButtonElement>('.note-expand-btn')!;
       const update = () => {
-        text.classList.remove('note-text-clamped');
-        const fullHeight = text.clientHeight;
         text.classList.add('note-text-clamped');
-        const long = text.clientHeight < fullHeight;
+        const long = text.scrollHeight > text.clientHeight;
         button.hidden = !long;
         text.classList.toggle('note-text-clamped', long && button.getAttribute('aria-expanded') !== 'true');
       };

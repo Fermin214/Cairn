@@ -22,7 +22,7 @@
 .article-title {
   font-family: var(--font-content);
   font-size: var(--text-article-title);
-  font-weight: var(--article-title-weight);
+  font-weight: var(--serif-display);
   line-height: 1.36;
   letter-spacing: var(--article-title-tracking);
   color: var(--ink);
@@ -30,6 +30,7 @@
 
 .article-subtitle {
   font-family: var(--font-content);
+  font-weight: var(--serif-sub);
   font-size: var(--text-ui);
   color: var(--ink-muted);
   margin-top: 12px;
@@ -37,20 +38,15 @@
 }
 
 .prose {
-  max-width: 700px;
   font-family: var(--font-content);
   font-size: var(--text-reading);
-  font-weight: var(--reading-weight);
+  font-weight: var(--serif-body);
   line-height: var(--reading-line-height);
   letter-spacing: 0.02em;
   color: var(--ink-secondary);
   text-autospace: ideograph-alpha ideograph-numeric;
   text-spacing-trim: auto;
   hanging-punctuation: first force-end;
-}
-
-.reading-page :is(.reading-col, .article-header, .prose) {
-  max-width: var(--reading-width);
 }
 
 .reading-tools {
@@ -92,7 +88,7 @@
 .prose h2 {
   font-family: var(--font-content);
   font-size: var(--text-section);
-  font-weight: var(--prose-heading-weight);
+  font-weight: var(--serif-title);
   color: var(--ink);
   margin: 46px 0 18px;
   scroll-margin-top: 84px;
@@ -145,7 +141,6 @@
 }
 
 .prose [data-sized-media] { margin-inline: auto; }
-.prose.photo-essay-prose > [data-sized-media] { margin-inline: auto; }
 @media (min-width: 641px) {
   .prose:not(.photo-essay-prose) figure[data-portrait-media] img {
     max-height: 72vh;
@@ -171,7 +166,7 @@
 .game-embed-cover img { width: 100%; height: 100%; object-fit: cover; }
 .game-embed-cover .game-cover-typo { font-size: var(--text-section); background: var(--bg); }
 .game-embed-copy { min-width: 0; display: grid; gap: 4px; }
-.game-embed-title { font-family: var(--font-content); font-size: var(--text-reading); font-weight: 550; }
+.game-embed-title { font-family: var(--font-content); font-size: var(--text-reading); font-weight: var(--serif-title); }
 .game-embed-meta { font: var(--text-ui)/1.5 var(--font-sans); color: var(--ink-faint); overflow: hidden; overflow-wrap: anywhere; max-block-size: 2lh; }
 
 .prose :is(figcaption, .inline-media-caption) {
@@ -355,7 +350,8 @@ p.missing-media { padding: 12px; text-align: center; }
 }
 
 .translation-note { font-size: var(--text-ui); color: var(--ink-muted); margin: 12px 0; }
-.prose h3 { font: 500 var(--text-reading) var(--font-content); color: var(--ink); margin: 32px 0 12px; scroll-margin-top: 84px; }
+.prose h3 { font: var(--serif-title) var(--text-reading) var(--font-content); color: var(--ink); margin: 32px 0 12px; scroll-margin-top: 84px; }
+.prose :is(h1, h4, h5, h6, strong) { font-weight: var(--serif-title); }
 .prose :is(ul, ol) { margin: 0 0 1.45em 1.4em; }
 .prose p:last-child:is(blockquote *) { margin-bottom: 0; }
 .prose p a, .prose td a { color: var(--ink); text-decoration: underline transparent; text-underline-offset: 3px; }

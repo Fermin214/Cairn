@@ -1,9 +1,11 @@
 ---
 import type { DisplayFrame } from '../lib/content.ts';
+import { currentRequest } from '../lib/request.ts';
 interface Props { frame: DisplayFrame; class?: string; label?: string; }
 const { frame, class: className, label } = Astro.props;
+const { showPhotoExif } = currentRequest().content.site;
 ---
 <a class={className} href={frame.src} aria-label={label} data-lightbox
   data-width={frame.width} data-height={frame.height} data-title={frame.captionTitle}
-  data-note={frame.note} data-meta={frame.meta} data-video={frame.duration ? frame.preview : undefined}
+  data-note={frame.note} data-meta={showPhotoExif !== false ? frame.meta : undefined} data-video={frame.duration ? frame.preview : undefined}
   data-duration={frame.duration}><slot /></a>

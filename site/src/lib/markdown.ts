@@ -100,6 +100,7 @@ async function createRenderer(mode: 'article' | 'note') {
         });
         mediaFigures({ media: content.media, assetPaths: new Map([...content.assetPaths, ...content.draftAssetPaths]),
           games: content.games, locale: page?.locale, allowMissing: mode === 'note' || !!allowDraftRoute, mediaUrl,
+          showPhotoExif: content.site.showPhotoExif,
           docDir: mode === 'note' ? 'notes' : undefined })(tree);
         if (mode === 'note') {
           let start = tree.children.length;
@@ -149,7 +150,8 @@ export function renderMarkdown(body: string, locale: Locale, mode: 'article' | '
   const mediaSig = [allowDraftRoute, [...refs.ids].map(id => mediaById.get(id)), [...refs.files].map(file =>
     [file, content.assetPaths.has(file), content.draftAssetPaths.has(file)]),
     games.map(({ id, title, note, typoChar, coverMediaId }) => [id, title, note, typoChar, coverMediaId && resolveMedia(coverMediaId, mediaById)])];
-  const key = createHash('sha256').update(JSON.stringify({ body, locale, mode, pageLocale: page?.locale, mediaSig, previewMode })).digest('hex');
+  const key = createHash('sha256').update(JSON.stringify({ body, locale, mode, pageLocale: page?.locale, mediaSig, previewMode,
+    showPhotoExif: content.site.showPhotoExif })).digest('hex');
   let markup = rendered.get(key);
   if (markup) rendered.delete(key);
   else {

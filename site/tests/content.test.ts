@@ -77,6 +77,19 @@ describe('public content', () => {
     expect(result.code).toContain('/assets/alley.jpg');
   });
 
+  it('shows EXIF only in lightbox data and reflects setting changes in rendered Markdown', async () => {
+    const content = loadContent(demo);
+    const render = (showPhotoExif: boolean) => siteRequest.run({ content: { ...content, site: { ...content.site, showPhotoExif } },
+      siteUrl: content.site.url, previewMode: true, studioCanvas: false }, () => renderMarkdown('![石阶](../../assets/alley.jpg)', 'zh'));
+    const enabled = await render(true);
+    expect(enabled.code).toContain('data-meta=');
+    expect(enabled.code).toContain('<figcaption>石阶</figcaption>');
+    expect(enabled.code).not.toContain('frame-meta');
+    const disabled = await render(false);
+    expect(disabled.code).not.toContain('data-meta');
+    expect(disabled.code).toContain('<figcaption>石阶</figcaption>');
+  });
+
   it('renders note Markdown with soft breaks, literal HTML and independent article rendering', async () => {
     const content = loadContent(demo);
     const game = content.games[0];

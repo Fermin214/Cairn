@@ -13,7 +13,7 @@ const t = copy(locale);
 const choices: [string, string][] = [['all', t.filterAll], ...content.site.articleCategories.map(({ id, label }): [string, string] => [id, localize(label, locale)])];
 const years = Map.groupBy(content.articles, post => post.date.slice(0, 4));
 ---
-<div class="narrow-col" data-filters>
+<div data-filters>
   <div class="page-heading"><h1>{sectionLabel('writing', locale)}</h1></div>
   <div class="filter-bar">
     <Filters class="pill-group" label={translated(locale, '文章分类', 'Writing categories')} active="all"

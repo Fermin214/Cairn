@@ -607,8 +607,9 @@ describe('本机 API 与内容文件', () => {
       expect(invalidSlug.statusCode).toBe(400);
       expect(invalidSlug.json().message).toBe('自定义链接请使用小写字母、数字和连字符');
       const site = await new CairnCore(directory).saveSiteSettings({ url: 'https://site.example.test' });
-      const patched = await app.inject({ url: '/api/settings/site', method: 'PATCH', headers, payload: { bilingual: false } });
-      expect(patched.json().data).toMatchObject({ url: site.data.url, bilingual: false });
+      const patched = await app.inject({ url: '/api/settings/site', method: 'PATCH', headers, payload: { bilingual: false, showPhotoExif: false } });
+      expect(patched.json().data).toMatchObject({ url: site.data.url, bilingual: false, showPhotoExif: false });
+      expect(store.site().showPhotoExif).toBe(false);
       expect(store.site().url).toBe('https://site.example.test');
       const invalidEmail = await app.inject({ url: '/api/home', method: 'PATCH', headers,
         payload: { changes: [{ field: 'email', value: 'bad' }] } });

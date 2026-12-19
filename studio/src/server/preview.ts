@@ -150,7 +150,8 @@ export class Preview {
       const studioCanvas = /^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/.test(url.searchParams.get('cairn-studio') ?? '');
       const session = url.searchParams.get('cairn-session');
       const editSelection = !studioCanvas && (this.assistantPreview || !!session && session !== 'local');
-      const response = await engine.render(new Request(url), { content, siteUrl: content.site.url || url.origin,
+      const etag = request.headers['if-none-match'];
+      const response = await engine.render(new Request(url, { method: request.method, headers: etag ? { 'If-None-Match': etag } : undefined }), { content, siteUrl: content.site.url || url.origin,
         previewMode: true, studioCanvas, editSelection, allowDraftRoute });
       return reply.send(response);
     });

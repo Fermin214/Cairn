@@ -539,8 +539,8 @@ export class CairnCore {
 
   async saveSiteSettings(body: unknown) {
     const { store } = this;
-    const { name, url, bilingual, showReadTime } = siteSchema.shape;
-    const patch = z.strictObject({ name, url: url.unwrap(), bilingual: bilingual.unwrap(), showReadTime: showReadTime.unwrap() }).partial().parse(body);
+    const { name, url, bilingual, showReadTime, showPhotoExif } = siteSchema.shape;
+    const patch = z.strictObject({ name, url: url.unwrap(), bilingual: bilingual.unwrap(), showReadTime: showReadTime.unwrap(), showPhotoExif: showPhotoExif.unwrap() }).partial().parse(body);
     const saved = await withEditLock(store.root, () => this.patchSite(current => ({ ...current, ...patch })));
     await this.notifyChange();
     return saved;

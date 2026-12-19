@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ImagePlus, Star, Trash2 } from 'lucide-react';
+import { ImagePlus, ListOrdered, Star, Trash2 } from 'lucide-react';
 import type { Album, Locale } from '@cairn/shared';
-import { albumFramesFromMarkdown, bundleMediaPath, markdownBodies, markdownMedia, mediaReferenceFile } from '@cairn/shared/markdown';
+import { albumFramesFromMarkdown, bundleMediaPath, markdownBodies, markdownMedia, mediaReferenceFile, parseMarkdownBlocks, reorderMarkdownBlocks } from '@cairn/shared/markdown';
 import type { Entry, MediaListEntry, MediaReference, RemoteMedia } from '../../contracts.ts';
 import { entryPath, api, importSingleMedia, mediaUrl } from '../api.ts';
 import { useData, useEntries, useEntryOrder, useStudio } from '../context.ts';
@@ -28,10 +28,55 @@ function prepareAlbum(entry: Entry<'gallery'>, previous: Entry<'gallery'>): Entr
   return { ...entry, data: { ...data, ...draftWritingFields(entry), slug: previous.saved ? previous.key : savedSlug(data.slug, '', entry.key, 'all') } };
 }
 
+function AlbumOrder({ source, cover, mediaByFile, close, confirm }: {
+  source: string; cover?: string; mediaByFile: ReadonlyMap<string, MediaListEntry['data']>;
+  close(): void; confirm(body?: string, cover?: string): void;
+}) {
+  const originalBlocks = useMemo(() => parseMarkdownBlocks(source), [source]);
+  const [blocks, setBlocks] = useState(originalBlocks);
+  const [selectedCover, setSelectedCover] = useState<string>();
+  const [orderError, setOrderError] = useState(false);
+  return <Modal title="整理顺序" close={close} wide>
+    <div className="album-order-grid">
+      <SortableList items={blocks} identify={block => String(block.index)} onChange={next => { setBlocks(next); setOrderError(false); }} grid render={(block, index, handle) => {
+        if (block.kind === 'text') return <div className="album-order-text" data-heading={block.type === 'heading' || undefined}>
+          {handle}<span title={block.preview}>{block.preview}</span>
+        </div>;
+        const { file, preview, src } = block;
+        const selected = !!file && file === (selectedCover ?? cover);
+        return <div className="album-order-photo">
+          {!file && /^https?:\/\//i.test(src) ? <span className="media-thumb"><img src={src} alt="" loading="lazy" /></span>
+            : <MediaThumb media={file ? mediaByFile.get(file) : undefined} file={file} />}
+          <div className="album-order-caption" title={preview}>{preview}</div>
+          <div className="actions">
+            {handle}
+            {file && <Button className="text-button icon-button" title={selected ? '当前封面' : '设为封面'} aria-label={`设为封面：${preview}`}
+              aria-pressed={selected} onClick={() => setSelectedCover(file)}><Star size={17} fill={selected ? 'currentColor' : 'none'} aria-hidden="true" /></Button>}
+            <Button className="text-button icon-button" title="移出影集" aria-label={`移出影集：${preview}`} onClick={() => {
+              const remaining = blocks.filter((_, position) => position !== index);
+              setBlocks(remaining);
+              setOrderError(false);
+              if (file && file === selectedCover && !remaining.some(item => item.kind === 'media' && item.file === file)) setSelectedCover(undefined);
+            }}><Trash2 size={17} aria-hidden="true" /></Button>
+          </div>
+        </div>;
+      }} />
+    </div>
+    {orderError && <p role="alert">此顺序会改变 Markdown 块结构，请调整顺序或先在源码中分隔相关内容。</p>}
+    <div className="actions modal-actions"><Button onClick={close}>取消</Button>
+      <Button primary onClick={() => {
+        if (blocks.length === originalBlocks.length && blocks.every((block, index) => block === originalBlocks[index])) return confirm(undefined, selectedCover);
+        const text = reorderMarkdownBlocks(source, blocks.map(block => block.index));
+        if (text === undefined) setOrderError(true);
+        else confirm(text === source ? undefined : text, selectedCover);
+      }}>确认</Button></div>
+  </Modal>;
+}
+
 function AlbumWriting({ initial, site, albums, media, onFirstSave }: {
   initial: Entry<'gallery'>; site: Entry<'site'>; albums: Entry<'gallery'>[]; media?: MediaListEntry[]; onFirstSave(entry: Entry<'gallery'>): void;
 }) {
-  const { navigate, overview, bilingual, switchHint, clearSwitchHint } = useStudio();
+  const { navigate, overview, bilingual, switchHint, clearSwitchHint, notify } = useStudio();
   const paper = useRef<PaperHandle>(null);
   const action = useEntryAction();
   const [initialLanguage] = useState<Locale>(() => switchHint?.locale ?? 'zh');
@@ -39,6 +84,7 @@ function AlbumWriting({ initial, site, albums, media, onFirstSave }: {
   const { entry, setEntry, updateBody, save, rename, uploads, status, reload, saved, lastSaved, composition, conflict, overwrite, discard } = useWritingEntry<'gallery'>(initial, locale, prepareAlbum, onFirstSave);
   useEffect(() => { if (switchHint) clearSwitchHint(); }, [switchHint, clearSwitchHint]);
   const [manage, setManage] = useState(false);
+  const [orderEditor, setOrderEditor] = useState<{ locale: Locale; source: string }>();
   const properties = useWritingProperties('影集属性');
   const categories = site.data.albumCategories;
   const data = entry.data;
@@ -62,9 +108,14 @@ function AlbumWriting({ initial, site, albums, media, onFirstSave }: {
       onChange={file => update({ cover: file ? bundleMediaPath(file) : undefined })} trackUpload={uploads.track} />
     <section className="paper-section">
       <div className="split section-head paper-media-head"><h2>本页照片</h2>
-        <Button className="text-button icon-button" title="批量添加照片" aria-label="批量添加照片" onClick={() => {
-          properties.closeDrawer(); paper.current?.addMedia();
-        }}><ImagePlus size={18} aria-hidden="true" /></Button></div>
+        <div className="actions">
+          <Button className="text-button icon-button" title="批量添加照片" aria-label="批量添加照片" onClick={() => {
+            properties.closeDrawer(); paper.current?.addMedia();
+          }}><ImagePlus size={18} aria-hidden="true" /></Button>
+          <Button className="text-button icon-button" title="整理顺序" aria-label="整理顺序" disabled={uploads.busy || !markdown[locale].trim()} onClick={() => {
+            properties.closeDrawer(); setOrderEditor({ locale, source: body[locale] ?? '' });
+          }}><ListOrdered size={18} aria-hidden="true" /></Button>
+        </div></div>
       <ul className="paper-media-list">{items.map((item, index) => {
         const asset = media?.find(({ data }) => data.id === item.mediaId)?.data;
         const file = asset?.file ?? item.mediaId;
@@ -90,6 +141,22 @@ function AlbumWriting({ initial, site, albums, media, onFirstSave }: {
       updateBody={updateBody} status={status} onLanguage={setLocale} properties={properties.panel(actions)}
       meta={language => <WritingCategories locale={language} categories={categories} value={data.category} onChange={category => update({ category })}
         manage={async () => { if (await save()) setManage(true); }} />} />
+    {orderEditor && <AlbumOrder source={orderEditor.source} cover={cover} mediaByFile={mediaByFile} close={() => setOrderEditor(undefined)}
+      confirm={(text, file) => {
+        let stale = false;
+        if (text !== undefined || file) setEntry(previous => {
+          if (text !== undefined && (previous.body?.[orderEditor.locale] ?? '') !== orderEditor.source) {
+            stale = true;
+            return previous;
+          }
+          return { ...previous,
+            ...(text !== undefined && { body: { ...previous.body, [orderEditor.locale]: text } }),
+            ...(file && { data: { ...previous.data, cover: bundleMediaPath(file) } }),
+          };
+        });
+        setOrderEditor(undefined);
+        if (stale) notify('正文已更新，请重新打开「整理顺序」。', true);
+      }} />}
     {manage && <CategoryDialog initial={site} field="albumCategories" entries={albums} close={() => setManage(false)}
       onSaved={(next, moves) => {
         const target = moves[data.category];

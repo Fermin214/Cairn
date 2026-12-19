@@ -39,8 +39,8 @@
 }
 .lightbox-colophon-left { min-width: 0; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .lightbox-colophon-left[hidden], .lightbox-colophon :is(.lightbox-title, .lightbox-note, .lightbox-meta, .lightbox-counter):empty { display: none; }
-.lightbox-title { color: #E7E4DC; font: 400 var(--text-ui) var(--font-content); letter-spacing: 0.02em; }
-.lightbox-note { color: rgba(231, 228, 220, 0.52); font: var(--text-ui) var(--font-content); }
+.lightbox-title { color: #E7E4DC; font: var(--serif-title) var(--text-ui) var(--font-content); letter-spacing: 0.02em; }
+.lightbox-note { color: rgba(231, 228, 220, 0.52); font: var(--serif-sub) var(--text-ui) var(--font-content); }
 .lightbox-colophon-right {
   display: inline-flex;
   gap: 14px;

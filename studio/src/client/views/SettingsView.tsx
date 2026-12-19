@@ -17,7 +17,7 @@ const umamiModes = [['cloud', 'Umami Cloud'], ['self-hosted', '自建 Umami']] a
 const emptyR2 = { enabled: false, accountId: '', bucket: '', accessKeyId: '', secretAccessKey: '', publicBaseUrl: '' };
 const emptyMoerise = { enabled: false, baseUrl: '', token: '', tag: '公开' };
 const emptyTranslation = { enabled: false, baseUrl: '', apiKey: '', model: '' };
-const autoFields = ['name', 'url', 'bilingual', 'showReadTime'] as const;
+const autoFields = ['name', 'url', 'bilingual', 'showReadTime', 'showPhotoExif'] as const;
 const serviceNames = ['artalk', 'umami', 'r2', 'moerise', 'translation'] as const;
 type Service = typeof serviceNames[number];
 type DashboardService = 'artalk' | 'umami';
@@ -250,7 +250,8 @@ function SettingsEditor({ initial, initialLocal, updateSite, openWorkspace }: {
           <p id="site-url-hint" className="meta">使用自己的域名时，需先在 Cloudflare 为站点绑定该域名。</p>
           {errors.url && <p role="alert" className="field-error">{errors.url}</p>}</div></div>
         <div className="actions setting-checks"><Check label="启用英文版（双语站）" value={data.bilingual} onChange={bilingual => update({ bilingual })} />
-          <Check label="文章显示预计阅读时间" value={data.showReadTime} onChange={showReadTime => update({ showReadTime })} /></div>
+          <Check label="文章显示预计阅读时间" value={data.showReadTime} onChange={showReadTime => update({ showReadTime })} />
+          <Check label="灯箱显示拍摄参数" value={data.showPhotoExif} onChange={showPhotoExif => update({ showPhotoExif })} /></div>
       </div>
       <section className="paper-section">
         <h2>外部服务</h2>

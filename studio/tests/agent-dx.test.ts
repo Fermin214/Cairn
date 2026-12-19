@@ -90,6 +90,11 @@ it('describe 的操作示例通过实际写入解析器', () => {
   const [target, , siteUpdate] = examples('content');
   expect(target).toEqual({ kind: 'site', field: 'description', locale: 'zh' });
   expect(siteUpdateInput.parse(siteUpdate)).toHaveProperty('changes.description.zh');
+  const content = describe('content');
+  expect(content).toMatchObject({ fields: { site: { properties: { showPhotoExif: { type: 'boolean', default: true } } } } });
+  if (!('commands' in content)) throw new Error('缺少内容操作说明');
+  expect(content.commands.find(command => command.signature === 'cairn site update --input JSON')?.inputSchema).toHaveProperty(
+    ['anyOf', '1', 'properties', 'showPhotoExif', 'type'], 'boolean');
   for (const example of examples('import')) expect(importSelection.safeParse(example).success).toBe(true);
   for (const example of examples('import-media')[0] as unknown[]) expect(mediaBatchItem.safeParse(example).success).toBe(true);
   expect(nowAddInput.parse(examples('now')[0]).text.en).toBeTruthy();
@@ -112,9 +117,11 @@ it('site update 合并顶层与双语字段，校验修订并清空指定值', a
     copy: { homeRecentWriting: { zh: '最近文章', en: 'Recent Writing' }, gamesTitle: { zh: '游戏记录' } } });
   const baseRevision = store.get('site', 'index')!.revision;
   const args = ['site', 'update', '--input', '-'];
-  expect(await cli(args, { changes: { greeting: { zh: '你好' } }, baseRevision })).toMatchObject({ code: 0, data: {
-    data: { name: '松间', bilingual: false, showReadTime: false, email: 'author@example.test', greeting: { zh: '你好' } },
+  expect(store.site().showPhotoExif).toBe(true);
+  expect(await cli(args, { changes: { greeting: { zh: '你好' }, showPhotoExif: false }, baseRevision })).toMatchObject({ code: 0, data: {
+    data: { name: '松间', bilingual: false, showReadTime: false, showPhotoExif: false, email: 'author@example.test', greeting: { zh: '你好' } },
   } });
+  expect(store.site().showPhotoExif).toBe(false);
   const app = await createApp({ directory: store.root, ffmpeg: false, localOwner: 'studio' });
   try {
     await app.listen({ host: '127.0.0.1', port: 0 });

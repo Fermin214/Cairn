@@ -23,7 +23,7 @@ const subdivision = album?.subtitle && localize(album.subtitle, locale);
 const translation = album && resolveTranslation(album.body, locale);
 const markup = translation && await renderMarkdown(translation.body, translation.locale);
 ---
-{mode === 'index' && <div class="gallery-col" data-filters>
+{mode === 'index' && <div data-filters>
   <div class="page-heading"><h1>{sectionLabel('gallery', locale)}</h1></div>
   <div class="gal-section-head">
     <h2 class="gal-section-label">{t.photostreamTitle}</h2>

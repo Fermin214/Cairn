@@ -10,11 +10,12 @@ const element = (tagName: string, properties: Element['properties'], children: E
 
 const text = (value: string) => ({ type: 'text' as const, value });
 
-export function mediaFigures({ media, assetPaths, games = [], locale = 'zh', allowMissing = false, mediaUrl = publicMediaUrl, docDir }: {
+export function mediaFigures({ media, assetPaths, games = [], locale = 'zh', allowMissing = false, mediaUrl = publicMediaUrl, docDir, showPhotoExif = true }: {
   media: Media[]; assetPaths: ReadonlyMap<string, string>; allowMissing?: boolean;
   games?: Game[]; locale?: Locale;
   mediaUrl?: (item: Pick<Media, 'file' | 'url'>) => string;
   docDir?: string;
+  showPhotoExif?: boolean;
 }) {
   const items = new Map(media.map(item => [item.id, item]));
   const byFile = new Map(media.map(item => [item.file, item]));
@@ -95,13 +96,9 @@ export function mediaFigures({ media, assetPaths, games = [], locale = 'zh', all
       const src = mediaUrl(item);
       const { width, height } = item;
       const displaySizing = size ? { ...sizing, style: `${sizing.style}; width: ${Math.min(width, sizedWidth ?? width * (ratio ?? 1))}px` } : sizing;
-      const exif = item.exif?.trim();
+      const exif = showPhotoExif && item.exif?.trim();
       const lightbox = { href: src, 'data-lightbox': true, 'data-width': width, 'data-height': height,
         ...(caption ? { 'data-title': caption } : {}), ...(exif ? { 'data-meta': exif } : {}) };
-      const credit = [
-        ...(caption ? [text(caption)] : []),
-        ...(exif ? [element('span', { className: ['frame-meta', 'tabular'] }, [text(exif)])] : []),
-      ];
       img.properties = { ...img.properties, src: poster ? mediaUrl(poster) : src, width, height, loading: 'lazy' };
       if (node === img) {
         if (size) Object.assign(img.properties, displaySizing);
@@ -116,14 +113,14 @@ export function mediaFigures({ media, assetPaths, games = [], locale = 'zh', all
           delete img.properties.title;
           if (size) { delete img.properties.style; delete img.properties['data-sized-media']; }
           parent.children[index] = element('span', { className: ['inline-media'], ...displaySizing }, [link,
-            ...(credit.length ? [element('span', { className: ['inline-media-caption'] }, credit)] : []),
+            ...(caption ? [element('span', { className: ['inline-media-caption'] }, [text(caption)])] : []),
           ]);
         } else parent.children[index] = link;
         continue;
       }
       img.properties.alt = alt;
       delete img.properties.title;
-      const figcaption = credit.length ? [element('figcaption', {}, credit)] : [];
+      const figcaption = caption ? [element('figcaption', {}, [text(caption)])] : [];
       parent.children[index] = item.kind === 'video' && poster ? element('figure', { className: ['media-figure', 'clip-card'] }, [
         element('div', { className: ['clip-stage'], 'data-clip': true }, [
           element('video', { className: ['clip-video'], src, poster: mediaUrl(poster), width, height, style: `aspect-ratio: ${width} / ${height}`,

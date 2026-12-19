@@ -1,6 +1,6 @@
 import { locales, localize } from './schemas.ts';
 import type { Album, Article, Frame, Game, Locale, Media } from './schemas.ts';
-import type { Definition, Nodes, Root } from 'mdast';
+import type { Definition, Nodes, PhrasingContent, Root } from 'mdast';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
@@ -177,6 +177,74 @@ export function albumFramesFromMarkdown(body: Partial<Record<Locale, Markdown>>,
 export function splitMarkdown(value: string) {
   const frontmatter = value.match(/^\uFEFF?---[ \t]*\r?\n(?:[^\n]*\n)*?---[ \t]*(?:\r?\n|$)/)?.[0] ?? (value.startsWith('\uFEFF') ? '\uFEFF' : '');
   return { frontmatter, markdownText: value.slice(frontmatter.length) };
+}
+
+function markdownBlockSlices(markdown: string) {
+  const tree = parseMarkdown(markdown);
+  const definitions = markdownDefinitions(tree);
+  function media(child: PhrasingContent) {
+    const image = child.type === 'image' || child.type === 'imageReference';
+    const reference = child.type === 'image' || child.type === 'link' ? child
+      : child.type === 'imageReference' || child.type === 'linkReference' ? definitions.get(child.identifier) : undefined;
+    if (!reference || (!image && !videoFilePath(imageReferencePath(reference.url)))) return;
+    return { image, src: reference.url, file: mediaReferenceFile(reference.url), caption: reference.title?.trim() || (image ? mediaAlt(child.alt) : '') };
+  }
+  function slice(node: Root['children'][number], position = node.position!, item?: ReturnType<typeof media>) {
+    const { start, end } = position;
+    const lineStart = start.offset! - start.column + 1;
+    const from = /^[ \t]*$/.test(markdown.slice(lineStart, start.offset)) ? lineStart : start.offset!;
+    const to = end.offset!;
+    return { node, from, to, source: markdown.slice(from, to), item };
+  }
+  return tree.children.flatMap(node => {
+    if (node.type !== 'paragraph') return [slice(node)];
+    const children = node.children.filter(child => child.type !== 'text' || child.value.trim());
+    const items = children.map(media);
+    if (items.length === 1 && items[0]) return [slice(node, node.position, items[0])];
+    if (items.length > 1 && items.every(item => item?.image && item.file)) {
+      return children.map((child, index) => slice(node, child.position, items[index]));
+    }
+    return [slice(node)];
+  });
+}
+
+type MarkdownBlock = { index: number; source: string; preview: string } &
+  ({ kind: 'media'; file?: string; src: string } | { kind: 'text'; type: Root['children'][number]['type'] });
+
+export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
+  const blocks = markdownBlockSlices(splitMarkdown(markdown).markdownText);
+  return blocks.flatMap<MarkdownBlock>(({ node, source, item }, index) => {
+    if (node.type === 'definition') return [];
+    if (item) {
+      const { image, file, src, caption } = item;
+      return [{ index, source, kind: 'media', file, src, preview: caption || (!image && markdownPlainText(source)) || file || src }];
+    }
+    const text = markdownPlainText({ type: 'root', children: [node] }) || source.replace(/\s+/g, ' ').trim();
+    return [{ index, source, kind: 'text', type: node.type, preview: [...text].slice(0, 100).join('') }];
+  });
+}
+
+export function reorderMarkdownBlocks(value: string, orderedIndices: readonly number[]) {
+  const { frontmatter, markdownText } = splitMarkdown(value);
+  const blocks = markdownBlockSlices(markdownText);
+  if (!blocks.length) return value;
+  const indices = orderedIndices.concat(blocks.flatMap((block, index) => block.node.type === 'definition' ? [index] : []));
+  const ordered = indices.map(index => blocks[index]);
+  if (!ordered.length) return frontmatter;
+  const newline = markdownText.match(/\r\n|\n|\r/)?.[0] ?? '\n';
+  const content = ordered.map((block, index) => {
+    const previous = ordered[index - 1];
+    const gap = !previous ? markdownText.slice(0, blocks[0].from) : indices[index - 1] + 1 === indices[index]
+      ? markdownText.slice(previous.to, block.from) : newline.repeat(2);
+    return gap + block.source;
+  });
+  const result = frontmatter + content.join('') + markdownText.slice(blocks.at(-1)!.to);
+  const candidate = splitMarkdown(result);
+  const actual = markdownBlockSlices(candidate.markdownText);
+  if (candidate.frontmatter === frontmatter && actual.length === ordered.length && actual.every((block, index) => {
+    const expected = ordered[index];
+    return block.node.type === expected.node.type && block.source === expected.source && block.item?.src === expected.item?.src;
+  })) return result;
 }
 
 export function markdownBodies(files: Partial<Record<Locale, string>> = {}) {

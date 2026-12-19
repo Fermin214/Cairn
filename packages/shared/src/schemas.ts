@@ -59,6 +59,7 @@ export const siteSchema = z.object({
   url: z.union([url, z.literal('')]).default(''),
   bilingual: z.boolean().default(true),
   showReadTime: z.boolean().default(true),
+  showPhotoExif: z.boolean().default(true).describe('在照片灯箱中显示拍摄参数。'),
   author: translations.default({}),
   greeting: translations.default({}),
   description: translations.default({}).describe('首页介绍，按换行分段，支持 **加粗**、~~删除线~~ 和 [文字](链接)。'),

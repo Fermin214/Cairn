@@ -2,12 +2,14 @@
 import type { Locale } from '@cairn/shared';
 import GameCard from '../components/GameCard.astro';
 import EmptyState from '../components/EmptyState.astro';
-import { gamePageTitle } from '../lib/content.ts';
+import { gamePageTitle, imageFor } from '../lib/content.ts';
 import { copy, translated } from '../lib/i18n.ts';
 import { currentRequest } from '../lib/request.ts';
 const { content } = currentRequest();
 const { locale } = Astro.props as { locale: Locale };
 const years = Map.groupBy(content.games, game => game.year);
+let covers = 0;
+const eagerCover = (game: (typeof content.games)[number]) => !!imageFor(game.coverMediaId) && covers++ < 8;
 ---
 <div class="page-heading"><h1>{gamePageTitle(locale)}</h1></div>
 {years.size ? <>
@@ -21,8 +23,8 @@ const years = Map.groupBy(content.games, game => game.year);
       <div class="game-year-head">
         <h2 class="game-year-num tabular">{year}</h2>
       </div>
-      {featured && <GameCard game={featured} locale={locale} featured />}
-      {shelf.length > 0 && <div class="game-grid">{shelf.map(game => <GameCard game={game} locale={locale} />)}</div>}
+      {featured && <GameCard game={featured} locale={locale} featured eagerCover={eagerCover(featured)} />}
+      {shelf.length > 0 && <div class="game-grid">{shelf.map(game => <GameCard game={game} locale={locale} eagerCover={eagerCover(game)} />)}</div>}
     </section>;
   })}
 </> : <EmptyState message={copy(locale).emptyListMsg} />}

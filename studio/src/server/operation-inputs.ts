@@ -51,6 +51,7 @@ const siteChanges = z.strictObject({
   ...siteFields,
   bilingual: siteFields.bilingual.unwrap(),
   showReadTime: siteFields.showReadTime.unwrap(),
+  showPhotoExif: siteFields.showPhotoExif.unwrap().describe('在照片灯箱中显示拍摄参数。'),
   author: localizedPatch.nullable(),
   greeting: localizedPatch.nullable(),
   description: localizedPatch.nullable(),

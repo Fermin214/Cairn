@@ -79,6 +79,9 @@ async function checkCommentAndGameFixtures() {
   const games = await (await render(new Request(new URL(routes.games, baseURL)), options)).text();
   const notes = await (await render(new Request(new URL(routes.notes, baseURL)), options)).text();
   const englishNotes = await (await render(new Request(new URL(`/en${routes.notes}`, baseURL)), options)).text();
+  const album = content.gallery.find(item => item.slug === 'outer-wilds')!;
+  album.body.zh += '\n\n## 穿插标题\n\n> 穿插引文\n\n- 穿插列表';
+  const albumMarkup = await (await render(new Request(new URL(routes.album, baseURL)), options)).text();
   const script = fileURLToPath(import.meta.resolve('artalk/dist/Artalk.js'));
   const stylesheet = fileURLToPath(import.meta.resolve('artalk/Artalk.css'));
   const authPlugin = join(fileURLToPath(import.meta.resolve('@artalk/plugin-auth')), '..', 'artalk-plugin-auth.js');
@@ -105,6 +108,18 @@ async function checkCommentAndGameFixtures() {
       const mobile = viewport.width === 390;
       const label = `${viewport.width}-${colorScheme}`;
       const page = await open({ viewport, colorScheme, isMobile: mobile, hasTouch: mobile });
+      if (!mobile && colorScheme === 'light') {
+        await page.route(new URL(routes.album, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: albumMarkup }));
+        await visit(page, routes.album);
+        const center = (await page.locator('.photo-essay-prose').evaluate(node => {
+          const { x, width } = node.getBoundingClientRect();
+          return x + width / 2;
+        }));
+        for (const tag of ['h2', 'blockquote', 'ul']) {
+          const { x, width } = (await page.locator(`.photo-essay-prose > ${tag}`).boundingBox())!;
+          assert.equal(x + width / 2, center);
+        }
+      }
       await page.route(new URL(routes.games, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: games }));
       await visit(page, routes.games);
       const card = page.locator('#game-g-elden-ring[data-note-ready]');
@@ -468,7 +483,7 @@ try {
       await document.fonts.ready;
       const { fontSize, fontFamily, fontWeight } = getComputedStyle(node);
       const fonts = [...document.fonts];
-      return node.clientWidth === 640 && fontSize === '17.5px' && fontWeight === '530'
+      return node.clientWidth === 700 && fontSize === '17.5px' && fontWeight === '520'
         && fontFamily.includes('Newsreader Variable') && fontFamily.includes('Noto Serif SC Variable') && !fontFamily.includes('Zhuque Fangsong')
         && fonts.some(font => font.family.includes('Inter') && font.status === 'loaded')
         && fonts.some(font => font.family.includes('Noto Serif SC Variable') && font.status === 'loaded')
@@ -568,8 +583,8 @@ try {
       page.locator('.photo-essay-prose > figure').first().boundingBox(),
     ]);
     assert(widePhoto!.width === 960 && paragraph!.width <= 680 && albumHead!.width <= 680);
-    assert.equal(albumHead!.x, widePhoto!.x);
-    assert.equal(paragraph!.x, widePhoto!.x);
+    assert.equal(albumHead!.x + albumHead!.width / 2, widePhoto!.x + widePhoto!.width / 2);
+    assert.equal(paragraph!.x + paragraph!.width / 2, widePhoto!.x + widePhoto!.width / 2);
     assert.equal(await page.locator('.photo-essay-prose figure').count(), 3);
     await page.locator('.photo-essay-prose figure [data-lightbox]').first().click();
     const modal = page.getByRole('dialog', { name: '图片全屏灯箱' });
@@ -638,7 +653,8 @@ try {
     await modal.waitFor({ state: 'hidden' });
 
     await visit(page, '/gallery/kyoto/');
-    assert.equal(await page.locator('.photo-essay-prose figcaption .frame-meta').count(), 2);
+    assert.equal(await page.locator('.photo-essay-prose figcaption .frame-meta').count(), 0);
+    assert.equal(await page.locator('.photo-essay-prose [data-lightbox][data-meta]').count(), 2);
     await capture(page, `1920-${nextTheme}-album-kyoto`);
     await visit(page, routes.about);
     assert(await page.locator('.prose').evaluate(node => getComputedStyle(node).fontFamily.includes('Noto Serif SC Variable')));
@@ -741,12 +757,12 @@ try {
     await gameDialog.waitFor({ state: 'hidden' });
     await visit(mobile, routes.reading);
     const articleTitle = mobile.locator('.article-title');
-    assert.equal(await articleTitle.evaluate(node => getComputedStyle(node).fontWeight), '620');
-    assert.equal(await mobile.locator('.reading-page .prose h2').first().evaluate(node => getComputedStyle(node).fontWeight), '600');
+    assert.equal(await articleTitle.evaluate(node => getComputedStyle(node).fontWeight), '640');
+    assert.equal(await mobile.locator('.reading-page .prose h2').first().evaluate(node => getComputedStyle(node).fontWeight), '580');
     assert(await mobile.locator('.reading-page .prose').evaluate(async node => {
       await document.fonts.ready;
       const { fontSize, fontFamily, fontWeight } = getComputedStyle(node);
-      return fontSize === '17px' && fontWeight === '500' && fontFamily.includes('Newsreader Variable') && fontFamily.includes('Noto Serif SC Variable')
+      return fontSize === '17px' && fontWeight === '520' && fontFamily.includes('Newsreader Variable') && fontFamily.includes('Noto Serif SC Variable')
         && [...document.fonts].some(font => font.family.includes('Noto Serif SC Variable') && font.status === 'loaded');
     }));
     await capture(mobile, `390-${colorScheme}-reading`);
