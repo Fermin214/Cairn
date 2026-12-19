@@ -1,5 +1,5 @@
 /* Obsidian 导入与 Cloudflare 发布 */
-.obsidian-dialog .import-rows { max-block-size: 48dvh; overflow-wrap: anywhere; }
+.obsidian-dialog .import-rows { overflow-wrap: anywhere; }
 .obsidian-dialog .import-row > details { margin-inline-start: 24px; }
 .obsidian-dialog .import-row > .field { max-inline-size: min(100% - 24px, 340px); }
 .obsidian-dialog .check span { min-inline-size: 0; }

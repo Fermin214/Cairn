@@ -624,7 +624,7 @@ export function articles(browser: Browser) {
     const vault = page.getByRole('dialog', { name: '导入文章' });
     await vault.getByRole('checkbox', { name: '散步.md', exact: true }).check();
     await vault.getByRole('checkbox', { name: '选择文件夹 notes', exact: true }).check();
-    await button(vault, '下一步').click();
+    await button(vault.locator('.modal-footer'), '下一步').click();
     const importing = page.getByRole('dialog', { name: '导入清单' });
     await importing.getByText(/缺失.png · 缺少图片/).waitFor();
     const walkRow = importing.locator('.import-row').filter({ has: page.getByRole('checkbox', { name: '散步手记', exact: true }) });
@@ -645,7 +645,7 @@ export function articles(browser: Browser) {
     for (const title of ['小径', '远山']) await field(importing, title).uncheck();
     await importing.getByRole('checkbox', { name: '散步手记', exact: true }).check();
     const importedCount = ffmpeg ? 2 : 1;
-    await button(importing, `导入 ${importedCount} 篇`).click();
+    await button(importing.locator('.modal-footer'), `导入 ${importedCount} 篇`).click();
     await page.getByText(`已导入 ${importedCount} 篇`, { exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: '本次导入' }).count(), 0);
     if (ffmpeg) assert.match(store.list('articles').find(item => item.data.title.zh === '篝火片段')!.body!.zh!, /\.\.\/\.\.\/assets\/[^ )]+\.mp4/);

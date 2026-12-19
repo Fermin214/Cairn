@@ -126,7 +126,7 @@ dialog.game-modal { width: min(640px, calc(100% - 28px)); }
 .album-card:hover strong, .media-tile:hover, .picker-tile:hover { color: var(--accent); }
 .album-card:hover .media-thumb, .media-tile:hover .media-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
 .picker-tile:hover .media-thumb { opacity: .84; }
-.album-grid > .sortable-row { border: 0; }
+.album-grid .sortable-row { border: 0; }
 .sortable-album { position: relative; }
 .sortable-album .album-card { width: 100%; }
 .sortable-album > .drag-handle { position: absolute; top: 7px; inset-inline-end: 7px; z-index: 1; background: var(--bg); }
@@ -147,7 +147,7 @@ dialog.game-modal { width: min(640px, calc(100% - 28px)); }
 .sortable-row { border-bottom: 1px solid var(--ink-ghost); background: var(--bg); }
 .category-form .sortable-row { border: 0; }
 .sortable-row[data-dragging] { opacity: .3; }
-.sortable-overlay-content { display: contents; }
+.sortable-overlay-content { block-size: 100%; }
 .sortable-overlay .drag-handle { opacity: 1; }
 .drag-handle { cursor: grab; touch-action: none; border-color: transparent; background: transparent; color: var(--ink-muted); }
 .drag-handle:active { cursor: grabbing; }
@@ -389,11 +389,10 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .home-block-row { padding-block: 8px; }
 .field-error { color: var(--ink); white-space: pre-line; }
 
-.publication-dialog .publish-list { max-block-size: min(48dvh, 420px); overflow: auto; }
 .hero-fields input[type="range"] { accent-color: var(--accent); }
 
 
-.import-rows { max-block-size: 42vh; overflow: auto; scrollbar-width: thin; margin-block: 8px; }
+.import-rows { margin-block: 8px; }
 .import-rows > li { padding: 9px 2px; }
 .import-row ul { padding-inline-start: 20px; }
 .import-row > .meta { padding-inline-start: 24px; }

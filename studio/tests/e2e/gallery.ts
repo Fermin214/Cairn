@@ -205,6 +205,7 @@ export function gallery(browser: Browser) {
     const orderBody = order.locator('.modal-body');
     const head = order.locator('.modal-head');
     const footer = order.locator('.modal-footer');
+    await order.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
     assert.equal(await order.locator('.album-order-photo').count(), 24);
     const [headY, footerY] = await Promise.all([head, footer].map(async part => (await part.boundingBox())!.y));
     assert(await orderBody.evaluate(node => { node.scrollTop = node.scrollHeight; return node.scrollTop > 0; }));
@@ -213,10 +214,11 @@ export function gallery(browser: Browser) {
     assert(await button(head, '关闭').isVisible() && await button(footer, '取消').isVisible() && await button(footer, '确认').isVisible());
     await orderBody.evaluate(node => { node.scrollTop = 0; });
 
-    const first = order.locator('.sortable-row').filter({ has: order.locator('.album-order-caption[title="看片台照片 1"]') });
+    const first = order.locator('.album-order-grid > .sortable-row').filter({ has: page.locator('.album-order-caption[title="看片台照片 1"]') });
     const row = (await first.boundingBox())!;
     const handle = (await button(first, '拖动排序').boundingBox())!;
-    const heading = (await order.getByText('第 2 节', { exact: true }).boundingBox())!;
+    const headingRow = order.locator('.sortable-row').filter({ hasText: '第 2 节' });
+    const heading = (await headingRow.boundingBox())!;
     const startX = handle.x + handle.width / 2;
     const startY = handle.y + handle.height / 2;
     await page.mouse.move(startX, startY);
@@ -225,10 +227,24 @@ export function gallery(browser: Browser) {
     await page.mouse.move(heading.x + heading.width / 2, heading.y + heading.height / 2, { steps: 12 });
     const overlay = order.locator('.sortable-overlay');
     await overlay.waitFor();
-    const floated = (await overlay.boundingBox())!;
+    const floated = (await overlay.locator('.sortable-overlay-content').boundingBox())!;
     assert(Math.abs(floated.width - row.width) < 1 && Math.abs(floated.height - row.height) < 1);
+    await order.locator('.sortable-row[data-insert="after"]').filter({ hasText: '第 2 节' }).waitFor();
+    assert.deepEqual(await headingRow.boundingBox(), heading);
     assert.equal(await order.locator('[data-dragging]').evaluate(node => getComputedStyle(node).opacity), '0.3');
     await page.mouse.up();
+    await page.waitForFunction(() => {
+      const animation = document.querySelector('.sortable-overlay')?.getAnimations()[0];
+      const endTime = animation?.effect?.getComputedTiming().endTime;
+      if (!animation || endTime === undefined) return false;
+      animation.pause();
+      animation.currentTime = endTime;
+      return true;
+    });
+    const landed = (await overlay.locator('.sortable-overlay-content').boundingBox())!;
+    const destination = (await first.boundingBox())!;
+    assert(Math.abs(landed.x - destination.x) < 1 && Math.abs(landed.y - destination.y) < 1);
+    await overlay.evaluate(node => node.getAnimations()[0].finish());
     await overlay.waitFor({ state: 'detached' });
     const orderSave = put(page);
     await button(footer, '确认').click();

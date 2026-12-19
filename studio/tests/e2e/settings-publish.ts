@@ -36,7 +36,7 @@ export function settingsPublish(browser: Browser) {
       if (colorScheme === 'dark') {
         await button(page, '发布').click();
         const dialog = page.getByRole('dialog');
-        await button(dialog, '确认发布').hover();
+        await button(dialog.locator('.modal-footer'), '确认发布').hover();
         await checkLayout(page, '1920-dark-publish-dialog');
         await button(dialog, '关闭').click();
       }

@@ -1,5 +1,6 @@
 import { SLUG_PATTERN } from '@cairn/shared/sections';
 import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { CloudflareAccount, CloudflareLogin, PendingChange, PublicationPlan, PublishProgress, PublishTarget } from '../../contracts.ts';
 import { api, ApiError } from '../api.ts';
 import { useStudio } from '../context.ts';
@@ -150,11 +151,6 @@ export function PublishDialog({ close }: { close(): void }) {
       <a className="button" href={login.url} target="_blank" rel="noreferrer">打开授权页面</a><code>{login.code}</code>
     </div>}
     {login.state === 'failed' && <p className="field-error" role="alert">{login.message}</p>}
-    <div className="actions">
-      {!waiting && <Button primary disabled={busy} onClick={() => void task(async () => setLogin(await api('/cloudflare/login', 'POST', { mode: 'browser' })))}>连接 Cloudflare</Button>}
-      {(!waiting || login.mode === 'browser') && <Button disabled={busy} onClick={() => void task(async () => setLogin(await api('/cloudflare/login', 'POST', { mode: 'device' })))}>使用设备码</Button>}
-      {waiting && <Button disabled={busy} onClick={() => void task(async () => setLogin(await api('/cloudflare/login', 'DELETE')))}>取消授权</Button>}
-    </div>
   </>;
   const changes = plan?.changes.length ? <div className="publish-list"><PendingChanges changes={plan.changes.map(change => {
     const group = change.key.split('/')[0];
@@ -162,8 +158,28 @@ export function PublishDialog({ close }: { close(): void }) {
     return { ...change, kind, deleted: change.action === 'remove', actionLabel: labels[change.action] };
   })} /></div>
     : !plan?.issues.length && <p className="meta">没有待发布的变更</p>;
+  let footer: ReactNode;
+  if (!publishing) {
+    if (editingTarget) {
+      if (accounts?.length) footer = <>
+        {accounts.some(item => item.id === plan?.target?.accountId) && <Button disabled={busy} onClick={() => setEditingTarget(false)}>返回清单</Button>}
+        <Button primary disabled={busy || !accountId || !SLUG_PATTERN.test(worker)}
+          onClick={() => void task(async () => { if (await flushEdits()) await loadPlan({ accountId, worker }); })}>查看变更</Button>
+      </>;
+      else if (accounts) footer = <>
+        {!waiting && <Button primary disabled={busy} onClick={() => void task(async () => setLogin(await api('/cloudflare/login', 'POST', { mode: 'browser' })))}>连接 Cloudflare</Button>}
+        {(!waiting || login.mode === 'browser') && <Button disabled={busy} onClick={() => void task(async () => setLogin(await api('/cloudflare/login', 'POST', { mode: 'device' })))}>使用设备码</Button>}
+        {waiting && <Button disabled={busy} onClick={() => void task(async () => setLogin(await api('/cloudflare/login', 'DELETE')))}>取消授权</Button>}
+      </>;
+      else if (error) footer = <Button disabled={busy} onClick={() => void task(async () => connected(await api('/cloudflare/accounts')))}>重试连接</Button>;
+    } else if (checking) footer = <Button primary disabled>正在检查…</Button>;
+    else if (verified) footer = <Button primary={!republish} disabled={busy || !plan?.contentDigest || (overwrite && !confirmed)} onClick={publish}>{republish ? '重新发布' : '确认发布'}</Button>;
+    else if (displayedTarget && (verification?.state === 'unavailable' || error)) footer = <Button disabled={busy} onClick={() => void task(async () => {
+      if (await flushEdits()) await checkTarget({ accountId: displayedTarget.accountId, worker: displayedTarget.worker });
+    })}>重试检查</Button>;
+  }
 
-  return <Modal title={publishing ? '正在发布' : '发布'} wide className="publication-dialog" close={() => {
+  return <Modal title={publishing ? '正在发布' : '发布'} wide footer={footer} close={() => {
     if (waiting) void api('/cloudflare/login', 'DELETE').catch(() => {});
     close();
   }}>
@@ -173,15 +189,9 @@ export function PublishDialog({ close }: { close(): void }) {
         {accounts?.length ? <>
           <Select label="Cloudflare 账号" options={accounts.map(item => [item.id, item.name] as const)} value={accountId} onChange={setAccountId} />
           <TextField label="Worker 名称" value={worker} onChange={setWorker} />
-          <div className="actions modal-actions">
-            {accounts.some(item => item.id === plan?.target?.accountId) && <Button disabled={busy} onClick={() => setEditingTarget(false)}>返回清单</Button>}
-            <Button primary disabled={busy || !accountId || !SLUG_PATTERN.test(worker)}
-              onClick={() => void task(async () => { if (await flushEdits()) await loadPlan({ accountId, worker }); })}>查看变更</Button>
-          </div>
         </> : <>
           {changes}
           {accounts && <><p>连接 Cloudflare 后选择发布目标。</p>{authorization}</>}
-          {!accounts && error && <Button disabled={busy} onClick={() => void task(async () => connected(await api('/cloudflare/accounts')))}>重试连接</Button>}
         </>}
       </> : <>
         <div className="split"><strong>{accountName ? `${accountName} · ` : ''}{displayedTarget?.worker}</strong>
@@ -194,13 +204,6 @@ export function PublishDialog({ close }: { close(): void }) {
         {overwrite && <p className="meta">{verification.version === 'split' ? '线上使用多版本分流' : verification.version ? `线上版本 ${verification.version}` : '目标是尚无部署的 Worker'}</p>}
         {overwrite && <Check label="将覆盖已有 Worker，确认发布到此目标" value={confirmed} onChange={setConfirmed} />}
         {checking && <p className="meta" role="status">正在检查线上状态…</p>}
-        <div className="actions modal-actions">
-          {checking ? <Button primary disabled>正在检查…</Button>
-            : verified ? <Button primary={!republish} disabled={busy || !plan?.contentDigest || (overwrite && !confirmed)} onClick={publish}>{republish ? '重新发布' : '确认发布'}</Button>
-            : displayedTarget && (verification?.state === 'unavailable' || error) && <Button disabled={busy} onClick={() => void task(async () => {
-              if (await flushEdits()) await checkTarget({ accountId: displayedTarget.accountId, worker: displayedTarget.worker });
-            })}>重试检查</Button>}
-        </div>
       </>}
       {error && <p role="alert" className="field-error">{error}</p>}
       {progress?.stage === 'failed' && <><p className="field-error">{progress.error}</p><PublishFailureDetails id={progress.id} /></>}

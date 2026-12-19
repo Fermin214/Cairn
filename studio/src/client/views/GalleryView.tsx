@@ -46,7 +46,7 @@ function AlbumOrder({ source, cover, mediaByFile, close, confirm }: {
       else confirm(text === source ? undefined : text, selectedCover);
     }}>确认</Button></>}>
     <div className="album-order-grid">
-      <SortableList items={blocks} identify={block => String(block.index)} onChange={next => { setBlocks(next); setOrderError(false); }} grid render={(block, index, handle) => {
+      <SortableList items={blocks} identify={block => String(block.index)} onChange={next => { setBlocks(next); setOrderError(false); }} grid="mixed" render={(block, index, handle) => {
         if (block.kind === 'text') return <div className="album-order-text" data-heading={block.type === 'heading' || undefined}>
           {handle}<span title={block.preview}>{block.preview}</span>
         </div>;
