@@ -93,6 +93,11 @@ export function homePreview(browser: Browser) {
     await button(page, '停止预览').click();
     await page.getByText('已停止预览', { exact: true }).waitFor();
 
+    const patchCopy = async (changes: { field: string; value: string }[]) => {
+      const response = await app.inject({ method: 'PATCH', url: '/api/home', headers: sameOrigin, payload: { changes } });
+      assert.equal(response.statusCode, 200, response.body);
+    };
+    await patchCopy([{ field: 'copy.homeRecentWriting.zh', value: '自定义文章标题' }]);
     await view(page, 'home');
     await canvas(page).locator('#langToggle').click({ timeout: 30_000 });
     const englishGreeting = canvas(page).getByRole('textbox', { name: 'Greeting' });
@@ -230,6 +235,26 @@ export function homePreview(browser: Browser) {
     await homePanel(page, '首页组合');
     await page.getByRole('heading', { name: '首页区块标题' }).scrollIntoViewIfNeeded();
     await capture(page, '1440-home-section-titles');
+    const title = field(page, '最近文章');
+    const documentStart = await frame!.evaluate(() => performance.timeOrigin);
+    assert.equal(await title.inputValue(), '自定义文章标题');
+    const titleCleared = waitForCopy('copy.homeRecentWriting.zh', '');
+    await title.fill('');
+    await title.press('Control+s');
+    await titleCleared;
+    await savedState.waitFor();
+    await canvas(page).getByRole('textbox', { name: '最近文章标题' }).and(canvas(page).getByPlaceholder('最近文章', { exact: true })).waitFor();
+
+    const description = store.site().description;
+    const renderedIntro = canvas(page).locator('.cairn-intro-render');
+    await patchCopy([{ field: 'description.zh', value: '' }]);
+    await renderedIntro.getByText(description.en!, { exact: true }).waitFor();
+    await patchCopy([{ field: 'description.en', value: '**Updated English introduction**' }]);
+    await renderedIntro.locator('strong').filter({ hasText: /^Updated English introduction$/ }).waitFor();
+    assert.equal(await frame!.evaluate(() => performance.timeOrigin), documentStart);
+    await patchCopy([{ field: 'description.zh', value: description.zh! }, { field: 'description.en', value: description.en! }]);
+    await renderedIntro.getByText('续写。', { exact: true }).waitFor();
+
     await homePanel(page, '联系与外链');
     await page.getByRole('heading', { name: '社交外链' }).scrollIntoViewIfNeeded();
     await capture(page, '1440-home-links');

@@ -1,4 +1,4 @@
-import type { CanvasCopyField, CanvasToStudioMessage, StudioToCanvasMessage } from '@cairn/shared/frame-messages';
+import type { CanvasCopy, CanvasCopyField, CanvasToStudioMessage, StudioToCanvasMessage } from '@cairn/shared/frame-messages';
 import type { Locale } from '@cairn/shared';
 import { formatCopyrightYear, HOME_COPY_FIELDS } from '@cairn/shared';
 import { parseIntroMarkdown } from '@cairn/shared/text';
@@ -62,34 +62,30 @@ export function initStudioCanvas() {
     author: translate('作者署名', 'Author name'),
   };
   const inputs = new Map<string, HTMLTextAreaElement>();
-  const fieldState = new Map<string, { setSynced(value: string): void }>();
+  const fieldState = new Map<string, (copy: CanvasCopy) => void>();
   let reloadPending = false;
   let navigating = false;
 
   const setupInlineFields = () => {
     for (const field of document.querySelectorAll<HTMLElement>('[data-cairn-inline]')) {
       const key = field.dataset.cairnInline as CanvasCopyField;
-      const raw = field.dataset.cairnRaw;
-      const fallbackText = field.textContent ?? '';
-      const rawValue = raw !== undefined ? raw : fallbackText;
       const isSectionHeading = HOME_COPY_FIELDS.some(field => field === key);
       const input = document.createElement('textarea');
       input.className = 'cairn-canvas-copy';
       input.rows = 1;
       input.setAttribute('aria-label', ariaLabels[key] ?? key);
-      input.value = rawValue;
-      const fallback = field.dataset.cairnFallback;
-      input.placeholder = fallback ?? (rawValue ? placeholders[key] ?? fallbackText : fallbackText || placeholders[key] || '');
+      input.value = field.dataset.cairnRaw ?? '';
       const intro = key === 'description' ? document.createElement('div') : undefined;
       if (intro) {
         intro.className = 'cairn-intro-render';
         intro.inert = true;
-        input.placeholder = placeholders.description;
       }
       let composing = false;
       let previous = input.value;
       const syncDisplay = () => {
-        const text = input.value.trim() || fallback || '';
+        const fallback = field.dataset.cairnFallback ?? '';
+        input.placeholder = (intro ? placeholders.description : fallback || placeholders[key]) ?? '';
+        const text = input.value.trim() || fallback;
         if (text) delete field.dataset.cairnEmpty;
         else field.dataset.cairnEmpty = '1';
         if (intro) {
@@ -124,14 +120,10 @@ export function initStudioCanvas() {
       field.replaceChildren(...(intro ? [intro, input] : [input]));
       syncDisplay();
       inputs.set(key, input);
-      fieldState.set(key, {
-        setSynced: nextVal => {
-          previous = nextVal;
-          if (document.activeElement !== input) {
-            input.value = nextVal;
-            syncDisplay();
-          }
-        },
+      fieldState.set(key, ({ value, fallback }) => {
+        if (fallback !== undefined) field.dataset.cairnFallback = fallback;
+        if (document.activeElement !== input) previous = input.value = value;
+        syncDisplay();
       });
     }
   };
@@ -230,8 +222,8 @@ export function initStudioCanvas() {
         target.focus({ preventScroll: true });
       }
     } else if (data.type === 'cairn:sync-copy' && data.values && typeof data.values === 'object') {
-      for (const [key, value] of Object.entries(data.values)) {
-        if (typeof value === 'string') fieldState.get(key)?.setSynced(value);
+      for (const [key, copy] of Object.entries(data.values)) {
+        if (typeof copy?.value === 'string') fieldState.get(key)?.(copy);
       }
     } else if (data.type === 'cairn:hero-position' && typeof data.x === 'number' && typeof data.y === 'number') {
       const img = document.querySelector<HTMLImageElement>('.hero-portrait');

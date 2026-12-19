@@ -540,7 +540,7 @@ export class CairnCore {
   async saveSiteSettings(body: unknown) {
     const { store } = this;
     const { name, url, bilingual, showReadTime } = siteSchema.shape;
-    const patch = z.strictObject({ name, url, bilingual: bilingual.unwrap(), showReadTime: showReadTime.unwrap() }).partial().parse(body);
+    const patch = z.strictObject({ name, url: url.unwrap(), bilingual: bilingual.unwrap(), showReadTime: showReadTime.unwrap() }).partial().parse(body);
     const saved = await withEditLock(store.root, () => this.patchSite(current => ({ ...current, ...patch })));
     await this.notifyChange();
     return saved;
@@ -549,7 +549,7 @@ export class CairnCore {
   async saveServiceSettings(body: unknown) {
     const { store } = this;
     const input = z.strictObject({
-      site: z.strictObject({ artalk: siteSchema.shape.artalk.nullable(), umami: siteSchema.shape.umami.nullable() }).partial(),
+      site: z.strictObject({ artalk: siteSchema.shape.artalk.nullable(), umami: siteSchema.shape.umami.unwrap().nullable() }).partial(),
       local: z.strictObject({
         obsidianDirectory: settingsSchema.shape.obsidianDirectory.nullable(), r2: settingsSchema.shape.r2.nullable(),
         moerise: settingsSchema.shape.moerise.nullable(), translation: settingsSchema.shape.translation.nullable(),

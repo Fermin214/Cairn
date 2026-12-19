@@ -38,7 +38,7 @@ const config = {
   <p class="artalk-offline artalk-auth-notice" role="status" hidden>{translated(locale,
     '此邮箱已关联其他账号，请使用原登录方式。', 'This email is linked to another account. Use your original sign-in method.')}</p>
   <div id="artalk-comments" hidden></div>
-  <p class="artalk-offline" role="status" hidden>{site.email ? <>{t.artalkOfflineMsg}{locale === 'en' && ' '}
+  <p class="artalk-offline" data-artalk-offline role="status" hidden>{site.email ? <>{t.artalkOfflineMsg}{locale === 'en' && ' '}
     <a class="artalk-offline-link ink-link" href={`mailto:${site.email}`}>{t.artalkOfflineLink}</a></>
     : translated(locale, '评论暂时不可用', 'Comments are temporarily unavailable.')}</p>
   <script>
@@ -53,7 +53,7 @@ const config = {
     const config = JSON.parse(section.dataset.config!);
     const presets: string[] = JSON.parse(section.dataset.avatars!);
     const mount = section.querySelector<HTMLElement>('#artalk-comments')!;
-    const offline = section.querySelector<HTMLElement>('.artalk-offline')!;
+    const offline = section.querySelector<HTMLElement>('[data-artalk-offline]')!;
     const count = section.querySelector<HTMLElement>('#artalk-count')!;
     let total = 0;
     let loaded = false;

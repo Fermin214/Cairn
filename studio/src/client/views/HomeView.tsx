@@ -353,18 +353,19 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   };
 
   const syncInlineCopyToCanvas = (lang: Locale) => {
+    const other = lang === 'zh' ? 'en' : 'zh';
     postToCanvas({
       type: 'cairn:sync-copy',
       values: {
-        greeting: data.greeting[lang] ?? '',
-        description: data.description[lang] ?? '',
-        author: data.author[lang] ?? '',
-        ...Object.fromEntries(HOME_COPY_FIELDS.map(key => [key, data.copy?.[key]?.[lang] ?? ''])),
+        greeting: { value: data.greeting[lang] ?? '', fallback: data.greeting[other]?.trim() || data.name },
+        description: { value: data.description[lang] ?? '', fallback: data.description[other] ?? '' },
+        author: { value: data.author[lang] ?? '', fallback: data.author[other]?.trim() || data.name },
+        ...Object.fromEntries(HOME_COPY_FIELDS.map(key => [key, { value: data.copy?.[key]?.[lang] ?? '' }])),
       },
     });
   };
 
-  useEffect(() => { syncInlineCopyToCanvas(locale); }, [data.greeting, data.description, data.author, data.copy, locale]);
+  useEffect(() => { syncInlineCopyToCanvas(locale); }, [data.name, data.greeting, data.description, data.author, data.copy, locale]);
 
   packet.current = event => {
     if (!previewBase || event.origin !== new URL(previewBase).origin || event.source !== frame.current?.contentWindow) return;
@@ -495,7 +496,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
               nowEntry={now.entry} setNowEntry={now.setEntry} savedNowIds={savedNowIds} />
 
             <HomeStructurePanel hidden={panel !== 'structure'} data={data} update={update} setSiteEntry={site.setEntry}
-              isHomePage={isHomePage} locale={locale} resolvedHome={resolvedHome} updateHomeConfig={updateHomeConfig} postToCanvas={postToCanvas} />
+              isHomePage={isHomePage} locale={locale} resolvedHome={resolvedHome} updateHomeConfig={updateHomeConfig} />
 
             <HomeAppearancePanel hidden={panel !== 'appearance'} mode={canvasTheme} onModeChange={switchCanvasTheme}
               hasHero={Boolean(data.hero?.light?.mediaId || data.hero?.dark?.mediaId)} onJumpToHero={() => {

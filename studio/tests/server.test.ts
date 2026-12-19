@@ -532,9 +532,12 @@ describe('本机 API 与内容文件', () => {
     expect(enabled.local).toMatchObject({ r2, translation: { ...translation, enabled: true }, umamiToken: 'token', moerise: { tag: '公开' } });
     expect([artalkEnabled(enabled.site.data), umamiEnabled(enabled.site.data), r2Configured(enabled.local.r2),
       translationConfigured(enabled.local.translation), moeriseConfigured(enabled.local.moerise)]).toEqual([true, true, true, true, true]);
+    const artalkChanged = await core.saveServiceSettings({ site: { artalk: { ...enabled.site.data.artalk, site: 'new-site' } }, local: {} });
+    expect(artalkChanged.site.data.umami).toEqual(enabled.site.data.umami);
+    expect(store.site().umami).toEqual(enabled.site.data.umami);
     await expect(core.saveServiceSettings({ site: { artalk: { enabled: true, site: 'cairn' } }, local: {} }))
       .rejects.toThrow('请填写 Artalk 服务地址');
-    expect(store.site().artalk).toEqual(enabled.site.data.artalk);
+    expect(store.site().artalk).toEqual(artalkChanged.site.data.artalk);
 
     const disabledArtalk = { ...enabled.site.data.artalk, enabled: false };
     const disabledUmami = { ...enabled.site.data.umami, enabled: false };
@@ -603,9 +606,10 @@ describe('本机 API 与内容文件', () => {
         payload: { baseRevision: album.revision, data: { ...album.data, slug: 'BAD SLUG' } } });
       expect(invalidSlug.statusCode).toBe(400);
       expect(invalidSlug.json().message).toBe('自定义链接请使用小写字母、数字和连字符');
-      const site = store.get('site', 'index')!;
+      const site = await new CairnCore(directory).saveSiteSettings({ url: 'https://site.example.test' });
       const patched = await app.inject({ url: '/api/settings/site', method: 'PATCH', headers, payload: { bilingual: false } });
       expect(patched.json().data).toMatchObject({ url: site.data.url, bilingual: false });
+      expect(store.site().url).toBe('https://site.example.test');
       const invalidEmail = await app.inject({ url: '/api/home', method: 'PATCH', headers,
         payload: { changes: [{ field: 'email', value: 'bad' }] } });
       expect(invalidEmail.json().message).toBe('请输入有效的邮箱地址');

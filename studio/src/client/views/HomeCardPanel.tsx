@@ -48,7 +48,6 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
   const updateDescription = (text: string) => {
     setShowEmptyCard(true);
     update({ description: { ...descriptions, [locale]: text } });
-    postToCanvas({ type: 'cairn:sync-copy', values: { description: text } });
   };
 
   const hero = data.hero ?? {};
@@ -91,7 +90,6 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
       <div data-anchor="greeting"><Localized label="开场" value={data.greeting} onChange={greeting => {
         setShowEmptyCard(true);
         update({ greeting });
-        postToCanvas({ type: 'cairn:sync-copy', values: { greeting: greeting[locale] ?? '' } });
       }} /></div>
       <div className="field" data-anchor="description">
         <div className="split">
@@ -273,10 +271,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
 
     <div className="inspector-divider form-stack">
       <h3>页脚</h3>
-      <div data-anchor="author"><Localized label="页脚署名" placeholder={data.name} value={data.author} onChange={author => {
-        update({ author });
-        postToCanvas({ type: 'cairn:sync-copy', values: { author: author[locale] ?? '' } });
-      }} /></div>
+      <div data-anchor="author"><Localized label="页脚署名" placeholder={data.name} value={data.author} onChange={author => update({ author })} /></div>
       <div className="copyright-controls" data-anchor="copyright">
         <span className="field-label">页脚年份</span>
         <div className="segmented align-start" role="group" aria-label="页脚年份">

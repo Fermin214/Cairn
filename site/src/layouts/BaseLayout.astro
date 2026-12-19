@@ -128,7 +128,7 @@ const main = await Astro.slots.render('default');
     <footer class="site-footer">
       <div class="footer-row">
         <div class="footer-brand">
-          <span class="footer-brand-title" data-cairn-inline={studioCanvas ? 'author' : undefined} data-cairn-raw={studioCanvas ? (site.author[locale] ?? '') : undefined} {...editable(authorTarget, site.author[locale] ? locale : site.author.zh ? 'zh' : site.author.en ? 'en' : locale)}>{author}</span>
+          <span class="footer-brand-title" data-cairn-inline={studioCanvas ? 'author' : undefined} data-cairn-raw={studioCanvas ? (site.author[locale] ?? '') : undefined} data-cairn-fallback={studioCanvas ? (site.author[alternate] ?? site.name) : undefined} {...editable(authorTarget, site.author[locale] ? locale : site.author.zh ? 'zh' : site.author.en ? 'en' : locale)}>{author}</span>
           {(!copyrightHidden || studioCanvas) && (
             <span class="footer-brand-year tabular" data-cairn-copyright="1" data-start-year={copyrightStartYear ?? ''} data-build-year={buildYear} hidden={copyrightHidden} {...editable({ kind: 'site', field: 'copyright' })}>{copyrightLabel}</span>
           )}

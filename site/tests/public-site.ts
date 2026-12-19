@@ -389,6 +389,10 @@ async function checkCommentAndGameFixtures() {
           probe.remove();
           return style.backgroundColor === expected && expected !== 'rgba(0, 0, 0, 0)';
         }));
+        await page.addInitScript(() => Object.defineProperty(navigator, 'onLine', { value: false }));
+        await page.reload();
+        await section.locator('.artalk-offline-link').waitFor();
+        assert(await section.locator('.artalk-auth-notice').isHidden());
       }
       await page.context().close();
     }

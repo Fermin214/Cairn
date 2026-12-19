@@ -4,7 +4,6 @@ import { sectionVisibility } from '@cairn/shared/schemas';
 import { homeContentBlocks, SECTIONS } from '@cairn/shared/sections';
 import type { resolveHomeConfig } from '@cairn/shared/schemas';
 import type { HomeContentBlock, Locale, Section, Site } from '@cairn/shared';
-import type { StudioToCanvasMessage } from '@cairn/shared/frame-messages';
 import type { Entry } from '../../contracts.ts';
 import { Button, Check, Localized, Modal, TextField } from '../components/ui.tsx';
 import { SortableList } from '../components/SortableList.tsx';
@@ -12,7 +11,7 @@ import { homeCopy } from './home-helpers.ts';
 
 const contentBlockName = (key: HomeContentBlock) => key === 'gallery' ? '影集' : SECTIONS[key].defaultLabels.zh;
 
-export function HomeStructurePanel({ hidden, data, update, setSiteEntry, isHomePage, locale, resolvedHome, updateHomeConfig, postToCanvas }: {
+export function HomeStructurePanel({ hidden, data, update, setSiteEntry, isHomePage, locale, resolvedHome, updateHomeConfig }: {
   hidden: boolean;
   data: Site;
   update(value: Partial<Site>): void;
@@ -21,7 +20,6 @@ export function HomeStructurePanel({ hidden, data, update, setSiteEntry, isHomeP
   locale: Locale;
   resolvedHome: ReturnType<typeof resolveHomeConfig>;
   updateHomeConfig(blocks: ReturnType<typeof resolveHomeConfig>['blocks']): void;
-  postToCanvas(message: StudioToCanvasMessage): void;
 }) {
   const [stopping, setStopping] = useState<Section>();
   const updateSection = (key: Section, change: Partial<NonNullable<NonNullable<Site['sections']>[Section]>>) =>
@@ -68,10 +66,7 @@ export function HomeStructurePanel({ hidden, data, update, setSiteEntry, isHomeP
       <div className="home-copy form-stack">
         <h3>首页区块标题</h3>
         {homeCopy.map(([key, zh, en]) => <Localized key={key} label={zh} placeholder={locale === 'en' ? en : zh}
-          value={data.copy?.[key]} onChange={value => {
-            update({ copy: { ...data.copy, [key]: value } });
-            postToCanvas({ type: 'cairn:sync-copy', values: { [key]: value[locale] ?? '' } });
-          }} />)}
+          value={data.copy?.[key]} onChange={value => update({ copy: { ...data.copy, [key]: value } })} />)}
       </div>
     </div>}
 
