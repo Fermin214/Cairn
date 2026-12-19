@@ -8,14 +8,14 @@ import { useData, useStudio } from '../context.ts';
 import { Button, Files, Modal } from './ui.tsx';
 
 export const mediaType = (media: Media) => media.kind === 'video' ? '视频' : media.kind === 'gif' ? '动图' : '图片';
-export const imageFiles = 'image/jpeg,image/png,image/webp,image/gif';
+export const imageFiles = 'image/jpeg,image/png,image/webp,image/gif,.avif';
 export const mediaFiles = `${imageFiles},.mp4,.mov,.webm`;
 
 export function MediaThumb({ media, file, alt = '' }: { media?: Media; file?: string; alt?: string }) {
-  if (!media && file) return <span className="media-thumb"><img src={assetUrl(file)} alt={alt} loading="lazy" /></span>;
+  if (!media && file) return <span className="media-thumb"><img src={`${assetUrl(file)}&thumb=1`} alt={alt} loading="lazy" /></span>;
   if (!media) return <span className="media-thumb media-placeholder"><Image size={22} aria-hidden="true" /></span>;
   return <span className="media-thumb">
-    <img src={mediaUrl(media.posterMediaId ?? media.id)} loading="lazy" alt={alt} />
+    <img src={`${mediaUrl(media.id)}?thumb=1`} loading="lazy" alt={alt} />
     {media.kind === 'video' && <span className="clip-indicator" aria-label="视频"><Film size={16} /></span>}
   </span>;
 }
@@ -25,7 +25,8 @@ export const useMedia = () => useData<MediaListEntry[]>('/entities/media');
 export function MediaMonthGrid({ entries, render, picker }: {
   entries: MediaListEntry[]; render(entry: MediaListEntry): ReactNode; picker?: boolean;
 }) {
-  const sorted = entries.toSorted((a, b) => b.updatedAt - a.updatedAt);
+  const [limit, setLimit] = useState(80);
+  const sorted = entries.toSorted((a, b) => b.updatedAt - a.updatedAt).slice(0, limit);
   const months = new Map<string, MediaListEntry[]>();
   for (const entry of sorted) {
     const date = new Date(entry.updatedAt);
@@ -37,7 +38,7 @@ export function MediaMonthGrid({ entries, render, picker }: {
   return <div className={picker ? 'picker-months' : undefined}>{[...months].map(([month, items]) => <section className="media-month" key={month}>
     <h2 className="meta">{month}</h2>
     <div className={picker ? 'picker-grid' : 'media-grid'}>{items.map(render)}</div>
-  </section>)}</div>;
+  </section>)}{entries.length > limit && <Button onClick={() => setLimit(limit + 80)}>加载更多</Button>}</div>;
 }
 
 export function MediaPickerModal({ close, select, imagesOnly = false, multiple = false, trackUpload, videosOnly = false, noteLimit, filterFiles }: {

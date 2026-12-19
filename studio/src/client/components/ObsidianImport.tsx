@@ -303,7 +303,7 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
     Object.fromEntries(scan.rows.map(row => [row.id, row.slug])));
   const [manualSlugIds, setManualSlugIds] = useState<Set<string>>(() => new Set());
   const [acceptSuggestions, setAcceptSuggestions] = useState(false);
-  const [draft, setDraft] = useState(false);
+  const [draft, setDraft] = useState(true);
   const [previewThumb, setPreviewThumb] = useState<{ src: string; name: string; path: string; reference: number; editable: boolean }>();
   const attachmentDirectory = useRef<HTMLInputElement>(null);
   const attachmentFile = useRef<HTMLInputElement>(null);

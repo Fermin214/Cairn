@@ -13,5 +13,5 @@
 | 项目 | 构成 |
 | --- | --- |
 | 内容与构建 | [Astro 7](https://astro.build/) 静态生成 · 纯文本 Markdown 双语真源 |
-| 代码与相册 | [Expressive Code](https://expressive-code.com/) · [PhotoSwipe](https://photoswipe.com/) 暗房灯箱 · FFmpeg 1080p 视频 |
+| 代码与相册 | [Shiki](https://shiki.style/) · [PhotoSwipe](https://photoswipe.com/) 暗房灯箱 · FFmpeg 1080p 视频 |
 | 互动与字体 | [Artalk](https://artalk.js.org/) 自托管评论与留言板 · Newsreader / Noto Serif SC / JetBrains Mono |

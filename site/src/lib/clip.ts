@@ -1,16 +1,21 @@
 import { clipTime } from './i18n.ts';
 
-export function connectClip(element: HTMLElement) {
+export function connectClip(element: HTMLElement, inline?: HTMLVideoElement | null) {
   const video = element.querySelector('video')!;
   const button = element.querySelector<HTMLButtonElement>('.clip-play-btn')!;
   const start = element.querySelector<HTMLButtonElement>('.clip-start')!;
   const mute = element.querySelector<HTMLButtonElement>('.clip-mute-btn')!;
   const range = element.querySelector<HTMLInputElement>('.clip-range')!;
+  const volume = element.querySelector<HTMLInputElement>('.clip-volume-range')!;
   const time = element.querySelector('.clip-time')!;
   const coarse = matchMedia('(pointer: coarse)');
   let timer: ReturnType<typeof setTimeout>;
+  let lastVolume = Number(inline?.dataset.lastVolume) || 0.8;
+  let adjusting = false;
+  video.volume = inline?.volume ?? lastVolume;
+  if (inline) video.muted = inline.muted;
   const hide = () => {
-    if (!video.paused && !element.querySelector(':focus-visible')) element.removeAttribute('data-controls-visible');
+    if (!video.paused && !adjusting && !element.querySelector(':focus-visible, .clip-volume:hover')) element.removeAttribute('data-controls-visible');
   };
   const show = () => {
     element.setAttribute('data-controls-visible', '');
@@ -32,13 +37,30 @@ export function connectClip(element: HTMLElement) {
     show();
   };
   const syncMute = () => {
+    if (video.volume > 0) lastVolume = video.volume;
+    video.dataset.lastVolume = String(lastVolume);
+    if (!video.volume) video.muted = true;
+    volume.value = String(video.muted ? 0 : video.volume);
+    volume.style.setProperty('--clip-progress', `${Number(volume.value) * 100}%`);
     element.toggleAttribute('data-muted', video.muted);
     mute.setAttribute('aria-label', video.muted ? mute.dataset.unmute! : mute.dataset.mute!);
   };
   const toggle = () => { if (video.paused) void video.play().catch(syncButton); else video.pause(); };
   button.addEventListener('click', toggle);
   start.addEventListener('click', toggle);
-  mute.addEventListener('click', () => { video.muted = !video.muted; show(); });
+  mute.addEventListener('click', () => {
+    if (video.muted && !video.volume) video.volume = lastVolume;
+    video.muted = !video.muted;
+    show();
+  });
+  volume.addEventListener('input', () => {
+    video.volume = volume.valueAsNumber;
+    video.muted = !video.volume;
+    show();
+  });
+  volume.addEventListener('pointerdown', () => { adjusting = true; show(); });
+  volume.addEventListener('lostpointercapture', () => { adjusting = false; show(); });
+  volume.addEventListener('pointerup', () => { adjusting = false; show(); });
   video.addEventListener('click', () => {
     if (video.paused || !coarse.matches) toggle();
     else if (element.hasAttribute('data-controls-visible')) hide();

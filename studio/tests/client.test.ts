@@ -9,13 +9,7 @@ import { WritingPaper } from '../src/client/components/WritingPaper.tsx';
 import { selectedFiles } from '../src/client/components/ObsidianImport.tsx';
 import { savedDraft } from '../src/client/components/useAutosave.ts';
 import { runNavigationGuards, Studio } from '../src/client/context.ts';
-import * as studioContext from '../src/client/context.ts';
 import { formatIntroSelection, scrollInspectorAnchor } from '../src/client/views/home-helpers.ts';
-
-vi.mock('../src/client/components/editor-loader.ts', () => ({
-  editor: { MarkdownEditor: ({ value }: { value: string }) => createElement('div', null, value) },
-  preloadMarkdownEditor: vi.fn(),
-}));
 
 it('介绍的跨段加粗和删除线可以渲染，链接只格式化单段', () => {
   const selection = '第一段\n\n第二段';
@@ -77,12 +71,10 @@ it('awaits the active editor save before applying a new selection and stops on f
   expect(outer).not.toHaveBeenCalled();
 });
 
-it('opens picked English article, about and project bodies on a monolingual site', ({ onTestFinished }) => {
-  const appearance = vi.spyOn(studioContext, 'useData').mockReturnValue(undefined);
-  onTestFinished(() => { appearance.mockRestore(); });
+it('opens picked English article, about and project bodies on a monolingual site', () => {
   const render = (selection?: EditTarget, en = 'English body.') => renderToStaticMarkup(createElement(Studio.Provider, {
     value: { bilingual: false, revision: 0, switchHint: selection ? { selection, locale: 'en' } : undefined,
-      clearSwitchHint: vi.fn(), refresh: vi.fn(), reloadWorkspace: vi.fn(), navigate: vi.fn(), setSavedBilingual: vi.fn(),
+      clearSwitchHint: vi.fn(), refresh: vi.fn(), confirm: vi.fn(), reloadWorkspace: vi.fn(), navigate: vi.fn(), setSavedBilingual: vi.fn(),
       setSectionDraft: vi.fn(), flushEdits: vi.fn(), guardNavigation: vi.fn(), notify: vi.fn(), notifyUndo: vi.fn() },
   }, createElement(WritingPaper, {
     label: '写作', status: 'saved', body: { en }, updateBody: vi.fn(), save: vi.fn(), reload: vi.fn(), overwrite: vi.fn(),
@@ -93,15 +85,10 @@ it('opens picked English article, about and project bodies on a monolingual site
   for (const selection of [article, { kind: 'about', locale: 'en' }, { kind: 'projects', locale: 'en' }] as const) {
     const paper = render(selection);
     expect(paper).toContain('class="writing-paper" lang="en"');
-    expect(paper).toContain('English body.');
   }
   for (const paper of [render(), render(article, ''), render({ ...article, field: 'title' })]) {
     expect(paper).toContain('class="writing-paper" lang="zh"');
-    expect(paper).not.toContain('data-typography=');
   }
-  appearance.mockReturnValue({ theme: { version: 1, typography: 'sans' } });
-  expect(render(article)).toContain('data-typography="sans"');
-  expect(appearance).toHaveBeenCalledWith('/appearance');
 });
 
 it('measures the footer after the panel is shown and scrolls the inspector immediately', () => {

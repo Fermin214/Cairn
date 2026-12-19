@@ -6,12 +6,18 @@ import { parsePublicRoute } from '@cairn/shared/routes';
 import { href } from './i18n.ts';
 
 export type Page = { route: string; view: string; locale: Locale; path: string;
-  post?: SiteContent['articles'][number]; album?: SiteContent['gallery'][number] };
+  post?: SiteContent['articles'][number]; album?: SiteContent['gallery'][number]; notesPage?: number };
+
+export const notesPageSize = 30;
+export const notesRoute = (page: number) => page === 1 ? 'notes' : `notes/page/${page}`;
 
 function* pageRoutes(content: SiteContent): Generator<Omit<Page, 'locale' | 'path'>> {
   yield { route: '', view: 'home' };
   for (const { key: id } of Object.values(SECTIONS)) {
     if (content.sections[id]) yield { route: id, view: id };
+  }
+  if (content.sections.notes) for (let page = 2; page <= Math.ceil(content.notes.length / notesPageSize); page++) {
+    yield { route: notesRoute(page), view: 'notes', notesPage: page };
   }
   if (content.sections.gallery) yield { route: 'gallery/all', view: 'stream' };
   for (const post of content.articles) yield { route: `writing/${post.slug}`, view: 'reading', post };

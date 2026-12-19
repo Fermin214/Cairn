@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { adjustThemeContrast, defaultColors, safeThemeCss, themeCss, themeKeys, themeSchema, validateTheme } from '@cairn/shared/theme';
 import type { StudioToCanvasMessage } from '@cairn/shared/frame-messages';
 import type { ColorMode, Theme } from '@cairn/shared/theme';
@@ -13,7 +13,7 @@ type Appearance = { theme: Theme; css: string };
 
 const colorLabels: Record<ColorKey, string> = {
   bg: '背景',
-  surface: '纸面',
+  surface: '辅助底色',
   ink: '主文字（标题）',
   'ink-secondary': '正文墨色',
   'ink-muted': '摘要墨色',
@@ -65,6 +65,7 @@ function Editor({
   ensureHeroSaved,
   onPreview,
   onStatusChange,
+  canvasReady,
 }: {
   initial: Appearance;
   mode: ColorMode;
@@ -72,8 +73,9 @@ function Editor({
   hasHero: boolean;
   onJumpToHero?(): void;
   ensureHeroSaved?(): Promise<boolean>;
-  onPreview?(css: string): void;
+  onPreview?(css: string, density: NonNullable<Theme['density']>): void;
   onStatusChange?(status: SaveStatus): void;
+  canvasReady: number;
 }) {
   const { refresh } = useStudio();
   const [value, setValue] = useState<Appearance>({ theme: initial.theme, css: initial.css });
@@ -106,7 +108,7 @@ function Editor({
         return leaving;
       }
       const patch: Record<string, unknown> = {};
-      for (const key of ['colors', 'typography', 'density', 'customCss'] as const) {
+      for (const key of ['colors', 'density', 'customCss'] as const) {
         if (JSON.stringify(snapshot.theme[key]) !== JSON.stringify(saved.current.theme[key])) {
           patch[key] = snapshot.theme[key] ?? null;
         }
@@ -132,21 +134,27 @@ function Editor({
         setStatus('error');
         return false;
       });
-    }, leaving);
+    });
   }
 
   useNavigationGuard(leaving => flush(leaving));
 
+  const syncAppearance = useEffectEvent((next: Appearance) => {
+    const css = buildPreviewCss(next);
+    if (css !== undefined) onPreview?.(css, next.theme.density ?? 'comfortable');
+  });
+  useEffect(() => {
+    if (canvasReady && !isSameAppearance(latest.current, saved.current)) syncAppearance(latest.current);
+  }, [canvasReady]);
   useEffect(() => subscribeWorkspace(event => {
-    if (event.kind !== 'theme' || event.source === 'studio') return;
+    if (event.kind !== 'theme') return;
     if (autosave.pending() || autosave.isComposing() || !isSameAppearance(latest.current, saved.current)) return;
     void api<Appearance>('/appearance').then(next => {
       if (!isSameAppearance(latest.current, saved.current)) return;
       const fresh = { theme: next.theme, css: next.css };
       saved.current = fresh;
       setValue(fresh);
-      const css = buildPreviewCss(fresh);
-      if (css !== undefined) onPreview?.(css);
+      syncAppearance(fresh);
     }).catch(() => {});
   }), []);
 
@@ -164,7 +172,7 @@ function Editor({
     setValidationError(issue);
     setStatus(issue ? 'error' : 'pending');
     const css = buildPreviewCss(next);
-    if (css !== undefined) onPreview?.(css);
+    if (css !== undefined) onPreview?.(css, next.theme.density ?? 'comfortable');
   }
 
   function previewColorDrag(colorMode: ColorMode, key: ColorKey, color: string) {
@@ -186,7 +194,7 @@ function Editor({
     setValidationError(issue);
     setStatus(issue ? 'error' : 'pending');
     const css = buildPreviewCss(next);
-    if (css !== undefined) onPreview?.(css);
+    if (css !== undefined) onPreview?.(css, next.theme.density ?? 'comfortable');
   }
 
   function commitColorGesture() {
@@ -226,7 +234,7 @@ function Editor({
         },
       };
       const css = buildPreviewCss(previewNext);
-      if (css !== undefined) onPreview?.(css);
+      if (css !== undefined) onPreview?.(css, previewNext.theme.density ?? 'comfortable');
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -248,7 +256,7 @@ function Editor({
   function cancelSampled() {
     setSampled(undefined);
     const css = buildPreviewCss(value);
-    if (css !== undefined) onPreview?.(css);
+    if (css !== undefined) onPreview?.(css, value.theme.density ?? 'comfortable');
   }
 
   function handleUndo() {
@@ -285,7 +293,6 @@ function Editor({
   const currentModeIssues = contrastIssues.filter(issue => issue.mode === mode);
   const currentColor = (key: ColorKey) => value.theme.colors?.[mode]?.[key] ?? defaultColors[mode][key];
   const isDefaultAppearance = !value.theme.colors?.light && !value.theme.colors?.dark
-    && (!value.theme.typography || value.theme.typography === 'paper')
     && (!value.theme.density || value.theme.density === 'comfortable');
 
   return <section className="paper-section form-stack appearance-panel" aria-label="外观"
@@ -366,13 +373,6 @@ function Editor({
 
     <div className="appearance-group form-stack">
       <div className="split">
-        <span className="field-label">字体风格</span>
-        <div className="segmented" role="group" aria-label="字体风格">
-          <button type="button" aria-pressed={(value.theme.typography ?? 'paper') === 'paper'} onClick={() => updateTheme({ typography: 'paper' })}>宋体</button>
-          <button type="button" aria-pressed={value.theme.typography === 'sans'} onClick={() => updateTheme({ typography: 'sans' })}>黑体</button>
-        </div>
-      </div>
-      <div className="split">
         <span className="field-label">疏密</span>
         <div className="segmented" role="group" aria-label="疏密">
           <button type="button" aria-pressed={(value.theme.density ?? 'comfortable') === 'comfortable'} onClick={() => updateTheme({ density: 'comfortable' })}>舒展</button>
@@ -425,6 +425,7 @@ export function HomeAppearancePanel({
   ensureHeroSaved,
   postToCanvas,
   onStatusChange,
+  canvasReady,
 }: {
   hidden: boolean;
   mode?: ColorMode;
@@ -434,6 +435,7 @@ export function HomeAppearancePanel({
   ensureHeroSaved?(): Promise<boolean>;
   postToCanvas(message: StudioToCanvasMessage): void;
   onStatusChange?(status: SaveStatus): void;
+  canvasReady: number;
 }) {
   const value = useData<Appearance>('/appearance');
   return <div hidden={hidden}>{value && (
@@ -444,8 +446,9 @@ export function HomeAppearancePanel({
       hasHero={hasHero}
       onJumpToHero={onJumpToHero}
       ensureHeroSaved={ensureHeroSaved}
-      onPreview={css => postToCanvas({ type: 'cairn:appearance', css })}
+      onPreview={(css, density) => postToCanvas({ type: 'cairn:appearance', css, density })}
       onStatusChange={onStatusChange}
+      canvasReady={canvasReady}
     />
   )}</div>;
 }

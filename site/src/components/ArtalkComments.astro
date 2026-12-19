@@ -35,8 +35,10 @@ const config = {
     </div>
     <div class="artalk-auth-quick" hidden><span>{translated(locale, '或登录', 'Or sign in')}</span></div>
   </div>
+  <p class="artalk-offline artalk-auth-notice" role="status" hidden>{translated(locale,
+    '此邮箱已关联其他账号，请使用原登录方式。', 'This email is linked to another account. Use your original sign-in method.')}</p>
   <div id="artalk-comments" hidden></div>
-  <p class="artalk-offline" role="status" hidden>{site.email ? <>{t.artalkOfflineMsg}{locale === 'en' && ' '}
+  <p class="artalk-offline" data-artalk-offline role="status" hidden>{site.email ? <>{t.artalkOfflineMsg}{locale === 'en' && ' '}
     <a class="artalk-offline-link ink-link" href={`mailto:${site.email}`}>{t.artalkOfflineLink}</a></>
     : translated(locale, '评论暂时不可用', 'Comments are temporarily unavailable.')}</p>
   <script>
@@ -51,7 +53,7 @@ const config = {
     const config = JSON.parse(section.dataset.config!);
     const presets: string[] = JSON.parse(section.dataset.avatars!);
     const mount = section.querySelector<HTMLElement>('#artalk-comments')!;
-    const offline = section.querySelector<HTMLElement>('.artalk-offline')!;
+    const offline = section.querySelector<HTMLElement>('[data-artalk-offline]')!;
     const count = section.querySelector<HTMLElement>('#artalk-count')!;
     let total = 0;
     let loaded = false;
@@ -133,6 +135,7 @@ const config = {
           });
 
           const quick = section.querySelector<HTMLElement>('.artalk-auth-quick')!;
+          const notice = section.querySelector<HTMLElement>('.artalk-auth-notice')!;
           fetch(`${config.server}/api/v2/conf/auth/providers`)
             .then(response => response.ok ? response.json() : undefined)
             .then(data => {
@@ -153,6 +156,7 @@ const config = {
                 }
                 header.style.display = loggedIn ? 'none' : '';
                 submit.textContent = config.sendBtn;
+                // Artalk 2.10.1 / Auth 0.0.3 installs a submit gate and does not restore guest inputs on logout.
                 if (!loggedIn && ctx.getConf().beforeSubmit) ctx.updateConf({ beforeSubmit: undefined });
                 quick.hidden = loggedIn;
               };
@@ -178,8 +182,9 @@ const config = {
                 } else button.textContent = provider.label;
                 button.addEventListener('click', () => {
                   closeLogin?.();
-                  closeLogin = openCommentOAuth(config.server, provider, auth.callback_origin, token => {
-                    void completeCommentOAuth(ctx, token);
+                  notice.hidden = true;
+                  closeLogin = openCommentOAuth(config.server, provider, auth.callback_origin, async token => {
+                    notice.hidden = !await completeCommentOAuth(ctx, token);
                   });
                 });
                 quick.append(button);
@@ -188,6 +193,7 @@ const config = {
               comments.on('unmounted', () => {
                 closeLogin?.();
                 quick.hidden = true;
+                notice.hidden = true;
               });
               syncAuth();
             }).catch(() => {});

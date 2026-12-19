@@ -2,6 +2,7 @@ import { existsSync, statSync } from 'node:fs';
 import { visit } from 'unist-util-visit';
 import { artalkBaseUrl, artalkEnabled, collections, parseMarkdown, umamiEnabled, writingPages } from '@cairn/shared';
 import type { Collection } from '@cairn/shared';
+import { markdownGameReferences } from '@cairn/shared/markdown';
 import { parsePublicRoute } from '@cairn/shared/routes';
 import type { Entry, Overview, PendingChange } from '../contracts.ts';
 import { hash } from './fs-utils.ts';
@@ -37,6 +38,15 @@ export function linkedWorks(store: ContentStore, entry: Entry) {
       for (const { key, data } of store.list('games')) if (data.postId === entry.data.id) uses.push(`游戏 ${key}`);
     }
   }
+  if (entry.kind === 'games') {
+    for (const item of [...store.list('articles'), ...store.list('gallery'), store.get('about', 'index'), store.get('projects', 'index'), ...store.list('notes')]) {
+      if (!item) continue;
+      const body = item.kind === 'notes' ? item.data.text : item.body;
+      if (Object.values(body ?? {}).some(text => markdownGameReferences(markdownBody(text)).some(game => game.gameId === entry.data.id))) {
+        uses.push(`${item.kind}/${item.key}`);
+      }
+    }
+  }
   if (entry.kind === 'articles' || entry.kind === 'gallery') {
     const site = store.site();
     const base = new URL(site.url || 'http://cairn.local');
@@ -47,9 +57,9 @@ export function linkedWorks(store: ContentStore, entry: Entry) {
       return routeEntry?.kind === entry.kind && routeEntry.slug === entry.data.slug;
     };
     for (const link of [...site.social, ...site.footer]) if (linksTo(link.url)) uses.push('首页外链');
-    for (const item of [...store.list('articles'), ...store.list('gallery'), store.get('about', 'index'), store.get('projects', 'index')]) {
+    for (const item of [...store.list('articles'), ...store.list('gallery'), store.get('about', 'index'), store.get('projects', 'index'), ...store.list('notes')]) {
       if (!item || (item.kind === entry.kind && item.key === entry.key)) continue;
-      if (Object.values(item.body ?? {}).some(body => {
+      if (Object.values((item.kind === 'notes' ? item.data.text : item.body) ?? {}).some(body => {
         let found = false;
         visit(parseMarkdown(body), ['link', 'definition'], node => { if ((node.type === 'link' || node.type === 'definition') && linksTo(node.url)) found = true; });
         return found;
@@ -91,7 +101,7 @@ export function overview(store: ContentStore, id: string, example: boolean, ffmp
       bilingual: true, counts: { articles: 0, gallery: 0, games: 0, notes: 0, media: 0 },
       words: 0, missingEnglish: 0, months: [], issues: [], pending: [], recent: [],
       mediaSummary: { total: 0, r2Published: 0, r2Pending: 0, local: 0 },
-      services: { umamiMode: 'disabled' },
+      services: {},
       ffmpeg, r2: false, moerise: false, translation: false,
     };
   }
@@ -110,8 +120,8 @@ export function overview(store: ContentStore, id: string, example: boolean, ffmp
     const pending: PendingChange[] = plan?.last ? changes.map(change => {
       const [kind, key] = change.key.split('/');
       const parsed = kinds.safeParse(kind);
-      return { kind: parsed.data ?? 'file', key: parsed.success ? key : change.key,
-        label: change.label, deleted: change.action === 'remove' };
+      return { kind: kind === 'assets' ? 'media' : parsed.data ?? 'file', key: parsed.success ? key : change.key,
+        label: change.label, deleted: change.action === 'remove', thumbnail: change.thumbnail };
     }) : [];
     let config: ReturnType<typeof readSettings> = {};
     try { config = readSettings(store.root); } catch (error) { issues.push(validationMessage(error, store.root) ?? (error as Error).message); }
@@ -135,7 +145,7 @@ export function overview(store: ContentStore, id: string, example: boolean, ffmp
     for (const entry of [...entries, aboutEntry, projectsEntry, nowEntry]) {
       if (!entry || entry.kind === 'media' || !entry.saved || (entry.kind === 'now' && !entry.data.length) ||
         ((entry.kind === 'about' || entry.kind === 'projects') && !Object.values(entry.body ?? {}).some(body => markdownBody(body).trim()))) continue;
-      const { kind, key, label } = describeChange(entry);
+      const { kind, key, label } = describeChange(entry, store);
       const files = store.files(kind, key);
       if (kind === 'now') files.push('site.json');
       const updatedAt = Math.max(...files.map(file => statSync(store.path(file), { throwIfNoEntry: false })?.mtimeMs ?? 0));
@@ -150,7 +160,6 @@ export function overview(store: ContentStore, id: string, example: boolean, ffmp
     const profileReady = !!(
       site && (
         hasLocalizedText(site.greeting)
-        || hasLocalizedText(site.signature)
         || hasLocalizedText(site.description)
         || hasLocalizedText(site.author)
         || !!site.email?.trim()
@@ -176,9 +185,9 @@ export function overview(store: ContentStore, id: string, example: boolean, ffmp
     const services: Overview['services'] = {
       artalkUrl: artalk ? config.dashboards?.artalk ?? artalk : undefined,
       artalkSite: artalk ? site?.artalk?.site ?? site?.name : undefined,
-      umamiMode: umami?.mode ?? 'disabled',
+      umamiMode: umami?.mode,
       umamiUrl: umami ? config.dashboards?.umami ??
-        (umami.mode === 'cloud' ? 'https://cloud.umami.is/' : new URL(umami.scriptUrl).origin) : undefined,
+        (umami.mode === 'cloud' ? 'https://cloud.umami.is/' : new URL(umami.scriptUrl!).origin) : undefined,
       r2Bucket: r2?.bucket,
       r2DashboardUrl: r2 ? config.dashboards?.r2 ??
         `https://dash.cloudflare.com/${encodeURIComponent(r2.accountId)}/r2/default/buckets/${encodeURIComponent(r2.bucket)}` : undefined,

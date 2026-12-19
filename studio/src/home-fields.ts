@@ -16,7 +16,7 @@ export const homeFields = [
   'description.zh',
   'description.en',
   ...copyPaths.flatMap(path => locales.map(locale => `${path}.${locale}` as const)),
-  ...sectionPaths.flatMap(path => [`${path}.nav` as const, `${path}.public` as const]),
+  ...sectionPaths.map(path => `${path}.enabled` as const),
   ...sections.filter(({ movable }) => movable).map(({ key }) => `sections.${key}.navPosition` as const),
   ...sectionLabels.flatMap(path => locales.map(locale => `${path}.${locale}` as const)),
   'avatarMediaId',

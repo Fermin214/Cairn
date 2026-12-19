@@ -1,0 +1,34 @@
+/* Obsidian 导入与 Cloudflare 发布 */
+.obsidian-dialog .import-rows { max-block-size: 48dvh; overflow-wrap: anywhere; }
+.obsidian-dialog .import-row > details { margin-inline-start: 24px; }
+.obsidian-dialog .import-row > .field { max-inline-size: min(100% - 24px, 340px); }
+.obsidian-dialog .check span { min-inline-size: 0; }
+.obsidian-dialog .check input { flex: none; }
+
+.import-tree { list-style: none; padding: 0; margin: 0; }
+.import-tree ul { list-style: none; padding-inline-start: 20px; margin: 0; }
+.import-tree-folder { display: flex; align-items: center; gap: 6px; padding-block: 6px; }
+.import-tree-toggle { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; padding: 2px 4px; color: var(--ink); font-weight: 500; }
+.import-tree-toggle:hover { color: var(--accent); }
+.import-tree-file { padding-block: 5px; }
+.import-slug-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 6px 0 0 24px; }
+.import-slug-input { display: inline-flex; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 2px; font-family: var(--font-mono); font-size: var(--text-ui); }
+.import-slug-input:focus-within { border-bottom-color: var(--accent); }
+.import-slug-input span { color: var(--ink-faint); user-select: none; }
+.import-slug-input input { border: 0; background: transparent; padding: 2px 3px; min-inline-size: 110px; max-inline-size: 220px; font: inherit; color: var(--ink); outline: 0; }
+.import-row-main { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.import-row-main > .check { flex: 1 1 11rem; min-width: 0; }
+.import-row > details { margin-block-start: 5px; }
+.import-row summary { cursor: pointer; color: var(--ink-muted); }
+.import-row details :is(.import-slug-row, .import-thumb-strip, .import-image-issues) { margin-inline-start: 0; }
+.import-thumb-strip { display: flex; align-items: center; gap: 8px; overflow-x: auto; padding: 6px 0 4px; margin-inline-start: 24px; scrollbar-width: thin; }
+.import-thumb-item { position: relative; flex: none; inline-size: 56px; block-size: 42px; border: 1px solid var(--border); border-radius: var(--radius-xs); overflow: hidden; background: var(--surface); padding: 0; cursor: pointer; }
+.import-thumb-item img { inline-size: 100%; block-size: 100%; object-fit: cover; }
+.import-thumb-item:hover { border-color: var(--accent); }
+.import-thumb-preview img { max-block-size: 62dvh; margin-inline: auto; border-radius: var(--radius-sm); }
+.import-image-issues { margin: 6px 0 0 24px; padding: 0; list-style: none; display: grid; gap: 6px; }
+.import-image-issues li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: var(--text-ui); color: var(--ink-secondary); }
+.copyright-controls { display: grid; gap: 10px; }
+.publish-progress { display: grid; gap: 6px; }
+.publish-progress-bar { height: 2.5px; border-radius: 999px; background: var(--ink-ghost); overflow: hidden; }
+.publish-progress-fill { height: 100%; background: var(--accent); transition: width 260ms ease; }

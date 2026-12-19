@@ -3,7 +3,6 @@ import { Trash2 } from 'lucide-react';
 import type { Locale, NowItem, Site } from '@cairn/shared';
 import type { StudioToCanvasMessage } from '@cairn/shared/frame-messages';
 import { socialIcons, socialIconPaths } from '@cairn/shared/icons';
-import { introDescription } from '@cairn/shared/text';
 import type { Entry } from '../../contracts.ts';
 import { useEntries, useStudio } from '../context.ts';
 import { CoverFrame } from '../components/CoverFrame.tsx';
@@ -40,7 +39,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
   const [focalDraft, setFocalDraft] = useState<Partial<Record<'light' | 'dark', { x: number; y: number }>>>({});
   const descriptionId = useId();
   const descriptionInput = useRef<HTMLTextAreaElement>(null);
-  const descriptions = introDescription(data);
+  const descriptions = data.description;
   const formatButtons = [
     ['B', '加粗', '**', '**', '文字'],
     ['S', '删除线', '~~', '~~', '文字'],
@@ -48,8 +47,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
   ] as const;
   const updateDescription = (text: string) => {
     setShowEmptyCard(true);
-    update({ description: { ...descriptions, [locale]: text }, signature: undefined });
-    postToCanvas({ type: 'cairn:sync-copy', values: { description: text } });
+    update({ description: { ...descriptions, [locale]: text } });
   };
 
   const hero = data.hero ?? {};
@@ -92,7 +90,6 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
       <div data-anchor="greeting"><Localized label="开场" value={data.greeting} onChange={greeting => {
         setShowEmptyCard(true);
         update({ greeting });
-        postToCanvas({ type: 'cairn:sync-copy', values: { greeting: greeting[locale] ?? '' } });
       }} /></div>
       <div className="field" data-anchor="description">
         <div className="split">
@@ -274,10 +271,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
 
     <div className="inspector-divider form-stack">
       <h3>页脚</h3>
-      <div data-anchor="author"><Localized label="页脚署名" placeholder={data.name} value={data.author} onChange={author => {
-        update({ author });
-        postToCanvas({ type: 'cairn:sync-copy', values: { author: author[locale] ?? '' } });
-      }} /></div>
+      <div data-anchor="author"><Localized label="页脚署名" placeholder={data.name} value={data.author} onChange={author => update({ author })} /></div>
       <div className="copyright-controls" data-anchor="copyright">
         <span className="field-label">页脚年份</span>
         <div className="segmented align-start" role="group" aria-label="页脚年份">

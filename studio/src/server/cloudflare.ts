@@ -2,7 +2,6 @@ import { execFile } from 'node:child_process';
 import { openAsBlob, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, extname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { repositoryRoot } from '@cairn/shared/node';
 import { createBLAKE3 } from 'hash-wasm';
 import { lookup } from 'mrmime';
@@ -13,7 +12,6 @@ import { accountIdSchema, workerSchema } from './operation-inputs.ts';
 const require = createRequire(import.meta.url);
 const cfRoot = dirname(require.resolve('cf/package.json'));
 export const cfEntrypoint = join(cfRoot, 'bin', 'cf');
-export const cfOAuthModule = pathToFileURL(join(cfRoot, 'dist', 'oauth-C_B_KG1W.mjs')).href;
 const cfProfile = 'cairn';
 const cfScopes = ['account:read', 'workers_scripts:write'];
 const subdomainHelp = '这个 Cloudflare 账号还没有开通 workers.dev。到 Cloudflare 控制台的「Compute → Workers & Pages」设置子域名，再回来重试。';
@@ -102,14 +100,14 @@ function oauthToken() {
 }
 
 async function readOAuthToken() {
-  const oauth = await import(cfOAuthModule) as {
-    _: (profile: string) => void;
-    p: () => { oauth_token?: string } | undefined;
-    c: () => Promise<string | undefined>;
-  };
-  oauth._(cfProfile);
-  if (!oauth.p()?.oauth_token) throw new StudioError(401, '尚未连接 Cloudflare');
-  const token = await oauth.c();
+  const { createCfAuth } = await import('@cloudflare/workers-auth/cf');
+  const quiet = () => {};
+  const unavailable = async () => { throw new StudioError(401, '请在工作台中连接 Cloudflare'); };
+  const oauth = createCfAuth({ logger: { debug: quiet, log: quiet, info: quiet, warn: quiet, error: quiet },
+    userAgent: 'Cairn', prompt: unavailable, select: unavailable, isNoDefaultValueProvidedError: () => false });
+  oauth.setProfile(cfProfile);
+  if (!oauth.readAuthCredentials()?.oauth_token) throw new StudioError(401, '尚未连接 Cloudflare');
+  const token = await oauth.getOAuthTokenFromLocalState();
   if (!token) throw new StudioError(401, 'Cloudflare 登录已失效，请重新连接。');
   return token;
 }
@@ -174,7 +172,7 @@ export class CloudflareClient {
       : { version: 'split', deploymentId: deployment.id };
   }
 
-  async deployStaticAssets(accountId: string, worker: string, files: ReadonlyMap<string, string>, beforeDeploy: () => Promise<boolean>) {
+  async deployStaticAssets(accountId: string, worker: string, files: ReadonlyMap<string, string>, beforeDeploy: () => Promise<void>) {
     const script = scriptPath(accountId, worker);
     const hasher = await createBLAKE3();
     const manifest: Record<string, { hash: string; size: number }> = {};
@@ -220,10 +218,13 @@ export class CloudflareClient {
     metadata.set('metadata', JSON.stringify({ compatibility_date: '2026-12-10', assets: { jwt, config: {
       html_handling: 'force-trailing-slash', not_found_handling: '404-page', _redirects: redirects && readFileSync(redirects, 'utf8'),
     } } }));
-    const first = await beforeDeploy();
+    await beforeDeploy();
     const deployed = await this.request<{ deployment_id: string }>(script, { init: { method: 'PUT', body: metadata }, retry: false });
-    if (first) await this.request(`${script}/subdomain`, { init: { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: true, previews_enabled: false }) } });
     return versionId(deployed.deployment_id);
+  }
+
+  async enableWorkersDev(accountId: string, worker: string, created = false) {
+    await this.request(`${scriptPath(accountId, worker)}/subdomain`, { retry: false, init: { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true, ...(created && { previews_enabled: false }) }) } });
   }
 }

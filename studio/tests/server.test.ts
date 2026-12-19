@@ -1,11 +1,12 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { get as httpGet } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { parseEnv, promisify } from 'node:util';
 import { DeleteObjectCommand, HeadBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { exampleContentDirectory, loadAllContent, loadContent, repositoryRoot } from '@cairn/shared/node';
-import { artalkEnabled, bundleMediaPath, markdownMedia, parseMarkdownFile, sectionVisibility, umamiEnabled, writeBundleFile, splitMarkdown, missingMarkdownImages, noteMedia, noteSchema } from '@cairn/shared';
+import { artalkEnabled, bundleMediaPath, markdownMedia, parseMarkdownFile, sectionVisibility, umamiEnabled, writeBundleFile, splitMarkdown, missingMarkdownImages, noteSchema } from '@cairn/shared';
 import exifr from 'exifr';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -65,23 +66,41 @@ function draftArticle(id: string, body: string) {
 }
 
 describe('本机 API 与内容文件', () => {
-  it('动态保存兼容旧配图、统一媒体字段并扫描正文引用', () => {
+  it('回收站保留视频和封面引用，拒绝覆盖同名条目，清空后解除保护', async () => {
+    const core = new CairnCore(directory, { ffmpeg: false });
+    const poster = (await library.prepareImage(await png()))().data;
+    store.writeAsset('trashed.mp4', Buffer.from('video'));
+    store.writeJson('media/trashed-video.json', { id: 'trashed-video', kind: 'video', file: 'trashed.mp4', width: 32, height: 20, duration: 1, posterMediaId: poster.id });
+    const data = { id: 'trashed-note', date: '2026-12-10', status: 'draft', text: {}, images: [{ mediaId: 'trashed-video', title: {} }] };
+    store.save('notes', data.id, { data });
+    await core.delete('notes', data.id);
+    const [trashed] = core.trash();
+    expect(trashed.mediaIds).toEqual(expect.arrayContaining(['trashed-video', poster.id]));
+    expect(core.referencedMedia()).toEqual(expect.arrayContaining(['trashed-video', poster.id]));
+    store.save('notes', data.id, { data: { ...data, text: { zh: '同名新稿' }, images: [] } });
+    await expect(core.restoreTrash(trashed.id)).rejects.toMatchObject({ statusCode: 409 });
+    store.removeFile(`notes/${data.id}.json`);
+    await expect(core.restoreTrash(trashed.id)).resolves.toMatchObject({ data: { images: data.images } });
+    await core.delete('notes', data.id);
+    await core.clearTrash();
+    expect(await core.removeLocalMedia(['trashed-video'])).toEqual({ removed: ['trashed-video', poster.id], kept: [] });
+  });
+  it('动态保存统一媒体字段并扫描正文引用', () => {
     const data = { id: 'rich-note', date: '2026-12-10', text: {}, status: 'published' as const };
     const old = { mediaId: 'alley', title: {} };
     const next = { mediaId: 'pine', title: {} };
     store.writeJson('media/pine.json', { id: 'pine', file: 'pine.png', kind: 'image', width: 32, height: 20 });
     store.writeJson('media/clip.json', { id: 'clip', file: 'clip.mp4', kind: 'video', width: 32, height: 20, posterMediaId: 'pine', duration: 1 });
-    expect(noteMedia(noteSchema.parse({ ...data, image: old }))).toEqual([old]);
-    expect(noteMedia(noteSchema.parse({ ...data, image: old, images: [next] }))).toEqual([next]);
+    expect(noteSchema.parse(data).images).toEqual([]);
+    expect(noteSchema.parse({ ...data, images: [next] }).images).toEqual([next]);
     expect(noteSchema.safeParse({ ...data, images: Array(10).fill(old) }).success).toBe(false);
     expect(noteSchema.safeParse({ ...data, images: Array(9).fill(old) }).success).toBe(true);
-    expect(store.save('notes', data.id, { data: { ...data, image: old } }).data).toEqual({ ...data, images: [old] });
-    store.writeJson(`notes/${data.id}.json`, { ...data, image: old, images: [next] });
+    expect(store.save('notes', data.id, { data: { ...data, images: [old] } }).data).toEqual({ ...data, images: [old] });
+    store.writeJson(`notes/${data.id}.json`, { ...data, images: [next] });
     expect(store.references().get(`notes/${data.id}.json`)).toEqual(new Set(['pine']));
-    const saved = store.save('notes', data.id, { data: { ...data, image: old, images: [next], text: { zh: '---\n今天想看一会书。\n---\n\n![照片](../assets/alley.jpg)' } } });
-    expect(saved.data.image).toBeUndefined();
+    store.save('notes', data.id, { data: { ...data, images: [next], text: { zh: '---\n今天想看一会书。\n---\n\n![照片](../assets/alley.jpg)' } } });
     expect(store.references().get(`notes/${data.id}.json`)).toEqual(new Set(['pine', 'alley']));
-    expect(store.save('notes', data.id, { data: { ...data, image: old, images: [] } }).data.images).toEqual([]);
+    expect(store.save('notes', data.id, { data: { ...data, images: [] } }).data.images).toEqual([]);
     const clip = { mediaId: 'clip', title: {} };
     expect(() => store.save('notes', data.id, { data: { ...data, images: [old, clip] } })).toThrow('动态仅支持 1–9 张图片，或 1 段视频');
     expect(() => store.save('notes', data.id, { data: { ...data, images: [clip, clip] } })).toThrow('动态仅支持 1–9 张图片，或 1 段视频');
@@ -98,15 +117,37 @@ describe('本机 API 与内容文件', () => {
     expect(store.previewContent().assetPaths.has('preview-only.jpg')).toBe(false);
   });
 
+  it('草稿自动保存只刷新该草稿的预览和概览，转公开后更新基础快照', async () => {
+    const article = draftArticle('preview-article', '旧正文');
+    const core = new CairnCore(directory, { ffmpeg: false });
+    core.store.cached = true;
+    const draft = { kind: 'articles', slug: article.key } as const;
+    const base = core.store.previewContent();
+    const published = core.store.publicContent();
+    const first = core.store.draftContent(draft);
+    const before = core.overview();
+    expect(first.draftArticle?.body.zh).toBe('旧正文');
+    const saved = await core.save(article.kind, article.key, { data: article.data, body: { zh: '更新了草稿正文' } });
+    expect(core.store.previewContent()).toBe(base);
+    expect(core.store.publicContent()).toBe(published);
+    expect(core.store.draftContent(draft).draftArticle?.body.zh).toBe('更新了草稿正文');
+    expect(core.overview().words).toBeGreaterThan(before.words);
+    await core.save(article.kind, article.key, { data: { ...saved.data, status: 'published' } });
+    expect(core.store.previewContent()).not.toBe(base);
+    expect(core.store.publicContent().articles.find(item => item.id === article.key)?.body.zh).toBe('更新了草稿正文');
+    expect(core.store.draftContent(draft).draftArticle).toBeUndefined();
+  });
+
   it('外部修改站点文件后刷新概览缓存并推送 SSE', async () => {
     const app = await createApp({ directory, ffmpeg: false });
     const controller = new AbortController();
     const list = vi.spyOn(ContentStore.prototype, 'list');
     try {
       const address = await app.listen({ host: '127.0.0.1', port: 0 });
+      const before: Overview = await fetch(`${address}/api/overview?window=writer`).then(response => response.json());
       expect(list).toHaveBeenCalled();
       list.mockClear();
-      const before: Overview = await fetch(`${address}/api/overview`).then(response => response.json());
+      await fetch(`${address}/api/overview`).then(response => response.json());
       expect(list).not.toHaveBeenCalled();
       const site = () => fetch(`${address}/api/entities/site/index`).then(response => response.json());
       expect(await site()).toMatchObject({ data: { name: before.siteName } });
@@ -115,6 +156,14 @@ describe('本机 API 与内容文件', () => {
       });
       const reader = events.body!.pipeThrough(new TextDecoderStream()).getReader();
       await reader.read();
+      const note = store.list('notes')[0];
+      const saved = await app.inject({ method: 'PUT', url: `/api/entities/notes/${encodeURIComponent(note.key)}?window=writer`,
+        headers: workspaceHeaders(), payload: { data: { ...note.data, status: 'draft' }, baseRevision: note.revision } });
+      expect(saved.statusCode).toBe(200);
+      const written = (await reader.read()).value!;
+      expect(JSON.parse(written.trim().slice('data: '.length))).toMatchObject({
+        kind: 'notes', key: note.key, source: 'studio', originWindow: 'writer', revision: saved.json().revision,
+      });
       writeJson(store.path('site.json'), { ...store.site(), name: '外部编辑后的站名' });
       const event = (await reader.read()).value!;
       expect(JSON.parse(event.trim().slice('data: '.length))).toMatchObject({
@@ -123,6 +172,24 @@ describe('本机 API 与内容文件', () => {
       expect(await site()).toMatchObject({ data: { name: '外部编辑后的站名' } });
       expect(await fetch(`${address}/api/overview`).then(response => response.json())).toMatchObject({ siteName: '外部编辑后的站名' });
     } finally { list.mockRestore(); controller.abort(); await app.close(); }
+  });
+
+  it('编辑窗口事件连接断开后从活跃窗口列表移除', async () => {
+    const app = await createApp({ directory, ffmpeg: false });
+    const controller = new AbortController();
+    try {
+      const address = await app.listen({ host: '127.0.0.1', port: 0 });
+      const { workspaceId }: Overview = (await app.inject({ url: '/api/overview?window=writer' })).json();
+      const status = await new Promise(resolve => {
+        httpGet(`${address}/api/events?workspace=${workspaceId}&window=writer`, { signal: controller.signal, agent: false },
+          response => resolve(response.statusCode)).on('error', () => resolve(undefined));
+      });
+      expect(status).toBe(200);
+      const windows = () => app.inject({ url: '/api/studio/windows' }).then(response => response.json());
+      expect(await windows()).toEqual(['writer']);
+      controller.abort();
+      await vi.waitFor(async () => expect(await windows()).toEqual([]));
+    } finally { controller.abort(); await app.close(); }
   });
 
   it('发布日志只记录上游 HTTP 状态与脱敏网络错误码', () => {
@@ -142,10 +209,29 @@ describe('本机 API 与内容文件', () => {
       const headers = { authorization: `Bearer ${original.token}` };
       expect(await callApi(original, 'GET', '/api/connection')).toMatchObject({ id: hash(directory) });
       expect((await app.inject({ method: 'PUT', url: '/api/preferences', headers, payload: { raw: '## 翻译\n- 保留 Cairn\n' } })).statusCode).toBe(200);
-      for (const [method, url] of [['GET', '/api/settings'], ['POST', '/api/publish'],
-        ['DELETE', '/api/media/remote'], ['POST', '/api/workspace/switch'], ['POST', '/local/cairn']] as const) {
-        expect((await app.inject({ method, url, headers })).statusCode).toBe(url.startsWith('/local/') ? 404 : 403);
+      for (const [method, url] of [
+        ['GET', '/api/events'], ['GET', '/api/overview'], ['GET', '/api/overview/pulse'],
+        ['GET', '/api/studio/windows'], ['DELETE', '/api/studio/window'], ['POST', '/api/shutdown'],
+        ['GET', '/api/trash'], ['POST', '/api/trash/fixture/restore'], ['DELETE', '/api/trash'],
+        ['GET', '/api/media/remote'], ['DELETE', '/api/media/remote'], ['GET', '/api/assets/pine.jpg'],
+        ['POST', '/api/translate'], ['GET', '/api/settings'], ['PUT', '/api/settings/obsidian'],
+        ['PATCH', '/api/settings/site'], ['PATCH', '/api/settings/service'], ['POST', '/api/integrations/test'],
+        ['POST', '/api/publish/confirm'], ['GET', '/api/publish/status'], ['GET', '/api/publish/log/fixture'], ['POST', '/api/publish'],
+        ['GET', '/api/cloudflare/accounts'], ['POST', '/api/cloudflare/login'], ['GET', '/api/cloudflare/login'], ['DELETE', '/api/cloudflare/login'],
+        ['POST', '/api/system/pick-directory'], ['POST', '/api/workspace/inspect'], ['POST', '/api/workspace/switch'],
+      ] as const) {
+        expect((await app.inject({ method, url, headers })).statusCode, `${method} ${url}`).toBe(403);
       }
+      saveSettings(directory, { umamiToken: 'local-only-fixture' });
+      for (const [method, url, payload] of [
+        ['POST', '/api/site/update', { changes: { local: { umamiToken: 'denied' } } }],
+        ['PATCH', '/api/home', { changes: [{ field: 'local', value: { umamiToken: 'denied' } }] }],
+      ] as const) expect((await app.inject({ method, url, headers, payload })).statusCode).toBe(400);
+      const site = await app.inject({ method: 'POST', url: '/api/site/update', headers, payload: { greeting: { zh: '纸上见' } } });
+      expect(site.statusCode).toBe(200);
+      expect(site.json().data).not.toHaveProperty('local');
+      expect(site.body).not.toContain('local-only-fixture');
+      expect(readSettings(directory).umamiToken).toBe('local-only-fixture');
       const switchTo = (from: string, to: string) => app.inject({ method: 'POST', url: '/api/workspace/switch',
         headers: workspaceHeaders(from), payload: { directory: to, site: { name: '另一站', url: '', bilingual: false } } });
       expect((await switchTo(directory, other)).statusCode).toBe(200);
@@ -428,23 +514,33 @@ describe('本机 API 与内容文件', () => {
     const translation = { baseUrl: 'https://translate.example/v1', apiKey: 'token', model: 'fixture' };
     await expect(core.saveServiceSettings({ site: { artalk: { enabled: true } }, local: {} }))
       .rejects.toThrow('请填写 Artalk 服务地址');
+    for (const umami of [{ enabled: true, mode: 'cloud', websiteId: ' ' },
+      { enabled: true, mode: 'self-hosted', websiteId },
+      { enabled: true, mode: 'self-hosted', websiteId, scriptUrl: 'ftp://umami.test/script.js' }]) {
+      await expect(core.saveServiceSettings({ site: { umami }, local: {} })).rejects.toThrow();
+    }
+    const incomplete = { enabled: false, mode: 'self-hosted', websiteId: '', scriptUrl: 'incomplete' };
+    expect((await core.saveServiceSettings({ site: { umami: incomplete }, local: {} })).site.data.umami).toEqual(incomplete);
     const enabled = await core.saveServiceSettings({
       site: { artalk: { server: ' https://artalk.test ', site: ' cairn ' },
-        umami: { mode: 'self-hosted', websiteId: ` ${websiteId} `, scriptUrl: ' https://umami.test/script.js ' } },
+        umami: { enabled: true, mode: 'self-hosted', websiteId: ` ${websiteId} `, scriptUrl: ' https://umami.test/script.js ' } },
       local: { r2: { ...r2, bucket: ' fixtures ' }, translation: { ...translation, model: ' fixture ' }, umamiToken: ' token ',
         moerise: { enabled: true, baseUrl: 'https://moerise.test', token: 'read-only', tag: ' 公开 ' } },
     });
     expect(enabled.site.data.artalk).toEqual({ server: 'https://artalk.test', site: 'cairn' });
-    expect(enabled.site.data.umami).toEqual({ mode: 'self-hosted', websiteId, scriptUrl: 'https://umami.test/script.js' });
+    expect(enabled.site.data.umami).toEqual({ enabled: true, mode: 'self-hosted', websiteId, scriptUrl: 'https://umami.test/script.js' });
     expect(enabled.local).toMatchObject({ r2, translation: { ...translation, enabled: true }, umamiToken: 'token', moerise: { tag: '公开' } });
     expect([artalkEnabled(enabled.site.data), umamiEnabled(enabled.site.data), r2Configured(enabled.local.r2),
       translationConfigured(enabled.local.translation), moeriseConfigured(enabled.local.moerise)]).toEqual([true, true, true, true, true]);
+    const artalkChanged = await core.saveServiceSettings({ site: { artalk: { ...enabled.site.data.artalk, site: 'new-site' } }, local: {} });
+    expect(artalkChanged.site.data.umami).toEqual(enabled.site.data.umami);
+    expect(store.site().umami).toEqual(enabled.site.data.umami);
     await expect(core.saveServiceSettings({ site: { artalk: { enabled: true, site: 'cairn' } }, local: {} }))
       .rejects.toThrow('请填写 Artalk 服务地址');
-    expect(store.site().artalk).toEqual(enabled.site.data.artalk);
+    expect(store.site().artalk).toEqual(artalkChanged.site.data.artalk);
 
     const disabledArtalk = { ...enabled.site.data.artalk, enabled: false };
-    const disabledUmami = { ...enabled.site.data.umami, mode: 'disabled', lastMode: 'self-hosted' };
+    const disabledUmami = { ...enabled.site.data.umami, enabled: false };
     const disabledLocal = { r2: { ...r2, enabled: false }, translation: { ...translation, enabled: false },
       moerise: { ...enabled.local.moerise, enabled: false } };
     const disabled = await core.saveServiceSettings({ site: { artalk: disabledArtalk, umami: disabledUmami }, local: disabledLocal });
@@ -461,7 +557,7 @@ describe('本机 API 与内容文件', () => {
     const site = store.get('site', 'index')!;
     const websiteId = 'd84237be-37cb-4095-a4bc-fdde3350193f';
     const data = { ...site.data, bilingual: false, artalk: { server: 'https://comments.example' } };
-    store.save('site', 'index', { data: { ...data, umami: { mode: 'self-hosted', websiteId, scriptUrl: 'https://stats.example/tools/script.js' } } });
+    store.save('site', 'index', { data: { ...data, umami: { enabled: true, mode: 'self-hosted', websiteId, scriptUrl: 'https://stats.example/tools/script.js' } } });
     const article = draftArticle('recent-draft', '正文');
     const newest = new Date('2035-01-01T00:00:00Z');
     utimesSync(join(directory, 'articles', article.key, 'index.md'), newest, newest);
@@ -491,7 +587,7 @@ describe('本机 API 与内容文件', () => {
       expect(summary.recent.map(({ kind }: { kind: string }) => kind)).not.toContain('about');
       expect(summary.pending).toEqual([]);
       saveSettings(directory, { r2, dashboards: { artalk: 'https://comments.example/admin', r2: 'https://dash.example/bucket' } });
-      store.save('site', 'index', { data: { ...data, umami: { mode: 'cloud', websiteId } } });
+      store.save('site', 'index', { data: { ...data, umami: { enabled: true, mode: 'cloud', websiteId } } });
       expect((await overview()).services).toMatchObject({
         artalkUrl: 'https://comments.example/admin', r2DashboardUrl: 'https://dash.example/bucket',
         umamiUrl: 'https://cloud.umami.is/', umamiMode: 'cloud',
@@ -510,9 +606,10 @@ describe('本机 API 与内容文件', () => {
         payload: { baseRevision: album.revision, data: { ...album.data, slug: 'BAD SLUG' } } });
       expect(invalidSlug.statusCode).toBe(400);
       expect(invalidSlug.json().message).toBe('自定义链接请使用小写字母、数字和连字符');
-      const site = store.get('site', 'index')!;
+      const site = await new CairnCore(directory).saveSiteSettings({ url: 'https://site.example.test' });
       const patched = await app.inject({ url: '/api/settings/site', method: 'PATCH', headers, payload: { bilingual: false } });
       expect(patched.json().data).toMatchObject({ url: site.data.url, bilingual: false });
+      expect(store.site().url).toBe('https://site.example.test');
       const invalidEmail = await app.inject({ url: '/api/home', method: 'PATCH', headers,
         payload: { changes: [{ field: 'email', value: 'bad' }] } });
       expect(invalidEmail.json().message).toBe('请输入有效的邮箱地址');
@@ -559,18 +656,19 @@ describe('本机 API 与内容文件', () => {
     } finally { await app.close(); }
   });
 
-  it('批量媒体上传保留坏文件前后的有效图片与文件名', async () => {
+  it('批量媒体上传按请求顺序标记同名图片的成功和失败结果', async () => {
     const image = await png();
     const other = await sharp(image).negate().png().toBuffer();
     const app = await createApp({ directory, ffmpeg: false });
     try {
       const response = await postFiles(app, 'media/import', [
-        { name: '第一张.png', bytes: image }, { name: '坏图.png', bytes: Buffer.from('bad image') }, { name: '第二张.png', bytes: other },
+        { name: '同名.png', bytes: image }, { name: '同名.png', bytes: Buffer.from('bad image') }, { name: '同名.png', bytes: other },
       ]);
       expect(response.statusCode).toBe(200);
       const { imported, failed } = response.json<MediaImportResult>();
-      expect(failed).toEqual([{ name: '坏图.png', message: '无法读取图片' }]);
-      expect(imported.map(({ name }) => name)).toEqual(['第一张.png', '第二张.png']);
+      expect(failed).toEqual([{ index: 1, name: '同名.png', message: '无法读取图片' }]);
+      expect(imported.map(({ index, name }) => [index, name])).toEqual([[0, '同名.png'], [2, '同名.png']]);
+      expect(imported[0].entry.key).not.toBe(imported[1].entry.key);
       expect(imported.map(({ entry }) => store.get('media', entry.key))).toEqual(imported.map(({ entry }) => entry));
     } finally { await app.close(); }
   });
@@ -730,7 +828,7 @@ describe('本机 API 与内容文件', () => {
     const websiteId = 'd84237be-37cb-4095-a4bc-fdde3350193f';
     const config: LocalSettings = { r2, umamiToken: 'fixture-token', moerise: { enabled: true, baseUrl: 'https://moerise.test', token: 'fixture', tag: '公开' },
       translation: { enabled: true, baseUrl: 'https://translation.test/v1', apiKey: '', model: 'fixture' } };
-    const umami = { mode: 'cloud' as const, websiteId };
+    const umami = { enabled: true, mode: 'cloud' as const, websiteId };
     const fetcher = vi.fn<typeof fetch>(async (input, init) => {
       const url = new URL(String(input));
       expect(init?.signal).toBeInstanceOf(AbortSignal);
@@ -769,7 +867,7 @@ describe('本机 API 与内容文件', () => {
         moerise: { ...config.moerise, enabled: false }, translation: { ...config.translation, enabled: false } };
       for (const service of ['r2', 'moerise', 'translation', 'umami']) {
         const result = await app.inject({ method: 'POST', url: '/api/integrations/test', headers,
-          payload: { service, config: disabledConfig, umami: { ...umami, mode: 'disabled', lastMode: 'cloud' } } });
+          payload: { service, config: disabledConfig, umami: { ...umami, enabled: false } } });
         expect(result.json()).toEqual({ message: '连接成功' });
       }
       expect(send).toHaveBeenCalledWith(expect.any(HeadBucketCommand), expect.objectContaining({ abortSignal: expect.any(AbortSignal) }));
@@ -842,7 +940,8 @@ describe('本地媒体与 Obsidian', () => {
     const missing = vi.fn(async () => { throw new Error('ENOENT'); });
     expect(await hasFfmpeg(missing as unknown as typeof runFile)).toBe(false);
     expect(missing).toHaveBeenCalledWith('ffmpeg', ['-version']);
-    await expect(library.prepareImport(Buffer.from('fake'), '短 录屏.mov')).rejects.toThrow('winget install Gyan.FFmpeg');
+    const installHint = process.platform === 'win32' ? 'winget install Gyan.FFmpeg' : process.platform === 'darwin' ? 'brew install ffmpeg' : '用系统包管理器安装 ffmpeg';
+    await expect(library.prepareImport(Buffer.from('fake'), '短 录屏.mov')).rejects.toThrow(installHint);
     const image = await png();
     const run = vi.fn(async (command: string, args: string[]) => {
       if (command === 'ffprobe') return { stdout: '{"streams":[{"width":1920,"height":1080}],"format":{"duration":"4.1"}}', stderr: '' };
@@ -864,11 +963,11 @@ describe('本地媒体与 Obsidian', () => {
     expect(run.mock.calls[2][1]).toEqual(expect.arrayContaining(['-frames:v', '1']));
     expect(video.data).toMatchObject({ kind: 'video', duration: 4.1, posterMediaId: expect.stringMatching(/^media-/) });
     const article = store.get('articles', imported.id)!;
-    expect(article.data.status).toBe('published');
+    expect(article.data.status).toBe('draft');
     expect(article.body?.zh?.match(/\.\.\/\.\.\/assets\/[^ )]+\.mp4/g)).toEqual(Array(2).fill(bundleMediaPath(video.data.file)));
     const drafts = new ObsidianMigration(library, {}, { files: [note('备忘.md', '正文。')] });
-    const [draft] = await drafts.apply([{ path: '备忘.md' }], async write => write(), false, true);
-    expect(store.get('articles', draft.id)?.data.status).toBe('draft');
+    const [published] = await drafts.apply([{ path: '备忘.md' }], async write => write(), false, false);
+    expect(store.get('articles', published.id)?.data.status).toBe('published');
   });
 
   it('Obsidian 手选带片段的视频附件并识别越界引用', () => {
@@ -1020,7 +1119,7 @@ describe('外部只读集成', () => {
     expect(commit()).toEqual({ count: 2, missing: ['私有图.png：Moerise 未提供只读下载地址'] });
     expect(concurrent()).toEqual({ count: 0, missing: [] });
     expect(fetcher.mock.calls.map(([url]) => String(url)).some(url => url.includes('/api/app/'))).toBe(false);
-    expect(store.list('notes').find(entry => entry.data.sourceId === 'memos/a')?.data).toMatchObject({ status: 'published',
+    expect(store.list('notes').find(entry => entry.data.sourceId === 'memos/a')?.data).toMatchObject({ status: 'draft',
       text: { zh: '导入正文' }, createdAt: '2026-12-10T10:30:00.000Z', images: [{ mediaId: expect.stringMatching(/^media-/) }] });
     expect(await moeriseNotes(moerise, library, fetcher)).toEqual([]);
   });
@@ -1043,6 +1142,35 @@ describe('外部只读集成', () => {
     expect(fetcher).toHaveBeenCalledTimes(10);
   });
 
+  it('Moerise 只重试失败附件并保留作者改过的文字和图注', async () => {
+    const moerise = { enabled: true, baseUrl: 'https://moerise.example', token: 'read-token', tag: '公开' };
+    const image = await png();
+    const fetched: string[] = [];
+    let downloadReady = false;
+    const fetcher: typeof fetch = async input => {
+      const { pathname } = new URL(String(input));
+      if (pathname.endsWith('/notes')) return Response.json({ notes: [{ name: 'memos/retry', content: '原文', tags: ['公开'],
+        create_time: '2026-12-10T12:34:56Z', attachments: ['first', 'second'].map(name => ({ name, filename: name, type: 'image/png', content_url: `/${name}` })),
+      }] });
+      fetched.push(pathname);
+      return pathname === '/first' || downloadReady ? asResponse(image) : new Response(null, { status: 404 });
+    };
+    const sync = async () => (await prepareMoerise(undefined, { moerise }, library, fetcher))();
+    expect(await sync()).toMatchObject({ count: 1, missing: [expect.stringContaining('second')] });
+    const entry = store.list('notes').find(item => item.data.sourceId === 'memos/retry')!;
+    store.save('notes', entry.key, { data: { ...entry.data, text: { zh: '改过的正文' }, images: [{ ...entry.data.images[0], title: { zh: '新图注' } }] } });
+    downloadReady = true;
+    expect(await sync()).toEqual({ count: 1, missing: [] });
+    expect(fetched).toEqual(['/first', '/second', '/second']);
+    const restored = store.get('notes', entry.key)!.data;
+    expect(restored.text.zh).toBe('改过的正文');
+    expect(restored.images).toHaveLength(2);
+    expect(restored.images[0].title.zh).toBe('新图注');
+    expect(restored.images[1]).toEqual({ mediaId: restored.images[0].mediaId, title: {} });
+    expect(await sync()).toEqual({ count: 0, missing: [] });
+    expect(fetched).toHaveLength(3);
+  });
+
   it('Moerise 自动同步单飞导入，保留本地修改并记住已删除条目', async () => {
     const image = await png();
     const fetcher = vi.fn<typeof fetch>(async input => String(input).includes('/notes?') ? Response.json({ notes: [{
@@ -1058,9 +1186,9 @@ describe('外部只读集成', () => {
     expect(core.syncMoerise()).toBe(first);
     expect(await first).toEqual({ count: 1, missing: [] });
     expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(changed).toHaveBeenCalledExactlyOnceWith(core.store, expect.objectContaining({ kind: 'notes' }));
+    expect(changed).toHaveBeenCalledExactlyOnceWith(core.store, expect.objectContaining({ kind: 'workspace' }));
     const note = core.store.list('notes').find(entry => entry.data.sourceId === 'memos/auto')!;
-    expect(note.data).toMatchObject({ status: 'published', createdAt: '2026-12-10T12:34:56.000Z', images: [{ mediaId: expect.any(String) }] });
+    expect(note.data).toMatchObject({ status: 'draft', createdAt: '2026-12-10T12:34:56.000Z', images: [{ mediaId: expect.any(String) }] });
     await core.save('notes', note.key, { data: { ...note.data, text: { zh: '本地修改' } } });
     expect(await core.syncMoerise()).toEqual({ count: 0, missing: [] });
     expect(core.store.get('notes', note.key)?.data.text.zh).toBe('本地修改');
@@ -1142,7 +1270,7 @@ describe('发布与内容仓边界', () => {
 
       const positioned = await patch([
         { field: 'name', value: '新站名' },
-        { field: 'sections.projects.nav', value: true },
+        { field: 'sections.projects.enabled', value: true },
         { field: 'sections.projects.navPosition', value: 'header' },
         { field: 'sections.about.navPosition', value: 'footer' },
       ]);
@@ -1185,7 +1313,7 @@ describe('发布与内容仓边界', () => {
         method: 'PATCH',
         url: '/api/appearance',
         headers: workspaceHeaders(),
-        payload: { typography: 'sans' },
+        payload: { density: 'compact' },
       });
       expect(patchTheme.statusCode).toBe(200);
       expect(readFileSync(store.path('theme.css'), 'utf8')).toContain('letter-spacing: 0.04em');
@@ -1208,13 +1336,11 @@ describe('发布与内容仓边界', () => {
         method: 'PATCH',
         url: '/api/home',
         headers: workspaceHeaders(),
-        payload: { changes: [{ field: 'sections.about.public', value: false }, { field: 'sections.about.nav', value: false }] },
+        payload: { changes: [{ field: 'sections.about.enabled', value: false }] },
       })).statusCode).toBe(200);
       expect(store.site().sections?.projects?.navPosition).toBe('header');
-      expect(store.site().sections?.about).toEqual({ public: false, nav: false });
-      for (const legacy of [{ public: true, nav: false }, { public: false, nav: true }]) {
-        expect(sectionVisibility({ sections: { about: legacy } }, 'about')).toMatchObject({ public: false, nav: false });
-      }
+      expect(store.site().sections?.about).toEqual({ enabled: false });
+      expect(sectionVisibility(store.site(), 'about')).toMatchObject({ enabled: false });
     } finally {
       await app.close();
     }

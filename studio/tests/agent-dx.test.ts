@@ -84,7 +84,7 @@ it('describe 的操作示例通过实际写入解析器', () => {
   const overview = describe();
   expect(overview).toMatchObject({ topics: expect.arrayContaining([expect.objectContaining({ topic: 'publish' })]) });
   const [add, update] = examples('games') as unknown[][];
-  expect(gameAddInput.parse(add[0]).status).toBe('published');
+  expect(gameAddInput.parse(add[0]).status).toBe('draft');
   expect(gameAddInput.parse(add[0]).playedAt).toBe('2026-12-16');
   expect(gameUpdateInput.parse(update[0]).changes).toHaveProperty('note.zh');
   const [target, , siteUpdate] = examples('content');
@@ -95,22 +95,20 @@ it('describe 的操作示例通过实际写入解析器', () => {
   expect(nowAddInput.parse(examples('now')[0]).text.en).toBeTruthy();
 });
 
-it('首页介绍兼容旧签名，点选统一读取，保存后清空旧签名', async () => {
-  store.writeJson('site.json', { ...store.site(), description: { zh: '站点简介' },
-    signature: { zh: '松间一笔', en: 'Among the pines' }, hero: { size: 'large' }, heroSize: 'large' });
+it('首页介绍点选直接读取并保留其他语言', async () => {
+  store.writeJson('site.json', { ...store.site(), description: { zh: '**松间一笔**\n站点简介', en: '**Among the pines**\n站点简介' }, hero: { size: 'large' }, heroSize: 'large' });
   const core = new CairnCore(store.root);
   expect(core.readTarget({ kind: 'site', field: 'description', locale: 'zh' }).value).toBe('**松间一笔**\n站点简介');
   expect(core.readTarget({ kind: 'site', field: 'description', locale: 'en' }).value).toBe('**Among the pines**\n站点简介');
   await core.saveHome({ changes: [{ field: 'description.zh', value: '**松间一笔**\n新介绍' }] });
   expect(store.site().description).toEqual({ zh: '**松间一笔**\n新介绍', en: '**Among the pines**\n站点简介' });
-  expect(store.site()).not.toHaveProperty('signature');
   expect(store.site()).not.toHaveProperty('heroSize');
   expect(store.site().hero).not.toHaveProperty('size');
 });
 
 it('site update 合并顶层与双语字段，校验修订并清空指定值', async () => {
   store.writeJson('site.json', { ...store.site(), bilingual: false, showReadTime: false,
-    description: { zh: '旧介绍', en: 'English intro' }, signature: { zh: '松间一笔' }, email: 'author@example.test',
+    description: { zh: '**松间一笔**\n旧介绍', en: 'English intro' }, email: 'author@example.test',
     copy: { homeRecentWriting: { zh: '最近文章', en: 'Recent Writing' }, gamesTitle: { zh: '游戏记录' } } });
   const baseRevision = store.get('site', 'index')!.revision;
   const args = ['site', 'update', '--input', '-'];
@@ -131,7 +129,6 @@ it('site update 合并顶层与双语字段，校验修订并清空指定值', a
     await core.updateSite({ copy: null });
     expect(store.site()).not.toHaveProperty('copy');
     expect(store.site()).not.toHaveProperty('email');
-    expect(store.site()).not.toHaveProperty('signature');
     const { token } = connectionFor(store)!;
     const update = (payload: object) => app.inject({ method: 'POST', url: '/api/site/update',
       headers: { host: 'localhost', authorization: `Bearer ${token}` }, payload });
@@ -183,7 +180,7 @@ it('构建缺少公开主站域名时提示 CAIRN_SITE_URL', async () => {
 });
 
 it('now add 接受 UTF-8 @文件、stdin 和内联 JSON，双语追加可幂等重试', async () => {
-  store.writeJson('site.json', { ...store.site(), home: { mode: 'manual', showNow: false, blocks: [] } });
+  store.writeJson('site.json', { ...store.site(), home: { blocks: [] } });
   const originalSite = readFileSync(store.path('site.json'), 'utf8');
   const original = { id: 'prior', text: { en: 'Before' }, status: 'published' };
   store.writeJson('now.json', [original]);
@@ -230,7 +227,8 @@ it('游戏按游玩日期排序，只能在同组重排，日期可以清空', a
     { id: 'dated-b', year: 2026, playedAt: '2026-03-03', order: 5 },
     { id: 'latest', year: 2026, playedAt: '2026-12-16', order: 10, goty: true },
   ];
-  await core.writeGames('add', games.map(game => ({ ...game, title: { en: game.id }, note: {} })));
+  const addedGames = await core.writeGames('add', games.map(game => ({ ...game, title: { en: game.id }, note: {}, status: 'published' })));
+  expect(addedGames.results.map(item => item.status)).toEqual(games.map(() => 'saved'));
   const ids = () => loadContent(store.root).games.map(game => game.id);
   expect(ids()).toEqual(['latest', 'dated-a', 'dated-b', 'year-only', 'previous']);
   const revision = store.get('games', 'year-only')!.revision;

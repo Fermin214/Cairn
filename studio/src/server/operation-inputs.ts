@@ -11,7 +11,6 @@ export const reorderInput = z.array(z.string()).min(2);
 export const preferencesInput = z.strictObject({ raw: z.string().max(20_000) });
 export const appearanceInput = z.object({
   colors: themeSchema.shape.colors.nullable().optional(),
-  typography: themeSchema.shape.typography.nullable().optional(),
   density: themeSchema.shape.density.nullable().optional(),
   customCss: themeSchema.shape.customCss.nullable().optional(),
   css: z.string().optional(),
@@ -32,7 +31,7 @@ const localizedPatch = z.strictObject({
   zh: gameFields.title.shape.zh.unwrap().nullable().optional(),
   en: gameFields.title.shape.en.unwrap().nullable().optional(),
 });
-export const gameAddInput = gameSchema.strict();
+export const gameAddInput = gameSchema.safeExtend({ status: gameSchema.shape.status.unwrap().default('draft') }).strict();
 export const gameUpdateInput = z.strictObject({
   id: gameFields.id,
   baseRevision: revisionSchema.optional(),
@@ -47,7 +46,7 @@ export const gameUpdateInput = z.strictObject({
   }),
 });
 
-const siteFields = siteSchema.omit({ signature: true }).shape;
+const siteFields = siteSchema.shape;
 const siteChanges = z.strictObject({
   ...siteFields,
   bilingual: siteFields.bilingual.unwrap(),

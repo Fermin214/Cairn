@@ -4,7 +4,7 @@
 
 ## 验证
 
-- 与 CI 一致，依次运行 `npm run check`、`npm test`、`npm run build`、`npm exec -- cf deploy ./site/dist --profile cairn --dry-run` 和 `npm run build:studio`。
+- 与 CI 一致，依次运行 `npm run check`、`npm test`、`npm run build`、`node --input-type=module -e "import { checkAssetSizes } from './studio/src/server/publish.ts'; checkAssetSizes('site/dist')"` 和 `npm run build:studio`。
 - 公开站浏览器测试使用 `npm run build` 生成的静态产物。用 `npm run preview` 提供 `site/dist`，或将 `CAIRN_PREVIEW_URL` 指向静态预览地址，再运行 `npm run test:browser`。站点地图由静态构建生成。
 - 工作台浏览器测试在 `npm run build:studio` 后运行 `npm run test:studio-e2e`，可用 `CAIRN_SCREENSHOTS=<dir>` 保存截图。
 - 在 `packages/dsh-plugin` 依次运行 `npm ci`、`npm run build`、`npm run check` 和 `npm test`。单测会读取 `dist/host.js`。

@@ -28,8 +28,8 @@ export type Entry<K extends Kind = Kind> = K extends Kind ? {
 } : never;
 export type MediaListEntry = Entry<'media'> & { updatedAt: number };
 export interface MediaImportResult {
-  imported: { name: string; entry: Entry<'media'> }[];
-  failed: { name: string; message: string }[];
+  imported: { index: number; name: string; entry: Entry<'media'> }[];
+  failed: { index: number; name: string; message: string }[];
 }
 export type SaveEntry<K extends Kind> = K extends Kind ? {
   kind: K;
@@ -45,6 +45,7 @@ export interface WorkspaceEvent {
   revision?: string;
   version: number;
   source?: 'studio' | 'external';
+  originWindow?: string;
   at: number;
 }
 
@@ -70,7 +71,7 @@ export const settingsSchema = z.object({
 
 export type LocalSettings = z.infer<typeof settingsSchema>;
 
-export interface PendingChange { kind: Kind | 'file'; key: string; label: string; deleted?: boolean }
+export interface PendingChange { kind: Kind | 'file'; key: string; label: string; deleted?: boolean; thumbnail?: string }
 export interface RecentEdit {
   kind: Kind;
   key: string;
@@ -102,7 +103,7 @@ export interface Overview {
     artalkUrl?: string;
     artalkSite?: string;
     umamiUrl?: string;
-    umamiMode: Site['umami']['mode'];
+    umamiMode?: Site['umami']['mode'];
     r2Bucket?: string;
     r2DashboardUrl?: string;
   };
@@ -146,7 +147,7 @@ export interface MoeriseNote {
   date: string;
   createdAt?: string;
   text: string;
-  images: { name: string; url?: string }[];
+  images: { id: string; name: string; url?: string }[];
 }
 
 export interface Pulse {
@@ -158,6 +159,7 @@ export interface PublishChange {
   key: string;
   label: string;
   action: 'add' | 'update' | 'remove';
+  thumbnail?: string;
 }
 export interface PublishTarget { accountId: string; worker: string }
 export interface PublicationReceipt extends PublishTarget {
@@ -167,6 +169,7 @@ export interface PublicationReceipt extends PublishTarget {
   publishedAt: string;
   items: Record<string, string>;
   remoteObjectKeys: string[];
+  labels?: Record<string, string>;
 }
 export interface PublishProgress {
   id: string;

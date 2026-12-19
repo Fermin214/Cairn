@@ -93,6 +93,11 @@ export function homePreview(browser: Browser) {
     await button(page, '停止预览').click();
     await page.getByText('已停止预览', { exact: true }).waitFor();
 
+    const patchCopy = async (changes: { field: string; value: string | null }[]) => {
+      const response = await app.inject({ method: 'PATCH', url: '/api/home', headers: sameOrigin, payload: { changes } });
+      assert.equal(response.statusCode, 200, response.body);
+    };
+    await patchCopy([{ field: 'copy.homeRecentWriting.zh', value: '自定义文章标题' }]);
     await view(page, 'home');
     await canvas(page).locator('#langToggle').click({ timeout: 30_000 });
     const englishGreeting = canvas(page).getByRole('textbox', { name: 'Greeting' });
@@ -107,7 +112,7 @@ export function homePreview(browser: Browser) {
     const card = page.getByRole('complementary', { name: '网站设计面板' });
     const frame = await (await page.locator('iframe[title="网站编辑预览"]').elementHandle())!.contentFrame();
     const savedState = page.locator('.save-state').filter({ hasText: /^已保存$/ });
-    const waitForCopy = (fieldName: string, text: string) => observe(page.waitForResponse(response =>
+    const waitForCopy = (fieldName: string, text: string | null) => observe(page.waitForResponse(response =>
       response.url().endsWith('/api/home') && response.request().method() === 'PATCH' && response.ok() &&
       response.request().postDataJSON().changes.some((change: { field: string; value: unknown }) => change.field === fieldName && change.value === text)));
     for (const [key, label, fromCard, fromCanvas] of [
@@ -125,7 +130,7 @@ export function homePreview(browser: Browser) {
         { label, text: fromCard }, { polling: 100 });
       if (key === 'description') await canvas(page).locator('.hero-description strong').filter({ hasText: '介绍从名片写入画布。' }).waitFor();
 
-      if (key === 'description') await savedState.waitFor({ state: 'hidden' });
+      if (key === 'description') await savedState.waitFor();
       const canvasSaved = waitForCopy(`${key}.zh`, fromCanvas);
       await inline.fill(fromCanvas);
       if (key === 'description') await inline.press('Control+s');
@@ -230,6 +235,27 @@ export function homePreview(browser: Browser) {
     await homePanel(page, '首页组合');
     await page.getByRole('heading', { name: '首页区块标题' }).scrollIntoViewIfNeeded();
     await capture(page, '1440-home-section-titles');
+    const title = field(page, '最近文章');
+    const documentStart = await frame!.evaluate(() => performance.timeOrigin);
+    assert.equal(await title.inputValue(), '自定义文章标题');
+    const titleCleared = waitForCopy('copy.homeRecentWriting.zh', null);
+    await title.fill('');
+    await title.press('Control+s');
+    await titleCleared;
+    await savedState.waitFor();
+    assert.equal(store.site().copy?.homeRecentWriting?.zh, undefined);
+    await canvas(page).getByRole('textbox', { name: '最近文章标题' }).and(canvas(page).getByPlaceholder('最近文章', { exact: true })).waitFor();
+
+    const description = store.site().description;
+    const renderedIntro = canvas(page).locator('.cairn-intro-render');
+    await patchCopy([{ field: 'description.zh', value: null }]);
+    await renderedIntro.getByText(description.en!, { exact: true }).waitFor();
+    await patchCopy([{ field: 'description.en', value: '**Updated English introduction**' }]);
+    await renderedIntro.locator('strong').filter({ hasText: /^Updated English introduction$/ }).waitFor();
+    assert.equal(await frame!.evaluate(() => performance.timeOrigin), documentStart);
+    await patchCopy([{ field: 'description.zh', value: description.zh! }, { field: 'description.en', value: description.en! }]);
+    await renderedIntro.locator('p').filter({ hasText: /^续写。$/ }).waitFor();
+
     await homePanel(page, '联系与外链');
     await page.getByRole('heading', { name: '社交外链' }).scrollIntoViewIfNeeded();
     await capture(page, '1440-home-links');
@@ -261,6 +287,14 @@ export function homePreview(browser: Browser) {
     assert.deepEqual(store.site().footer, linksBefore.footer);
     await homePanel(page, '外观');
     await page.getByRole('group', { name: '配色模式' }).getByRole('button', { name: '浅色' }).click();
+    const density = page.getByRole('group', { name: '疏密' });
+    const originalHero = await frame!.locator('.home-hero').evaluate(node => getComputedStyle(node).minHeight);
+    await button(density, '紧凑').click();
+    await frame!.waitForFunction(() => document.documentElement.dataset.density === 'compact');
+    assert.equal(await frame!.locator('.home-hero').evaluate(node => getComputedStyle(node).getPropertyValue('--home-hero-density').trim()), '.75');
+    await button(density, '舒展').click();
+    await frame!.waitForFunction(() => !document.documentElement.dataset.density);
+    assert.equal(await frame!.locator('.home-hero').evaluate(node => getComputedStyle(node).minHeight), originalHero);
     await button(page, '从主图取色').click();
     const sample = page.getByRole('region', { name: '主图取色预览' });
     await sample.locator('.sample-dot-item').first().waitFor();
@@ -296,6 +330,11 @@ export function homePreview(browser: Browser) {
 
     const mobile = await open({ viewport: { width: 390, height: 844 }, colorScheme: 'light', isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     await view(mobile, 'home');
+    assert(await mobile.evaluate(() => {
+      const style = getComputedStyle(document.documentElement);
+      return parseFloat(style.getPropertyValue('--text-meta')) <= parseFloat(style.getPropertyValue('--text-ui'))
+        && parseFloat(style.getPropertyValue('--text-row')) <= parseFloat(style.getPropertyValue('--text-body'));
+    }));
     await canvas(mobile).getByRole('textbox', { name: '开场' }).waitFor({ timeout: 30_000 });
     await checkLayout(mobile, '390-home-closed');
     await homePanel(mobile, '首页近况');
@@ -304,6 +343,11 @@ export function homePreview(browser: Browser) {
     await checkLayout(mobile, '390-home-target-picker');
     await mobile.keyboard.press('Escape');
     await view(mobile, 'home');
+    assert(await mobile.evaluate(() => {
+      const style = getComputedStyle(document.documentElement);
+      return parseFloat(style.getPropertyValue('--text-meta')) <= parseFloat(style.getPropertyValue('--text-ui'))
+        && parseFloat(style.getPropertyValue('--text-row')) <= parseFloat(style.getPropertyValue('--text-body'));
+    }));
     const greeting = canvas(mobile).getByRole('textbox', { name: '开场' });
     await greeting.waitFor({ timeout: 30_000 });
     const savedGreeting = saveHome(mobile);
@@ -516,10 +560,11 @@ export function homePreview(browser: Browser) {
     await editor.waitFor();
     await studioFrame.locator('.content-rows .content-row').filter({ hasText: secondNote.data.text.zh }).click();
     const studio = await (await embedded.locator('iframe').elementHandle())!.contentFrame();
-    await studio!.waitForFunction(text => document.querySelector('.composer-inline [contenteditable]')?.textContent === text, secondNote.data.text.zh);
+    const inlineNote = '.composer-inline textarea[aria-label="动态内容"]';
+    await studio!.waitForFunction(({ selector, text }) => document.querySelector<HTMLTextAreaElement>(selector)?.value === text, { selector: inlineNote, text: secondNote.data.text.zh });
     await editor.fill('切回工作台前的最后一笔。');
     await pickNote();
-    await studio!.waitForFunction(text => document.querySelector('.composer-inline [contenteditable]')?.textContent === text, firstNote.data.text.zh);
+    await studio!.waitForFunction(({ selector, text }) => document.querySelector<HTMLTextAreaElement>(selector)?.value === text, { selector: inlineNote, text: firstNote.data.text.zh });
     assert.equal(store.get('notes', secondNote.key)?.data.text.zh, '切回工作台前的最后一笔。');
     await embedded.context().close();
 

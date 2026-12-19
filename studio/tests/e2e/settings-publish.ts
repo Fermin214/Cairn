@@ -50,9 +50,10 @@ export function settingsPublish(browser: Browser) {
     assert.equal(await page.getByRole('heading', { name: '导航栏目', exact: true }).count(), 0);
     assert.equal(await page.locator('.service-section:not([open])').count(), 5);
     await capture(page, '1440-settings');
-    const saveHome = (field: string, value: string | boolean) => observe(page.waitForResponse(response => response.url().endsWith('/api/home') &&
-      response.request().method() === 'PATCH' && response.ok() &&
-      response.request().postDataJSON().changes.some((change: { field: string; value: unknown }) => change.field === field && change.value === value)));
+    const saveHome = (field: string, value: string | boolean | null) => observe(page.waitForResponse(response => response.url().endsWith('/api/home') &&
+      response.request().method() === 'PATCH' &&
+      response.request().postDataJSON().changes.some((change: { field: string; value: unknown }) => change.field === field && change.value === value))
+      .then(async response => assert(response.ok(), await response.text())));
     const saveSite = (field: string, value: string | boolean) => observe(page.waitForResponse(response => response.url().endsWith('/api/settings/site') &&
       response.request().method() === 'PATCH' && response.ok() && response.request().postDataJSON()[field] === value));
     const preview = canvas(page);
@@ -66,20 +67,24 @@ export function settingsPublish(browser: Browser) {
     await view(page, 'home');
     await button(page, '结构').click();
     await preview.locator('html.cairn-canvas[lang="zh-CN"]').waitFor();
+    const clearedLabel = saveHome('sections.writing.label.zh', null);
     await field(page, '文章栏目名').fill('');
     await button(page, 'EN').click();
     await preview.locator('html.cairn-canvas[lang="en"]').waitFor();
+    await clearedLabel;
+    const savedEnglishLabel = saveHome('sections.writing.label.en', 'Field Journal');
     await field(page, '文章栏目名').fill('Field Journal');
     await button(page, '中').click();
     const chineseHeader = preview.locator('html.cairn-canvas[lang="zh-CN"] .site-header');
     await chineseHeader.getByRole('link', { name: '文章', exact: true }).waitFor();
+    await savedEnglishLabel;
     const notes = page.locator('.structure-nav-item').filter({ has: field(page, '动态栏目名') });
     await field(notes, '启用').click();
     const stopNotes = page.getByRole('dialog', { name: '停用动态' });
-    const notesDisabled = saveHome('sections.notes.public', false);
+    const notesDisabled = saveHome('sections.notes.enabled', false);
     await button(stopNotes, '停用').click();
     await notesDisabled;
-    assert.deepEqual(store.site().sections?.notes, { nav: false, public: false });
+    assert.deepEqual(store.site().sections?.notes, { enabled: false });
     await button(page, '手机').click();
     await chineseHeader.getByRole('link', { name: '动态', exact: true }).waitFor({ state: 'detached' });
     const { links, origin, centers } = await chineseHeader.evaluate(async header => {
@@ -203,7 +208,7 @@ export function settingsPublish(browser: Browser) {
     assert.equal(await nav.getByRole('link', { name: '动态' }).getAttribute('data-disabled'), 'true');
     assert.equal(store.site().sections?.writing?.label?.en, 'Field Journal');
     await button(page, '结构').click();
-    const notesRestored = saveHome('sections.notes.public', true);
+    const notesRestored = saveHome('sections.notes.enabled', true);
     await field(notes, '启用').click();
     await notesRestored;
     assert.equal((await page.request.get(notesUrl)).status(), 200);
@@ -261,11 +266,11 @@ export function settingsPublish(browser: Browser) {
       await button(stop, '取消').click();
       assert.equal(loadContent(directory).sections[key], true);
       await button(group, '停用').click();
-      const stopped = saveHome(`sections.${key}.public`, false);
+      const stopped = saveHome(`sections.${key}.enabled`, false);
       await button(stop, '停用').click();
       await stopped;
       assert.equal((await page.request.get(new URL(`/${key}/`, origin).href)).status(), 404);
-      const restored = saveHome(`sections.${key}.public`, true);
+      const restored = saveHome(`sections.${key}.enabled`, true);
       await button(group, '页脚').click();
       await restored;
       assert.equal((await page.request.get(new URL(`/${key}/`, origin).href)).status(), 200);
@@ -399,7 +404,7 @@ export function settingsPublish(browser: Browser) {
     await projectBody.press('Enter');
     await mobile.keyboard.insertText('项目记录。');
     await Promise.all([
-      mobile.waitForResponse(response => response.request().method() === 'PUT' && response.url().endsWith('/api/entities/projects/index') && response.ok()),
+      mobile.waitForResponse(response => response.request().method() === 'PUT' && new URL(response.url()).pathname === '/api/entities/projects/index' && response.ok()),
       projectBody.press('Control+s'),
     ]);
     await view(mobile, 'overview');

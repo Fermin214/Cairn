@@ -1,6 +1,6 @@
 import { localize, publicMediaUrl, resolveTranslation, SECTIONS } from '@cairn/shared';
 import type { Frame, Locale, Media, Section, SiteContent } from '@cairn/shared';
-import { copy, translated } from './i18n.ts';
+import { copy, href, translated } from './i18n.ts';
 import { currentRequest } from './request.ts';
 
 export type PublicAlbum = SiteContent['gallery'][number];
@@ -22,9 +22,9 @@ export function gamePageTitle(locale: Locale) {
 }
 
 export function mediaUrl(item: Pick<Media, 'file' | 'url'>) {
-  const { content, allowDraftRoute } = currentRequest();
+  const { content, allowDraftRoute, previewMode } = currentRequest();
   const draft = allowDraftRoute && content.draftAssetPaths.has(item.file);
-  return publicMediaUrl(item, !!draft) + (draft ? `?${new URLSearchParams({ 'cairn-draft': allowDraftRoute })}` : '');
+  return publicMediaUrl(item, !!draft || previewMode && content.assetPaths.has(item.file)) + (draft ? `?${new URLSearchParams({ 'cairn-draft': allowDraftRoute })}` : '');
 }
 
 export function imageFor(id?: string) {
@@ -41,6 +41,12 @@ export function coverFor(id?: string) {
 
 export function articleFor(id?: string) {
   return id ? currentRequest().content.articles.find(post => post.id === id) : undefined;
+}
+
+export function gameArticleUrl(id: string | undefined, locale: Locale, route: string) {
+  const article = articleFor(id);
+  if (article?.status !== 'published' || route === `writing/${article.slug}`) return;
+  return `${href(currentRequest().content.site.bilingual ? locale : 'zh', `writing/${article.slug}`)}${route === 'games' ? '?from=games' : ''}`;
 }
 
 export function frameFor(frame: Frame, locale: Locale, albumTitle?: string) {

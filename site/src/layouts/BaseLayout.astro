@@ -3,18 +3,18 @@ import '@fontsource/inter/latin-400.css';
 import '@fontsource/inter/latin-500.css';
 import '@fontsource-variable/newsreader/opsz.css';
 import '@fontsource-variable/newsreader/opsz-italic.css';
-import '@fontsource-variable/noto-sans-sc';
 import '@fontsource-variable/noto-serif-sc';
 import '@fontsource/jetbrains-mono/latin-400.css';
 import '../styles/site.css';
 import defaultFavicon from './cairn-favicon.png?inline';
-import { formatCopyrightYear, introDescription, localize, sectionVisibility, SECTIONS, stripIntroMarkdown, umamiEnabled } from '@cairn/shared';
+import { formatCopyrightYear, localize, sectionVisibility, SECTIONS, stripIntroMarkdown, umamiEnabled } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
 import { imageFor, mediaUrl, sectionLabel } from '../lib/content.ts';
 import { href, otherLocale, translated } from '../lib/i18n.ts';
 import Icon from '../components/Icon.astro';
 import StudioCanvas from '../components/StudioCanvas.astro';
 import EditSelection from '../components/EditSelection.astro';
+import GameNoteDialog from '../components/GameNoteDialog.astro';
 import { editable } from '../lib/editable.ts';
 import { siteAuthor } from '@cairn/shared';
 
@@ -45,11 +45,11 @@ const hasChannelContent = {
 } as const;
 const primaryNav = Object.values(SECTIONS).map(section => section.key).filter(section => {
   const vis = sectionVisibility(site, section);
-  return hasChannelContent[section] && vis.nav && vis.navPosition === 'header';
+  return hasChannelContent[section] && vis.enabled && vis.navPosition === 'header';
 });
 const footerPages = Object.values(SECTIONS).map(section => section.key).filter(section => {
   const vis = sectionVisibility(site, section);
-  return hasChannelContent[section] && vis.nav && vis.navPosition === 'footer';
+  return hasChannelContent[section] && vis.enabled && vis.navPosition === 'footer';
 });
 const activeSection = route.split('/')[0];
 const feedPath = `${href(locale)}rss.xml`;
@@ -63,9 +63,10 @@ const copyrightLabel = formatCopyrightYear(site.copyright, buildYear);
 const alternatePath = href(alternate, errorPage ? '' : route);
 const draftLink = page?.post?.status === 'draft' || page?.album?.status === 'draft'
   ? `?${new URLSearchParams({ 'cairn-draft': alternatePath })}` : '';
+const main = await Astro.slots.render('default');
 ---
 <!doctype html>
-<html lang={lang} data-theme="light">
+<html lang={lang} data-theme="light" data-density={content.density === 'compact' ? 'compact' : undefined}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -78,7 +79,7 @@ const draftLink = page?.post?.status === 'draft' || page?.album?.status === 'dra
     </script>
     <style id="cairn-appearance" is:inline set:html={content.appearance}></style>
     <title>{title ? `${title} · ${site.name}` : site.name}</title>
-    <meta name="description" content={description || stripIntroMarkdown(localize(introDescription(site), locale)) || site.name} />
+    <meta name="description" content={description || stripIntroMarkdown(localize(site.description, locale)) || site.name} />
     <meta name="author" content={author} />
     {avatar ? <link rel="icon" href={mediaUrl(avatar)} />
       : <link rel="icon" type="image/png" href={defaultFavicon} />}
@@ -121,13 +122,13 @@ const draftLink = page?.post?.status === 'draft' || page?.album?.status === 'dra
       </div>
     </header>
     <main class="main-wrap">
-      <div class="view-section active"><slot /></div>
+      <Fragment set:html={main} />
     </main>
     <slot name="aside" />
     <footer class="site-footer">
       <div class="footer-row">
         <div class="footer-brand">
-          <span class="footer-brand-title" data-cairn-inline={studioCanvas ? 'author' : undefined} data-cairn-raw={studioCanvas ? (site.author[locale] ?? '') : undefined} {...editable(authorTarget, site.author[locale] ? locale : site.author.zh ? 'zh' : site.author.en ? 'en' : locale)}>{author}</span>
+          <span class="footer-brand-title" data-cairn-inline={studioCanvas ? 'author' : undefined} data-cairn-raw={studioCanvas ? (site.author[locale] ?? '') : undefined} data-cairn-fallback={studioCanvas ? (site.author[alternate] ?? site.name) : undefined} {...editable(authorTarget, site.author[locale] ? locale : site.author.zh ? 'zh' : site.author.en ? 'en' : locale)}>{author}</span>
           {(!copyrightHidden || studioCanvas) && (
             <span class="footer-brand-year tabular" data-cairn-copyright="1" data-start-year={copyrightStartYear ?? ''} data-build-year={buildYear} hidden={copyrightHidden} {...editable({ kind: 'site', field: 'copyright' })}>{copyrightLabel}</span>
           )}
@@ -144,6 +145,7 @@ const draftLink = page?.post?.status === 'draft' || page?.album?.status === 'dra
       </div>
     </footer>
     {studioCanvas && <StudioCanvas />}
+    {!!currentRequest().gameNotes?.size && <GameNoteDialog locale={locale} route={route} />}
     {previewMode && <EditSelection locale={locale} route={route} studioCanvas={studioCanvas} enabled={editSelection} />}
   </body>
 </html>
@@ -152,6 +154,19 @@ const draftLink = page?.post?.status === 'draft' || page?.album?.status === 'dra
   import { clearReturnRequest } from '../lib/return-position.ts';
 
   const root = document.documentElement;
+  for (const button of document.querySelectorAll<HTMLButtonElement>('.code-copy-btn')) {
+    const label = button.textContent;
+    let timer: ReturnType<typeof setTimeout>;
+    button.addEventListener('click', async () => {
+      const code = button.closest('.code-block')?.querySelector('pre > code');
+      if (!code || !navigator.clipboard) return;
+      try { await navigator.clipboard.writeText(code.textContent); }
+      catch { return; }
+      button.textContent = button.dataset.copied!;
+      clearTimeout(timer);
+      timer = setTimeout(() => { button.textContent = label; }, 1500);
+    });
+  }
   document.querySelector('.site-header')?.addEventListener('click', event => {
     if (event.target instanceof Element && event.target.closest('.nav-link, .brand-btn')) clearReturnRequest();
   });

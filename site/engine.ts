@@ -66,8 +66,12 @@ export async function exportSite(directory: string, dist: string, url?: string) 
   const links = pages.map(({ path, route }) => `<url><loc>${xml(publicUrl(path))}</loc>${content.site.bilingual
     ? `<xhtml:link rel="alternate" hreflang="zh-CN" href="${xml(publicUrl(href('zh', route)))}"/><xhtml:link rel="alternate" hreflang="en" href="${xml(publicUrl(href('en', route)))}"/>` : ''}</url>`);
   const sitemap = '<?xml version="1.0" encoding="UTF-8"?>';
+  for (let index = 0; index < pages.length; index += 16) {
+    const results = await Promise.allSettled(pages.slice(index, index + 16).map(page => render(page.path, join(page.path.slice(1), 'index.html'), page)));
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
+  }
   const results = await Promise.allSettled([
-    ...pages.map(page => render(page.path, join(page.path.slice(1), 'index.html'), page)),
     ...feeds.map(({ path }) => render(path, path.slice(1))),
     render('/404', '404.html'),
     writeFile(join(dist, '_redirects'), redirects.length ? `${redirects.join('\n')}\n` : ''),

@@ -2,9 +2,9 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { collections, gameSchema, mediaReferenceFile, operationId, siteSchema, themeModes } from '@cairn/shared';
+import type { Site } from '@cairn/shared';
 import { localMediaPath } from '@cairn/shared/node';
 import { sessionSchema } from '@cairn/shared/operations';
-import { introDescription } from '@cairn/shared/text';
 import type { Entry, MediaImportResult, Overview, PublishProgress, WorkspaceEvent } from '../contracts.ts';
 import { canonicalJson, homeFields, setHomeField } from '../home-fields.ts';
 import { assertInsideRoot, hash, StudioError, withEditLock } from './fs-utils.ts';
@@ -12,7 +12,7 @@ import { dismissedMoeriseIds, prepareMoerise, moeriseNotes, translate } from './
 import { integrations, sitePulse, testIntegration } from './insights.ts';
 import { settingsSchema } from '../contracts.ts';
 import { moeriseConfigured, obsidianVaultRoot, readSettings, saveSettings } from './local-settings.ts';
-import { MediaLibrary, mediaFile, r2Client } from './media.ts';
+import { MediaLibrary, mediaFile, r2Client, thumbnail } from './media.ts';
 import type { ImportFile } from './migration.ts';
 import { importNotePath, ObsidianMigration, portablePath, vaultFiles } from './migration.ts';
 import { readPreferences, savePreferences } from './preferences.ts';
@@ -70,10 +70,10 @@ export class CairnCore {
 
   async close() { await this.preview.stop(); }
 
-  private async notifyChange(kind: WorkspaceEvent['kind'] = 'workspace', key?: string, revision?: string) {
-    this.store.invalidateDerived();
-    this.options.changed?.(this.store, { kind, key, revision, source: 'studio' });
-    if (kind !== 'preferences') this.preview.notifyContentChanged();
+  private async notifyChange(kind: WorkspaceEvent['kind'] = 'workspace', key?: string, revision?: string, originWindow?: string,
+    canvas: 'reload' | 'copy' | 'theme' = kind === 'theme' ? 'theme' : 'reload') {
+    this.options.changed?.(this.store, { kind, key, revision, source: 'studio', ...(originWindow && { originWindow }) });
+    if (kind !== 'preferences') this.preview.notifyContentChanged(canvas);
   }
 
   status() { return siteStatus(this.store); }
@@ -115,12 +115,13 @@ export class CairnCore {
 
   readTarget(input: unknown) { return readTarget(this.store, input); }
 
-  async save(kindValue: string, key: string, body: unknown) {
+  async save(kindValue: string, key: string, body: unknown, originWindow?: string) {
     const { store } = this;
     const kind = kinds.exclude(['media']).parse(kindValue);
     const input = saveSchema.parse(body);
     const saved = await withEditLock(store.root, () => store.save(kind, key, input));
-    await this.notifyChange(kind, saved.key, saved.revision);
+    const listWrite = kind === 'articles' || kind === 'gallery' || kind === 'games' || kind === 'notes';
+    await this.notifyChange(kind === 'site' ? 'workspace' : kind, saved.key, saved.revision, listWrite ? originWindow : undefined);
     return saved;
   }
 
@@ -132,14 +133,20 @@ export class CairnCore {
     return saved;
   }
 
+  private patchSite(allowedPatch: (current: Site) => Site, baseRevision?: string, moves?: Parameters<ContentStore['save']>[3]) {
+    const { store } = this;
+    store.checkRevision('site', 'index', baseRevision);
+    const data = allowedPatch(new ContentStore(store.root).site());
+    return store.save('site', 'index', { data }, moves);
+  }
+
   async updateSite(body: unknown) {
     if (this.usingExampleContent) throw new StudioError(403, '请先建立自己的站点');
     const { store } = this;
     const input = siteUpdateInput.parse(body);
     const { changes, baseRevision } = 'changes' in input ? input : { changes: input };
     const { author, copy, greeting, description, ...fields } = changes;
-    const saved = await withEditLock(store.root, () => {
-      const current = new ContentStore(store.root).site();
+    const saved = await withEditLock(store.root, () => this.patchSite(current => {
       const merge = (before: typeof current.description, patch: typeof description) => patch === null ? {}
         : Object.fromEntries(Object.entries({ ...before, ...patch }).filter(([, value]) => value !== null));
       const nextCopy = { ...current.copy };
@@ -148,17 +155,17 @@ export class CairnCore {
         if (text.zh || text.en) nextCopy[key] = text;
         else delete nextCopy[key];
       }
-      const data = {
+      return {
         ...current,
         ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, value ?? undefined])),
         author: merge(current.author, author),
         greeting: merge(current.greeting, greeting),
         ...(copy !== undefined && { copy: copy === null ? undefined : nextCopy }),
-        ...(description !== undefined && { description: merge(introDescription(current), description), signature: undefined }),
+        ...(description !== undefined && { description: merge(current.description, description) }),
       };
-      return store.save('site', 'index', { data, baseRevision });
-    });
-    await this.notifyChange('site', 'index', saved.revision);
+    }, baseRevision));
+    const copyOnly = Object.keys(fields).length === 0 && !Object.hasOwn(copy ?? {}, 'gamesTitle') && copy !== null;
+    await this.notifyChange('site', 'index', saved.revision, undefined, copyOnly ? 'copy' : 'reload');
     return saved;
   }
 
@@ -167,15 +174,12 @@ export class CairnCore {
     const { changes, baseRevision } = z.strictObject({
       changes: z.array(z.strictObject({ field: z.enum(homeFields), value: z.json() })), baseRevision: revisionSchema.optional(),
     }).parse(body);
-    const saved = await withEditLock(store.root, () => {
-      store.checkRevision('site', 'index', baseRevision);
-      const site = new ContentStore(store.root).site();
-      if (site.signature) site.description = introDescription(site);
-      delete site.signature;
+    const saved = await withEditLock(store.root, () => this.patchSite(site => {
       for (const { field, value } of changes) setHomeField(site, field, value);
-      return store.save('site', 'index', { data: site });
-    });
-    await this.notifyChange('site', 'index', saved.revision);
+      return site;
+    }, baseRevision));
+    const copyOnly = changes.every(({ field }) => /^(?:author|greeting|description|copy)\./.test(field));
+    await this.notifyChange('site', 'index', saved.revision, undefined, copyOnly ? 'copy' : 'reload');
     return saved;
   }
 
@@ -251,7 +255,7 @@ export class CairnCore {
     return { results };
   }
 
-  async delete(kindValue: string, key: string) {
+  async delete(kindValue: string, key: string, originWindow?: string) {
     const { store } = this;
     const kind = z.enum(['articles', 'gallery', 'games', 'notes']).parse(kindValue);
     await withEditLock(store.root, () => {
@@ -264,9 +268,9 @@ export class CairnCore {
         sourceIds.add(entry.data.sourceId);
         store.writeJson('.cairn/moerise-dismissed.json', { sourceIds: [...sourceIds] });
       }
-      store.remove(kind, key);
+      store.moveToTrash(kind, key);
     });
-    await this.notifyChange(kind, key);
+    await this.notifyChange(kind, key, undefined, originWindow);
     return { removed: true };
   }
 
@@ -278,25 +282,47 @@ export class CairnCore {
     return result;
   }
 
-  mediaFile(id: string, poster: boolean) {
+  trash() { return this.store.trash(); }
+
+  async restoreTrash(id: string) {
+    const { store } = this;
+    const entry = await withEditLock(store.root, () => {
+      const restored = store.restoreTrash(id);
+      if (restored.kind === 'notes' && restored.data.sourceId) {
+        store.writeJson('.cairn/moerise-dismissed.json', { sourceIds: dismissedMoeriseIds(store).filter(id => id !== restored.data.sourceId) });
+      }
+      return restored;
+    });
+    await this.notifyChange('workspace');
+    return entry;
+  }
+
+  async clearTrash() {
+    await withEditLock(this.store.root, () => this.store.clearTrash());
+    await this.notifyChange('workspace');
+    return { cleared: true };
+  }
+
+  async mediaFile(id: string, poster: boolean, thumb = false): Promise<{ file?: string; url?: string }> {
     const entry = this.store.get('media', id) ?? this.store.list('media').find(entry => entry.data.id === id);
     if (!entry) throw new StudioError(404, '媒体不存在');
+    if (thumb && entry.data.posterMediaId) return this.mediaFile(entry.data.posterMediaId, false, true);
     if (poster && entry.data.posterMediaId) return { url: `/api/media/${encodeURIComponent(entry.data.posterMediaId)}/file` };
     const file = localMediaPath(this.store.root, entry.data);
-    if (file) return { file };
+    if (file) return { file: thumb ? await thumbnail(this.store, file, entry.data.id) : file };
     if (entry.data.url) return { url: entry.data.url };
     throw new StudioError(404, '媒体文件不存在');
   }
 
-  assetFile(file: string, poster: boolean) {
-    const byFile = new Map(this.store.list('media').map(({ data }) => [data.file, data]));
+  async assetFile(file: string, poster: boolean, thumb = false): Promise<{ file?: string; url?: string }> {
+    const byFile = this.store.mediaByFile();
     const name = mediaReferenceFile(`/assets/${encodeURIComponent(file)}`, undefined, byFile, process.platform === 'win32');
     if (!name) throw new StudioError(404, '媒体文件不存在');
     const item = byFile.get(name);
-    if (item) return this.mediaFile(item.id, poster);
+    if (item) return this.mediaFile(item.id, poster, thumb);
     const path = mediaFile(this.store, name);
     if (!statSync(path, { throwIfNoEntry: false })?.isFile()) throw new StudioError(404, '媒体文件不存在');
-    return { file: path };
+    return { file: thumb ? await thumbnail(this.store, path, name) : path };
   }
 
   referencedMedia() {
@@ -358,13 +384,14 @@ export class CairnCore {
     let changed = false;
     for await (const file of files) {
       const { name } = file;
+      const index = result.imported.length + result.failed.length;
       try {
         const { entry, reused } = await this.saveMedia(file);
-        result.imported.push({ name, entry });
+        result.imported.push({ index, name, entry });
         changed ||= !reused;
       } catch (error) {
         const message = error instanceof StudioError ? error.message : validationMessage(error, this.store.root) ?? '无法导入文件';
-        result.failed.push({ name, message });
+        result.failed.push({ index, name, message });
       }
     }
     if (!result.imported.length && !result.failed.length) throw new StudioError(400, '请选择文件');
@@ -433,7 +460,7 @@ export class CairnCore {
       store.invalidate('media');
       return write();
     }), input.acceptSuggestions, input.draft);
-    if (result.some(row => !row.error)) await this.notifyChange('articles');
+    if (result.some(row => !row.error)) await this.notifyChange('workspace');
     return result;
   }
 
@@ -453,7 +480,7 @@ export class CairnCore {
         if (article) store.save('articles', id, { data: { ...article.data, category } });
       }
     });
-    await this.notifyChange('articles');
+    await this.notifyChange('workspace');
     return { count: ids.length };
   }
 
@@ -482,7 +509,7 @@ export class CairnCore {
       store.invalidate('media');
       return save();
     });
-    if (result.count > 0) await this.notifyChange('notes', undefined);
+    if (result.count > 0) await this.notifyChange('workspace');
     return result;
   }
 
@@ -512,27 +539,31 @@ export class CairnCore {
 
   async saveSiteSettings(body: unknown) {
     const { store } = this;
-    const patch = z.object({ name: z.unknown(), url: z.unknown(), bilingual: z.unknown(),
-      showReadTime: z.unknown() }).partial().parse(body);
-    const saved = await withEditLock(store.root, () => {
-      const current = new ContentStore(store.root).site();
-      return store.save('site', 'index', { data: siteSchema.parse({ ...current, ...patch }) });
-    });
+    const { name, url, bilingual, showReadTime } = siteSchema.shape;
+    const patch = z.strictObject({ name, url: url.unwrap(), bilingual: bilingual.unwrap(), showReadTime: showReadTime.unwrap() }).partial().parse(body);
+    const saved = await withEditLock(store.root, () => this.patchSite(current => ({ ...current, ...patch })));
     await this.notifyChange();
     return saved;
   }
 
   async saveServiceSettings(body: unknown) {
     const { store } = this;
-    const input = z.object({ site: z.partialRecord(z.enum(['umami', 'artalk']), z.unknown()), local: z.record(z.string(), z.unknown()) }).parse(body);
+    const input = z.strictObject({
+      site: z.strictObject({ artalk: siteSchema.shape.artalk.nullable(), umami: siteSchema.shape.umami.unwrap().nullable() }).partial(),
+      local: z.strictObject({
+        obsidianDirectory: settingsSchema.shape.obsidianDirectory.nullable(), r2: settingsSchema.shape.r2.nullable(),
+        moerise: settingsSchema.shape.moerise.nullable(), translation: settingsSchema.shape.translation.nullable(),
+        umamiToken: settingsSchema.shape.umamiToken.nullable(),
+        dashboards: z.strictObject({ artalk: z.string().nullable(), umami: z.string().nullable() }).partial(),
+      }).partial(),
+    }).parse(body);
     const assign = (base: object, changes: Record<string, unknown>) => Object.fromEntries(Object.entries({ ...base, ...changes }).filter(([, value]) => value !== null));
     const result = await withEditLock(store.root, () => {
       const before = readSettings(store.root);
       const { dashboards, ...fields } = input.local;
-      const dashboardPatch = z.object({ artalk: z.unknown().optional(), umami: z.unknown().optional() });
-      const local = settingsSchema.parse(assign(before, { ...fields, ...(dashboards ? { dashboards: assign(before.dashboards ?? {}, dashboardPatch.parse(dashboards)) } : {}) }));
-      const site = siteSchema.parse(assign(new ContentStore(store.root).site(), input.site));
-      return { site: store.save('site', 'index', { data: site }), local: saveSettings(store.root, local) };
+      const local = settingsSchema.parse(assign(before, { ...fields, ...(dashboards ? { dashboards: assign(before.dashboards ?? {}, dashboards) } : {}) }));
+      const site = this.patchSite(current => ({ ...current, ...Object.fromEntries(Object.entries(input.site).map(([key, value]) => [key, value ?? undefined])) }));
+      return { site, local: saveSettings(store.root, local) };
     });
     await this.notifyChange();
     return result;
@@ -540,12 +571,8 @@ export class CairnCore {
 
   async reassignCategories(body: unknown) {
     const { store } = this;
-    const { site, moves, field } = z.object({ site: saveSchema, field: z.enum(['articleCategories', 'albumCategories']), moves: z.record(z.string(), z.record(z.string(), z.string())) }).parse(body);
-    const saved = await withEditLock(store.root, () => {
-      store.checkRevision('site', 'index', site.baseRevision);
-      const current = new ContentStore(store.root).site();
-      return store.save('site', 'index', { data: { ...current, [field]: siteSchema.parse(site.data)[field] } }, moves);
-    });
+    const { site, moves, field } = z.strictObject({ site: saveSchema.strict(), field: z.enum(['articleCategories', 'albumCategories']), moves: z.record(z.string(), z.record(z.string(), z.string())) }).parse(body);
+    const saved = await withEditLock(store.root, () => this.patchSite(current => ({ ...current, [field]: siteSchema.parse(site.data)[field] }), site.baseRevision, moves));
     await this.notifyChange();
     return saved;
   }
@@ -556,7 +583,7 @@ export class CairnCore {
       umami: siteSchema.shape.umami.optional() }).parse(body);
     const local = settingsSchema.parse(service === 'umami' ? { umamiToken: config.umamiToken }
       : { [service]: { ...z.record(z.string(), z.unknown()).parse(config[service] ?? {}), enabled: false } });
-    return testIntegration(service, local, umami ?? { mode: 'disabled' }, fetcher, options.makeR2);
+    return testIntegration(service, local, umami ?? { enabled: false, mode: 'cloud' }, fetcher, options.makeR2);
   }
 
   appearance() {
@@ -569,7 +596,7 @@ export class CairnCore {
     const saved = await withEditLock(store.root, () => {
       const current = appearance(store);
       const theme = { ...current.theme };
-      for (const key of ['colors', 'typography', 'density', 'customCss'] as const) {
+      for (const key of ['colors', 'density', 'customCss'] as const) {
         if (input[key] === null) delete theme[key];
         else if (input[key] !== undefined) Object.assign(theme, { [key]: input[key] });
       }
@@ -612,6 +639,10 @@ export class CairnCore {
       .then(result => {
         void this.notifyChange().catch(onError);
         return result;
+      })
+      .catch(error => {
+        if (error instanceof StudioError && (error.code === 'publish_subdomain' || error.code === 'publish_backfill')) void this.notifyChange().catch(onError);
+        throw error;
       })
       .finally(() => { this.publishing = undefined; });
     return this.publishing;
