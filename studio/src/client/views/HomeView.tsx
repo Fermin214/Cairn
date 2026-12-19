@@ -133,14 +133,12 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const [canvasRoute, setCanvasRoute] = useState<string>(initialRoute);
   const [canvasReady, setCanvasReady] = useState(0);
   const [appearanceStatus, setAppearanceStatus] = useState<SaveStatus>('saved');
-  const [workbenchWidth, setWorkbenchWidth] = useState(1440);
 
   const [previewBase, setPreviewBase] = useState<string>();
   const [previewSrc, setPreviewSrc] = useState<string>();
   const [localeNavigation, setLocaleNavigation] = useState(0);
   const [previewError, setPreviewError] = useState('');
   const frame = useRef<HTMLIFrameElement>(null);
-  const workbenchRef = useRef<HTMLDivElement>(null);
   const inspectorRef = useRef<HTMLElement>(null);
   const pendingFocusField = useRef<string | undefined>(boot.focusField);
   const [pendingAnchor, scrollInspectorTo] = useState(boot.anchor);
@@ -217,17 +215,6 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, [workspaceId, desktopPref]);
-
-  useEffect(() => {
-    const el = workbenchRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(entries => {
-      const width = entries[0]?.contentRect.width;
-      if (width) setWorkbenchWidth(width);
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
 
   useEffect(() => {
     const onHash = () => {
@@ -426,8 +413,6 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     }
   };
 
-  const overlayInspector = !isNarrow && device === 'desktop' && inspectorOpen && workbenchWidth < 1190;
-
   return <Language.Provider value={locale}>
     <div className="design-shell">
       <header className="design-topbar">
@@ -463,10 +448,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
         </div>
       </header>
 
-      <div ref={workbenchRef} className="home-workbench"
-        data-inspector={inspectorOpen ? 'open' : undefined}
-        data-overlay={overlayInspector || undefined}
-        data-device={device}>
+      <div className="home-workbench">
         <div className="home-canvas">
           <SaveConflict {...site} />
           <SaveConflict {...now} />

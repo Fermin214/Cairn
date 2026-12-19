@@ -99,6 +99,8 @@ export function homePreview(browser: Browser) {
     };
     await patchCopy([{ field: 'copy.homeRecentWriting.zh', value: '自定义文章标题' }]);
     await view(page, 'home');
+    const card = page.getByRole('complementary', { name: '网站设计面板' });
+    await card.waitFor();
     await canvas(page).locator('#langToggle').click({ timeout: 30_000 });
     const englishGreeting = canvas(page).getByRole('textbox', { name: 'Greeting' });
     await englishGreeting.waitFor({ timeout: 30_000 });
@@ -109,7 +111,6 @@ export function homePreview(browser: Browser) {
     await canvas(page).locator('#langToggle').click();
     await canvas(page).getByRole('textbox', { name: '开场' }).waitFor();
     await homePanel(page, '首页近况');
-    const card = page.getByRole('complementary', { name: '网站设计面板' });
     const frame = await (await page.locator('iframe[title="网站编辑预览"]').elementHandle())!.contentFrame();
     const savedState = page.locator('.save-state').filter({ hasText: /^已保存$/ });
     const waitForCopy = (fieldName: string, text: string | null) => observe(page.waitForResponse(response =>
@@ -376,7 +377,7 @@ export function homePreview(browser: Browser) {
         await inline.focus();
         await checkLayout(shot, `${tag}-home-inline`);
         if (width === 1440) {
-          const frameWidth = (await shot.locator('.canvas-viewport').boundingBox())!.width;
+          const frameWidth = await inline.evaluate(node => node.ownerDocument.defaultView!.innerWidth);
           assert(frameWidth > 860, `1440 宽屏桌面画布不应被挤破 860 断点，实际 ${frameWidth}`);
         }
         await homePanel(shot, '主图');

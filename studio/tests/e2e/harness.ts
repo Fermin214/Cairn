@@ -48,7 +48,9 @@ export async function assertCentered(page: Page) {
   const paper = await page.locator('.writing-paper:not([hidden])').boundingBox();
   assert(desk && paper);
   const screenCenter = page.viewportSize()!.width >= 1440 && await page.locator('.writing:not([data-properties]) .writing-desk:not(.writing-compare)').count();
-  const center = screenCenter ? page.viewportSize()!.width / 2 : desk.x + desk.width / 2;
+  const center = screenCenter
+    ? await page.locator('body').evaluate(node => { const { left, right } = node.getBoundingClientRect(); return (left + right) / 2; })
+    : desk.x + desk.width / 2;
   assert(Math.abs(paper.x + paper.width / 2 - center) < 1, '稿纸居中');
 }
 

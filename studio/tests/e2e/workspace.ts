@@ -19,24 +19,30 @@ export function workspace(browser: Browser) {
       await button(intro, '关闭开站提示').click();
       await create.waitFor({ state: 'hidden' });
       if (colorScheme === 'light') {
-        const title = intro.locator('.page-head h1');
+        const title = intro.locator('.workspace .page-head h1:visible');
         const left = (await title.boundingBox())!.x;
-        for (const route of ['articles', 'games', 'gallery', 'notes', 'settings']) {
+        for (const [route, name] of [['overview', '概览'], ['articles', '文章'], ['games', '修改游戏页标题'], ['gallery', '相册'], ['notes', '动态'], ['settings', '设置']]) {
           await view(intro, route);
-          await title.waitFor();
-          assert(Math.abs((await title.boundingBox())!.x - left) < 1, route);
-          assert.equal(await title.evaluate(node => getComputedStyle(node).fontSize), '34px');
+          if (route === 'settings') await field(intro, '站点名称').waitFor();
+          const heading = title.and(intro.getByRole('heading', { name, exact: true }));
+          const { x, fontSize, fontFamily } = await heading.evaluate(node => {
+            const { fontSize, fontFamily } = getComputedStyle(node);
+            return { x: node.getBoundingClientRect().x, fontSize, fontFamily };
+          });
+          assert(Math.abs(x - left) < 1, route);
+          assert.equal(fontSize, '34px', route);
+          assert(fontFamily.includes('Noto Serif SC Variable'), route);
         }
         await intro.setViewportSize({ width: 1440, height: 900 });
         const sidebar = intro.locator('.sidebar');
         const sidebarWidth = (await sidebar.boundingBox())!.width;
-        for (const [route, selector] of [['home', '.design-topbar'], ['projects', '.writing-toolbar'], ['about', '.writing-toolbar']]) {
+        for (const [route, selector, name] of [['home', '.design-topbar', '网站设计'], ['projects', '.writing-toolbar', '项目'], ['about', '.writing-toolbar', '关于']]) {
           await view(intro, route);
           const bar = intro.locator(selector);
-          await bar.waitFor();
+          const label = bar.locator('.design-title, .writing-label').and(intro.getByText(name, { exact: true }));
+          await label.waitFor();
           assert.equal((await sidebar.boundingBox())!.width, sidebarWidth);
           assert.equal((await bar.boundingBox())!.height, 56);
-          const label = bar.locator('.design-title, .writing-label');
           assert.equal((await label.boundingBox())!.x, sidebarWidth + 24);
           assert.equal(await label.evaluate(node => getComputedStyle(node).fontWeight), '500');
         }

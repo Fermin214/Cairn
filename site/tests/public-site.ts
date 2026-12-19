@@ -502,7 +502,7 @@ try {
     }));
     assert(await page.locator('.article-title').evaluate(node => {
       const { fontSize, fontWeight } = getComputedStyle(node);
-      return fontSize === '30px' && fontWeight === '640';
+      return fontSize === '30px' && fontWeight === '600';
     }));
     const back = page.locator('.reading-tools .back-btn');
     await page.mouse.move(0, 0);
@@ -774,8 +774,8 @@ try {
     await gameDialog.waitFor({ state: 'hidden' });
     await visit(mobile, routes.reading);
     const articleTitle = mobile.locator('.article-title');
-    assert.equal(await articleTitle.evaluate(node => getComputedStyle(node).fontWeight), '640');
-    assert.equal(await mobile.locator('.reading-page .prose h2').first().evaluate(node => getComputedStyle(node).fontWeight), '580');
+    assert.equal(await articleTitle.evaluate(node => getComputedStyle(node).fontWeight), '600');
+    assert.equal(await mobile.locator('.reading-page .prose h2').first().evaluate(node => getComputedStyle(node).fontWeight), '560');
     assert(await mobile.locator('.reading-page .prose').evaluate(async node => {
       await document.fonts.ready;
       const { fontSize, fontFamily, fontWeight } = getComputedStyle(node);

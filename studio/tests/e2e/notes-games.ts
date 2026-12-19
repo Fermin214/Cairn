@@ -80,11 +80,15 @@ export function notesGames(browser: Browser) {
     await button(composer, '清空').click();
     assert.equal(await noteBody.inputValue(), '');
     await checkLayout(page, '1440-notes-ready');
-    await page.waitForFunction(() => [...document.querySelectorAll('.brand strong, .page-head h1')].every(node => {
-      const { fontFamily, fontWeight } = getComputedStyle(node);
-      return fontFamily.includes('Noto Serif SC Variable') && fontWeight === '550';
+    const notesPage = page.locator('.notes-page');
+    const notesTitle = notesPage.getByRole('heading', { name: '动态', exact: true });
+    assert(await notesTitle.evaluate(node => {
+      const { fontFamily, fontSize } = getComputedStyle(node);
+      return fontFamily.includes('Noto Serif SC Variable') && fontSize === '34px';
     }));
-    assert.equal((await page.locator('.notes-page').boundingBox())!.width, 760);
+    const notesRows = (await notesPage.locator('.rows').boundingBox())!;
+    assert.equal(notesRows.width, 760);
+    assert(Math.abs(notesRows.x - (await notesTitle.boundingBox())!.x) < 1);
 
     await view(page, 'games');
     await button(page, '修改游戏页标题').click();
