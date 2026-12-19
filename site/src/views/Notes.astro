@@ -10,16 +10,16 @@ import { renderNoteMarkdown } from '../lib/markdown.ts';
 import { translated } from '../lib/i18n.ts';
 const { content } = currentRequest();
 const { locale } = Astro.props as { locale: Locale };
-const notes = await Promise.all(content.notes.map(async note => ({
-  note, frames: noteMedia(note).map(frame => frameFor(frame, locale)).filter(frame => frame !== undefined),
-  html: (await renderNoteMarkdown(localize(note.text, locale), locale)).code,
-})));
+const notes = await Promise.all(content.notes.map(async note => {
+  const { code: html, trailingMedia } = await renderNoteMarkdown(localize(note.text, locale), locale);
+  return { note, frames: noteMedia(note).map(frame => frameFor(frame, locale)).filter(frame => frame !== undefined), html, trailingMedia };
+}));
 ---
 <noscript><style is:inline>note-text:not([data-ready]) .note-markdown { max-height: none; overflow: visible; }</style></noscript>
 <div class="narrow-col">
   <div class="page-heading"><h1>{sectionLabel('notes', locale)}</h1></div>
   <div class="notes-timeline">
-    {notes.map(({ note, frames, html }) => {
+    {notes.map(({ note, frames, html, trailingMedia }) => {
       const video = frames.length === 1 && frames[0].duration ? frames[0] : undefined;
       return <article id={`note-${note.id}`} class="note-entry" {...editable({ kind: 'notes', id: note.id })}>
         <time class="note-date tabular" datetime={note.date}>{note.date.replaceAll('-', '.')}</time>
@@ -29,6 +29,7 @@ const notes = await Promise.all(content.notes.map(async note => ({
             <button type="button" class="note-expand-btn" hidden aria-expanded="false" aria-controls={`note-text-${note.id}`}
               data-expand={translated(locale, '展开', 'More')} data-collapse={translated(locale, '收起', 'Less')}>{translated(locale, '展开', 'More')}</button>
           </note-text>}
+          <Fragment set:html={trailingMedia} />
           {video ? <figure class="clip-card note-media">
             <div class="clip-stage" data-clip>
               <video class="clip-video" src={video.src} poster={video.preview} width={video.width} height={video.height}
@@ -46,7 +47,7 @@ const notes = await Promise.all(content.notes.map(async note => ({
     })}
   </div>
 </div>
-{notes.some(({ frames, html }) => frames.length || /data-lightbox|data-clip/.test(html)) && <Lightbox locale={locale} />}
+{notes.some(({ frames, html, trailingMedia }) => frames.length || /data-lightbox|data-clip/.test(html + trailingMedia)) && <Lightbox locale={locale} />}
 <script>
   class NoteText extends HTMLElement {
     private resize?: () => void;
@@ -68,13 +69,6 @@ const notes = await Promise.all(content.notes.map(async note => ({
       const entry = this.closest<HTMLElement>('.note-entry')!;
       const text = this.querySelector<HTMLElement>('.note-markdown')!;
       const button = this.querySelector<HTMLButtonElement>('.note-expand-btn')!;
-      while (text.lastElementChild?.matches('figure.media-figure') || (
-        text.lastElementChild?.matches('p:has(> img:only-child, > a:only-child > img:only-child)') &&
-        !text.lastElementChild.textContent?.trim()
-      )) {
-        this.after(text.lastElementChild!);
-      }
-      this.hidden = !text.children.length && !text.textContent?.trim();
       const update = () => {
         const long = text.scrollHeight > 360;
         const clamped = long && button.getAttribute('aria-expanded') !== 'true';
@@ -94,6 +88,7 @@ const notes = await Promise.all(content.notes.map(async note => ({
           rects.push(...range.getClientRects());
         }
         for (const element of text.querySelectorAll('hr, pre, .game-embed-card, img, video')) {
+          if (element.matches('pre') && element.textContent?.trim()) continue;
           rects.push(element.getBoundingClientRect());
         }
         let lastBottom = 0;
@@ -121,11 +116,15 @@ const notes = await Promise.all(content.notes.map(async note => ({
       this.dataset.ready = 'true';
       this.resize = update;
       window.addEventListener('resize', update);
+      text.addEventListener('load', update, true);
       void document.fonts.ready.then(update);
     }
 
     disconnectedCallback() {
-      if (this.resize) window.removeEventListener('resize', this.resize);
+      if (this.resize) {
+        window.removeEventListener('resize', this.resize);
+        this.querySelector('.note-markdown')?.removeEventListener('load', this.resize, true);
+      }
     }
   }
   customElements.define('note-text', NoteText);

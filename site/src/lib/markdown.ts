@@ -3,6 +3,7 @@ import { mediaReferences, parseMarkdown } from '@cairn/shared/markdown';
 import { resolveMedia } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
 import type { Root, PhrasingContent } from 'mdast';
+import { defaultTreeAdapter, parseFragment } from 'parse5';
 import { visit } from 'unist-util-visit';
 import { codeTheme } from './code-theme.ts';
 import { mediaUrl } from './content.ts';
@@ -58,8 +59,25 @@ let noteRenderer: ReturnType<typeof createRenderer> | undefined;
 type Rendered = Awaited<ReturnType<Awaited<ReturnType<typeof createRenderer>>['render']>>;
 const rendered = new Map<string, Promise<Rendered>>();
 
-export function renderNoteMarkdown(body: string, locale: Locale) {
-  return renderMarkdown(body, locale, 'note');
+export async function renderNoteMarkdown(body: string, locale: Locale) {
+  const result = await renderMarkdown(body, locale, 'note');
+  const { code } = result;
+  const { isElementNode, isTextNode } = defaultTreeAdapter;
+  const { childNodes } = parseFragment(code, { sourceCodeLocationInfo: true });
+  let mediaStart = code.length;
+  for (const node of childNodes.toReversed()) {
+    if (isTextNode(node) && !node.value.trim()) continue;
+    if (!isElementNode(node)) break;
+    const figure = node.tagName === 'figure' && node.attrs.some(attr => attr.name === 'class' && attr.value.split(/\s+/).includes('media-figure'));
+    let children = node.childNodes.filter(child => !isTextNode(child) || child.value.trim());
+    if (children.length === 1 && isElementNode(children[0]) && children[0].tagName === 'a') {
+      children = children[0].childNodes.filter(child => !isTextNode(child) || child.value.trim());
+    }
+    const image = node.tagName === 'p' && children.length === 1 && isElementNode(children[0]) && children[0].tagName === 'img';
+    if (!figure && !image) break;
+    mediaStart = node.sourceCodeLocation!.startOffset;
+  }
+  return { ...result, code: code.slice(0, mediaStart).trim(), trailingMedia: code.slice(mediaStart) };
 }
 
 export function renderMarkdown(body: string, locale: Locale, mode: 'article' | 'note' = 'article') {

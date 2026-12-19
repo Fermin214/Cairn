@@ -73,13 +73,29 @@ describe('public content', () => {
       ({ note: await renderNoteMarkdown(body, 'zh'), article: await renderMarkdown(body.replace('../assets/alley.jpg', '/assets/alley.jpg'), 'zh'),
         sameNote: await renderNoteMarkdown('第一行\n第二行', 'zh'), sameArticle: await renderMarkdown('第一行\n第二行', 'zh') }));
     expect(result.note.code).toContain('<strong>松间</strong><br');
-    for (const fragment of ['<del>取消</del>', '<em>斜体</em>', '<code>代码</code>', '<blockquote>', '<ul>', 'href="https://example.com"', 'game-embed-card', '/assets/alley.jpg', 'data-lightbox', '&#x3C;em>', '&#x3C;script>']) {
+    for (const fragment of ['<del>取消</del>', '<em>斜体</em>', '<code>代码</code>', '<blockquote>', '<ul>', 'href="https://example.com"', 'game-embed-card', '&#x3C;em>', '&#x3C;script>']) {
       expect(result.note.code).toContain(fragment);
     }
+    expect(result.note.trailingMedia).toContain('/assets/alley.jpg');
+    expect(result.note.trailingMedia).toContain('data-lightbox');
+    expect(result.note.code).not.toContain('media-figure');
     expect(result.note.code).not.toContain('<script>');
     expect(result.article.code).toContain('<em>原始 HTML</em>');
     expect(result.sameNote.code).toContain('<br');
     expect(result.sameArticle.code).not.toContain('<br');
+  });
+
+  it('separates trailing standalone note media while retaining images within the body', async () => {
+    const content = loadContent(demo);
+    const body = '![前图](https://example.com/first.jpg)\n\n正文 ![行内图](https://example.com/inline.jpg)\n\n![末图](../assets/alley.jpg)\n\n[![外链图](https://example.com/last.jpg)](https://example.com)';
+    const result = await siteRequest.run({ content, siteUrl: content.site.url, previewMode: false, studioCanvas: false }, () =>
+      renderNoteMarkdown(body, 'zh'));
+    expect(result.code).toContain('https://example.com/first.jpg');
+    expect(result.code).toContain('https://example.com/inline.jpg');
+    expect(result.code).not.toContain('/assets/alley.jpg');
+    expect(result.code).not.toContain('https://example.com/last.jpg');
+    expect(result.trailingMedia.indexOf('/assets/alley.jpg')).toBeGreaterThanOrEqual(0);
+    expect(result.trailingMedia.indexOf('https://example.com/last.jpg')).toBeGreaterThan(result.trailingMedia.indexOf('/assets/alley.jpg'));
   });
 
   it('renders note Markdown with safe links and editor empty paragraphs', async () => {
@@ -126,7 +142,7 @@ describe('public content', () => {
       renderNoteMarkdown(body, 'zh'));
     expect(result.code.match(/class="missing-media"/g)).toHaveLength(2);
     expect(result.code).toContain('今天想看一会书。');
-    expect(result.code).toContain('/assets/available.jpg');
+    expect(result.trailingMedia).toContain('/assets/available.jpg');
     expect(() => loadContent(directory)).toThrow('找不到媒体文件');
   });
 
