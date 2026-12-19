@@ -8,7 +8,7 @@ import { removeEntityCache, useDataState, useEntries, useEntrySelection, useNavi
 import { DateField } from '../components/DateField.tsx';
 import { DraftCheck, Publication, RowDraft } from '../components/EntryControls.tsx';
 import { mediaFiles, MediaPickerModal, MediaThumb } from '../components/MediaPickerModal.tsx';
-import { MarkdownEditor } from '../components/MarkdownEditor.tsx';
+import { NoteComposer } from '../components/NoteComposer.tsx';
 import { Button, Header, Language, Localized, newKey, optionalText, SaveConflict, SaveState, showText, today, TranslateButton, useLanguageChoice } from '../components/ui.tsx';
 import { useAutosave } from '../components/useAutosave.ts';
 import { useEntryAction } from '../components/useEntryAction.ts';
@@ -143,9 +143,9 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
         if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void save(); }
       }}>
         <fieldset className="form-stack note-fields" disabled={action.busy}>
-        <MarkdownEditor editorKey={`${entry.key}:${locale}`} mode="note" value={data.text[locale] ?? ''} english={locale === 'en'}
-          onChange={text => update(note => ({ text: { ...note.text, [locale]: text } }))} trackUpload={track}
-          placeholder={quick ? '写点此刻的想法……' : undefined} onSubmit={() => void save()} onAttachFiles={uploadFiles} disabled={action.busy}
+        <NoteComposer key={`${entry.key}:${locale}`} value={data.text[locale] ?? ''} locale={locale}
+          onChange={text => update(note => ({ text: { ...note.text, [locale]: text } }))}
+          placeholder={quick ? '写点此刻的想法……' : undefined} onAttachFiles={uploadFiles}
           footer={(gamePicker, formats) => <>
         <TranslateButton visible={locale === 'en'} text={data.text.zh} translation={data.text.en} onResult={en => update(note => ({ text: { ...note.text, en } }))} />
         {(frames.length > 0 || previews.length > 0) && <div className="composer-media">

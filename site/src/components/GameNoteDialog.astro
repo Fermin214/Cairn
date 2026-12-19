@@ -1,0 +1,97 @@
+---
+import { localize } from '@cairn/shared';
+import type { Locale } from '@cairn/shared';
+import { gameArticleUrl, imageFor, mediaUrl } from '../lib/content.ts';
+import { translated } from '../lib/i18n.ts';
+import { currentRequest } from '../lib/request.ts';
+import Icon from './Icon.astro';
+
+const { locale, route } = Astro.props as { locale: Locale; route: string };
+const { content, gameNotes } = currentRequest();
+const notes = [...gameNotes!].flatMap(([key, { id, locale }]) => {
+  const game = content.games.find(item => item.id === id);
+  if (!game) return [];
+  const title = localize(game.title, locale);
+  const cover = imageFor(game.coverMediaId);
+  return [[key, {
+    title, note: localize(game.note, locale).trim(), article: gameArticleUrl(game.postId, locale, route),
+    cover: cover && mediaUrl(cover), typo: game.typoChar ?? title[0], date: game.playedAt, year: game.year,
+  }]] as const;
+});
+---
+<script is:inline type="application/json" id="cairn-game-notes" set:html={JSON.stringify(Object.fromEntries(notes)).replaceAll('<', '\\u003c')}></script>
+{notes.some(([, note]) => note.note) && <dialog class="paper-dialog game-note-dialog" aria-labelledby="game-note-title">
+  <div class="paper-dialog-content game-note-paper">
+    <form method="dialog"><button class="paper-dialog-close game-note-close" aria-label={translated(locale, '关闭', 'Close')} autofocus>
+      <Icon name="close" />
+    </button></form>
+    <div class="game-note-head">
+      <div class="game-cover"><img alt="" hidden /><span class="game-cover-typo" hidden></span></div>
+      <div><h2 id="game-note-title"></h2><time class="tabular" hidden></time><span class="tabular" hidden></span></div>
+    </div>
+    <div class="paper-dialog-scroll">
+      <p class="game-note-body"></p>
+      <a class="section-label-link game-note-article" hidden>{translated(locale, '阅读关联文章', 'Read the related article')}</a>
+    </div>
+  </div>
+</dialog>}
+<script>
+  import { fitGameNote } from '../lib/game-note.ts';
+
+  const data = document.getElementById('cairn-game-notes');
+  if (data) {
+    const notes = JSON.parse(data.textContent!) as Record<string, {
+      title: string; note: string; article?: string; cover?: string; typo?: string; date?: string; year: number;
+    }>;
+    const dialog = document.querySelector<HTMLDialogElement>('.game-note-dialog');
+    const key = (link: HTMLAnchorElement) => `${link.dataset.gameId}:${link.dataset.gameLocale}`;
+    for (const link of document.querySelectorAll<HTMLAnchorElement>('a.game-embed-card[data-game-id]')) {
+      const note = notes[key(link)];
+      if (note && !note.note && note.article) link.href = note.article;
+    }
+    const excerpts = new Map<HTMLElement, { text: string; lines: number }>();
+    const fit = (node: HTMLElement) => {
+      const { text, lines } = excerpts.get(node)!;
+      const target = node.querySelector('a') ?? node;
+      const maxHeight = Math.ceil(parseFloat(getComputedStyle(node).lineHeight) * lines + 1);
+      target.textContent = fitGameNote(text, candidate => { target.textContent = candidate; return node.scrollHeight <= maxHeight; });
+      node.closest('article')?.setAttribute('data-note-ready', '');
+    };
+    const observer = new ResizeObserver(entries => entries.forEach(({ target }) => fit(target as HTMLElement)));
+    for (const node of document.querySelectorAll<HTMLElement>('[data-game-excerpt], .game-embed-meta')) {
+      excerpts.set(node, { text: node.textContent ?? '', lines: Number(node.dataset.gameExcerpt ?? 2) });
+      fit(node);
+      observer.observe(node);
+    }
+    void document.fonts.ready.then(() => excerpts.forEach((_, node) => fit(node)));
+    dialog?.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+    document.addEventListener('click', event => {
+      if (!dialog || !(event.target instanceof Element) || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      const link = event.target.closest<HTMLAnchorElement>('a[data-game-id]');
+      const entry = link && notes[key(link)];
+      if (!link || !entry?.note) return;
+      event.preventDefault();
+      const cover = dialog.querySelector('img')!;
+      const typo = dialog.querySelector<HTMLElement>('.game-cover-typo')!;
+      cover.hidden = !entry.cover;
+      if (entry.cover) cover.src = entry.cover;
+      typo.hidden = !!entry.cover;
+      typo.textContent = entry.typo ?? '';
+      dialog.querySelector('h2')!.textContent = entry.title;
+      const date = dialog.querySelector('time')!;
+      date.hidden = !entry.date;
+      date.dateTime = date.textContent = entry.date ?? '';
+      const year = dialog.querySelector<HTMLElement>('.game-note-head span.tabular')!;
+      year.hidden = !!entry.date;
+      year.textContent = String(entry.year);
+      dialog.querySelector('.game-note-body')!.textContent = entry.note;
+      const article = dialog.querySelector<HTMLAnchorElement>('.game-note-article')!;
+      article.hidden = !entry.article;
+      if (entry.article) article.href = entry.article;
+      else article.removeAttribute('href');
+      link.focus({ preventScroll: true });
+      dialog.showModal();
+      dialog.querySelector('.paper-dialog-scroll')!.scrollTop = 0;
+    });
+  }
+</script>

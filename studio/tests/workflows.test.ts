@@ -241,6 +241,19 @@ it.each(['empty', 'single', 'batch'] as const)('uploads static assets with a %s 
   expect(uploads.sort()).toEqual(mode === 'empty' ? [] : digests.sort());
 });
 
+it('confirms the on-disk publication before the workspace watcher updates cached content', async () => {
+  const directory = initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://example.test' } });
+  const cached = new ContentStore(directory, true);
+  const old = planPublish(cached, target);
+  writeJson(cached.path('site.json'), { ...cached.site(), name: '外部修改' });
+  const cloud = new CloudflareClient();
+  vi.spyOn(cloud, 'inspectWorker').mockResolvedValue(undefined);
+  expect(planPublish(cached, target).contentDigest).toBe(old.contentDigest);
+  const confirmed = await preparePublish(cached, target, cloud);
+  expect(confirmed.contentDigest).not.toBe(old.contentDigest);
+  expect(confirmed.contentDigest).toBe(planPublish(new ContentStore(directory), target).contentDigest);
+});
+
 it('verifies all four publish target states and rejects a stale replacement confirmation', async () => {
   const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: 'https://example.test' } }));
   const receiptVersion = version.replaceAll('-', '');

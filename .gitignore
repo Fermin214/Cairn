@@ -1,5 +1,6 @@
 # Local workspace, plans, and private artifacts
 .local/
+examples/content/.cairn/
 
 # Dependencies
 node_modules/

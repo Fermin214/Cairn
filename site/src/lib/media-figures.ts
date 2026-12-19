@@ -1,4 +1,4 @@
-import { mediaReferenceFile, parseMediaAlt } from '@cairn/shared/markdown';
+import { mediaReferenceFile, parseGameEmbedLink, parseMediaAlt } from '@cairn/shared/markdown';
 import { localize, publicMediaUrl, resolveMedia } from '@cairn/shared';
 import type { Game, Locale, Media } from '@cairn/shared';
 import type { Element, ElementContent, Root } from 'hast';
@@ -9,8 +9,6 @@ const element = (tagName: string, properties: Element['properties'], children: E
 });
 
 const text = (value: string) => ({ type: 'text' as const, value });
-
-const gameLink = /^(?:\/(en\/)?|\.\/)?games\/?#game-([\w-]+)$/;
 
 export function mediaFigures({ media, assetPaths, games = [], locale = 'zh', allowMissing = false, mediaUrl = publicMediaUrl, docDir }: {
   media: Media[]; assetPaths: ReadonlyMap<string, string>; allowMissing?: boolean;
@@ -34,16 +32,19 @@ export function mediaFigures({ media, assetPaths, games = [], locale = 'zh', all
         }
       }
       const img = node.tagName === 'p' && node.children.length === 1 ? node.children[0] : node;
-      if (node !== img && img.type === 'element' && img.tagName === 'a') {
-        const match = gameLink.exec(String(img.properties.href ?? ''));
-        const game = match && games.find(item => item.id === match[2]);
-        if (game) {
-          const language = match[1] ? 'en' : locale;
+      if (node.properties['data-game-embed']) {
+        const link = node.children.find(child => child.type === 'element' && child.tagName === 'a');
+        const embed = link?.type === 'element' && parseGameEmbedLink(String(link.properties.href ?? ''), String(link.properties.title ?? ''));
+        const game = embed && games.find(item => item.id === embed.gameId);
+        if (embed && game) {
+          const language = embed.locale ?? locale;
           const title = localize(game.title, language);
           const media = game.coverMediaId ? resolveMedia(game.coverMediaId, items) : undefined;
           const cover = media?.poster ?? media?.item;
-          const note = localize(game.note, language);
-          parent.children[index] = element('a', { className: ['game-embed-card'], href: `${href(language, 'games')}#game-${game.id}` }, [
+          const note = (embed.customNote.trim() || localize(game.note, language)).replace(/\s+/g, ' ').trim();
+          const hasNote = !!localize(game.note, language).trim();
+          parent.children[index] = element('a', { className: ['game-embed-card'], href: `${href(language, 'games')}#game-${game.id}`,
+            'data-game-id': game.id, 'data-game-locale': language, ...(hasNote ? { ariaHasPopup: 'dialog' } : {}) }, [
             element('span', { className: ['game-embed-cover'] }, [
               cover ? element('img', { src: mediaUrl(cover), alt: '', loading: 'lazy' }, [])
                 : element('span', { className: ['game-cover-typo'] }, [text(game.typoChar ?? title[0] ?? '')]),
@@ -55,6 +56,8 @@ export function mediaFigures({ media, assetPaths, games = [], locale = 'zh', all
           ]);
           continue;
         }
+        node.tagName = 'p';
+        delete node.properties['data-game-embed'];
       }
       if (img.type !== 'element' || img.tagName !== 'img') {
         visit(node, inParagraph || node.tagName === 'p', linked || node.tagName === 'a');

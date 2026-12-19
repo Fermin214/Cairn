@@ -13,9 +13,7 @@ import type { EditorHandle, MediaInsert } from './MarkdownEditor.tsx';
 import { AutoTextarea, Button, LanguageSwitch, SaveConflict, SaveState, TranslateButton } from './ui.tsx';
 import '../styles/writing.css';
 
-import { editor, preloadMarkdownEditor } from './editor-loader.ts';
-
-const LazyEditor = lazy(preloadMarkdownEditor);
+const MarkdownEditor = lazy(() => import('./MarkdownEditor.tsx'));
 
 export type PaperHandle = { addMedia(): void; locateMedia(id: string, locale: Locale): void };
 
@@ -37,7 +35,6 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
   ref?: Ref<PaperHandle>;
 }) {
   const { bilingual, notify, refresh, switchHint } = useStudio();
-  const [MarkdownEditor] = useState(() => editor?.MarkdownEditor ?? LazyEditor);
   const chinese = splitMarkdown(body.zh ?? '');
   const english = splitMarkdown(body.en ?? '');
   const selection = switchHint?.selection;
@@ -119,9 +116,9 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
           {locale === 'en' && <TranslateButton text={chinese.markdownText} translation={body.en}
             onResult={text => updateBody('en', (english.frontmatter || chinese.frontmatter) + text)} />}
           </div>
-          {<Suspense fallback={<div className="markdown-paper" />}><MarkdownEditor ref={editor => { if (editor) editors.current[locale] = editor; }} value={body[locale] ?? ''} english={locale === 'en'} video={video}
+          <Suspense fallback={<div className="markdown-paper" />}><MarkdownEditor ref={editor => { if (editor) editors.current[locale] = editor; }} value={body[locale] ?? ''} english={locale === 'en'} video={video}
             pickMedia={insert => setPicker(() => insert)}
-            onChange={text => updateBody(locale, text)} trackUpload={uploads.track} /></Suspense>}
+            onChange={text => updateBody(locale, text)} trackUpload={uploads.track} /></Suspense>
         </div>)}
         </div>
       </div>

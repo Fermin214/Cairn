@@ -1,0 +1,107 @@
+import { useRef, useState } from 'react';
+import type { DragEvent } from 'react';
+import { Node, NodeViewWrapper, ReactNodeViewRenderer } from '@tiptap/react';
+import type { NodeViewProps } from '@tiptap/react';
+import { formatGameEmbedMarkdown, mediaReferenceFile, missingImageName, parseMediaAlt, videoFilePath } from '@cairn/shared/markdown';
+import type { Locale } from '@cairn/shared';
+import { assetUrl } from '../api.ts';
+import { useEntries } from '../context.ts';
+import { Button } from './ui.tsx';
+import { GameWritingCard } from './GamePickerPopover.tsx';
+import { imageFiles } from './MediaPickerModal.tsx';
+
+function MediaFigure({ node, updateAttributes }: NodeViewProps) {
+  const { src, alt, caption, preview, video } = node.attrs;
+  const { alt: description, width, ratio } = parseMediaAlt(alt);
+  const image = useRef<HTMLImageElement>(null);
+  const drag = useRef<{ x: number; width: number }>(undefined);
+  const [resizing, setResizing] = useState<number>();
+  const file = mediaReferenceFile(src);
+  const clip = video || videoFilePath(src.split(/[?#]/, 1)[0]);
+  const url = preview || (file ? clip ? assetUrl(file).split('?')[0] : assetUrl(file) : src);
+  return <NodeViewWrapper as="figure" className={preview ? 'editor-media upload-preview' : 'editor-media'} contentEditable={false}>
+    <div className="editor-media-image" style={{ width: resizing ?? width ?? (ratio ? `${ratio * 100}%` : undefined) }}>
+      {clip ? <video src={url} preload="metadata" controls={!preview} /> : <img ref={image} src={url} alt={description} />}
+      {!clip && !preview && <button type="button" className="image-resize-handle" aria-label="调整图片宽度" onPointerDown={event => {
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = { x: event.clientX, width: image.current!.getBoundingClientRect().width };
+      }} onPointerMove={event => {
+        if (!drag.current) return;
+        setResizing(Math.round(Math.max(60, Math.min(1200, drag.current.width + 2 * (event.clientX - drag.current.x)))));
+      }} onLostPointerCapture={() => {
+        drag.current = undefined;
+        if (resizing) updateAttributes({ alt: `${description}|${resizing}` });
+        setResizing(undefined);
+      }} onKeyDown={event => {
+        if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+        event.preventDefault();
+        const size = image.current!.getBoundingClientRect().width + (event.key === 'ArrowRight' ? 10 : -10);
+        updateAttributes({ alt: `${description}|${Math.round(Math.max(60, Math.min(1200, size)))}` });
+      }} />}
+    </div>
+    {!preview && <input className="writing-object-input editor-caption" aria-label={clip ? '视频说明' : '图片说明'}
+      placeholder={description || (clip ? '视频说明' : '图片说明')} value={caption ?? ''}
+      onChange={event => updateAttributes({ caption: event.target.value || null })} />}
+  </NodeViewWrapper>;
+}
+
+function MissingImage({ node, extension, getPos }: NodeViewProps) {
+  const input = useRef<HTMLInputElement>(null);
+  const replace = (file?: File) => {
+    const position = getPos();
+    if (file && position !== undefined) extension.options.replace(file, position);
+  };
+  return <NodeViewWrapper className="editor-missing" contentEditable={false}
+    onDragOver={(event: DragEvent) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
+    onDrop={(event: DragEvent) => {
+      if (!event.dataTransfer.files.length) return;
+      event.preventDefault(); event.stopPropagation(); replace(event.dataTransfer.files[0]);
+    }}>
+    <span>缺少图片 · {missingImageName(node.attrs.src)}</span>
+    <Button onClick={() => input.current?.click()}>选择图片</Button>
+    <input ref={input} type="file" accept={imageFiles} hidden onChange={event => {
+      replace(event.currentTarget.files?.[0]); event.currentTarget.value = '';
+    }} />
+  </NodeViewWrapper>;
+}
+
+function GameEmbed({ node, extension, updateAttributes, deleteNode }: NodeViewProps) {
+  const { gameId, title, customNote, locale: language } = node.attrs;
+  const locale: Locale = language ?? extension.options.locale;
+  const game = useEntries('games')?.find(({ data }) => data.id === gameId)?.data;
+  return <NodeViewWrapper contentEditable={false}>
+    <GameWritingCard game={game} title={title} note={customNote} locale={locale} remove={deleteNode} change={note => {
+      updateAttributes({ customNote: note, source: formatGameEmbedMarkdown({ id: gameId, title: { [locale]: title } },
+        { locale, bilingual: !!language, customNote: note }) });
+    }} />
+  </NodeViewWrapper>;
+}
+
+const mediaAttrs = () => ({ src: { default: '' }, alt: { default: '' }, caption: { default: null }, preview: { default: null }, video: { default: false } });
+
+export const MediaFigureNode = Node.create({
+  name: 'mediaFigure', group: 'block', atom: true,
+  addAttributes: mediaAttrs,
+  renderHTML: ({ node }) => ['img', { src: node.attrs.src, alt: node.attrs.alt, title: node.attrs.caption }],
+  addNodeView: () => ReactNodeViewRenderer(MediaFigure),
+});
+
+export const MissingImageNode = Node.create<{ replace(file: File, position: number): void }>({
+  name: 'missingImage', group: 'block', atom: true,
+  addAttributes: mediaAttrs,
+  renderHTML: ({ node }) => ['span', missingImageName(node.attrs.src) ?? ''],
+  addNodeView: () => ReactNodeViewRenderer(MissingImage, { stopEvent: ({ event }) => /^(dragover|drop|mousedown|click|change)$/.test(event.type) }),
+});
+
+export const GameEmbedNode = Node.create<{ locale: Locale }>({
+  name: 'gameEmbed', group: 'block', atom: true,
+  addAttributes: () => ({ gameId: { default: '' }, title: { default: '' }, customNote: { default: '' }, locale: { default: null }, source: { default: '' } }),
+  renderHTML: ({ node }) => ['p', node.attrs.source],
+  addNodeView: () => ReactNodeViewRenderer(GameEmbed),
+});
+
+export const RawMarkdownNode = Node.create({
+  name: 'rawMarkdown', group: 'block', content: 'text*', code: true, marks: '',
+  parseHTML: () => [{ tag: 'pre[data-raw-markdown]', preserveWhitespace: 'full' }],
+  renderHTML: () => ['pre', { 'data-raw-markdown': '', 'aria-label': 'Markdown 源码' }, ['code', 0]],
+});

@@ -172,7 +172,7 @@
 .game-embed-cover .game-cover-typo { font-size: var(--text-section); background: var(--bg); }
 .game-embed-copy { min-width: 0; display: grid; gap: 4px; }
 .game-embed-title { font-family: var(--font-content); font-size: var(--text-reading); font-weight: 550; }
-.game-embed-meta { font: var(--text-ui)/1.5 var(--font-sans); color: var(--ink-faint); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.game-embed-meta { font: var(--text-ui)/1.5 var(--font-sans); color: var(--ink-faint); overflow: hidden; overflow-wrap: anywhere; max-block-size: 2lh; }
 
 .prose :is(figcaption, .inline-media-caption) {
   font-family: var(--font-sans);

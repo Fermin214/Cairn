@@ -106,11 +106,12 @@ it('marks portrait figures for the desktop height cap only without an explicit s
 it('renders standalone game links and leaves missing, external and inline links intact', () => {
   const game = gameSchema.parse({ id: 'pine', title: { zh: '松林', en: 'Pine' }, status: 'published', year: 2026, note: { zh: '林间漫步' }, coverMediaId: 'alley' });
   const link = (href: string): Element => ({ ...element('a', { type: 'text', value: '链接' }), properties: { href } });
+  const embed = (href: string): Element => ({ ...element('div', link(href)), properties: { 'data-game-embed': true } });
   const inline = element('p', { type: 'text', value: '试试 ' }, link('/games#game-pine'));
   const missing = element('p', link('/games#game-missing'));
   const external = element('p', link('https://example.com/games#game-pine'));
-  const tree: Root = { type: 'root', children: [element('p', link('/games#game-pine')), element('p', link('/en/games#game-pine')),
-    element('p', link('games#game-pine')), missing, external, inline] };
+  const tree: Root = { type: 'root', children: [embed('/games#game-pine'), embed('/en/games#game-pine'),
+    embed('games#game-pine'), embed('/games#game-missing'), external, inline] };
   mediaFigures({ assetPaths: new Map(), games: [game], media: [{ id: 'alley', kind: 'image', file: 'alley.jpg', width: 800, height: 600 }] })(tree);
   expect(tree.children[0]).toMatchObject({ tagName: 'a', properties: { className: ['game-embed-card'], href: '/games/#game-pine' },
     children: [{ children: [{ tagName: 'img', properties: { src: '/assets/alley.jpg' } }] }, { children: [{ children: [{ value: '松林' }] }, { children: [{ value: '林间漫步' }] }] }] });

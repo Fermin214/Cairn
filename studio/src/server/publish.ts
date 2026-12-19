@@ -206,7 +206,7 @@ async function verifyTarget(cloud: CloudflareClient, target: PublishTarget, cont
 }
 
 export async function preparePublish(store: ContentStore, target: PublishTarget, cloud: CloudflareClient): Promise<PublicationPlan> {
-  const plan = planPublish(store, target);
+  const plan = planPublish(new ContentStore(store.root), target);
   return { ...plan, verification: await verifyTarget(cloud, target, plan.contentDigest, plan.last?.versionId) };
 }
 

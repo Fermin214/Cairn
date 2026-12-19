@@ -37,7 +37,7 @@ async function visit(page: Page, path: string) {
     await document.fonts.ready;
     for (const image of document.images) image.loading = 'eager';
   });
-  await page.waitForFunction(() => [...document.images].every(image => image.complete && image.naturalWidth > 0));
+  await page.waitForFunction(() => [...document.images].every(image => !image.hasAttribute('src') || image.complete && image.naturalWidth > 0));
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Horizontal overflow at ${path}`);
   assert(!await page.evaluate(() => [...document.fonts].some(font => font.family.includes('Zhuque Fangsong'))));
   assert.equal(await page.locator('.artalk-section, script[data-website-id]').count(), 0);
@@ -122,7 +122,7 @@ async function checkCommentAndGameFixtures() {
       }, fullNote);
       assert.equal(lineCount, 2);
       assert(nextCharacterOverflows && fullNote.startsWith(text) && text.length < fullNote.length);
-      assert.match((await card.locator('.game-title').getAttribute('href'))!, /elden-ring-reflection/);
+      assert.equal(await page.locator('dialog.game-note-dialog').count(), 1);
       await capture(page, `${label}-game-note-two-lines`);
       const main = page.locator('.main-wrap');
       if (!mobile) await useClassicScrollbar(page);
@@ -134,14 +134,16 @@ async function checkCommentAndGameFixtures() {
         assert.equal(await card.evaluate(node => getComputedStyle(node).transform), 'none');
       }
       await excerpt.click();
-      const dialog = card.locator('dialog[open]');
+      const dialog = page.locator('.game-note-dialog[open]');
       await dialog.waitFor();
       assert.equal((await main.boundingBox())!.x, mainLeft);
       assert.equal(await dialog.locator('.game-note-body').innerText(), fullNote);
+      assert.match((await dialog.getByRole('link', { name: '阅读关联文章' }).getAttribute('href'))!, /elden-ring-reflection/);
       assert.equal(await coverImage.evaluate(node => getComputedStyle(node).transform), 'none');
       assert.equal(await coverImage.evaluate(node => getComputedStyle(node).transitionDuration), '0s');
       await dialog.getByRole('button', { name: '关闭' }).click();
       await dialog.waitFor({ state: 'hidden' });
+      assert.equal(new URL(page.url()).pathname, routes.games);
       assert.equal((await main.boundingBox())!.x, mainLeft);
 
       await page.route(new URL(routes.notes, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: notes }));
@@ -576,9 +578,21 @@ try {
     await page.waitForFunction(() => document.querySelector<HTMLVideoElement>('.clip-card video')!.currentTime > 0);
     assert.equal((await inPageClip.boundingBox())?.height, posterRect.height);
     await capture(page, `1920-${nextTheme}-album-playing`);
+    const clip = page.locator('.clip-card');
+    await clip.getByRole('button', { name: '静音', exact: true }).hover();
+    const volume = clip.getByRole('slider', { name: '音量' });
+    await volume.fill('0.35');
+    await volume.fill('0');
+    await clip.getByRole('button', { name: '取消静音' }).waitFor();
     await inPageClip.hover();
     await page.locator('.clip-expand-btn').click();
     await modal.waitFor();
+    assert.deepEqual(await modalVideo.evaluate(video => { const clip = video as HTMLVideoElement; return [clip.volume, clip.muted]; }), [0, true]);
+    await modal.locator('.pswp__item[aria-hidden="false"]').getByRole('button', { name: '取消静音' }).click();
+    await page.waitForFunction(() => {
+      const video = document.querySelector<HTMLVideoElement>('.clip-card video')!;
+      return video.volume === 0.35 && !video.muted;
+    });
     assert.equal(await page.locator('.clip-card video').evaluate(video => (video as HTMLVideoElement).paused), true);
     await close.click();
     await modal.waitFor({ state: 'hidden' });
@@ -669,7 +683,7 @@ try {
     await capture(mobile, `390-${colorScheme}-games`);
     const game = mobile.locator('#game-g-phantom-blade');
     await game.locator('.game-title').click();
-    const gameDialog = game.locator('dialog[open]');
+    const gameDialog = mobile.locator('.game-note-dialog[open]');
     const gameBox = (await gameDialog.boundingBox())!;
     assert.equal(gameBox.width, 390);
     assert.equal(gameBox.y + gameBox.height, 844);

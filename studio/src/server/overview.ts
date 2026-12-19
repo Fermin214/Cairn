@@ -2,6 +2,7 @@ import { existsSync, statSync } from 'node:fs';
 import { visit } from 'unist-util-visit';
 import { artalkBaseUrl, artalkEnabled, collections, parseMarkdown, umamiEnabled, writingPages } from '@cairn/shared';
 import type { Collection } from '@cairn/shared';
+import { markdownGameReferences } from '@cairn/shared/markdown';
 import { parsePublicRoute } from '@cairn/shared/routes';
 import type { Entry, Overview, PendingChange } from '../contracts.ts';
 import { hash } from './fs-utils.ts';
@@ -37,6 +38,15 @@ export function linkedWorks(store: ContentStore, entry: Entry) {
       for (const { key, data } of store.list('games')) if (data.postId === entry.data.id) uses.push(`游戏 ${key}`);
     }
   }
+  if (entry.kind === 'games') {
+    for (const item of [...store.list('articles'), ...store.list('gallery'), store.get('about', 'index'), store.get('projects', 'index'), ...store.list('notes')]) {
+      if (!item) continue;
+      const body = item.kind === 'notes' ? item.data.text : item.body;
+      if (Object.values(body ?? {}).some(text => markdownGameReferences(markdownBody(text)).some(game => game.gameId === entry.data.id))) {
+        uses.push(`${item.kind}/${item.key}`);
+      }
+    }
+  }
   if (entry.kind === 'articles' || entry.kind === 'gallery') {
     const site = store.site();
     const base = new URL(site.url || 'http://cairn.local');
@@ -47,9 +57,9 @@ export function linkedWorks(store: ContentStore, entry: Entry) {
       return routeEntry?.kind === entry.kind && routeEntry.slug === entry.data.slug;
     };
     for (const link of [...site.social, ...site.footer]) if (linksTo(link.url)) uses.push('首页外链');
-    for (const item of [...store.list('articles'), ...store.list('gallery'), store.get('about', 'index'), store.get('projects', 'index')]) {
+    for (const item of [...store.list('articles'), ...store.list('gallery'), store.get('about', 'index'), store.get('projects', 'index'), ...store.list('notes')]) {
       if (!item || (item.kind === entry.kind && item.key === entry.key)) continue;
-      if (Object.values(item.body ?? {}).some(body => {
+      if (Object.values((item.kind === 'notes' ? item.data.text : item.body) ?? {}).some(body => {
         let found = false;
         visit(parseMarkdown(body), ['link', 'definition'], node => { if ((node.type === 'link' || node.type === 'definition') && linksTo(node.url)) found = true; });
         return found;

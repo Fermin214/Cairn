@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mediaReferences, parseMarkdown } from '@cairn/shared/markdown';
+import { isGameEmbedParagraph, markdownDefinitions, markdownGameReferences, mediaReferences, parseMarkdown } from '@cairn/shared/markdown';
 import { resolveMedia } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
 import type { Root, PhrasingContent } from 'mdast';
@@ -7,9 +7,20 @@ import { visit } from 'unist-util-visit';
 import { codeTheme } from './code-theme.ts';
 import { mediaUrl } from './content.ts';
 import { mediaFigures } from './media-figures.ts';
-import { currentRequest } from './request.ts';
+import { collectGameNote, currentRequest } from './request.ts';
 
 const trailingMediaMarker = '<!--cairn:trailing-media-->';
+
+function gameEmbeds() {
+  return (tree: Root) => {
+    const definitions = markdownDefinitions(tree);
+    visit(tree, 'paragraph', node => {
+      const game = isGameEmbedParagraph(node, definitions);
+      if (!game) return;
+      node.data = { ...node.data, hName: 'div', hProperties: { 'data-game-embed': true } };
+    });
+  };
+}
 
 function noteFormatting() {
   return (tree: Root) => {
@@ -38,7 +49,7 @@ async function createRenderer(mode: 'article' | 'note') {
   ]);
   return createMarkdownProcessor({
     syntaxHighlight: false, gfm: true, smartypants: true,
-    remarkPlugins: mode === 'note' ? [noteFormatting] : [],
+    remarkPlugins: mode === 'note' ? [gameEmbeds, noteFormatting] : [gameEmbeds],
     rehypePlugins: [[rehypeExpressiveCode, codeTheme], function figures() {
       return tree => {
         const { content, allowDraftRoute, page } = currentRequest();
@@ -88,11 +99,16 @@ export function renderMarkdown(body: string, locale: Locale, mode: 'article' | '
   const { content, previewMode, allowDraftRoute, page } = currentRequest();
   const mediaById = new Map(content.media.map(item => [item.id, item]));
   const mediaByFile = new Map(content.media.map(item => [item.file, item]));
-  const refs = mediaReferences(null, [mode === 'note' ? parseMarkdown(body) : body], mode === 'note' ? 'notes' : undefined, mediaById, mediaByFile, process.platform === 'win32');
-  const games = content.games.filter(game => body.includes(`#game-${game.id}`));
+  const tree = parseMarkdown(body);
+  const refs = mediaReferences(null, [tree], mode === 'note' ? 'notes' : undefined, mediaById, mediaByFile, process.platform === 'win32');
+  const gameRefs = markdownGameReferences(tree);
+  const games = content.games.filter(game => gameRefs.some(ref => ref.gameId === game.id));
+  for (const ref of gameRefs) {
+    if (games.some(game => game.id === ref.gameId)) collectGameNote(ref.gameId, ref.locale ?? page?.locale ?? 'zh');
+  }
   const mediaSig = [allowDraftRoute, [...refs.ids].map(id => mediaById.get(id)), [...refs.files].map(file =>
     [file, content.assetPaths.has(file), content.draftAssetPaths.has(file)]),
-    games.map(game => [game, game.coverMediaId && resolveMedia(game.coverMediaId, mediaById)])];
+    games.map(({ id, title, note, typoChar, coverMediaId }) => [id, title, note, typoChar, coverMediaId && resolveMedia(coverMediaId, mediaById)])];
   const key = createHash('sha256').update(JSON.stringify({ body, locale, mode, pageLocale: page?.locale, mediaSig, previewMode })).digest('hex');
   let markup = rendered.get(key);
   if (markup) rendered.delete(key);

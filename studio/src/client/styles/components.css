@@ -196,14 +196,6 @@ dialog .toast { position: sticky; margin-top: 12px; inset: auto 0 0; max-width: 
 .quick-composer { margin-block-end: 24px; }
 .quick-composer .form-stack { gap: 9px; }
 .note-fields { border: 0; min-inline-size: 0; padding: 0; margin: 0; }
-.markdown-editor.note-editor { grid-template-rows: none; gap: 9px; }
-.note-editor .markdown-paper { padding-block-start: 0; border-block-end: 1px solid var(--border); transition: border-color .18s ease; }
-.note-editor .markdown-paper .milkdown { --crepe-color-background: transparent; }
-.note-editor .markdown-paper .ProseMirror { min-block-size: 0; max-block-size: min(50vh, 440px); overflow-y: auto; overscroll-behavior: contain; padding: 10px 0 4px; }
-.note-editor .markdown-paper .ProseMirror > p:first-child { margin-block-start: 0; padding-block-start: 0; }
-.note-editor .markdown-paper .ProseMirror > p:last-child { margin-block-end: 0; padding-block-end: 0; }
-.note-editor .markdown-paper .ProseMirror :is(h1, h2, h3, h4, h5, h6) { font-size: var(--text-body); font-weight: 600; }
-.note-editor .markdown-paper:focus-within { border-block-end-color: var(--accent); }
 .composer-media { display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 104px)); gap: 8px; }
 .composer-image { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; align-content: start; align-items: center; }
 .composer-image .media-thumb { border-radius: var(--radius-sm); }

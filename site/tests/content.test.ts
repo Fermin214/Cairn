@@ -5,10 +5,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { articleSchema, nowSchema, resolveTranslation, signalParts, siteSchema, socialIcons, writeBundleFile } from '@cairn/shared';
 import { contentDirectory, loadContent } from '@cairn/shared/node';
 import { draftEntryFor, matchRoute, publicRedirects, publicRoutes } from '../src/lib/routes.ts';
-import { readTime } from '../src/lib/content.ts';
+import { gameArticleUrl, readTime } from '../src/lib/content.ts';
 import { editableText } from '../src/lib/editable.ts';
 import { renderMarkdown, renderNoteMarkdown } from '../src/lib/markdown.ts';
-import { siteRequest } from '../src/lib/request.ts';
+import { currentRequest, siteRequest } from '../src/lib/request.ts';
 
 const demo = contentDirectory(join('examples', 'content'));
 let fixture: string | undefined;
@@ -107,6 +107,24 @@ describe('public content', () => {
     expect(result.code).not.toContain('https://example.com/last.jpg');
     expect(result.trailingMedia.indexOf('/assets/alley.jpg')).toBeGreaterThanOrEqual(0);
     expect(result.trailingMedia.indexOf('https://example.com/last.jpg')).toBeGreaterThan(result.trailingMedia.indexOf('/assets/alley.jpg'));
+  });
+
+  it('collects only standalone game references for each page even on a Markdown cache hit', async () => {
+    const content = loadContent(demo);
+    const game = content.games.find(item => item.id === 'g-elden-ring')!;
+    const body = `[引文][game]\n\n[重复](/games#game-${game.id})\n\n[English](/en/games#game-${game.id})\n\n行内 [游戏](/games#game-${game.id})\n\n\`\`\`md\n[代码](/games#game-${game.id})\n\`\`\`\n\n[game]: /games#game-${game.id} "自定义短评"`;
+    const options = { content, siteUrl: content.site.url, previewMode: false, studioCanvas: false };
+    const first = await siteRequest.run({ ...options }, () => renderMarkdown(body, 'zh'));
+    await siteRequest.run({ ...options }, async () => {
+      expect(currentRequest().gameNotes).toBeUndefined();
+      expect(await renderMarkdown(body, 'zh')).toBe(first);
+      expect([...currentRequest().gameNotes!.keys()]).toEqual([`${game.id}:zh`, `${game.id}:en`]);
+      expect(first.code.match(/class="game-embed-card"/g)).toHaveLength(3);
+      expect(first.code).toContain('自定义短评');
+      expect(first.code).not.toContain('elden-ring-reflection');
+      expect(gameArticleUrl(game.postId, 'zh', 'games')).toBe('/writing/elden-ring-reflection/?from=games');
+      expect(gameArticleUrl(game.postId, 'zh', 'writing/elden-ring-reflection')).toBeUndefined();
+    });
   });
 
   it('renders note Markdown with safe links and editor empty paragraphs', async () => {

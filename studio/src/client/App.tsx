@@ -10,7 +10,6 @@ import { api, bindWorkspace, mediaUrl, subscribeWorkspace, windowId } from './ap
 import { hasEntityRevision, invalidateData, runNavigationGuards, Studio } from './context.ts';
 import type { SwitchHint } from './context.ts';
 import { Button, Modal } from './components/ui.tsx';
-import { preloadMarkdownEditor } from './components/editor-loader.ts';
 import { OverviewView } from './views/OverviewView.tsx';
 const GamesView = lazy(() => import('./views/GamesView.tsx').then(module => ({ default: module.GamesView })));
 const NotesView = lazy(() => import('./views/NotesView.tsx').then(module => ({ default: module.NotesView })));
@@ -147,15 +146,6 @@ export function App() {
     });
   }, [overview?.workspaceId]);
 
-  useEffect(() => {
-    const load = () => { void preloadMarkdownEditor().catch(() => {}); };
-    if ('requestIdleCallback' in globalThis) {
-      const id = requestIdleCallback(load);
-      return () => cancelIdleCallback(id);
-    }
-    const timer = setTimeout(load, 150);
-    return () => clearTimeout(timer);
-  }, []);
 
   useEffect(() => {
     let active = true;

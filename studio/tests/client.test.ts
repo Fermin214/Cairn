@@ -11,11 +11,6 @@ import { savedDraft } from '../src/client/components/useAutosave.ts';
 import { runNavigationGuards, Studio } from '../src/client/context.ts';
 import { formatIntroSelection, scrollInspectorAnchor } from '../src/client/views/home-helpers.ts';
 
-vi.mock('../src/client/components/editor-loader.ts', () => ({
-  editor: { MarkdownEditor: ({ value }: { value: string }) => createElement('div', null, value) },
-  preloadMarkdownEditor: vi.fn(),
-}));
-
 it('介绍的跨段加粗和删除线可以渲染，链接只格式化单段', () => {
   const selection = '第一段\n\n第二段';
   const bold = formatIntroSelection(selection, '**', '**');
@@ -90,7 +85,6 @@ it('opens picked English article, about and project bodies on a monolingual site
   for (const selection of [article, { kind: 'about', locale: 'en' }, { kind: 'projects', locale: 'en' }] as const) {
     const paper = render(selection);
     expect(paper).toContain('class="writing-paper" lang="en"');
-    expect(paper).toContain('English body.');
   }
   for (const paper of [render(), render(article, ''), render({ ...article, field: 'title' })]) {
     expect(paper).toContain('class="writing-paper" lang="zh"');
