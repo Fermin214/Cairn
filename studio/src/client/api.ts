@@ -10,7 +10,7 @@ function connectEvents() {
   events?.close();
   events = undefined;
   if (!workspaceId || !workspaceListeners.size) return;
-  events = new EventSource(`/api/events?workspace=${encodeURIComponent(workspaceId)}`);
+  events = new EventSource(`/api/events?workspace=${encodeURIComponent(workspaceId)}&window=${windowId}`);
   events.onmessage = message => {
     const event = JSON.parse(message.data) as WorkspaceEvent;
     if (event.workspaceId === workspaceId) for (const listener of workspaceListeners) listener(event);

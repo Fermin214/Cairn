@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Locale } from '@cairn/shared';
 import type { Entry, Kind } from '../../contracts.ts';
-import { api, ApiError, entryPath, getEntry, saveEntry, subscribeWorkspace } from '../api.ts';
+import { api, ApiError, entryPath, getEntry, saveEntry, subscribeWorkspace, windowId } from '../api.ts';
 import { upsertEntityCache, useStudio } from '../context.ts';
 
 export type SaveStatus = 'pending' | 'saved' | 'saving' | 'error';
@@ -118,7 +118,7 @@ export function useAutosave<K extends Kind>({
     if (!enabled) return;
     try {
       const next = `${storagePrefix}${key}:${locale}:${recoveryId}`;
-      if (snapshot) localStorage.setItem(next, JSON.stringify({ snapshot, revision: diskEntry.current.revision }));
+      if (snapshot) localStorage.setItem(next, JSON.stringify({ snapshot, revision: diskEntry.current.revision, windowId }));
       if (!snapshot || next !== storageKey.current) localStorage.removeItem(storageKey.current);
       storageKey.current = next;
       return true;
@@ -127,23 +127,29 @@ export function useAutosave<K extends Kind>({
   useEffect(() => {
     if (!enabled || recoveryChecked.current) return;
     recoveryChecked.current = true;
-    try {
+    let active = true;
+    async function recover() {
       const keys = Object.keys(localStorage);
-      const candidate = keys.filter(key => key.startsWith(storagePrefix)).flatMap(key => {
+      const candidates = keys.filter(key => key.startsWith(storagePrefix)).flatMap(key => {
         const raw = localStorage.getItem(key);
-        return raw ? [{ key, raw, recovery: JSON.parse(raw) as { snapshot: Entry<K>; revision?: string } }] : [];
-      }).find(({ recovery }) => initial.saved ? recovery.snapshot.key === initial.key : !recovery.snapshot.saved);
+        return raw ? [{ key, raw, recovery: JSON.parse(raw) as { snapshot: Entry<K>; revision?: string; windowId?: string } }] : [];
+      }).filter(({ recovery }) => initial.saved ? recovery.snapshot.key === initial.key : !recovery.snapshot.saved);
+      if (!candidates.length) return;
+      const windows = await api<string[]>('/studio/windows');
+      if (!active || changed()) return;
+      const candidate = candidates.find(({ recovery }) => !recovery.windowId || !windows.includes(recovery.windowId));
       if (!candidate) return;
       const { key, raw, recovery } = candidate;
-      void confirm('发现尚未落盘的本机草稿', '恢复草稿', '放弃草稿').then(restore => {
-        if (localStorage.getItem(key) !== raw) return;
-        if (restore) {
-          if (recovery.revision !== initial.revision) markConflict();
-          if (!setEntry(() => recovery.snapshot)) return;
-        }
-        localStorage.removeItem(key);
-      });
-    } catch { notify('无法读取本机待恢复草稿', true); }
+      const restore = await confirm('发现尚未落盘的本机草稿', '恢复草稿', '放弃草稿');
+      if (!active || localStorage.getItem(key) !== raw) return;
+      if (restore) {
+        if (recovery.revision !== initial.revision) markConflict();
+        if (!setEntry(() => recovery.snapshot)) return;
+      }
+      localStorage.removeItem(key);
+    }
+    void recover().catch(() => { if (active) notify('无法读取本机待恢复草稿', true); });
+    return () => { active = false; };
   }, []);
   function setEntry(update: (previous: Entry<K>) => Entry<K>) {
     draft.current = update(draft.current);

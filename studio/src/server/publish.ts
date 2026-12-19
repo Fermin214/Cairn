@@ -298,6 +298,7 @@ async function deployPublication(library: MediaLibrary, input: z.infer<typeof pu
     await build(source, dist, url);
     const files = checkAssetSizes(dist);
     progress('deploying', '正在上传站点');
+    let created = false;
     const versionId = await cloud.deployStaticAssets(accountId, worker, files, async () => {
       const verification = await verifyTarget(cloud, target, batch.contentDigest, receipts.targets[key]?.versionId);
       if (verification.state === 'unavailable') throw new PublishCheckError(verification.message, { ...planPublish(disk, target), verification });
@@ -308,6 +309,7 @@ async function deployPublication(library: MediaLibrary, input: z.infer<typeof pu
           { ...plan, verification: plan.contentDigest === batch.contentDigest ? verification : undefined },
           changed ? 'publish_changed' : 'publish_overwrite');
       }
+      created = verification.state === 'new';
     });
     deployed = true;
     progress('finalizing', '正在保存发布回执');
@@ -324,7 +326,7 @@ async function deployPublication(library: MediaLibrary, input: z.infer<typeof pu
     });
     store.invalidateDerived();
     if (receipt.defaultUrl) {
-      try { await cloud.enableWorkersDev(accountId, worker); }
+      try { await cloud.enableWorkersDev(accountId, worker, created); }
       catch { throw new StudioError(502, '站点版本已部署，但未能开启 workers.dev 网址。请检查网络或权限后重新发布。', 'publish_subdomain'); }
     }
     progress('done', '发布完成', { url });

@@ -223,8 +223,8 @@ export class CloudflareClient {
     return versionId(deployed.deployment_id);
   }
 
-  async enableWorkersDev(accountId: string, worker: string) {
+  async enableWorkersDev(accountId: string, worker: string, created = false) {
     await this.request(`${scriptPath(accountId, worker)}/subdomain`, { retry: false, init: { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: true, previews_enabled: false }) } });
+      body: JSON.stringify({ enabled: true, ...(created && { previews_enabled: false }) }) } });
   }
 }

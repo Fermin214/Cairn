@@ -59,7 +59,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   const authorization = new CloudflareAuthorization(accounts, options.authorize);
   const app = Fastify({ bodyLimit: 8 * 1024 * 1024 });
   const ffmpeg = options.ffmpeg ?? await hasFfmpeg();
-  const eventClients = new Set<ServerResponse>();
+  const eventClients = new Map<ServerResponse, string | undefined>();
   const windows = new Set<string>();
   const makeCore = (directory: string, configuredDirectory = options.configuredDirectory) => new CairnCore(directory, {
     ...options, ffmpeg, configuredDirectory,
@@ -72,7 +72,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
 
   function broadcast(change: Omit<WorkspaceEvent, 'workspaceId' | 'at' | 'version'>) {
     const event: WorkspaceEvent = { ...change, workspaceId: core.workspaceId, at: Date.now(), version: core.store.version };
-    for (const client of eventClients) client.write(`data: ${JSON.stringify(event)}\n\n`);
+    for (const client of eventClients.keys()) client.write(`data: ${JSON.stringify(event)}\n\n`);
   }
 
   function mountWorkspace() {
@@ -114,7 +114,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
 
   function releaseWorkspace() {
     stopWatching?.();
-    for (const client of eventClients) client.end();
+    for (const client of eventClients.keys()) client.end();
     unbind();
   }
 
@@ -158,18 +158,23 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   const assistant = { config: { assistant: true } };
 
   app.get('/api/events', (request, reply) => {
-    const { workspace } = z.object({ workspace: z.string() }).parse(request.query);
+    const { workspace, window } = z.object({ workspace: z.string(), window: z.string().optional() }).parse(request.query);
     if (workspace !== core.workspaceId) throw new StudioError(412, '内容目录已切换，请刷新工作台。');
     reply.hijack();
     reply.raw.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
     reply.raw.write(': cairn\n\n');
-    eventClients.add(reply.raw);
-    reply.raw.on('close', () => eventClients.delete(reply.raw));
+    if (window) windows.add(window);
+    eventClients.set(reply.raw, window);
+    reply.raw.on('close', () => {
+      eventClients.delete(reply.raw);
+      if (window && ![...eventClients.values()].includes(window)) windows.delete(window);
+    });
   });
   app.get<{ Querystring: { window?: string } }>('/api/overview', request => {
     if (typeof request.query.window === 'string') windows.add(request.query.window);
     return core.overview();
   });
+  app.get('/api/studio/windows', () => [...windows]);
   app.delete<{ Querystring: { id?: string } }>('/api/studio/window', request => {
     if (typeof request.query.id === 'string') windows.delete(request.query.id);
     return { closed: true };
@@ -309,7 +314,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
     const directory = initializeWorkspace(switchInput.parse(request.body));
     if (options.envFile) saveWorkspaceDirectory(options.envFile, directory);
     unbind();
-    for (const client of eventClients) client.end();
+    for (const client of eventClients.keys()) client.end();
     eventClients.clear();
     stopWatching?.();
     const previous = core;

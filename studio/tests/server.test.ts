@@ -1,5 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { get as httpGet } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { parseEnv, promisify } from 'node:util';
@@ -171,6 +172,24 @@ describe('本机 API 与内容文件', () => {
       expect(await site()).toMatchObject({ data: { name: '外部编辑后的站名' } });
       expect(await fetch(`${address}/api/overview`).then(response => response.json())).toMatchObject({ siteName: '外部编辑后的站名' });
     } finally { list.mockRestore(); controller.abort(); await app.close(); }
+  });
+
+  it('编辑窗口事件连接断开后从活跃窗口列表移除', async () => {
+    const app = await createApp({ directory, ffmpeg: false });
+    const controller = new AbortController();
+    try {
+      const address = await app.listen({ host: '127.0.0.1', port: 0 });
+      const { workspaceId }: Overview = (await app.inject({ url: '/api/overview?window=writer' })).json();
+      const status = await new Promise(resolve => {
+        httpGet(`${address}/api/events?workspace=${workspaceId}&window=writer`, { signal: controller.signal, agent: false },
+          response => resolve(response.statusCode)).on('error', () => resolve(undefined));
+      });
+      expect(status).toBe(200);
+      const windows = () => app.inject({ url: '/api/studio/windows' }).then(response => response.json());
+      expect(await windows()).toEqual(['writer']);
+      controller.abort();
+      await vi.waitFor(async () => expect(await windows()).toEqual([]));
+    } finally { controller.abort(); await app.close(); }
   });
 
   it('发布日志只记录上游 HTTP 状态与脱敏网络错误码', () => {

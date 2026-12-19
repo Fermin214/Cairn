@@ -66,13 +66,13 @@ function updateEntityCache(workspaceId: string, kind: Entry['kind'], notify: Stu
   const path = `/entities/${kind}`;
   const resource = resources.get(workspaceId)?.get(path);
   if (!resource) return;
+  const interrupted = !!resource.request;
   resource.request = undefined;
-  if (!Array.isArray(resource.data)) {
-    if (resource.listeners.size) revalidate(workspaceId, resource, path, notify);
-    return;
+  if (Array.isArray(resource.data)) {
+    resource.data = update(resource.data);
+    for (const listener of resource.listeners) listener();
   }
-  resource.data = update(resource.data);
-  for (const listener of resource.listeners) listener();
+  if (resource.listeners.size && (interrupted || !Array.isArray(resource.data))) revalidate(workspaceId, resource, path, notify);
 }
 
 export function upsertEntityCache(workspaceId: string, kind: Entry['kind'], entry: Entry, notify: StudioContext['notify']) {

@@ -196,6 +196,7 @@ it.each(['empty', 'single', 'batch'] as const)('uploads static assets with a %s 
   }));
   const token = `header.${Buffer.from(JSON.stringify({ wrangler_single_asset_uploads: mode === 'single' })).toString('base64url')}.signature`;
   let digests: string[] = [];
+  const subdomainRequests: unknown[] = [];
   const cloud = new CloudflareClient(async (input, init) => {
     const path = new URL(String(input)).pathname;
     const headers = new Headers(init?.headers);
@@ -223,7 +224,7 @@ it.each(['empty', 'single', 'batch'] as const)('uploads static assets with a %s 
       return Response.json({ success: true, result: uploads.length === 2 ? { jwt: 'completed' } : {} });
     }
     if (path.endsWith('/subdomain')) {
-      expect(JSON.parse(String(init?.body))).toEqual({ enabled: true, previews_enabled: false });
+      subdomainRequests.push(JSON.parse(String(init?.body)));
       return Response.json({ success: true, result: {} });
     }
     expect(init?.method).toBe('PUT');
@@ -232,7 +233,11 @@ it.each(['empty', 'single', 'batch'] as const)('uploads static assets with a %s 
     return Response.json({ success: true, result: { deployment_id: version } });
   }, async () => 'oauth-fixture');
   await expect(cloud.deployStaticAssets(target.accountId, target.worker, files, async () => {})).resolves.toBe(version.replaceAll('-', ''));
-  if (mode === 'empty') await cloud.enableWorkersDev(target.accountId, target.worker);
+  if (mode === 'empty') {
+    await cloud.enableWorkersDev(target.accountId, target.worker, true);
+    await cloud.enableWorkersDev(target.accountId, target.worker, false);
+    expect(subdomainRequests).toEqual([{ enabled: true, previews_enabled: false }, { enabled: true }]);
+  }
   expect(uploads.sort()).toEqual(mode === 'empty' ? [] : digests.sort());
 });
 
@@ -528,7 +533,7 @@ it('keeps a successful deployment receipt when workers.dev fails and enables it 
   };
   await expect(run('new')).rejects.toMatchObject({ code: 'publish_subdomain' });
   await expect(run('update')).resolves.toMatchObject({ versionId });
-  expect(enable).toHaveBeenCalledTimes(2);
+  expect(enable.mock.calls).toEqual([[target.accountId, target.worker, true], [target.accountId, target.worker, false]]);
 });
 
 it('holds the publication lock through R2 deletion and metadata cleanup', async () => {
