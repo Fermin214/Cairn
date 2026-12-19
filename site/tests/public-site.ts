@@ -65,11 +65,20 @@ async function checkCommentAndGameFixtures() {
   content.site.artalk = { server };
   const fullNote = '每一次推开新区域的大门都像初见。'.repeat(12);
   content.games.find(game => game.id === 'g-elden-ring')!.note.zh = fullNote;
+  const longNote = content.notes.find(note => note.id === '2026-11-29')!;
+  longNote.text = {
+    zh: Array.from({ length: 15 }, (_, index) => `第 ${index + 1} 段散步记录。${'日光照在石阶上，蕨类和青苔的颜色层层叠叠。'.repeat(3)}`).join('\n\n') + '\n\n[散步记录链接](https://example.com/walk)',
+    en: Array.from({ length: 15 }, (_, index) => `Walk ${index + 1}. ${'Sunlight falls across the stone steps, with layers of ferns and moss. '.repeat(3)}`).join('\n\n'),
+  };
+  const markdownMediaNote = content.notes.find(note => note.id === '2026-11-12')!;
+  markdownMediaNote.text.zh += '\n\n![石阶](../assets/alley.jpg)';
   const { render } = await ensureSiteEngine();
   const options = { content, siteUrl: baseURL, previewMode: false, studioCanvas: false };
   const about = await (await render(new Request(new URL(routes.about, baseURL)), options)).text();
   const reading = await (await render(new Request(new URL(routes.reading, baseURL)), options)).text();
   const games = await (await render(new Request(new URL(routes.games, baseURL)), options)).text();
+  const notes = await (await render(new Request(new URL(routes.notes, baseURL)), options)).text();
+  const englishNotes = await (await render(new Request(new URL(`/en${routes.notes}`, baseURL)), options)).text();
   const script = fileURLToPath(import.meta.resolve('artalk/dist/Artalk.js'));
   const stylesheet = fileURLToPath(import.meta.resolve('artalk/Artalk.css'));
   const authPlugin = join(fileURLToPath(import.meta.resolve('@artalk/plugin-auth')), '..', 'artalk-plugin-auth.js');
@@ -127,8 +136,64 @@ async function checkCommentAndGameFixtures() {
       await dialog.waitFor({ state: 'hidden' });
       assert.equal((await main.boundingBox())!.x, mainLeft);
 
+      await page.route(new URL(routes.notes, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: notes }));
+      await visit(page, routes.notes);
+      const shortNote = page.locator('#note-2026-12-08');
+      const longEntry = page.locator(`#note-${longNote.id}`);
+      const markdown = longEntry.locator('.note-markdown');
+      const expand = longEntry.getByRole('button', { name: '展开', exact: true });
+      await expand.waitFor();
+      assert.equal(await shortNote.locator('.note-expand-btn').isVisible(), false);
+      assert(await shortNote.locator('.note-markdown').evaluate(node => node.scrollHeight === node.clientHeight));
+      const markdownMedia = page.locator(`#note-${markdownMediaNote.id}`);
+      await markdownMedia.locator('.note-body > figure.media-figure img').waitFor();
+      assert.equal(await markdownMedia.locator('.note-expand-btn').isVisible(), false);
+      const collapsedHeight = await markdown.evaluate(node => node.clientHeight);
+      assert(collapsedHeight > 0 && collapsedHeight <= 322);
+      assert(await markdown.evaluate(node => {
+        if (node.scrollHeight <= 360) return false;
+        const containerBottom = node.getBoundingClientRect().bottom;
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+          if (!text.textContent?.trim()) continue;
+          range.selectNodeContents(text);
+          for (const rect of range.getClientRects()) {
+            if (rect.width && rect.height && rect.bottom > containerBottom + 1 && rect.top < containerBottom - 1) return false;
+          }
+        }
+        return true;
+      }), 'Collapsed note should end between complete text lines');
+      assert.equal(await expand.getAttribute('aria-expanded'), 'false');
+      const media = longEntry.locator('.note-media-grid');
+      assert((await media.boundingBox())!.y >= (await expand.boundingBox())!.y + (await expand.boundingBox())!.height);
+      await expand.scrollIntoViewIfNeeded();
+      await capture(page, `${label}-notes-long-collapsed`);
+      await expand.click();
+      const collapse = longEntry.getByRole('button', { name: '收起', exact: true });
+      await collapse.waitFor();
+      assert.equal(await collapse.getAttribute('aria-expanded'), 'true');
+      assert(await markdown.evaluate(node => node.scrollHeight === node.clientHeight && node.clientHeight > 360));
+      await capture(page, `${label}-notes-long-expanded`);
+      await collapse.click();
+      await expand.waitFor();
+      assert.equal(await expand.getAttribute('aria-expanded'), 'false');
+      assert(await markdown.evaluate((node, height) => node.clientHeight === height && node.scrollHeight > 360, collapsedHeight));
+      if (!mobile && colorScheme === 'light') {
+        await longEntry.getByRole('link', { name: '散步记录链接', exact: true }).focus();
+        await collapse.waitFor();
+        assert.equal(await collapse.getAttribute('aria-expanded'), 'true');
+        assert(await markdown.evaluate(node => node.scrollTop === 0 && node.scrollHeight === node.clientHeight));
+        await page.route(new URL(`/en${routes.notes}`, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: englishNotes }));
+        await visit(page, `/en${routes.notes}`);
+        await longEntry.getByRole('button', { name: 'More', exact: true }).click();
+        await longEntry.getByRole('button', { name: 'Less', exact: true }).click();
+        await longEntry.getByRole('button', { name: 'More', exact: true }).waitFor();
+      }
+
       await page.route(new URL(routes.about, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: about }));
       await page.route(new URL(routes.reading, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: reading }));
+      let anonymous = true;
       await page.route(`${server}/**`, async route => {
         const url = new URL(route.request().url());
         const path = url.pathname.slice(new URL(server).pathname.length);
@@ -137,8 +202,17 @@ async function checkCommentAndGameFixtures() {
           case '/dist/Artalk.css': return route.fulfill({ path: stylesheet });
           case pluginPath: return route.fulfill({ path: authPlugin });
           case '/api/v2/conf': return route.fulfill({ json: { frontend_conf: { pluginURLs: [pluginPath], vote: true, emoticons: true, uaBadge: true } } });
-          case '/api/v2/conf/auth/providers': return route.fulfill({ json: { providers, anonymous: true } });
+          case '/api/v2/conf/auth/providers': return route.fulfill({ json: { providers, anonymous } });
+          case '/api/v2/auth/merge': return route.fulfill({ json: { need_merge: false, user_names: [] } });
+          case '/api/v2/user': return route.fulfill({ json: {
+            is_login: !!route.request().headers()['authorization'], notifies: [], notifies_count: 0,
+            user: { name: '平台访客', email: 'platform@example.com', link: '', is_admin: false },
+          } });
           case '/api/v2/comments': {
+            if (route.request().method() === 'POST') return route.fulfill({ json: {
+              ...comments[2], id: 100, nick: '游客', content: '游客直接留言', content_marked: '<p>游客直接留言</p>',
+              page_key: routes.reading, page_url: new URL(routes.reading, baseURL).href,
+            } });
             const key = url.searchParams.get('page_key')!;
             const listed = key === routes.about ? comments : [];
             return route.fulfill({ json: { comments: listed, count: listed.length, roots_count: listed.length,
@@ -152,11 +226,28 @@ async function checkCommentAndGameFixtures() {
       const mount = section.locator('#artalk-comments');
       const count = section.locator('#artalk-count');
       const editor = mount.locator('.atk-main-editor');
-      const login = mount.getByRole('button', { name: '登录', exact: true });
-      const auth = page.locator('.atk-auth-plugin-dialog');
-      await login.waitFor();
+      const submit = mount.getByRole('button', { name: '发送', exact: true });
+      const quick = section.locator('.artalk-auth-quick');
+      await quick.waitFor();
+      await submit.waitFor();
+      await mount.getByPlaceholder('昵称', { exact: true }).waitFor();
       await count.waitFor();
       assert.equal(await count.innerText(), String(comments.length));
+      assert.equal(await quick.getByText('或登录', { exact: true }).count(), 1);
+      assert.equal(await quick.getByRole('button').count(), 3);
+      for (const provider of ['Google', 'GitHub', 'Steam']) {
+        const button = quick.getByRole('button', { name: `使用 ${provider} 登录` });
+        assert.equal(await button.getAttribute('title'), `使用 ${provider} 登录`);
+        const icon = button.locator('svg');
+        assert.equal(await icon.getAttribute('fill'), 'currentColor');
+        assert.equal(await icon.getAttribute('width'), provider === 'Google' ? '16' : '17');
+        const box = (await button.boundingBox())!;
+        assert.equal(box.width, mobile ? 34 : 30);
+        assert.equal(box.height, mobile ? 34 : 30);
+      }
+      const headingBox = (await section.locator('.artalk-head-left').boundingBox())!;
+      const quickBox = (await quick.boundingBox())!;
+      assert(headingBox.x + headingBox.width <= quickBox.x && Math.abs(headingBox.y + headingBox.height / 2 - quickBox.y - quickBox.height / 2) < 1);
       assert.equal(await editor.evaluate(node => getComputedStyle(node).marginBottom), '36px');
       assert.equal(await mount.getByText(/^赞同 \(\d+\)$/).count(), 0);
       assert.equal(await mount.getByRole('img', { name: '表情', exact: true }).count(), 0);
@@ -175,24 +266,20 @@ async function checkCommentAndGameFixtures() {
       assert(localPresets.has(sources[1]));
       assert.deepEqual(new Set(sources.slice(2)), localPresets);
       assert.equal((await avatars.first().boundingBox())?.width, 36);
-      await login.scrollIntoViewIfNeeded();
+      await submit.scrollIntoViewIfNeeded();
       await capture(page, `${label}-comments`);
-      await login.click();
-      for (const provider of ['Google', 'GitHub', 'Steam']) await auth.getByText(provider, { exact: true }).waitFor();
-      assert.doesNotMatch(`${await section.innerText()} ${await auth.innerText()}`, /不登录|自动分配|选填|小动物/);
-      await capture(page, `${label}-comment-login`);
+      assert.doesNotMatch(await section.innerText(), /不登录|自动分配|选填|小动物/);
 
       assert.equal((await page.goto(routes.reading))?.status(), 200);
-      await login.waitFor();
+      await quick.waitFor();
+      await submit.waitFor();
       assert(await count.isHidden());
       assert.equal(await mount.evaluate(node => getComputedStyle(node).minHeight), '0px');
       assert.equal(await editor.evaluate(node => getComputedStyle(node).marginBottom), '0px');
       assert.equal(await main.evaluate(node => getComputedStyle(node).paddingBottom), mobile ? '18px' : '32px');
-      await login.click();
-      await auth.getByText('跳过验证', { exact: true }).click();
-      await auth.waitFor({ state: 'hidden' });
-      await mount.getByPlaceholder('邮箱（仅用于接收回复，不公开）', { exact: true }).waitFor();
-      await mount.getByRole('button', { name: '发送', exact: true }).waitFor();
+      const name = mount.getByPlaceholder('昵称', { exact: true });
+      const email = mount.getByPlaceholder('邮箱（仅用于接收回复，不公开）', { exact: true });
+      await email.waitFor();
       const input = editor.locator('.atk-textarea');
       assert.equal(await input.getAttribute('rows'), '1');
       const singleLineHeight = (await input.boundingBox())!.height;
@@ -202,6 +289,40 @@ async function checkCommentAndGameFixtures() {
       assert.equal((await input.boundingBox())!.height, singleLineHeight);
       await section.scrollIntoViewIfNeeded();
       await capture(page, `${label}-reading-comments-empty`);
+      await name.fill('游客');
+      await email.fill('guest@example.com');
+      await input.fill('游客直接留言');
+      const posted = page.waitForRequest(request => request.url() === `${server}/api/v2/comments` && request.method() === 'POST');
+      await submit.click();
+      assert.deepEqual(await posted.then(request => {
+        const { name, email, content } = request.postDataJSON();
+        return { name, email, content };
+      }), { name: '游客', email: 'guest@example.com', content: '游客直接留言' });
+      await mount.getByText('游客直接留言', { exact: true }).waitFor();
+      assert.equal(await count.innerText(), '1');
+
+      if (!mobile && colorScheme === 'light') {
+        await page.context().route(`${server}/auth/github`, route => route.fulfill({
+          contentType: 'text/html', body: `<script>addEventListener('message', event => {
+            if (event.data?.type === 'ATK_LOGIN') event.source.postMessage({ type: 'ATK_AUTH_CALLBACK', payload: 'fixture-token' }, event.origin);
+          });</script>`,
+        }));
+        const opened = page.waitForEvent('popup');
+        await quick.getByRole('button', { name: '使用 GitHub 登录' }).click();
+        const popup = await opened;
+        await editor.locator('.atk-editor-user .atk-name').filter({ hasText: /^平台访客$/ }).waitFor();
+        assert(popup.isClosed());
+        assert(await quick.isHidden());
+        assert(await name.isHidden());
+        await submit.waitFor();
+        page.once('dialog', dialog => dialog.accept());
+        await editor.locator('.atk-logout').click();
+        await quick.waitFor();
+        await name.waitFor();
+        await submit.waitFor();
+        assert.equal(await name.inputValue(), '');
+        assert.equal(await email.inputValue(), '');
+      }
 
       if (!mobile) {
         await page.setViewportSize({ width: 1100, height: viewport.height });
@@ -227,6 +348,13 @@ async function checkCommentAndGameFixtures() {
         return fontFamily.includes('Noto Sans SC Variable') && fontSize === (mobile ? '16px' : '16.5px')
           && fontWeight === '400' && Math.abs(parseFloat(lineHeight) / parseFloat(fontSize) - 1.88) < 0.01;
       }, mobile));
+      if (!mobile && colorScheme === 'light') {
+        anonymous = false;
+        await page.reload();
+        await mount.getByRole('button', { name: '登录', exact: true }).waitFor();
+        assert(await quick.isHidden());
+        assert(await name.isHidden());
+      }
       await page.context().close();
     }
   }
@@ -290,9 +418,9 @@ try {
       ['article-title', 'article-subtitle', 'article-meta-row']);
     assert(await page.locator('.reading-page .prose').evaluate(async node => {
       await document.fonts.ready;
-      const { fontSize, fontFamily } = getComputedStyle(node);
+      const { fontSize, fontFamily, fontWeight } = getComputedStyle(node);
       const fonts = [...document.fonts];
-      return node.clientWidth === 640 && fontSize === '17.5px'
+      return node.clientWidth === 640 && fontSize === '17.5px' && fontWeight === '530'
         && fontFamily.includes('Newsreader Variable') && fontFamily.includes('Noto Serif SC Variable') && !fontFamily.includes('Zhuque Fangsong')
         && fonts.some(font => font.family.includes('Inter') && font.status === 'loaded')
         && fonts.some(font => font.family.includes('Noto Serif SC Variable') && font.status === 'loaded')
@@ -300,8 +428,17 @@ try {
     }));
     assert(await page.locator('.article-title').evaluate(node => {
       const { fontSize, fontWeight } = getComputedStyle(node);
-      return fontSize === '30px' && fontWeight === '580';
+      return fontSize === '30px' && fontWeight === '640';
     }));
+    const back = page.locator('.reading-tools .back-btn');
+    await page.mouse.move(0, 0);
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.reading-tools .back-btn')!, '::after').width === '14px');
+    await back.hover();
+    await page.waitForFunction(() => {
+      const link = document.querySelector('.reading-tools .back-btn')!;
+      return Math.abs(parseFloat(getComputedStyle(link, '::after').width) - link.getBoundingClientRect().width) < 1;
+    });
+    await page.mouse.move(0, 0);
     assert.equal(await page.locator('.reading-col article > *').count(), 2);
     await page.locator('.side-toc').hover();
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.toc-panel')!).opacity === '1');
@@ -523,11 +660,12 @@ try {
     await gameDialog.waitFor({ state: 'hidden' });
     await visit(mobile, routes.reading);
     const articleTitle = mobile.locator('.article-title');
-    assert.equal(await articleTitle.evaluate(node => getComputedStyle(node).fontWeight), '600');
+    assert.equal(await articleTitle.evaluate(node => getComputedStyle(node).fontWeight), '620');
+    assert.equal(await mobile.locator('.reading-page .prose h2').first().evaluate(node => getComputedStyle(node).fontWeight), '600');
     assert(await mobile.locator('.reading-page .prose').evaluate(async node => {
       await document.fonts.ready;
-      const { fontSize, fontFamily } = getComputedStyle(node);
-      return fontSize === '17px' && fontFamily.includes('Newsreader Variable') && fontFamily.includes('Noto Serif SC Variable')
+      const { fontSize, fontFamily, fontWeight } = getComputedStyle(node);
+      return fontSize === '17px' && fontWeight === '500' && fontFamily.includes('Newsreader Variable') && fontFamily.includes('Noto Serif SC Variable')
         && [...document.fonts].some(font => font.family.includes('Noto Serif SC Variable') && font.status === 'loaded');
     }));
     await capture(mobile, `390-${colorScheme}-reading`);

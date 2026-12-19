@@ -46,6 +46,7 @@ type AutosaveOptions<K extends Kind> = {
   incomplete?: (entry: Entry<K>) => boolean;
   onReload?: (entry: Entry<K>) => void;
   hasPending?: (entry: Entry<K>, stored: Entry<K>) => boolean;
+  enabled?: boolean;
 };
 
 function retainTrimmedText(draft: unknown, stored: unknown): unknown {
@@ -76,6 +77,7 @@ export function useAutosave<K extends Kind>({
   incomplete,
   onReload,
   hasPending,
+  enabled = true,
 }: AutosaveOptions<K>) {
   const { notify, refresh } = useStudio();
   const [entry, render] = useState(initial);
@@ -97,7 +99,7 @@ export function useAutosave<K extends Kind>({
     return bodyChanged || (next.data !== previous.data && JSON.stringify(next.data) !== JSON.stringify(previous.data));
   };
   const dirty = () => changed() || !!incomplete?.(draft.current);
-  const autosave = useAutosaveTask(entry, changed() && !blocked.current, flush);
+  const autosave = useAutosaveTask(entry, enabled && changed() && !blocked.current, flush);
   function setEntry(update: (previous: Entry<K>) => Entry<K>) {
     draft.current = update(draft.current);
     render(draft.current);
@@ -181,6 +183,7 @@ export function useAutosave<K extends Kind>({
   const latestDirty = useRef(dirty);
   latestDirty.current = dirty;
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     const unsubscribe = subscribeWorkspace(async event => {
       if (event.kind !== 'workspace' && (event.kind !== initial.kind || event.key && event.key !== diskEntry.current.key)) return;
@@ -195,7 +198,7 @@ export function useAutosave<K extends Kind>({
     const beforeUnload = (event: BeforeUnloadEvent) => { if (latestDirty.current()) event.preventDefault(); };
     addEventListener('beforeunload', beforeUnload);
     return () => { active = false; unsubscribe(); removeEventListener('beforeunload', beforeUnload); };
-  }, [initial.kind, initial.key]);
+  }, [initial.kind, initial.key, enabled]);
   return { entry, setEntry, replaceAfter, flush, reload, status, conflict, overwrite: () => flush(false, true),
     saved: diskEntry.current.saved, lastSaved: () => diskEntry.current.saved ? diskEntry.current : undefined,
     composition: autosave.composition,

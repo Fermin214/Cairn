@@ -1,29 +1,131 @@
 ---
-import { localize } from '@cairn/shared';
+import { localize, noteMedia } from '@cairn/shared';
 import { editable } from '../lib/editable.ts';
 import type { Locale } from '@cairn/shared';
 import Lightbox from '../components/Lightbox.astro';
 import LightboxLink from '../components/LightboxLink.astro';
 import { frameFor, sectionLabel } from '../lib/content.ts';
 import { currentRequest } from '../lib/request.ts';
+import { renderNoteMarkdown } from '../lib/markdown.ts';
+import { translated } from '../lib/i18n.ts';
 const { content } = currentRequest();
 const { locale } = Astro.props as { locale: Locale };
+const notes = await Promise.all(content.notes.map(async note => {
+  const { code: html, trailingMedia } = await renderNoteMarkdown(localize(note.text, locale), locale);
+  return { note, frames: noteMedia(note).map(frame => frameFor(frame, locale)).filter(frame => frame !== undefined), html, trailingMedia };
+}));
 ---
+<noscript><style is:inline>note-text:not([data-ready]) .note-markdown { max-height: none; overflow: visible; }</style></noscript>
 <div class="narrow-col">
   <div class="page-heading"><h1>{sectionLabel('notes', locale)}</h1></div>
   <div class="notes-timeline">
-    {content.notes.map(note => {
-      const frame = note.image && frameFor(note.image, locale);
-      return <article class="note-entry" {...editable({ kind: 'notes', id: note.id })}>
+    {notes.map(({ note, frames, html, trailingMedia }) => {
+      const video = frames.length === 1 && frames[0].duration ? frames[0] : undefined;
+      return <article id={`note-${note.id}`} class="note-entry" {...editable({ kind: 'notes', id: note.id })}>
         <time class="note-date tabular" datetime={note.date}>{note.date.replaceAll('-', '.')}</time>
-        <div class="note-body">
-          <p>{localize(note.text, locale)}</p>
-          {frame && <div data-lightbox-group><LightboxLink frame={frame}>
-            <img class="note-img" src={frame.preview} alt={frame.title} width={frame.width} height={frame.height} loading="lazy" />
-          </LightboxLink></div>}
+        <div class="note-body prose" data-lightbox-group>
+          {html && <note-text class="note-text">
+            <div class="note-markdown" id={`note-text-${note.id}`}><Fragment set:html={html} /></div>
+            <button type="button" class="note-expand-btn" hidden aria-expanded="false" aria-controls={`note-text-${note.id}`}
+              data-expand={translated(locale, '展开', 'More')} data-collapse={translated(locale, '收起', 'Less')}>{translated(locale, '展开', 'More')}</button>
+          </note-text>}
+          <Fragment set:html={trailingMedia} />
+          {video ? <figure class="clip-card note-media">
+            <div class="clip-stage" data-clip>
+              <video class="clip-video" src={video.src} poster={video.preview} width={video.width} height={video.height}
+                style={`aspect-ratio: ${video.width} / ${video.height}`} controls loop preload="metadata" playsinline aria-label={video.title} />
+              <LightboxLink frame={video} class="clip-expand-btn">{video.title}</LightboxLink>
+            </div>
+            {video.title && <figcaption>{video.title}</figcaption>}
+          </figure> : frames.length > 0 && <div class="note-media-grid" data-count={frames.length}>
+            {frames.map(frame => <LightboxLink frame={frame}>
+              <img class="note-img" src={frame.preview} alt={frame.title} width={frame.width} height={frame.height} loading="lazy" />
+            </LightboxLink>)}
+          </div>}
         </div>
       </article>;
     })}
   </div>
 </div>
-{content.notes.some(note => note.image) && <Lightbox locale={locale} />}
+{notes.some(({ frames, html, trailingMedia }) => frames.length || /data-lightbox|data-clip/.test(html + trailingMedia)) && <Lightbox locale={locale} />}
+<script>
+  class NoteText extends HTMLElement {
+    private resize?: () => void;
+
+    constructor() {
+      super();
+      this.addEventListener('focusin', event => {
+        const text = this.querySelector<HTMLElement>('.note-text-clamped');
+        const target = event.target;
+        if (!text || !(target instanceof HTMLElement) || !text.contains(target)) return;
+        if (text.scrollTop || target.getBoundingClientRect().bottom > text.getBoundingClientRect().bottom) {
+          this.querySelector<HTMLButtonElement>('.note-expand-btn')!.click();
+          target.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+        }
+      });
+    }
+
+    connectedCallback() {
+      const entry = this.closest<HTMLElement>('.note-entry')!;
+      const text = this.querySelector<HTMLElement>('.note-markdown')!;
+      const button = this.querySelector<HTMLButtonElement>('.note-expand-btn')!;
+      const update = () => {
+        const long = text.scrollHeight > 360;
+        const clamped = long && button.getAttribute('aria-expanded') !== 'true';
+        button.hidden = !long;
+        text.classList.toggle('note-text-clamped', clamped);
+        if (!clamped) {
+          text.style.removeProperty('--note-clamp-height');
+          return;
+        }
+        const top = text.getBoundingClientRect().top;
+        const rects: DOMRect[] = [];
+        const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!node.textContent?.trim()) continue;
+          range.selectNodeContents(node);
+          rects.push(...range.getClientRects());
+        }
+        for (const element of text.querySelectorAll('hr, pre, .game-embed-card, img, video')) {
+          if (element.matches('pre') && element.textContent?.trim()) continue;
+          rects.push(element.getBoundingClientRect());
+        }
+        let lastBottom = 0;
+        let nextTop = Infinity;
+        for (const rect of rects) {
+          if (!rect.width || !rect.height) continue;
+          const bottom = rect.bottom - top;
+          if (bottom <= 320) lastBottom = Math.max(lastBottom, bottom);
+          else nextTop = Math.min(nextTop, rect.top - top);
+        }
+        const clampedHeight = Math.min(Math.ceil(lastBottom) + 2, Math.floor(nextTop));
+        text.style.setProperty('--note-clamp-height', `${lastBottom > 0 && clampedHeight > 0 ? clampedHeight : 320}px`);
+      };
+      button.onclick = () => {
+        const expanded = button.getAttribute('aria-expanded') !== 'true';
+        button.setAttribute('aria-expanded', String(expanded));
+        button.textContent = expanded ? button.dataset.collapse! : button.dataset.expand!;
+        update();
+        text.scrollTop = 0;
+        if (!expanded && entry.getBoundingClientRect().top < 0) {
+          entry.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' });
+        }
+      };
+      update();
+      this.dataset.ready = 'true';
+      this.resize = update;
+      window.addEventListener('resize', update);
+      text.addEventListener('load', update, true);
+      void document.fonts.ready.then(update);
+    }
+
+    disconnectedCallback() {
+      if (this.resize) {
+        window.removeEventListener('resize', this.resize);
+        this.querySelector('.note-markdown')?.removeEventListener('load', this.resize, true);
+      }
+    }
+  }
+  customElements.define('note-text', NoteText);
+</script>

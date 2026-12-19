@@ -8,10 +8,10 @@ import { introDescription } from '@cairn/shared/text';
 import type { Entry, MediaImportResult, Overview, PublishProgress, WorkspaceEvent } from '../contracts.ts';
 import { canonicalJson, homeFields, setHomeField } from '../home-fields.ts';
 import { assertInsideRoot, hash, StudioError, withEditLock } from './fs-utils.ts';
-import { prepareMoerise, moeriseNotes, translate } from './external.ts';
+import { dismissedMoeriseIds, prepareMoerise, moeriseNotes, translate } from './external.ts';
 import { integrations, sitePulse, testIntegration } from './insights.ts';
 import { settingsSchema } from '../contracts.ts';
-import { obsidianVaultRoot, readSettings, saveSettings } from './local-settings.ts';
+import { moeriseConfigured, obsidianVaultRoot, readSettings, saveSettings } from './local-settings.ts';
 import { MediaLibrary, mediaFile, r2Client } from './media.ts';
 import type { ImportFile } from './migration.ts';
 import { importNotePath, ObsidianMigration, portablePath, vaultFiles } from './migration.ts';
@@ -53,6 +53,7 @@ export class CairnCore {
   private migration?: ObsidianMigration;
   private publication?: PublishProgress;
   private publishing?: ReturnType<typeof executePublish>;
+  private moeriseSyncing?: Promise<{ count: number; missing: string[] }>;
   private readonly options: CoreOptions;
   private readonly fetcher: typeof fetch;
 
@@ -258,6 +259,11 @@ export class CairnCore {
       if (!entry) throw new StudioError(404, '找不到内容');
       const references = linkedWorks(store, entry);
       if (references.length) throw new StudioError(409, `仍被这些位置引用，请先处理引用：${references.join('、')}`);
+      if (entry.kind === 'notes' && entry.data.sourceId) {
+        const sourceIds = new Set(dismissedMoeriseIds(store));
+        sourceIds.add(entry.data.sourceId);
+        store.writeJson('.cairn/moerise-dismissed.json', { sourceIds: [...sourceIds] });
+      }
       store.remove(kind, key);
     });
     await this.notifyChange(kind, key);
@@ -459,8 +465,16 @@ export class CairnCore {
   }
 
   async importMoerise(body: unknown) {
+    return this.saveMoerise(z.array(z.string()).parse(body));
+  }
+
+  syncMoerise() {
+    if (!moeriseConfigured(this.settings().moerise)) return Promise.resolve({ count: 0, missing: [] });
+    return this.moeriseSyncing ??= this.saveMoerise().finally(() => { this.moeriseSyncing = undefined; });
+  }
+
+  private async saveMoerise(ids?: string[]) {
     const { library, fetcher } = this;
-    const ids = z.array(z.string()).parse(body);
     const save = await prepareMoerise(ids, this.settings(), library, fetcher);
     const { store } = library;
     const result = await withEditLock(store.root, () => {
@@ -468,7 +482,7 @@ export class CairnCore {
       store.invalidate('media');
       return save();
     });
-    await this.notifyChange('notes', undefined);
+    if (result.count > 0) await this.notifyChange('notes', undefined);
     return result;
   }
 

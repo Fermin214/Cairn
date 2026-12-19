@@ -28,21 +28,21 @@ const config = {
 ---
 {server && <section class="artalk-section" aria-labelledby="comments-title"
   data-config={JSON.stringify(config)} data-owner-avatar={avatar && mediaUrl(avatar)} data-avatars={JSON.stringify(presetAvatars)}>
-  <div class="artalk-head"><h2 class="artalk-title" id="comments-title">{guestbook ? t.guestbookTitle : t.commentsTitle}</h2>
-    <span id="artalk-count" class="artalk-count tabular" hidden></span></div>
+  <div class="artalk-head">
+    <div class="artalk-head-left">
+      <h2 class="artalk-title" id="comments-title">{guestbook ? t.guestbookTitle : t.commentsTitle}</h2>
+      <span id="artalk-count" class="artalk-count tabular" hidden></span>
+    </div>
+    <div class="artalk-auth-quick" hidden><span>{translated(locale, '或登录', 'Or sign in')}</span></div>
+  </div>
   <div id="artalk-comments" hidden></div>
   <p class="artalk-offline" role="status" hidden>{site.email ? <>{t.artalkOfflineMsg}{locale === 'en' && ' '}
     <a class="artalk-offline-link ink-link" href={`mailto:${site.email}`}>{t.artalkOfflineLink}</a></>
     : translated(locale, '评论暂时不可用', 'Comments are temporarily unavailable.')}</p>
   <script>
     import { commentAvatar, type CommentAvatar } from '../lib/comment-avatar.ts';
-
-    type ArtalkInstance = {
-      destroy(): void;
-      setDarkMode(dark: boolean): void;
-      on(event: string, callback: (payload: { data?: { count: number } }) => void): void;
-    };
-    type Artalk = { init(options: Record<string, unknown>): ArtalkInstance };
+    import { anonymousCommentAuth, completeCommentOAuth, oauthIconPaths, openCommentOAuth } from '../lib/comment-auth.ts';
+    import type ArtalkClient from 'artalk';
 
     const section = document.querySelector<HTMLElement>('.artalk-section');
     if (section) mountComments(section);
@@ -60,7 +60,7 @@ const config = {
       count.textContent = String(total);
       count.hidden = !loaded || total === 0;
     };
-    let instance: ArtalkInstance | undefined;
+    let instance: ArtalkClient | undefined;
     let theme: MutationObserver | undefined;
     const mountStatus = new MutationObserver(() => {
       if (mount.querySelector('.atk-error-layer')) fail();
@@ -89,7 +89,7 @@ const config = {
       script.src = `${config.server}/dist/Artalk.js`;
       script.async = true;
       Promise.all([ready(sheet), ready(script)]).then(() => {
-        const artalk = (window as Window & { Artalk?: Artalk & { default?: Artalk } }).Artalk!;
+        const artalk = (window as Window & { Artalk?: typeof ArtalkClient & { default?: typeof ArtalkClient } }).Artalk!;
         const Artalk = artalk.default ?? artalk;
         const root = document.documentElement;
         const isDark = () => root.dataset.theme === 'dark';
@@ -131,6 +131,66 @@ const config = {
             syncCount(total);
             fit();
           });
+
+          const quick = section.querySelector<HTMLElement>('.artalk-auth-quick')!;
+          fetch(`${config.server}/api/v2/conf/auth/providers`)
+            .then(response => response.ok ? response.json() : undefined)
+            .then(data => {
+              const auth = anonymousCommentAuth(data);
+              const ctx = comments.ctx;
+              if (!auth || ctx.isDestroyed()) return;
+              const user = ctx.getUser();
+              const header = mount.querySelector<HTMLElement>('.atk-header')!;
+              let closeLogin: (() => void) | undefined;
+              const syncAuth = () => {
+                const data = user.getData();
+                const loggedIn = !!data.token;
+                if (!loggedIn && header.style.display === 'none') {
+                  const inputs = ctx.inject('editor').getHeaderInputEls();
+                  inputs.name.value = data.name;
+                  inputs.email.value = data.email;
+                  inputs.link.value = data.link;
+                }
+                header.style.display = loggedIn ? 'none' : '';
+                submit.textContent = config.sendBtn;
+                if (!loggedIn && ctx.getConf().beforeSubmit) ctx.updateConf({ beforeSubmit: undefined });
+                quick.hidden = loggedIn;
+              };
+              for (const provider of auth.providers) {
+                const button = document.createElement('button');
+                const label = config.locale === 'zh-CN' ? `使用 ${provider.label} 登录` : `Sign in with ${provider.label}`;
+                button.type = 'button';
+                button.title = label;
+                button.setAttribute('aria-label', label);
+                const path = oauthIconPaths.get(provider.name);
+                if (path) {
+                  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                  const mark = document.createElementNS(svg.namespaceURI!, 'path');
+                  const size = provider.name === 'google' ? '16' : '17';
+                  svg.setAttribute('width', size);
+                  svg.setAttribute('height', size);
+                  svg.setAttribute('viewBox', '0 0 24 24');
+                  svg.setAttribute('fill', 'currentColor');
+                  svg.setAttribute('aria-hidden', 'true');
+                  mark.setAttribute('d', path);
+                  svg.append(mark);
+                  button.append(svg);
+                } else button.textContent = provider.label;
+                button.addEventListener('click', () => {
+                  closeLogin?.();
+                  closeLogin = openCommentOAuth(config.server, provider, auth.callback_origin, token => {
+                    void completeCommentOAuth(ctx, token);
+                  });
+                });
+                quick.append(button);
+              }
+              comments.on('user-changed', syncAuth);
+              comments.on('unmounted', () => {
+                closeLogin?.();
+                quick.hidden = true;
+              });
+              syncAuth();
+            }).catch(() => {});
         });
         theme = new MutationObserver(() => comments.setDarkMode(isDark()));
         theme.observe(root, { attributeFilter: ['data-theme'] });

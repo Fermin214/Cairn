@@ -268,6 +268,16 @@ export function homePreview(browser: Browser) {
     await sample.waitFor({ state: 'hidden' });
     const publicContent = loadContent(directory);
     assert(publicContent.now.some(item => item.text.zh === '新增近况测试'));
+    await canvas(page).locator('.nav-link[href*="/notes/"]').click();
+    const externalNote = store.get('notes', '2026-12-08')!;
+    const canvasNote = canvas(page).locator('#note-2026-12-08');
+    await canvasNote.waitFor();
+    const noteFile = join(directory, 'notes', `${externalNote.key}.json`);
+    const noteText = Array.from({ length: 15 }, (_, index) => `画布更新动态 ${index + 1}。${'日光照在石阶上，蕨类和青苔的颜色层层叠叠。'.repeat(3)}`).join('\n\n');
+    await atomicWriteFile(noteFile, JSON.stringify({ ...externalNote.data, text: { ...externalNote.data.text, zh: noteText } }));
+    await button(canvasNote, '展开').click();
+    await button(canvasNote, '收起').waitFor();
+    await atomicWriteFile(noteFile, JSON.stringify(externalNote.data));
     await page.context().close();
 
     for (const colorScheme of ['light', 'dark'] as const) {
@@ -506,10 +516,10 @@ export function homePreview(browser: Browser) {
     await editor.waitFor();
     await studioFrame.locator('.content-rows .content-row').filter({ hasText: secondNote.data.text.zh }).click();
     const studio = await (await embedded.locator('iframe').elementHandle())!.contentFrame();
-    await studio!.waitForFunction(text => document.querySelector<HTMLTextAreaElement>('.composer-inline textarea')?.value === text, secondNote.data.text.zh);
+    await studio!.waitForFunction(text => document.querySelector('.composer-inline [contenteditable]')?.textContent === text, secondNote.data.text.zh);
     await editor.fill('切回工作台前的最后一笔。');
     await pickNote();
-    await studio!.waitForFunction(text => document.querySelector<HTMLTextAreaElement>('.composer-inline textarea')?.value === text, firstNote.data.text.zh);
+    await studio!.waitForFunction(text => document.querySelector('.composer-inline [contenteditable]')?.textContent === text, firstNote.data.text.zh);
     assert.equal(store.get('notes', secondNote.key)?.data.text.zh, '切回工作台前的最后一笔。');
     await embedded.context().close();
 

@@ -33,12 +33,14 @@
     --text-ui: 14.5px;
     --text-article-title: 30px;
     --text-reading: 17.5px;
+    --text-note: 16px;
     --text-technical: 11.5px;
     --hero-weight: 460;
     --hero-tracking: 0.02em;
-    --article-title-weight: 580;
+    --article-title-weight: 640;
+    --prose-heading-weight: 620;
     --article-title-tracking: 0.01em;
-    --reading-weight: 450;
+    --reading-weight: 530;
     --reading-line-height: 1.9;
 
     --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
@@ -1250,18 +1252,20 @@ html:has(.paper-dialog:modal) {
   content: "";
   position: absolute;
   left: 0;
-  right: 0;
+  right: auto;
+  width: 14px;
   bottom: 1px;
   height: 1px;
   background-color: var(--border);
-  transition: background-color 0.2s ease;
+  transition: width 0.24s var(--ease-out), background-color 0.2s ease;
 }
 
 .back-btn:hover {
   color: var(--accent);
 }
 
-.back-btn:hover::after {
+.back-btn:is(:hover, :focus-visible)::after {
+  width: 100%;
   background-color: var(--accent);
 }
 
@@ -1359,7 +1363,7 @@ html:has(.paper-dialog:modal) {
 .prose h2 {
   font-family: var(--font-content);
   font-size: var(--text-section);
-  font-weight: 580;
+  font-weight: var(--prose-heading-weight);
   color: var(--ink);
   margin: 46px 0 18px;
   scroll-margin-top: 84px;
@@ -1499,9 +1503,46 @@ p.missing-media { padding: 12px; text-align: center; }
 
 .artalk-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
+  gap: 8px;
   margin-bottom: 18px;
+}
+
+.artalk-head-left {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.artalk-auth-quick {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  font: var(--text-ui) var(--font-sans);
+  color: var(--ink-muted);
+}
+
+.artalk-auth-quick > span {
+  margin-right: 4px;
+  white-space: nowrap;
+}
+
+.artalk-auth-quick button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+}
+
+.artalk-auth-quick button:is(:hover, :focus-visible) {
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .artalk-title {
@@ -1677,7 +1718,7 @@ p.missing-media { padding: 12px; text-align: center; }
 .note-entry {
   position: relative;
   display: grid;
-  grid-template-columns: 112px 1fr;
+  grid-template-columns: 112px minmax(0, 1fr);
   gap: 20px;
   padding: 26px 14px;
   margin: 0 -14px;
@@ -1709,22 +1750,52 @@ p.missing-media { padding: 12px; text-align: center; }
   padding-top: 3px;
 }
 
-.note-body {
+.note-body.prose {
   font-family: var(--font-content);
-  font-size: var(--text-body);
+  font-size: var(--text-note);
+  font-weight: var(--reading-weight);
   line-height: 1.82;
   color: var(--ink-secondary);
+  overflow-wrap: anywhere;
 }
 
+.note-body.prose :is(p, ul, ol, blockquote, figure, .game-embed-card) { margin: 0 0 .85em; }
+.note-body.prose > :last-child { margin-bottom: 0; }
+.note-body.prose .note-text { margin-bottom: .85em; }
+.note-text:not([hidden]) { display: block; }
+.note-body.prose .note-text:last-child, .note-body.prose .note-markdown > :last-child { margin-bottom: 0; }
+.note-markdown { display: flow-root; }
+note-text:not([data-ready]) .note-markdown { max-height: 360px; overflow: hidden; }
+.note-markdown.note-text-clamped { max-height: var(--note-clamp-height, 320px); overflow: hidden; }
+.note-expand-btn { margin-top: 8px; padding: 2px 0; border: 0; background: transparent; color: var(--accent); font: 400 var(--text-ui)/1.5 var(--font-sans); cursor: pointer; }
+.note-expand-btn:hover { text-decoration: underline; }
+@media (pointer: coarse) {
+  .note-expand-btn { min-height: 44px; }
+}
+.note-body.prose :is(h1, h2, h3, h4, h5, h6) { font: 600 var(--text-note)/1.82 var(--font-content); margin: .85em 0 .4em; }
+.note-body.prose blockquote { font-size: inherit; line-height: inherit; padding: 0 0 0 14px; border-left: 1.5px solid color-mix(in srgb, var(--accent) 45%, var(--ink-ghost)); }
+.note-body.prose blockquote > :last-child, .note-body.prose li > p { margin-bottom: 0; }
+.note-body.prose :is(ul, ol) { padding-inline-start: 1.5em; }
+.note-body.prose a:not([data-lightbox], .game-embed-card) { text-decoration: underline; text-decoration-color: var(--ink-ghost); text-underline-offset: .2em; }
+.note-body.prose a:hover { color: var(--accent); }
+.note-body.prose .note-media { max-width: 480px; }
+.note-media-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; max-width: 480px; }
+.note-media-grid[data-count="1"] { display: block; max-width: 440px; }
+.note-media-grid[data-count="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 440px; }
+.note-media-grid[data-count="4"] { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 360px; }
 .note-img {
-  margin-top: 14px;
-  max-width: 340px;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
   border-radius: var(--radius-sm);
   border: 1px solid var(--ink-ghost);
   background-color: var(--surface);
   cursor: zoom-in;
   transition: transform 0.25s var(--ease-out), opacity 0.4s var(--ease-out);
 }
+.note-media-grid[data-count="2"] .note-img { aspect-ratio: 4 / 3; }
+.note-media-grid[data-count="1"] .note-img { aspect-ratio: auto; width: auto; max-width: 100%; max-height: 440px; object-fit: contain; }
 
 .gallery-col {
   max-width: 780px;
@@ -2265,8 +2336,11 @@ p.missing-media { padding: 12px; text-align: center; }
   @layer base {
     :root {
       --text-article-title: 25px;
-      --article-title-weight: 600;
+      --article-title-weight: 620;
+      --prose-heading-weight: 600;
       --text-reading: 17px;
+      --text-note: 15.5px;
+      --reading-weight: 500;
     }
   }
   :root {
@@ -2343,6 +2417,10 @@ p.missing-media { padding: 12px; text-align: center; }
   }
   .artalk-head {
     margin-bottom: 14px;
+  }
+  .artalk-auth-quick button {
+    min-width: 34px;
+    height: 34px;
   }
   .hero-portrait-col {
     width: 100%;
@@ -2425,7 +2503,7 @@ p.missing-media { padding: 12px; text-align: center; }
     left: 12px;
     right: 12px;
   }
-  .note-img {
+  .note-body.prose .note-media, .note-media-grid[data-count] {
     max-width: 100%;
   }
 }

@@ -1,5 +1,5 @@
 import { useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
-import type { Ref } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { Crepe } from '@milkdown/crepe';
 import { imageBlockSchema } from '@milkdown/kit/component/image-block';
 import { editorViewCtx, editorViewOptionsCtx } from '@milkdown/kit/core';
@@ -17,8 +17,9 @@ import type { Media } from '@cairn/shared';
 import type { MediaImportResult } from '../../contracts.ts';
 import { assetUrl, importMedia, importSingleMedia, mediaImportMessage } from '../api.ts';
 import { useEntries, useStudio } from '../context.ts';
-import { EditorToolbar, slashMenu } from './EditorFormat.tsx';
+import { EditorToolbar, GamePickerButton, slashMenu } from './EditorFormat.tsx';
 import { imageFiles, mediaFiles } from './MediaPickerModal.tsx';
+import '../styles/writing.css';
 
 export type MediaInsert = (items: Media[]) => void;
 export type EditorHandle = { pick(): void; locate(file: string): void };
@@ -38,10 +39,14 @@ function preloadImage(url: string, timeoutMs = 3000) {
   });
 }
 
-export function MarkdownEditor({ value, onChange, english, video, pickMedia, trackUpload, ref }: {
-  value: string; onChange(value: string): void; english: boolean; video: boolean; pickMedia(insert: MediaInsert): void;
-  trackUpload: TrackUpload; ref?: Ref<EditorHandle>;
+export function MarkdownEditor({ value, onChange, english, video, pickMedia, trackUpload, ref, mode = 'article', onSubmit, onAttachFiles, placeholder, disabled = false, footer, editorKey }: {
+  value: string; onChange(value: string): void; english: boolean; video?: boolean; pickMedia?(insert: MediaInsert): void;
+  trackUpload: TrackUpload; ref?: Ref<EditorHandle>; mode?: 'article' | 'note'; onSubmit?(): void;
+  onAttachFiles?(files: File[]): void; placeholder?: string; disabled?: boolean;
+  footer?(gamePicker: ReactNode, formats: ReactNode): ReactNode;
+  editorKey?: string;
 }) {
+  const note = mode === 'note';
   const id = useId();
   const host = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -52,7 +57,7 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
   const [format, setFormat] = useState<string[]>([]);
   const { notify, refresh, bilingual } = useStudio();
   const games = useEntries('games')?.filter(({ data }) => localize(data.title, english ? 'en' : 'zh').trim());
-  const { frontmatter, markdownText } = splitMarkdown(value);
+  const { frontmatter, markdownText } = note ? { frontmatter: '', markdownText: value } : splitMarkdown(value);
   const latest = useRef({ onChange, notify, refresh, frontmatter, pickMedia, trackUpload });
   const source = useRef(markdownText);
   const mediaLabel = video ? '插入图片或视频' : '插图';
@@ -64,7 +69,7 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
   function chooseFromLibrary() {
     const ctx = context.current;
     if (!ctx) return;
-    latest.current.pickMedia(items => {
+    latest.current.pickMedia?.(items => {
       if (context.current !== ctx) return;
       const view = ctx.get(editorViewCtx);
       const { $from, to } = view.state.selection;
@@ -90,11 +95,12 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
   useLayoutEffect(() => {
     let mounted = true;
     let pendingPreviews: File[] = [];
+    source.current = markdownText;
     const crepe = new Crepe({
       root: host.current, defaultValue: source.current, preserveSource: true,
-      features: { [feature.Latex]: false, [feature.BlockEdit]: false },
+      features: { [feature.Latex]: false, [feature.BlockEdit]: false, [feature.Toolbar]: !note },
       featureConfigs: {
-        [feature.Placeholder]: { text: english ? 'Start writing…' : '从这里开始写……', mode: 'doc' },
+        [feature.Placeholder]: { text: placeholder ?? (english ? 'Start writing…' : '从这里开始写……'), mode: 'doc' },
         [feature.Table]: { selectCellOnClick: false },
         [feature.Toolbar]: { boldLabel: '加粗', italicLabel: '斜体', strikethroughLabel: '删除线', codeLabel: '行内代码', linkLabel: '链接' },
         [feature.LinkTooltip]: { inputPlaceholder: '粘贴链接', onCopyLink: () => latest.current.notify('已复制链接') },
@@ -120,7 +126,7 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
         },
       },
     });
-    crepe.editor.use(slashMenu(pick, mediaLabel));
+    crepe.editor.use(slashMenu(pick, mediaLabel, note));
     crepe.editor.config(ctx => {
       ctx.update(imageBlockSchema.key, previous => schemaCtx => {
         const schema = previous(schemaCtx);
@@ -152,7 +158,7 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
       });
       ctx.set(listenerConfigCtx, { debounce: 0 });
       ctx.update(editorViewOptionsCtx, previous => ({ ...previous, attributes: {
-        id, 'aria-label': english ? 'English body' : '正文', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'false',
+        id, 'aria-label': note ? '动态内容' : english ? 'English body' : '正文', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'false',
       } }));
       ctx.update(uploadConfig.key, previous => ({ ...previous, enableHtmlFileUploader: true,
         getInsertPos(event, ctx, pos) {
@@ -210,9 +216,14 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
       const block = $from.parent;
       const next = [
         ...(block.type.name === 'heading' ? [`h${block.attrs.level}`] : block.type.name === 'paragraph' ? ['text'] : []),
-        ...[['strong', 'bold'], ['emphasis', 'italic']].flatMap(([type, name]) => (selection.empty
+        ...[['strong', 'bold'], ['emphasis', 'italic'], ['strike_through', 'strike'], ['inlineCode', 'inline-code'], ['link', 'link']].flatMap(([type, name]) => schema.marks[type] && (selection.empty
           ? (storedMarks ?? $from.marks()).some(mark => mark.type === schema.marks[type]) : doc.rangeHasMark(from, to, schema.marks[type])) ? [name] : []),
       ];
+      for (let depth = 1; depth <= $from.depth; depth++) {
+        const type = $from.node(depth).type.name;
+        if (type === 'blockquote') next.push('quote');
+        if (type === 'bullet_list') next.push('ul');
+      }
       setFormat(previous => previous.join() === next.join() ? previous : next);
     }
     crepe.editor.use($prose(() => new Plugin({
@@ -283,6 +294,7 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
       latest.current.onChange(latest.current.frontmatter + markdown);
     }));
     instance.current = crepe;
+    crepe.setReadonly(disabled);
     const ready = crepe.create();
     void ready.then(() => { if (mounted) context.current = crepe.editor.ctx; }, error => {
       if (mounted) latest.current.notify(error.message, true);
@@ -292,31 +304,50 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
       instance.current = context.current = null;
       void ready.then(() => crepe.destroy(), () => crepe.destroy());
     };
-  }, [english, video, id]);
+  }, [english, video, id, mode, placeholder, editorKey]);
+  useLayoutEffect(() => { instance.current?.setReadonly(disabled); }, [disabled]);
   useLayoutEffect(() => {
     if (source.current.replace(/\r\n?/g, '\n') === markdownText.replace(/\r\n?/g, '\n')) return;
     source.current = markdownText;
     instance.current?.setMarkdown(markdownText, { origin: external, addToHistory: false });
   }, [markdownText]);
 
-  return <div className="markdown-editor">
-    <EditorToolbar context={() => context.current ?? undefined} label={english ? '英文格式' : '正文格式'} state={format} pick={pick} mediaLabel={mediaLabel} chooseFromLibrary={chooseFromLibrary}
-      gamePicker={games?.length ? <select aria-label="引用游戏" value="" onChange={event => {
-        const game = games.find(entry => entry.key === event.target.value)?.data;
-        const view = context.current?.get(editorViewCtx);
-        if (!game || !view) return;
-        const { schema, selection: { $from, to } } = view.state;
-        const empty = $from.depth === 1 && $from.parent.type.name === 'paragraph' && !$from.parent.content.size;
-        const start = $from.depth ? (empty ? $from.before(1) : $from.after(1)) : to;
-        const end = empty ? $from.after(1) : start;
-        const title = localize(game.title, english ? 'en' : 'zh');
-        const href = `${english && bilingual ? '/en' : ''}/games#game-${game.id}`;
-        const paragraph = schema.nodes.paragraph.create(null, schema.text(title, [schema.marks.link.create({ href })]));
-        view.dispatch(view.state.tr.replaceWith(start, end, paragraph));
-        view.focus();
-      }}><option value="" disabled>引用游戏</option>
-        {games.map(({ key, data }) => <option key={key} value={key}>{localize(data.title, english ? 'en' : 'zh')}</option>)}
-      </select> : undefined} />
+  const gamePicker = games?.length ? <GamePickerButton games={games.map(({ key, data }) => ({ key, title: localize(data.title, english ? 'en' : 'zh'), year: data.year }))}
+    select={key => {
+      const game = games.find(entry => entry.key === key)?.data;
+      const view = context.current?.get(editorViewCtx);
+      if (!game || !view) return;
+      const { schema, selection: { $from, to } } = view.state;
+      const empty = $from.depth === 1 && $from.parent.type.name === 'paragraph' && !$from.parent.content.size;
+      const start = $from.depth ? (empty ? $from.before(1) : $from.after(1)) : to;
+      const end = empty ? $from.after(1) : start;
+      const title = localize(game.title, english ? 'en' : 'zh');
+      const href = `${english && bilingual ? '/en' : ''}/games#game-${game.id}`;
+      const paragraph = schema.nodes.paragraph.create(null, schema.text(title, [schema.marks.link.create({ href })]));
+      view.dispatch(view.state.tr.replaceWith(start, end, paragraph));
+      view.focus();
+    }} /> : undefined;
+  const toolbar = <EditorToolbar note={note} context={() => disabled ? undefined : context.current ?? undefined}
+    label={english ? '英文格式' : '正文格式'} state={format} pick={pick} mediaLabel={mediaLabel}
+    chooseFromLibrary={chooseFromLibrary} gamePicker={gamePicker} />;
+
+  return <div className={`markdown-editor${note ? ' note-editor' : ''}`}
+    onPasteCapture={event => {
+      if (!note || !event.clipboardData.files.length) return;
+      event.preventDefault(); event.stopPropagation();
+      if (!disabled) onAttachFiles?.([...event.clipboardData.files]);
+    }}
+    onDropCapture={event => {
+      if (!note || !event.dataTransfer.files.length) return;
+      event.preventDefault(); event.stopPropagation();
+      if (!disabled) onAttachFiles?.([...event.dataTransfer.files]);
+    }}
+    onKeyDownCapture={event => {
+      if (!note || !(event.ctrlKey || event.metaKey) || event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return;
+      event.preventDefault(); event.stopPropagation();
+      if (!disabled) onSubmit?.();
+    }}>
+    {!note && toolbar}
     <input ref={fileInput} type="file" multiple hidden accept={video ? mediaFiles : imageFiles} onChange={event => {
       const view = context.current?.get(editorViewCtx);
       const transfer = new DataTransfer();
@@ -332,7 +363,7 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
       event.currentTarget.value = '';
       if (file) replaceImage.current?.(file);
     }} />
-    <div ref={host} className="markdown-paper" onPointerDownCapture={event => {
+    <div key={editorKey} ref={host} className="markdown-paper" onPointerDownCapture={event => {
       const handle = (event.target as HTMLElement).closest<HTMLElement>('.pixel-width-image .image-resize-handle');
       const block = handle?.closest<HTMLElement>('.pixel-width-image');
       const image = block?.querySelector('img');
@@ -361,5 +392,6 @@ export function MarkdownEditor({ value, onChange, english, video, pickMedia, tra
       handle.onpointerup = () => finish(true);
       handle.onpointercancel = () => finish(false);
     }} />
+    {note && footer?.(gamePicker, toolbar)}
   </div>;
 }

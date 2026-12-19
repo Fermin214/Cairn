@@ -1,134 +1,255 @@
 import { useEffect, useRef, useState } from 'react';
-import { ImagePlus, Trash2, X } from 'lucide-react';
-import type { Note } from '@cairn/shared';
-import type { Entry, MoeriseNote } from '../../contracts.ts';
-import { api, entryPath, importSingleMedia } from '../api.ts';
+import { ChevronLeft, ChevronRight, ImagePlus, Images, Trash2, X } from 'lucide-react';
+import { markdownPlainText, noteMedia, videoFilePath } from '@cairn/shared';
+import type { Frame, Media, Note, Theme } from '@cairn/shared';
+import type { Entry, MediaListEntry } from '../../contracts.ts';
+import { api, entryPath, importMedia, mediaImportMessage } from '../api.ts';
 import { useData, useDataState, useEntries, useEntrySelection, useNavigationGuard, useStudio } from '../context.ts';
 import { DateField } from '../components/DateField.tsx';
 import { DraftCheck, Publication, RowDraft } from '../components/EntryControls.tsx';
-import { imageFiles, MediaPickerModal, MediaThumb } from '../components/MediaPickerModal.tsx';
-import { Button, Check, Header, Language, Localized, newKey, optionalText, SaveConflict, SaveState, showText, today, TranslateButton, useLanguageChoice } from '../components/ui.tsx';
+import { mediaFiles, MediaPickerModal, MediaThumb } from '../components/MediaPickerModal.tsx';
+import { MarkdownEditor } from '../components/MarkdownEditor.tsx';
+import { Button, Header, Language, Localized, newKey, optionalText, SaveConflict, SaveState, showText, today, TranslateButton, useLanguageChoice } from '../components/ui.tsx';
 import { useAutosave } from '../components/useAutosave.ts';
 import { useEntryAction } from '../components/useEntryAction.ts';
 import { useWritingUploads } from '../components/useWritingUploads.ts';
 
 function newNote(): Entry<'notes'> {
   const key = newKey('note');
-  return { kind: 'notes', key, saved: false, data: { id: key, date: today(), text: {}, status: 'published' } };
+  return { kind: 'notes', key, saved: false, data: { id: key, date: today(), createdAt: new Date().toISOString(), text: {}, status: 'published' } };
 }
 
-function NoteEditor({ initial, close, quick = false }: { initial: Entry<'notes'>; close(): void; quick?: boolean }) {
+function QuickNote({ media, draftKey }: { media: Entry<'media'>[]; draftKey: string }) {
+  const [initial] = useState(() => {
+    const empty = newNote();
+    try {
+      const draft = JSON.parse(localStorage.getItem(draftKey) ?? 'null') as Note | null;
+      if (draft) return { ...empty, key: draft.id, data: { ...draft, image: undefined,
+        images: noteMedia(draft).filter(frame => media.some(item => item.data.id === frame.mediaId)) } };
+    } catch {}
+    return empty;
+  });
+  return <NoteEditor initial={initial} close={() => {}} draftKey={draftKey} />;
+}
+
+function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; close(): void; draftKey?: string }) {
+  const quick = !!draftKey;
+  const composer = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!quick) composer.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  }, [quick]);
   const prepare = (entry: Entry<'notes'>) => {
     const text = optionalText(entry.data.text);
-    const image = entry.data.image && { ...entry.data.image, title: optionalText(entry.data.image.title) ?? {} };
-    return { ...entry, data: { ...entry.data, status: entry.data.status, text: text ?? {}, image } };
+    const images = noteMedia(entry.data).map(frame => ({ ...frame, title: optionalText(frame.title) ?? {} }));
+    return { ...entry, data: { ...entry.data, text: text ?? {}, image: undefined, images } };
   };
-  const pending = useAutosave({ initial, prepare: value => quick ? undefined : prepare(value) });
+  const pending = useAutosave({ initial, prepare, enabled: !quick });
   const { entry, setEntry } = pending;
-  const media = useEntries('media');
+  const [media, setMedia] = useDataState<MediaListEntry[]>('/entities/media');
+  const appearance = useData<{ theme: Theme }>('/appearance');
   const { notify, bilingual, refresh, switchHint, clearSwitchHint } = useStudio();
   const [locale, language] = useLanguageChoice(bilingual, quick ? undefined : switchHint?.locale);
   useEffect(() => { if (!quick && switchHint) clearSwitchHint(); }, [quick, switchHint, clearSwitchHint]);
   const [picker, setPicker] = useState(false);
-  const [preview, setPreview] = useState<string>();
+  const [previews, setPreviews] = useState<{ url: string; video: boolean }[]>([]);
+  const [caption, setCaption] = useState<number>();
+  const dragged = useRef<number>(undefined);
   const fileInput = useRef<HTMLInputElement>(null);
   const { busy: uploading, track, finish } = useWritingUploads();
-  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
   const action = useEntryAction();
+  const saving = useRef<Promise<boolean>>(undefined);
   const { data } = entry;
-  const update = (value: Partial<Note>) => setEntry(previous => ({ ...previous, data: { ...previous.data, ...value } }));
-  const empty = data.status === 'published' && !optionalText(data.text) && !data.image;
-  const flush = async (leaving = false) => await finish() && pending.flush(leaving);
+  const frames = noteMedia(data);
+  const first = media?.find(item => item.data.id === frames[0]?.mediaId)?.data;
+  const hasVideo = first?.kind === 'video';
+  const dirty = !!optionalText(data.text) || !!frames.length || data.date !== today() || data.status === 'draft';
+  const empty = data.status === 'published' && !optionalText(data.text) && !frames.length;
+  function update(value: Partial<Note> | ((note: Note) => Partial<Note>)) {
+    setEntry(previous => {
+      const data = { ...previous.data, ...(typeof value === 'function' ? value(previous.data) : value) };
+      if (draftKey) localStorage.setItem(draftKey, JSON.stringify(data));
+      return { ...previous, data };
+    });
+  }
+  function clear() {
+    if (draftKey) localStorage.removeItem(draftKey);
+    setEntry(() => newNote());
+    setCaption(undefined);
+  }
+  const flush = async (leaving = false) => {
+    const uploaded = await finish();
+    if (quick) { await saving.current; return true; }
+    return uploaded && pending.flush(leaving);
+  };
   const save = async () => {
     if (!quick) { if (await flush()) close(); return; }
-    if (empty || action.busy || uploading) return;
-    void action.save<'notes'>(prepare(entry), () => setEntry(() => newNote()));
+    if (empty || saving.current || uploading) return;
+    saving.current = action.save<'notes'>(prepare({ ...entry, data: { ...data, createdAt: new Date().toISOString() } }), clear);
+    try { await saving.current; } finally { saving.current = undefined; }
   };
-  useNavigationGuard(leaving => quick ? Promise.resolve(true) : flush(leaving));
-  const image = data.image && media?.find(({ data: item }) => item.id === data.image?.mediaId)?.data;
-  const setImage = (mediaId: string) => setEntry(previous => ({ ...previous, data: { ...previous.data,
-    image: { mediaId, title: previous.data.image?.title ?? {} } } }));
-  function uploadImage(file: File) {
-    if (uploading) return;
-    setPreview(URL.createObjectURL(file));
-    track(importSingleMedia(file).then(item => { setImage(item.id); refresh(); return true; })
-      .catch(error => { notify((error as Error).message, true); return false; })
-      .finally(() => setPreview(undefined)));
+  useNavigationGuard(flush);
+  const setFrames = (images: Frame[]) => update({ image: undefined, images });
+  function accepted<T>(items: T[], isVideo: (item: T) => boolean) {
+    const video = frames.length ? hasVideo : items.length > 0 && isVideo(items[0]);
+    const compatible = items.filter(item => isVideo(item) === video);
+    if (compatible.length !== items.length) notify('动态仅支持 1–9 张图片，或 1 段视频', true);
+    const limit = video ? 1 : 9 - frames.length;
+    if (compatible.length > limit) notify(video ? '动态仅支持 1 段视频' : '动态最多支持 9 张图片', true);
+    return compatible.slice(0, limit);
   }
-  return <section className={`quick-composer${quick ? '' : ' composer-inline'}`}
+  function attach(items: Media[]) {
+    const chosen = accepted(items, item => item.kind === 'video');
+    if (!chosen.length) return;
+    if (chosen.some(item => !media?.some(entry => entry.data.id === item.id))) {
+      setMedia(current => [...current ?? [], ...chosen.filter(item => !current?.some(entry => entry.data.id === item.id))
+        .map(data => ({ kind: 'media' as const, key: data.id, saved: true, data, updatedAt: Date.now() }))]);
+    }
+    const images = chosen.map(item => ({ mediaId: item.id, title: {} }));
+    update(note => ({ image: undefined, images: hasVideo ? images : [...noteMedia(note), ...images] }));
+    if (!frames.length) setCaption(0);
+  }
+  const isVideoFile = (file: File) => file.type.startsWith('video/') || videoFilePath(file.name);
+  const filterFiles = (files: File[]) => {
+    const supported = files.filter(file => file.type.startsWith('image/') || isVideoFile(file));
+    if (supported.length !== files.length) notify('请选择图片或视频', true);
+    return accepted(supported, isVideoFile);
+  };
+  function uploadFiles(files: File[]) {
+    if (uploading || saving.current) return;
+    const chosen = filterFiles(files);
+    if (!chosen.length) return;
+    const previews = chosen.map(file => ({ url: URL.createObjectURL(file), video: isVideoFile(file) }));
+    setPreviews(previews);
+    track(importMedia(chosen).then(({ imported, failed }) => {
+      if (failed.length) notify(mediaImportMessage(failed), true);
+      if (imported.length) { attach(imported.map(({ entry }) => entry.data)); refresh(); }
+      return imported.length > 0;
+    }).catch(error => { notify((error as Error).message, true); return false; })
+      .finally(() => { previews.forEach(({ url }) => URL.revokeObjectURL(url)); setPreviews([]); }));
+  }
+  function move(from: number, to: number) {
+    const images = [...frames];
+    images.splice(to, 0, images.splice(from, 1)[0]);
+    setFrames(images);
+    setCaption(to);
+  }
+  return <section ref={composer} className={`quick-composer${quick ? '' : ' composer-inline'}`} data-typography={appearance?.theme.typography}
     onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={event => {
-      const file = [...event.dataTransfer.files].find(file => file.type.startsWith('image/'));
-      if (!file) return;
+      if (!event.dataTransfer.files.length) return;
       event.preventDefault();
-      void uploadImage(file);
+      uploadFiles([...event.dataTransfer.files]);
     }}>
     <Language.Provider value={locale}>
-      <form className="form-stack" {...pending.composition} onSubmit={event => { event.preventDefault(); void save(); }} onKeyDown={event => {
-        if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); event.currentTarget.requestSubmit(); }
+      <form {...(!quick ? pending.composition : {})} onSubmit={event => { event.preventDefault(); void save(); }} onKeyDown={event => {
+        if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void save(); }
       }}>
-        <textarea className="composer-text" aria-label="动态内容" rows={2} placeholder={quick ? '写点此刻的想法……' : undefined}
-          value={data.text[locale] ?? ''} onChange={event => update({ text: { ...data.text, [locale]: event.target.value } })} />
-        <TranslateButton visible={locale === 'en'} text={data.text.zh} translation={data.text.en} onResult={en => update({ text: { ...data.text, en } })} />
-        {preview ? <div className="composer-image"><img className="media-thumb" src={preview} alt="" /><span className="meta" role="status">正在上传…</span></div>
-        : data.image && <div className="composer-image"><MediaThumb media={image} />
-          <Localized label="配图说明" hideLabel placeholder="配图说明" value={data.image.title} onChange={title => update({ image: { ...data.image!, title } })} />
-          <Button className="text-button icon-button" title="移除配图" aria-label="移除配图" onClick={() => update({ image: undefined })}><X size={17} /></Button>
+        <fieldset className="form-stack note-fields" disabled={action.busy}>
+        <MarkdownEditor editorKey={`${entry.key}:${locale}`} mode="note" value={data.text[locale] ?? ''} english={locale === 'en'}
+          onChange={text => update(note => ({ text: { ...note.text, [locale]: text } }))} trackUpload={track}
+          placeholder={quick ? '写点此刻的想法……' : undefined} onSubmit={() => void save()} onAttachFiles={uploadFiles} disabled={action.busy}
+          footer={(gamePicker, formats) => <>
+        <TranslateButton visible={locale === 'en'} text={data.text.zh} translation={data.text.en} onResult={en => update(note => ({ text: { ...note.text, en } }))} />
+        {(frames.length > 0 || previews.length > 0) && <div className="composer-media">
+          {frames.map((frame, index) => {
+            const item = media?.find(({ data }) => data.id === frame.mediaId)?.data;
+            return <div className="composer-image" key={`${frame.mediaId}:${index}`} draggable={!uploading && !action.busy}
+              onDragStart={event => { dragged.current = index; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', String(index)); }}
+              onDragEnd={() => { dragged.current = undefined; }}
+              onDragOver={event => { if (dragged.current !== undefined) event.preventDefault(); }}
+              onDrop={event => { if (dragged.current === undefined) return; event.preventDefault(); event.stopPropagation(); move(dragged.current, index); dragged.current = undefined; }}>
+              <button type="button" className="composer-thumb" aria-label={`编辑${item?.kind === 'video' ? '视频' : '配图'} ${index + 1} 说明`}
+                aria-pressed={caption === index} onClick={() => setCaption(caption === index ? undefined : index)}>
+                <MediaThumb media={item} alt={showText(frame.title)} />
+                {item?.duration && <span className="clip-indicator tabular">{Math.floor(item.duration / 60)}:{String(Math.floor(item.duration % 60)).padStart(2, '0')}</span>}
+              </button>
+              <div className="composer-image-actions">
+                {frames.length > 1 && <><Button className="text-button icon-button" title="向前移动" aria-label={`向前移动配图 ${index + 1}`} disabled={uploading || index === 0} onClick={() => move(index, index - 1)}><ChevronLeft size={16} /></Button>
+                  <Button className="text-button icon-button" title="向后移动" aria-label={`向后移动配图 ${index + 1}`} disabled={uploading || index === frames.length - 1} onClick={() => move(index, index + 1)}><ChevronRight size={16} /></Button></>}
+                <Button className="text-button icon-button" title="移除配图" aria-label={`移除配图 ${index + 1}`} disabled={uploading} onClick={() => { setFrames(frames.filter((_, position) => position !== index)); setCaption(undefined); }}><X size={16} /></Button>
+              </div>
+            </div>;
+          })}
+          {previews.map(({ url, video }) => <div className="composer-image" key={url}>
+            <span className="media-thumb">{video ? <video src={url} preload="metadata" /> : <img src={url} alt="" />}</span>
+            <span className="meta" role="status">正在上传…</span>
+          </div>)}
         </div>}
+        {caption !== undefined && frames[caption] && <Localized label={hasVideo ? '视频说明' : '配图说明'} hideLabel placeholder={hasVideo ? '视频说明' : '配图说明'}
+          value={frames[caption].title} onChange={title => setFrames(frames.map((frame, index) => index === caption ? { ...frame, title } : frame))} />}
         <div className="composer-bar">
-          <input ref={fileInput} type="file" accept={imageFiles} hidden onChange={event => {
-            const file = event.currentTarget.files?.[0]; event.currentTarget.value = '';
-            if (file) void uploadImage(file);
+          <input ref={fileInput} type="file" accept={mediaFiles} multiple hidden onChange={event => {
+            const files = [...event.currentTarget.files ?? []]; event.currentTarget.value = '';
+            uploadFiles(files);
           }} />
-          <Button className="text-button icon-button" title="配图" aria-label="配图" onClick={() => fileInput.current?.click()} disabled={uploading}><ImagePlus size={19} aria-hidden="true" /></Button>
-          <Button className="text-button" onClick={() => setPicker(true)} disabled={uploading}>从媒体库选择</Button>
+          <div className="composer-media-tools">
+            <Button className="text-button icon-button" title="上传图片或视频" aria-label="配图" onClick={() => fileInput.current?.click()} disabled={uploading}><ImagePlus size={17} aria-hidden="true" /></Button>
+            <Button className="text-button icon-button" title="从媒体库选择" aria-label="从媒体库选择" onClick={() => setPicker(true)} disabled={uploading}><Images size={17} aria-hidden="true" /></Button>
+            {gamePicker}
+          </div>
+          <span className="composer-divider" aria-hidden="true" />
+          {formats}
+          <span className="composer-divider" aria-hidden="true" />
           <DateField label="日期" value={data.date} onChange={date => update({ date })} />
-          <div className="composer-actions">{language}
+          <div className="composer-actions">
+            {quick && dirty && <Button className="text-button" disabled={uploading} onClick={clear}>清空</Button>}
+            {language}
             <DraftCheck value={data.status} onChange={status => update({ status })} />
             {quick ? <Button type="submit" primary disabled={empty || action.busy || uploading}>保存</Button> : <>
               <SaveConflict {...pending} /><SaveState status={uploading ? 'saving' : pending.status} retry={() => void pending.flush()} />
-              <Button type="submit" disabled={uploading}>完成</Button></>}
+              <Button type="submit" disabled={uploading}>保存</Button></>}
           </div>
         </div>
+        </>} />
+        </fieldset>
       </form>
     </Language.Provider>
-    {picker && <MediaPickerModal imagesOnly close={() => setPicker(false)} select={([item]) => { if (item) setImage(item.id); }} />}
+    {picker && <MediaPickerModal imagesOnly={frames.length > 0 && !hasVideo} videosOnly={hasVideo} multiple noteLimit={hasVideo ? 1 : 9 - frames.length}
+      close={() => setPicker(false)} select={attach} trackUpload={track} filterFiles={filterFiles} />}
   </section>;
 }
 
-function MoeriseImport({ back }: { back(): void }) {
-  const { notify, refresh } = useStudio();
-  const list = useData<MoeriseNote[]>('/moerise');
-  const [selected, setSelected] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
-
-  async function importSelected() {
-    setBusy(true);
-    try {
-      const result = await api<{ count: number; missing: string[] }>('/moerise/import', 'POST', selected);
-      back(); refresh();
-      notify([`已导入 ${result.count} 条动态`, ...result.missing].join('\n'), !!result.missing.length);
-    } catch (error) { notify((error as Error).message, true); }
-    finally { setBusy(false); }
-  }
-
-  return <><Header title="从 Moerise 导入" back={{ label: '返回动态', go: back }} actions={<Button primary disabled={!selected.length || busy}
-    onClick={() => void importSelected()}>{busy ? '正在导入' : `导入选中条目${selected.length ? `（${selected.length}）` : ''}`}</Button>} />
-    {list?.length ? <ul className="rows content-rows">{list.map(item => <li className="moerise-row" key={item.sourceId}>
-      <Check label={item.text || item.images[0]?.name} value={selected.includes(item.sourceId)} onChange={checked => setSelected(current =>
-        checked ? [...current, item.sourceId] : current.filter(id => id !== item.sourceId))} />
-      <div className="row-meta"><span>{item.date}</span>{item.images.length > 0 && <span>{item.images.length} 张配图</span>}</div>
-    </li>)}</ul> : list && <p className="empty">没有符合标签且尚未导入的动态</p>}
-  </>;
-}
+const lastMoeriseSync = new Map<string, number>();
 
 export function NotesView() {
   const [notes, setNotes] = useDataState<Entry<'notes'>[]>('/entities/notes');
   const media = useEntries('media');
   const { overview, notify, notifyUndo, refresh, flushEdits } = useStudio();
   const [entry, setEntry] = useEntrySelection(notes);
-  const [importing, setImporting] = useState(false);
-  const [quick] = useState(newNote);
   const [hidden, setHidden] = useState<string[]>([]);
+  const [syncStatus, setSyncStatus] = useState<'syncing' | 'failed'>();
+  const [retrySync, setRetrySync] = useState(0);
+  const workspaceId = overview?.workspaceId;
+  const moerise = overview?.moerise;
+
+  useEffect(() => {
+    if (!moerise || !workspaceId) return;
+    let active = true;
+    let syncing = false;
+    async function sync() {
+      if (!workspaceId || syncing || Date.now() - (lastMoeriseSync.get(workspaceId) ?? 0) < 30_000) return;
+      syncing = true;
+      setSyncStatus('syncing');
+      try {
+        const result = await api<{ count: number; missing: string[] }>('/moerise/sync', 'POST', undefined, false, workspaceId);
+        if (!result.count && result.missing.length) {
+          if (active) setSyncStatus('failed');
+          return;
+        }
+        lastMoeriseSync.set(workspaceId, Date.now());
+        if (!active) return;
+        setSyncStatus(undefined);
+        if (result.count > 0) {
+          refresh();
+          notify([`已从 Moerise 同步 ${result.count} 条新动态`, ...result.missing].join('\n'), !!result.missing.length);
+        }
+      } catch {
+        if (active) setSyncStatus('failed');
+      } finally { syncing = false; }
+    }
+    void sync();
+    window.addEventListener('focus', sync);
+    return () => { active = false; window.removeEventListener('focus', sync); };
+  }, [moerise, workspaceId, retrySync, refresh]);
 
   function remove(item: Entry<'notes'>) {
     const restore = () => setHidden(current => current.filter(key => key !== item.key));
@@ -141,23 +262,29 @@ export function NotesView() {
     });
   }
 
-  if (importing) return <MoeriseImport back={() => setImporting(false)} />;
-  const shown = notes?.filter(({ key }) => !hidden.includes(key)).sort((a, b) => b.data.date.localeCompare(a.data.date));
-  return <>
-    <Header title={overview?.sections?.notes?.label?.zh ?? '动态'} actions={overview?.moerise && <Button onClick={async () => {
-      if (!entry || await flushEdits()) setImporting(true);
-    }}>从 Moerise 导入</Button>} />
-    <NoteEditor initial={quick} close={() => {}} quick />
-    {shown && <div className="list-bar meta">{shown.length} 条</div>}
-    <ul className="rows content-rows">{shown?.map(item => <li key={item.key}>{entry?.key === item.key
+  const shown = notes?.filter(({ key }) => !hidden.includes(key)).sort((a, b) => b.data.date.localeCompare(a.data.date) ||
+    (b.data.createdAt ?? '').localeCompare(a.data.createdAt ?? '') || b.data.id.localeCompare(a.data.id));
+  return <div className="notes-page">
+    <Header title={overview?.sections?.notes?.label?.zh ?? '动态'} />
+    {media && <QuickNote media={media} draftKey={`cairn:note-draft:${overview!.workspaceId}`} />}
+    {shown && <div className="list-bar meta split"><span>{shown.length} 条</span>
+      {moerise && syncStatus === 'syncing' && <span role="status">正在同步 Moerise…</span>}
+      {moerise && syncStatus === 'failed' && <span>Moerise 同步失败 <Button className="text-button" onClick={() => setRetrySync(value => value + 1)}>重试</Button></span>}
+    </div>}
+    <ul className="rows content-rows">{shown?.map(item => {
+      const frames = noteMedia(item.data);
+      const first = media?.find(entry => entry.data.id === frames[0]?.mediaId)?.data;
+      const video = first?.kind === 'video';
+      const summary = markdownPlainText(showText(item.data.text)) || (video ? '视频动态' : frames.length ? `${frames.length} 张图片` : '');
+      return <li key={item.key}>{entry?.key === item.key
       ? <NoteEditor key={item.key} initial={entry} close={() => setEntry(undefined)} />
       : <div className="row-with-delete"><button type="button" className="content-row split" onClick={async () => {
-      if (!entry || await flushEdits()) setEntry(item);
+      if (await flushEdits()) setEntry(item);
     }}><span className="row-with-image note-row">
-        {item.data.image && <MediaThumb media={media?.find(entry => entry.data.id === item.data.image?.mediaId)?.data} />}
-        <span>{showText(item.data.text)}<Publication status={item.data.status} /></span></span><span className="row-meta"><span>{item.data.date}</span></span>
-      </button><div className="actions row-actions"><RowDraft entry={item} /><Button className="icon-button text-button row-delete" aria-label={`删除${showText(item.data.text)}`} title="删除" onClick={() => remove(item)}>
+        {frames.length > 0 && <MediaThumb media={first} />}
+        <span className="note-row-summary">{summary}</span></span><span className="row-meta"><Publication status={item.data.status} />{video ? <span>视频</span> : frames.length > 1 && <span>{frames.length} 张图</span>}<span>{item.data.date}</span></span>
+      </button><div className="actions row-actions"><RowDraft entry={item} /><Button className="icon-button text-button row-delete" aria-label={`删除${summary}`} title="删除" onClick={() => remove(item)}>
         <Trash2 size={17} aria-hidden="true" />
-      </Button></div></div>}</li>)}</ul>
-  </>;
+      </Button></div></div>}</li>; })}</ul>
+  </div>;
 }

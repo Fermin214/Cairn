@@ -1,7 +1,7 @@
 export type Connection = { port: number; token: string; pid: number; owner: string };
 export type ApiRequest = { method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: string; body?: unknown };
 type Call = (connection: Connection, request: ApiRequest) => Promise<unknown>;
-type Options = { find(): Promise<Connection | undefined>; start(): Promise<Connection>; call: Call };
+type Options = { find(): Promise<Connection | undefined>; start(): Promise<Connection>; call: Call; idleShutdownMs?: number };
 type Binding = { connection: Connection; owned: boolean };
 
 export class ConnectionRejected extends Error {}
@@ -16,6 +16,7 @@ export class LocalStudio {
   private opening = new Map<string, Promise<unknown>>();
   private generation = 0;
   private draining?: Promise<void>;
+  private idleTimer?: ReturnType<typeof setTimeout>;
   private readonly options: Options;
   constructor(options: Options) { this.options = options; }
 
@@ -38,6 +39,8 @@ export class LocalStudio {
   }
 
   reset() {
+    clearTimeout(this.idleTimer);
+    this.idleTimer = undefined;
     this.generation++;
     const binding = this.binding;
     const sessions = [...this.sessions];
@@ -51,6 +54,8 @@ export class LocalStudio {
   }
 
   call(session: string, request: ApiRequest) {
+    clearTimeout(this.idleTimer);
+    this.idleTimer = undefined;
     const pending = this.invoke(session, request);
     if (!this.sessions.has(session) && !this.opening.has(session)) {
       this.opening.set(session, pending);
@@ -98,9 +103,16 @@ export class LocalStudio {
       : await this.options.call(active.connection, { method: 'POST', path: '/end-session', body: { session } }).then(() => ({ ended: true }));
     this.sessions.delete(session);
     if (active.owned && !this.sessions.size && this.binding === binding) {
-      const { shutdown } = await this.options.call(active.connection, { method: 'POST', path: '/shutdown' }) as { shutdown: boolean };
-      if (shutdown && this.binding === binding) this.binding = undefined;
-      return { ...result, shutdown };
+      clearTimeout(this.idleTimer);
+      this.idleTimer = setTimeout(() => {
+        this.idleTimer = undefined;
+        if (this.sessions.size || this.binding !== binding) return;
+        const draining = this.cleanup(active.connection, { method: 'POST', path: '/shutdown' }).then(result => {
+          if ((result as { shutdown?: boolean } | undefined)?.shutdown && this.binding === binding) this.binding = undefined;
+        }).catch(() => {});
+        this.draining = draining;
+        void draining.then(() => { if (this.draining === draining) this.draining = undefined; });
+      }, this.options.idleShutdownMs ?? 10 * 60 * 1000).unref();
     }
     return result;
   }

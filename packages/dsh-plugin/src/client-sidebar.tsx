@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client';
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client';
 import type { DshToStudioMessage, SelectionFrameMessage, StudioToDshMessage } from '../../shared/src/frame-messages.ts';
 import { mapStudioHashToPreviewRoute } from '../../shared/src/routes.ts';
 import { CairnConfigPanel } from './client-config.tsx';
@@ -14,7 +14,8 @@ type SidebarPaneProps = {
   visible?: boolean;
 };
 
-const toolbar = { display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' } as const;
+const toolbar = { display: 'flex', alignItems: 'center', gap: 4 } as const;
+const toolbarButton = { paddingInline: 4 } as const;
 const embedded = { flex: 1, width: '100%', minHeight: 0, border: '1px solid var(--dsw-alias-border-default)', borderRadius: 6 } as const;
 
 export function CairnConversationPane({ useTabInfo, ...props }: SidebarPaneProps & { useTabInfo(): { tab: { visible: boolean } } }) {
@@ -29,9 +30,11 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
   const [mode, setMode] = useState<'preview' | 'studio'>('preview');
   const [studioFrame, setStudioFrame] = useState<string>();
   const studio = useRef<HTMLIFrameElement>(null);
-  const studioLocation = useRef<string>(undefined);
+  const [studioLocation, setStudioLocation] = useState<string>();
   const studioKey = useRef<string>(undefined);
   const [frame, setFrame] = useState<{ url: string; studioUrl: string }>();
+  const [previewView, setPreviewView] = useState<CairnViewState>(null);
+  const [copiedUrl, setCopiedUrl] = useState<string>();
   const [selection, setSelection] = useState<CairnSelection | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -78,7 +81,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
 
   function forget() {
     syncSelection(null);
-    setMode('preview'); setStudioFrame(undefined); studioLocation.current = undefined;
+    setMode('preview'); setStudioFrame(undefined); setStudioLocation(undefined);
     studioKey.current = undefined;
     lastPreviewDestination.current = undefined;
     studioEntryHash.current = undefined;
@@ -93,6 +96,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
     const url = String(result.url);
     if (refresh && iframe.current?.src === url) iframe.current.src = url;
     setFrame({ url, studioUrl: String(result.studioUrl) });
+    setPreviewView(null);
     return true;
   }
 
@@ -106,6 +110,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
       if (revision !== scope.current || status.generation !== connection.current?.generation) return;
       if (status.viewState !== undefined) {
         view.current = status.viewState;
+        setPreviewView(status.viewState);
         studioKey.current = status.studioKey;
       }
       if (!frame) return;
@@ -121,7 +126,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
         studio.current?.contentWindow?.postMessage({ type: 'cairn:studio-navigate', hash: url.hash,
           selection: selection?.target, locale: view.current?.locale, route: view.current?.route, scrollY: view.current?.scrollY } satisfies DshToStudioMessage, url.origin);
       } else {
-        studioEntryHash.current = studioLocation.current && new URL(studioLocation.current).hash;
+        studioEntryHash.current = studioLocation && new URL(studioLocation).hash;
       }
       lastPreviewDestination.current = destination;
       setMode('studio');
@@ -130,7 +135,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
 
   function openPreview() {
     if (mode === 'preview') return;
-    const hash = studioLocation.current && new URL(studioLocation.current).hash;
+    const hash = studioLocation && new URL(studioLocation).hash;
     const destination = hash && hash !== studioEntryHash.current ? mapStudioHashToPreviewRoute(hash) : undefined;
     if (!destination) { setMode('preview'); return; }
     void task(async () => {
@@ -144,16 +149,31 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
   }
 
   function previewAddress() {
-    if (!frame || !view.current || view.current.route === undefined) return frame?.url;
+    if (!frame || !previewView || previewView.route === undefined) return frame?.url;
     const url = new URL(frame.url);
-    url.pathname = `/${view.current.locale === 'en' ? 'en/' : ''}${view.current.route.replace(/^\/+|\/+$/g, '')}`;
+    url.pathname = `/${previewView.locale === 'en' ? 'en/' : ''}${previewView.route.replace(/^\/+|\/+$/g, '')}`;
     return url.href;
   }
 
+  const currentUrl = frame && (mode === 'preview' ? previewAddress() : studioLocation ?? studioFrame);
+
   function openWindow() {
-    const url = mode === 'preview' ? previewAddress() : studioLocation.current ?? studioFrame;
-    if (url) window.open(url, '_blank', 'noopener,noreferrer');
+    if (currentUrl) window.open(currentUrl, '_blank', 'noopener,noreferrer');
   }
+
+  async function copyAddress() {
+    if (!currentUrl) return;
+    try {
+      await navigator.clipboard.writeText(currentUrl);
+      setCopiedUrl(currentUrl);
+    } catch {}
+  }
+
+  useEffect(() => {
+    if (!copiedUrl) return;
+    const timer = setTimeout(() => setCopiedUrl(undefined), 1500);
+    return () => clearTimeout(timer);
+  }, [copiedUrl]);
 
   async function task(work: () => Promise<unknown>) {
     const revision = scope.current;
@@ -172,7 +192,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
     const trackStudio = (event: MessageEvent<StudioToDshMessage>) => {
       if (event.source !== studio.current?.contentWindow || event.data?.type !== 'cairn:studio-location') return;
       const url = URL.parse(event.data.url);
-      if (url?.origin === new URL(studio.current!.src).origin && event.origin === url?.origin) studioLocation.current = url.href;
+      if (url?.origin === new URL(studio.current!.src).origin && event.origin === url?.origin) setStudioLocation(url.href);
     };
     window.addEventListener('message', trackStudio);
     document.addEventListener('compositionstart', beginComposition, true);
@@ -184,7 +204,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
         const previous = connection.current;
         const changed = previous && previous.generation !== status.generation;
         if (changed || !status.ready) {
-          scope.current++; forget(); setFrame(undefined); setBusy(false); view.current = null;
+          scope.current++; forget(); setFrame(undefined); setBusy(false); view.current = null; setPreviewView(null);
         }
         connection.current = { generation: status.generation, studioUrl: status.studioUrl, ready: status.ready };
         if (!status.ready) { setError(status.message ?? '请设置 Cairn 站点目录。'); attempted = false; return; }
@@ -197,6 +217,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
           if (!mounted) return;
           if (status.viewState !== undefined) {
             view.current = status.viewState;
+            setPreviewView(status.viewState);
             studioKey.current = status.studioKey;
           }
         }
@@ -220,15 +241,21 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
   }, [sessionId]);
 
   return <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, gap: 8, padding: 8, boxSizing: 'border-box' }}>
-    <div style={{ ...toolbar, justifyContent: 'space-between' }}>
-      <div role="group" aria-label="Cairn 视图" style={toolbar}>
-        <Button size="sm" variant={mode === 'preview' ? 'outline' : 'ghost'} aria-pressed={mode === 'preview'} disabled={busy} onClick={openPreview}>预览</Button>
-        <Button size="sm" variant={mode === 'studio' ? 'outline' : 'ghost'} aria-pressed={mode === 'studio'} disabled={!frame || busy} onClick={openStudio}>工作台</Button>
+    <div style={{ ...toolbar, gap: 6, justifyContent: 'space-between' }}>
+      <div role="group" aria-label="Cairn 视图" style={{ ...toolbar, flexShrink: 0, whiteSpace: 'nowrap' }}>
+        <Button size="sm" variant={mode === 'preview' ? 'outline' : 'ghost'} style={toolbarButton} aria-pressed={mode === 'preview'} disabled={busy} onClick={openPreview}>预览</Button>
+        <Button size="sm" variant={mode === 'studio' ? 'outline' : 'ghost'} style={toolbarButton} aria-pressed={mode === 'studio'} disabled={!frame || busy} onClick={openStudio}>工作台</Button>
       </div>
-      <div style={toolbar}>
-        <Button size="sm" variant="ghost" disabled={busy} onClick={refreshFrame}>刷新</Button>
-        <Button size="sm" variant="ghost" disabled={!frame} onClick={openWindow}>新窗口</Button>
-        <Button size="sm" variant="ghost" onClick={() => setSettingsOpen(true)}>设置</Button>
+      {currentUrl && <button type="button" title={`${currentUrl}\n点击复制地址`} aria-label={`复制地址 ${currentUrl}`} onClick={() => void copyAddress()}
+        style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'left',
+          fontFamily: 'monospace', fontSize: 12, color: 'var(--dsw-alias-label-secondary)', background: 'var(--dsw-alias-bg-layer-2, rgba(128,128,128,0.08))',
+          border: 0, borderRadius: 4, padding: '4px', cursor: 'pointer' }}>
+        {copiedUrl === currentUrl ? '已复制' : currentUrl}
+      </button>}
+      <div style={{ ...toolbar, flexShrink: 0, whiteSpace: 'nowrap' }}>
+        <Button size="sm" variant="ghost" style={toolbarButton} disabled={busy} onClick={refreshFrame}>刷新</Button>
+        <Button size="sm" variant="ghost" style={toolbarButton} disabled={!currentUrl} onClick={openWindow}>浏览器打开</Button>
+        <Button size="sm" variant="ghost" style={toolbarButton} onClick={() => setSettingsOpen(true)}>设置</Button>
       </div>
     </div>
     {mode === 'preview' && retryQuote && selection && !selection.consumed && <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 4, border: '1px solid var(--dsw-alias-border-default)', borderRadius: 6, paddingInline: 8 }}>

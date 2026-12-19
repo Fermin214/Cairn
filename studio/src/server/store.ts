@@ -1,9 +1,9 @@
 import { existsSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { z } from 'zod';
-import { albumSchema, articleSchema, bundleFiles, ContentValidationError, gameSchema, locales, localize, mediaReferences, mediaSchema, noteSchema, nowSchema, parseBundle, parseContent, siteSchema, splitMarkdown, writeBundleFile } from '@cairn/shared';
+import { albumSchema, articleSchema, bundleFiles, ContentValidationError, gameSchema, locales, localize, mediaReferences, mediaSchema, noteMedia, noteSchema, nowSchema, parseBundle, parseContent, parseMarkdown, siteSchema, splitMarkdown, writeBundleFile } from '@cairn/shared';
 import { loadContent } from '@cairn/shared/node';
-import type { Game, Site } from '@cairn/shared';
+import type { Game, Note, Site } from '@cairn/shared';
 import { collections, isWritingCollection, isWritingPage, writingPages } from '@cairn/shared';
 import type { Bilingual, Entry, Kind, MediaReference, WorkspaceEvent } from '../contracts.ts';
 import type { Collection } from '@cairn/shared';
@@ -177,6 +177,15 @@ export class ContentStore {
     const data = schemas[kind].parse(writing && input.data && typeof input.data === 'object' ? { ...input.data, id: key } : input.data);
     if (data && 'id' in data && data.id !== key && data.id !== (this.get(kind, key)?.data as { id?: string } | undefined)?.id) {
       throw new StudioError(400, '新条目的标识须与文件名一致');
+    }
+    if (kind === 'notes') {
+      const note = data as Note;
+      const frames = note.images ?? noteMedia(note);
+      if (frames.length > 9 || frames.length > 1 && frames.some(frame => this.get('media', frame.mediaId)?.data.kind === 'video')) {
+        throw new StudioError(400, '动态仅支持 1–9 张图片，或 1 段视频');
+      }
+      if (note.image || note.images) note.images = frames;
+      delete note.image;
     }
     if (kind === 'games' && (data as Game).goty) {
       const game = data as Game;
@@ -364,7 +373,10 @@ export class ContentStore {
         if (!file.isFile() || !/\.(json|md)$/i.test(file.name)) continue;
         const dir = relative(this.root, directory).split(sep).join('/');
         const markdown = /\.md$/i.test(file.name);
-        const { ids } = mediaReferences(markdown ? null : readJson(path), markdown ? [readText(path)!] : [], dir, byId, byFile, process.platform === 'win32');
+        const data = markdown ? null : readJson(path);
+        const note = dir === 'notes' && !markdown ? noteSchema.parse(data) : undefined;
+        const { ids } = mediaReferences(note ? noteMedia(note) : data,
+          markdown ? [readText(path)!] : note ? Object.values(note.text).map(parseMarkdown) : [], dir, byId, byFile, process.platform === 'win32');
         if (ids.size) sources.set(relative(this.root, path).split(sep).join('/'), ids);
       }
     };

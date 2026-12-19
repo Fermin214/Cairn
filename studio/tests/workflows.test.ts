@@ -336,6 +336,7 @@ it('publishes a fixed public input, retains local R2 files, and confirms changes
   store.save('articles', 'pine', { data, body: { zh: `原正文。\n\n![松](../../assets/${kept.data.file})` } });
   store.save('articles', 'draft', { data: { ...data, id: 'draft', slug: 'draft', status: 'draft' }, body: { zh: `![](../../assets/${unused.data.file})` } });
   saveSettings(root, { r2: { accountId: 'r2', bucket: 'r2', publicBaseUrl: 'https://cdn.example', accessKeyId: 'key', secretAccessKey: 'secret' } });
+  store.writeJson('.cairn/moerise-dismissed.json', { sourceIds: ['memos/private-deleted'] });
   const r2 = new S3Client({ region: 'auto' });
   const send = vi.spyOn(r2, 'send').mockResolvedValue(undefined);
   const cloud = new CloudflareClient();
@@ -351,6 +352,7 @@ it('publishes a fixed public input, retains local R2 files, and confirms changes
   const receive = vi.fn();
   const build: NonNullable<Parameters<typeof executePublish>[5]> = async (directory, dist, url) => {
     const source = new ContentStore(directory);
+    expect(existsSync(source.path('.cairn/moerise-dismissed.json'))).toBe(false);
     expect(source.get('articles', 'pine')?.body?.zh).toContain('原正文');
     expect(source.get('articles', 'draft')).toBeUndefined();
     expect(source.list('media').map(item => item.key)).toEqual([kept.key]);

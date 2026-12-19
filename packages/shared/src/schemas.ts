@@ -173,8 +173,10 @@ export const noteSchema = z.object({
   id,
   date,
   status: publication,
-  text: translations,
+  text: translations.describe('动态 Markdown 正文，单回车换行；纯媒体动态可留空。'),
   image: frame.optional(),
+  images: z.array(frame).max(9, '动态仅支持 1–9 张图片，或 1 段视频').optional(),
+  createdAt: z.iso.datetime().optional(),
   sourceId: text.optional(),
 });
 
@@ -209,6 +211,10 @@ export type Media = z.infer<typeof mediaSchema>;
 export type Frame = z.infer<typeof frame>;
 export type NowItem = z.infer<typeof nowSchema>[number];
 export type Note = z.infer<typeof noteSchema>;
+
+export function noteMedia(note: Pick<Note, 'image' | 'images'>): Frame[] {
+  return note.images?.length ? note.images : note.image ? [note.image] : [];
+}
 
 export function siteAuthor(site: Site, locale: Locale): string {
   return localize(site.author ?? {}, locale) || site.name;

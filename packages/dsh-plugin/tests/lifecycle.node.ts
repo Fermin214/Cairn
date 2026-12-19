@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import vm from 'node:vm';
 import { mapPreviewToStudioHash, mapStudioHashToPreviewRoute } from '../../shared/src/routes.ts';
 import { buildStudioSwitchUrl } from '../src/client-helpers.ts';
@@ -45,7 +46,7 @@ test('disposal continues to shutdown after an end-session timeout', async () => 
   assert.deepEqual(calls, ['/status', '/end-session', '/shutdown']);
 });
 
-test('ending a session during its first preview waits for the call and shuts down the unused Studio', async () => {
+test('ending a session during its first preview waits for the call and keeps Studio warm', async () => {
   const start = Promise.withResolvers<Connection>();
   const opening = Promise.withResolvers<void>();
   const requests: string[] = [];
@@ -59,10 +60,87 @@ test('ending a session during its first preview waits for the call and shuts dow
   const end = studio.end('a');
   start.resolve(connection);
   await Promise.all([preview, end]);
+  assert.deepEqual(requests, ['preview', 'end-session']);
+  await studio.dispose();
   assert.deepEqual(requests, ['preview', 'end-session', 'shutdown']);
 });
 
-test('preview stop reports shared use and rejects a disconnect during shutdown', async () => {
+test('reopening during the idle grace period reuses Studio and cancels shutdown', async () => {
+  let starts = 0;
+  const requests: string[] = [];
+  const studio = new LocalStudio({
+    idleShutdownMs: 50,
+    find: async () => undefined,
+    start: async () => { starts++; return connection; },
+    call: async (_, request) => { requests.push(request.path); return { shutdown: true }; },
+  });
+  await studio.call('a', { method: 'POST', path: '/preview', body: { session: 'a' } });
+  await studio.end('a');
+  assert.deepEqual(requests, ['/preview', '/end-session']);
+  await studio.call('b', { method: 'GET', path: '/status' });
+  await delay(75);
+  assert.equal(starts, 1);
+  assert.deepEqual(requests, ['/preview', '/end-session', '/status']);
+  await studio.dispose();
+});
+
+test('Studio shuts down after the last session exceeds the idle grace period', async () => {
+  let starts = 0;
+  const requests: string[] = [];
+  const studio = new LocalStudio({
+    idleShutdownMs: 50,
+    find: async () => undefined,
+    start: async () => { starts++; return connection; },
+    call: async (_, request) => { requests.push(request.path); return { shutdown: true }; },
+  });
+  await studio.call('a', { method: 'GET', path: '/status' });
+  await studio.end('a');
+  assert.deepEqual(requests, ['/status', '/end-session']);
+  await delay(75);
+  assert.deepEqual(requests, ['/status', '/end-session', '/shutdown']);
+  await studio.call('b', { method: 'GET', path: '/status' });
+  assert.equal(starts, 2);
+  await studio.dispose();
+});
+
+test('disposing an idle Studio shuts it down immediately and cancels the timer', async () => {
+  const requests: string[] = [];
+  const studio = new LocalStudio({
+    idleShutdownMs: 50,
+    find: async () => undefined,
+    start: async () => connection,
+    call: async (_, request) => { requests.push(request.path); return { shutdown: true }; },
+  });
+  await studio.call('a', { method: 'GET', path: '/status' });
+  await studio.end('a');
+  assert.deepEqual(requests, ['/status', '/end-session']);
+  await studio.dispose();
+  assert.deepEqual(requests, ['/status', '/end-session', '/shutdown']);
+  await delay(75);
+  assert.deepEqual(requests, ['/status', '/end-session', '/shutdown']);
+});
+
+test('Studio keeps ownership when an open browser window prevents idle shutdown', async () => {
+  let started = false;
+  let allowShutdown = false;
+  const requests: string[] = [];
+  const studio = new LocalStudio({
+    idleShutdownMs: 50,
+    find: async () => started ? connection : undefined,
+    start: async () => { started = true; return connection; },
+    call: async (_, request) => { requests.push(request.path); return { shutdown: allowShutdown }; },
+  });
+  await studio.call('a', { method: 'GET', path: '/status' });
+  await studio.end('a');
+  await delay(75);
+  assert.deepEqual(requests, ['/status', '/end-session', '/shutdown']);
+  await studio.call('b', { method: 'GET', path: '/status' });
+  allowShutdown = true;
+  await studio.dispose();
+  assert.deepEqual(requests, ['/status', '/end-session', '/shutdown', '/status', '/end-session', '/shutdown']);
+});
+
+test('preview stop reports shared use and keeps Studio warm until disposal', async () => {
   let shared = true;
   const requests: string[] = [];
   const studio = new LocalStudio({
@@ -81,7 +159,9 @@ test('preview stop reports shared use and rejects a disconnect during shutdown',
   assert.deepEqual(await studio.end('a', true), { stopped: false, message: '其他会话仍在使用预览' });
   assert.deepEqual(requests, ['/preview', '/preview', '/preview']);
   shared = false;
-  await assert.rejects(studio.end('b', true), /connection lost/);
+  assert.deepEqual(await studio.end('b', true), { stopped: true });
+  assert.deepEqual(requests.slice(3), ['/preview']);
+  await studio.dispose();
   assert.deepEqual(requests.slice(3), ['/preview', '/shutdown']);
 });
 
@@ -181,6 +261,8 @@ test('supports DSH 0.3.0-rc.1 compatibility, site discovery, switch URL mapping,
     });
     await pluginStudio.call('sess-1', { method: 'GET', path: '/status' });
     await pluginStudio.end('sess-1');
+    assert.deepEqual(calls, ['status', 'end-session']);
+    await pluginStudio.dispose();
     assert.deepEqual(calls, ['status', 'end-session', 'shutdown']);
 
     const switchCalls: string[] = [];
@@ -284,9 +366,9 @@ test('client mounts the header and right pane and opens once per foreground sess
           assert.equal(icon.props.height, '16');
           assert.equal(icon.props.viewBox, '0 0 16 16');
           assert.equal(icon.props.stroke, 'currentColor');
-          assert.equal(icon.props.strokeWidth, '1.2');
+          assert.equal(icon.props.strokeWidth, '1.25');
           const paths = icon.props.children as Element[];
-          assert.deepEqual(Array.from(paths, path => path.type), ['path', 'path', 'path']);
+          assert.deepEqual(Array.from(paths, path => path.type), ['path', 'path', 'circle']);
         }
         return () => {};
       },

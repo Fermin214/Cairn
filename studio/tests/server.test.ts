@@ -5,7 +5,7 @@ import { join, relative } from 'node:path';
 import { parseEnv, promisify } from 'node:util';
 import { DeleteObjectCommand, HeadBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { exampleContentDirectory, loadAllContent, loadContent, repositoryRoot } from '@cairn/shared/node';
-import { artalkEnabled, bundleMediaPath, markdownMedia, parseMarkdownFile, sectionVisibility, umamiEnabled, writeBundleFile, splitMarkdown, missingMarkdownImages } from '@cairn/shared';
+import { artalkEnabled, bundleMediaPath, markdownMedia, parseMarkdownFile, sectionVisibility, umamiEnabled, writeBundleFile, splitMarkdown, missingMarkdownImages, noteMedia, noteSchema } from '@cairn/shared';
 import exifr from 'exifr';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -65,6 +65,28 @@ function draftArticle(id: string, body: string) {
 }
 
 describe('本机 API 与内容文件', () => {
+  it('动态保存兼容旧配图、统一媒体字段并扫描正文引用', () => {
+    const data = { id: 'rich-note', date: '2026-12-10', text: {}, status: 'published' as const };
+    const old = { mediaId: 'alley', title: {} };
+    const next = { mediaId: 'pine', title: {} };
+    store.writeJson('media/pine.json', { id: 'pine', file: 'pine.png', kind: 'image', width: 32, height: 20 });
+    store.writeJson('media/clip.json', { id: 'clip', file: 'clip.mp4', kind: 'video', width: 32, height: 20, posterMediaId: 'pine', duration: 1 });
+    expect(noteMedia(noteSchema.parse({ ...data, image: old }))).toEqual([old]);
+    expect(noteMedia(noteSchema.parse({ ...data, image: old, images: [next] }))).toEqual([next]);
+    expect(noteSchema.safeParse({ ...data, images: Array(10).fill(old) }).success).toBe(false);
+    expect(noteSchema.safeParse({ ...data, images: Array(9).fill(old) }).success).toBe(true);
+    expect(store.save('notes', data.id, { data: { ...data, image: old } }).data).toEqual({ ...data, images: [old] });
+    store.writeJson(`notes/${data.id}.json`, { ...data, image: old, images: [next] });
+    expect(store.references().get(`notes/${data.id}.json`)).toEqual(new Set(['pine']));
+    const saved = store.save('notes', data.id, { data: { ...data, image: old, images: [next], text: { zh: '---\n今天想看一会书。\n---\n\n![照片](../assets/alley.jpg)' } } });
+    expect(saved.data.image).toBeUndefined();
+    expect(store.references().get(`notes/${data.id}.json`)).toEqual(new Set(['pine', 'alley']));
+    expect(store.save('notes', data.id, { data: { ...data, image: old, images: [] } }).data.images).toEqual([]);
+    const clip = { mediaId: 'clip', title: {} };
+    expect(() => store.save('notes', data.id, { data: { ...data, images: [old, clip] } })).toThrow('动态仅支持 1–9 张图片，或 1 段视频');
+    expect(() => store.save('notes', data.id, { data: { ...data, images: [clip, clip] } })).toThrow('动态仅支持 1–9 张图片，或 1 段视频');
+    expect(store.save('notes', data.id, { data: { ...data, images: [clip] } }).data.images).toEqual([clip]);
+  });
   it('公开内容随工作区失效刷新，撤回文章后取消放行其专用图片', () => {
     store.cached = true;
     store.writeText('assets/preview-only.jpg', 'image fixture');
@@ -999,8 +1021,55 @@ describe('外部只读集成', () => {
     expect(concurrent()).toEqual({ count: 0, missing: [] });
     expect(fetcher.mock.calls.map(([url]) => String(url)).some(url => url.includes('/api/app/'))).toBe(false);
     expect(store.list('notes').find(entry => entry.data.sourceId === 'memos/a')?.data).toMatchObject({ status: 'published',
-      text: { zh: '导入正文' }, image: { mediaId: expect.stringMatching(/^media-/) } });
+      text: { zh: '导入正文' }, createdAt: '2026-12-10T10:30:00.000Z', images: [{ mediaId: expect.stringMatching(/^media-/) }] });
     expect(await moeriseNotes(moerise, library, fetcher)).toEqual([]);
+  });
+
+  it('Moerise 最多导入九张配图并保留纯图动态与原始时间', async () => {
+    const moerise = { enabled: true, baseUrl: 'https://moerise.example', token: 'read-token', tag: '公开' };
+    const image = await png();
+    const attachments = Array.from({ length: 10 }, (_, index) => ({
+      name: `attachments/${index}`, filename: `${index}.png`, type: 'image/png', content_url: `/image/${index}`,
+    }));
+    const fetcher = vi.fn<typeof fetch>(async input => String(input).includes('/notes?') ? Response.json({ notes: [{
+      name: 'memos/pictures', content: '#公开', tags: ['公开'], create_time: '2026-12-10T12:34:56Z', attachments,
+    }] }) : asResponse(image));
+    const commit = await prepareMoerise(['memos/pictures'], { moerise }, library, fetcher);
+    expect(commit()).toEqual({ count: 1, missing: ['2026-12-10：动态最多导入 9 张图片，其余图片已忽略'] });
+    const note = store.list('notes').find(entry => entry.data.sourceId === 'memos/pictures')!.data;
+    expect(note.text).toEqual({});
+    expect(note.createdAt).toBe('2026-12-10T12:34:56.000Z');
+    expect(note.images).toHaveLength(9);
+    expect(fetcher).toHaveBeenCalledTimes(10);
+  });
+
+  it('Moerise 自动同步单飞导入，保留本地修改并记住已删除条目', async () => {
+    const image = await png();
+    const fetcher = vi.fn<typeof fetch>(async input => String(input).includes('/notes?') ? Response.json({ notes: [{
+      name: 'memos/auto', content: '自动同步\n#公开', tags: ['公开'], create_time: '2026-12-10T12:34:56Z',
+      attachments: [{ filename: '图.png', type: 'image/png', content_url: '/cover' }],
+    }] }) : asResponse(image));
+    const changed = vi.fn();
+    const core = new CairnCore(directory, { ffmpeg: false, fetcher, changed });
+    expect(await core.syncMoerise()).toEqual({ count: 0, missing: [] });
+    expect(fetcher).not.toHaveBeenCalled();
+    saveSettings(directory, { moerise: { enabled: true, baseUrl: 'https://moerise.example', token: 'fixture', tag: '公开' } });
+    const first = core.syncMoerise();
+    expect(core.syncMoerise()).toBe(first);
+    expect(await first).toEqual({ count: 1, missing: [] });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(changed).toHaveBeenCalledExactlyOnceWith(core.store, expect.objectContaining({ kind: 'notes' }));
+    const note = core.store.list('notes').find(entry => entry.data.sourceId === 'memos/auto')!;
+    expect(note.data).toMatchObject({ status: 'published', createdAt: '2026-12-10T12:34:56.000Z', images: [{ mediaId: expect.any(String) }] });
+    await core.save('notes', note.key, { data: { ...note.data, text: { zh: '本地修改' } } });
+    expect(await core.syncMoerise()).toEqual({ count: 0, missing: [] });
+    expect(core.store.get('notes', note.key)?.data.text.zh).toBe('本地修改');
+    await core.delete('notes', note.key);
+    expect(JSON.parse(readFileSync(join(directory, '.cairn/moerise-dismissed.json'), 'utf8'))).toEqual({ sourceIds: ['memos/auto'] });
+    expect(await core.moerise()).toEqual([]);
+    expect(await core.syncMoerise()).toEqual({ count: 0, missing: [] });
+    expect(await core.importMoerise(['memos/auto'])).toEqual({ count: 0, missing: [] });
+    expect(loadContent(directory).notes.some(item => item.sourceId === 'memos/auto')).toBe(false);
   });
 
   it('OpenAI 兼容翻译保留 Markdown 媒体引用并拦截丢图译文', async () => {

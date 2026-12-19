@@ -26,7 +26,7 @@ const topics = {
         constraints: ['按目标读取指定字段。--input 与 --target 等价。'] },
       { signature: 'cairn save KIND [ID] --input JSON', input: saveSchema,
         example: { data: { id: 'first-note', text: { zh: '一条动态' }, date: '2026-12-16', status: 'draft' } },
-        constraints: ['data 使用对应的完整内容结构，about 和 projects 用 null。body 保留未提供的语言正文。baseRevision 使用 get 返回的 revision。', '可用类别不含 media，appearance 单独见 appearance 主题。'] },
+        constraints: ['data 使用对应的完整内容结构，about 和 projects 用 null。body 保留未提供的语言正文。baseRevision 使用 get 返回的 revision。', '动态 text 支持 Markdown，images 最多 9 张图片或 1 段视频，createdAt 为 ISO 时间戳，旧 image 保存时归入 images。纯媒体动态允许 text 为空对象。', '可用类别不含 media，appearance 单独见 appearance 主题。'] },
       { signature: 'cairn site update --input JSON', input: siteUpdateInput,
         example: { changes: { greeting: { zh: '你好，我是小林。' }, description: { zh: '**在这里写些东西。**\n[我的文章](/writing/)' } } },
         constraints: ['接受 { changes, baseRevision? } 或扁平字段补丁。双语字段按语言合并，copy 按文案键和语言合并，其他提供的字段整项替换。',

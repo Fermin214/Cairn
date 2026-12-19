@@ -134,7 +134,7 @@ export function themeCss(theme: Theme, options?: { strict?: boolean }) {
     return `${issue.mode === 'light' ? '浅色' : '深色'} ${issue.use}${surfaceText} 的对比度为 ${issue.ratio.toFixed(3)}∶1，至少需要 ${issue.minimum}∶1，建议 ${issue.suggestion}`;
   }).join('\n'));
   return themeModes.map(mode => `[data-theme="${mode}"]{${Object.entries(colors[mode]).map(([key, value]) => `--${key}:${value}`).join(';')}}`).join('\n')
-    + (theme.typography === 'sans' ? ':root{--font-content:var(--font-sans);--hero-weight:370;--hero-tracking:-0.02em;--text-article-title:28px;--article-title-weight:540;--article-title-tracking:-0.015em;--text-reading:16.5px;--reading-weight:400;--reading-line-height:1.88}@media(max-width:640px){:root{--text-article-title:23px;--article-title-weight:560;--text-reading:16px}}' : '')
+    + (theme.typography === 'sans' ? ':root{--font-content:var(--font-sans);--hero-weight:370;--hero-tracking:-0.02em;--text-article-title:28px;--article-title-weight:540;--prose-heading-weight:580;--article-title-tracking:-0.015em;--text-reading:16.5px;--reading-weight:400;--reading-line-height:1.88}@media(max-width:640px){:root{--text-article-title:23px;--article-title-weight:560;--text-reading:16px}}' : '')
     + (theme.density === 'compact'
       ? '.home-hero:not(.home-name-card){--home-hero-density:.75}.home-shelf-section{margin-top:40px}@media (max-width:860px){.home-shelf-section{margin-top:32px}}'
       : '');

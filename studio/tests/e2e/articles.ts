@@ -129,6 +129,12 @@ export function articles(browser: Browser) {
       await button(page, '写新文章').click();
       await field(page, '正文').waitFor();
       await checkLayout(page, `1920-${colorScheme}-article-blank`);
+      await field(page, '正文').focus();
+      await button(toolbar, '插入游戏卡片').click();
+      const gamePicker = toolbar.getByRole('menu', { name: '插入游戏卡片' });
+      await gamePicker.waitFor();
+      await page.keyboard.press('Escape');
+      await gamePicker.waitFor({ state: 'hidden' });
       await page.context().close();
     }
     await atomicWriteFile(englishArticle, articleEnglishSource);
@@ -230,6 +236,19 @@ export function articles(browser: Browser) {
     const dropPoint = (await body.locator('p').last().boundingBox())!;
     await body.dispatchEvent('drop', { dataTransfer: imageDrop, clientX: dropPoint.x + 8, clientY: dropPoint.y + dropPoint.height / 2 });
     await body.locator('img[alt=""]').nth(1).waitFor();
+    const toolbar = page.getByRole('toolbar', { name: '正文格式' });
+    assert.equal(await button(toolbar, '从媒体库选择').locator('.lucide-images').count(), 1);
+    await body.press('Control+End');
+    await button(toolbar, '插入游戏卡片').click();
+    const gamePicker = toolbar.getByRole('menu', { name: '插入游戏卡片' });
+    await gamePicker.waitFor();
+    await capture(page, '1440-article-game-picker');
+    await page.keyboard.press('Escape');
+    await gamePicker.waitFor({ state: 'hidden' });
+    await button(toolbar, '插入游戏卡片').click();
+    await gamePicker.getByRole('menuitem', { name: '艾尔登法环 2026' }).click();
+    await gamePicker.waitFor({ state: 'hidden' });
+    await body.locator('p > a[href="/games#game-g-elden-ring"]').waitFor();
     await button(page, 'EN').click();
     const articleEnglish = field(page, 'English body');
     await articleEnglish.fill('A separate English manuscript.');

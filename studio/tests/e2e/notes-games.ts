@@ -25,13 +25,57 @@ export function notesGames(browser: Browser) {
     }
     const page = await open({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
     await view(page, 'overview');
+    let releaseSync!: () => void;
+    const pendingSync = new Promise<void>(resolve => { releaseSync = resolve; });
+    let failedSync = true;
+    await page.route('**/api/moerise/sync', async route => {
+      if (failedSync) {
+        failedSync = false;
+        await route.fulfill({ json: { count: 0, missing: ['图.png：无法连接 Moerise 配图'] } });
+        return;
+      }
+      await pendingSync;
+      await route.continue();
+    }, { times: 2 });
     await page.locator('.recent-link[href="#notes/2026-12-08"]').click();
     await page.locator('.composer-inline').waitFor();
+    await page.locator('.list-bar').getByText('Moerise 同步失败').waitFor();
+    await button(page.locator('.list-bar'), '重试').click();
+    await page.getByText('正在同步 Moerise…', { exact: true }).waitFor();
+    assert.equal(await button(page, '从 Moerise 导入').count(), 0);
+    releaseSync();
+    await page.getByText('已从 Moerise 同步 1 条新动态', { exact: true }).waitFor();
+    await page.locator('.row-with-delete').filter({ hasText: '用于导入的散步记录。' }).waitFor();
     assert.equal(await page.getByRole('group', { name: '筛选动态' }).count(), 0);
     await field(page.locator('.composer-inline'), '动态内容').press('Control+Enter');
     await page.locator('.composer-inline').waitFor({ state: 'hidden' });
     assert.equal(JSON.parse(await readFile(pendingNote, 'utf8')).status, 'draft');
+    const composer = page.locator('.quick-composer');
+    assert.equal(await composer.locator('.editor-toolbar').count(), 0);
+    assert.deepEqual(await composer.locator('.composer-formats [data-format]').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))),
+      ['加粗', '删除线', '链接', '引用', '无序列表']);
+    assert.equal(await button(composer, '从媒体库选择').locator('.lucide-images').count(), 1);
+    const noteBody = field(composer, '动态内容');
+    await noteBody.focus();
+    await button(composer, '插入游戏卡片').click();
+    const gamePicker = composer.getByRole('menu', { name: '插入游戏卡片' });
+    await gamePicker.waitFor();
+    await capture(page, '1440-notes-game-picker');
+    await page.keyboard.press('Escape');
+    await gamePicker.waitFor({ state: 'hidden' });
+    await button(composer, '插入游戏卡片').click();
+    await gamePicker.getByRole('menuitem', { name: '艾尔登法环 2026' }).click();
+    await gamePicker.waitFor({ state: 'hidden' });
+    await noteBody.locator('p > a[href="/games#game-g-elden-ring"]').waitFor();
+    assert.equal(await noteBody.evaluate(element => element === document.activeElement), true);
+    await button(composer, '清空').click();
+    await noteBody.waitFor();
     await checkLayout(page, '1440-notes-ready');
+    await page.waitForFunction(() => [...document.querySelectorAll('.brand strong, .page-head h1')].every(node => {
+      const { fontFamily, fontWeight } = getComputedStyle(node);
+      return fontFamily.includes('Noto Serif SC Variable') && fontWeight === '550';
+    }));
+    assert.equal((await page.locator('.notes-page').boundingBox())!.width, 760);
 
     await view(page, 'games');
     await button(page, '修改游戏页标题').click();
@@ -113,30 +157,55 @@ export function notesGames(browser: Browser) {
     await button(page, '关闭撤销提示').click();
     assert((await deletedNote).ok());
     assert.equal(noteDeletions.length, 1);
-    const importedNote = page.locator('.row-with-delete').filter({ hasText: '用于导入的散步记录。' });
-    async function importNote() {
-      await button(page, '从 Moerise 导入').click();
-      await field(page, '用于导入的散步记录。').check();
-      await button(page, '导入选中条目（1）').click();
-      await page.getByText('已导入 1 条动态', { exact: true }).waitFor();
-      await importedNote.waitFor();
-    }
-    await importNote();
-    const deleteImported = observe(page.waitForResponse(response => response.request().method() === 'DELETE' && response.ok()));
-    await importedNote.hover();
-    await button(importedNote, '删除用于导入的散步记录。').click();
-    await button(page, '关闭撤销提示').click();
-    await deleteImported;
-    await importNote();
+    await page.locator('.row-with-delete').filter({ hasText: '用于导入的散步记录。' }).waitFor();
     await field(page, '动态内容').fill('把今天的星光收好。');
     const noteFiles = observe(page.waitForEvent('filechooser'));
+    let releaseQuickImage!: () => void;
+    const slowQuickImage = new Promise<void>(resolve => { releaseQuickImage = resolve; });
+    await page.route('**/api/media/import', async route => { await slowQuickImage; await route.continue(); }, { times: 1 });
+    const quickImageRequest = observe(page.waitForRequest('**/api/media/import'));
     await button(page, '配图').click();
     await (await noteFiles).setFiles({ name: '星光.jpg', mimeType: 'image/jpeg', buffer: picture });
-    await field(page, '配图说明').waitFor();
+    await quickImageRequest;
+    await page.locator('.composer-image img[src^="blob:"]').waitFor();
+    await view(page, 'games');
+    assert.equal(await field(page, '动态内容').innerText(), '把今天的星光收好。');
+    releaseQuickImage();
+    await button(page, '新增游戏').waitFor();
+    await view(page, 'notes');
+    await field(page, '动态内容').waitFor();
+    assert.equal(await field(page, '动态内容').innerText(), '把今天的星光收好。');
+    await page.locator('.composer-thumb img').waitFor();
+    const draftImage = await page.locator('.composer-thumb img').getAttribute('src');
+    await view(page, 'games');
+    await button(page, '新增游戏').waitFor();
+    await view(page, 'notes');
+    await field(page, '动态内容').waitFor();
+    assert.equal(await field(page, '动态内容').innerText(), '把今天的星光收好。');
+    assert.equal(await page.locator('.composer-thumb img').getAttribute('src'), draftImage);
+    await page.reload();
+    await field(page, '动态内容').waitFor();
+    assert.equal(await field(page, '动态内容').innerText(), '把今天的星光收好。');
+    assert.equal(await page.locator('.composer-thumb img').getAttribute('src'), draftImage);
+    await button(page, '编辑配图 1 说明').click();
+    await field(page, '配图说明').fill('星光');
     assert.equal(await page.getByRole('dialog', { name: '从媒体库选择' }).count(), 0);
     await button(page, 'EN').click();
     await button(page, 'AI 译自中文').click();
-    await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="动态内容"]')?.value.startsWith('English draft'));
+    await page.waitForFunction(() => document.querySelector('[contenteditable][aria-label="动态内容"]')?.textContent?.startsWith('English draft'));
+    let releaseNoteTranslation!: () => void;
+    const pendingNoteTranslation = new Promise<void>(resolve => { releaseNoteTranslation = resolve; });
+    await page.route('**/api/translate', async route => { await pendingNoteTranslation; await route.continue(); }, { times: 1 });
+    const noteTranslation = observe(page.waitForRequest('**/api/translate'));
+    await button(page, 'AI 译自中文').click();
+    await noteTranslation;
+    await button(page, '中文').click();
+    await field(page, '动态内容').getByText('把今天的星光收好。', { exact: true }).waitFor();
+    await button(page, 'EN').click();
+    await field(page, '动态内容').fill('Keep the starlight from today.');
+    releaseNoteTranslation();
+    await page.getByText('英文稿已变化，已保留现有内容。', { exact: true }).waitFor();
+    assert.equal(await field(page, '动态内容').innerText(), 'Keep the starlight from today.');
     await capture(page, '1440-notes-composer');
     const noteDate = page.getByRole('button', { name: /^日期 \d/ });
     await noteDate.click();
@@ -177,8 +246,9 @@ export function notesGames(browser: Browser) {
     await checkLayout(page, '1440-review-undo-with-notice');
     await button(page, '撤销').click();
     await page.getByText(`${notesBefore + 1} 条`, { exact: true }).waitFor();
-    assert.equal(noteDeletions.length, 2);
-    assert.equal(await field(page, '动态内容').inputValue(), '');
+    assert.equal(noteDeletions.length, 1);
+    await page.waitForFunction(() => document.querySelector('[contenteditable][aria-label="动态内容"]')?.textContent === '');
+    assert.equal(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('cairn:note-draft:'))), false);
     const savedNote = store.list('notes').find(({ data }) => data.text.zh === '把今天的星光收好。');
     assert.equal(savedNote?.data.status, 'published');
     const noteRows = page.locator('.content-rows .content-row');
@@ -193,13 +263,16 @@ export function notesGames(browser: Browser) {
     await inlineNote.dispatchEvent('drop', { dataTransfer: await uploadEvent(page, replacementPicture, '动态配图.jpg') });
     await noteImageRequest;
     await inlineNote.locator('.composer-image img[src^="blob:"]').waitFor();
+    await button(inlineNote, '编辑配图 1 说明').click();
+    await field(inlineNote, '配图说明').fill('上传期间修改的图注');
     await noteRows.filter({ hasText: '用于导入的散步记录。' }).click();
-    assert.equal(await field(inlineNote, '动态内容').inputValue(), '把今天的星光收好。');
+    assert.equal(await field(inlineNote, '动态内容').innerText(), '把今天的星光收好。');
     releaseNoteImage();
     const { imported: [{ entry: { data: noteImage } }] }: MediaImportResult = await (await noteImageResponse).json();
-    await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('.composer-inline textarea')?.value === '用于导入的散步记录。');
-    assert.notEqual(noteImage.id, savedNote?.data.image?.mediaId);
-    assert.equal(store.get('notes', savedNote!.key)?.data.image?.mediaId, noteImage.id);
+    await page.waitForFunction(() => document.querySelector('.composer-inline [contenteditable]')?.textContent === '用于导入的散步记录。');
+    assert.notEqual(noteImage.id, savedNote?.data.images?.[0]?.mediaId);
+    assert.deepEqual(store.get('notes', savedNote!.key)?.data.images?.map(frame => frame.mediaId), [savedNote?.data.images?.[0]?.mediaId, noteImage.id]);
+    assert.equal(store.get('notes', savedNote!.key)?.data.images?.[0]?.title.zh, '上传期间修改的图注');
 
     await view(page, 'projects');
     const projectsFile = join(directory, 'pages/projects');
@@ -269,6 +342,54 @@ export function notesGames(browser: Browser) {
     await page.mouse.move(0, 0);
     await button(page.getByRole('dialog', { name: '删除「星际拓荒测试」？' }), '删除').click();
     await page.getByText('星际拓荒测试', { exact: true }).waitFor({ state: 'hidden' });
+
+    await view(page, 'notes');
+    const longComposer = page.locator('.quick-composer:not(.composer-inline)');
+    const longBody = field(longComposer, '动态内容');
+    const paragraph = (index: number) => `长动态测试第 ${index} 段。${'日光照在石阶上，蕨类和青苔的颜色层层叠叠。'.repeat(3)}`;
+    await longBody.fill(paragraph(1));
+    for (let index = 2; index <= 15; index++) {
+      await longBody.press('Enter');
+      await page.keyboard.insertText(paragraph(index));
+    }
+    assert.equal(await longBody.locator('p').count(), 15);
+    assert(await longBody.evaluate(node => node.clientHeight <= 440 && node.scrollHeight > node.clientHeight && getComputedStyle(node).overflowY === 'auto'));
+    await button(longComposer, '从媒体库选择').click();
+    const longPicker = page.getByRole('dialog', { name: '从媒体库选择' });
+    for (let index = 0; index < 6; index++) {
+      await button(longPicker, '图片').nth(index).click();
+    }
+    await button(longPicker, '插入 6 项').click();
+    await longComposer.locator('.composer-image').nth(5).waitFor();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const saveLongNote = button(longComposer, '保存');
+    const saveBounds = (await saveLongNote.boundingBox())!;
+    assert(saveBounds.y >= 0 && saveBounds.y + saveBounds.height <= 900);
+    await field(longComposer, '草稿').check();
+    await capture(page, '1440-notes-long-composer');
+    await saveLongNote.click();
+    const longRow = page.locator('.row-with-delete').filter({ hasText: paragraph(1) });
+    await longRow.waitFor();
+    await page.mouse.move(0, 0);
+    await longRow.getByText('草稿', { exact: true }).waitFor();
+    const summary = longRow.locator('.note-row-summary');
+    assert(await summary.evaluate(node => {
+      const lineHeight = parseFloat(getComputedStyle(node).lineHeight);
+      return Math.abs(node.clientHeight - lineHeight * 3) <= 1 && node.scrollHeight > node.clientHeight;
+    }));
+    await capture(page, '1440-notes-long-row');
+    await longRow.locator('.content-row').click();
+    const longInline = page.locator('.composer-inline');
+    const inlineBody = field(longInline, '动态内容');
+    await inlineBody.locator('p').last().waitFor({ state: 'attached' });
+    assert.equal(await inlineBody.locator('p').count(), 15);
+    assert(await inlineBody.evaluate(node => node.clientHeight <= 440 && node.scrollHeight > node.clientHeight));
+    const saveInlineNote = button(longInline, '保存');
+    const inlineSaveBounds = (await saveInlineNote.boundingBox())!;
+    assert(inlineSaveBounds.y >= 0 && inlineSaveBounds.y + inlineSaveBounds.height <= 900);
+    await capture(page, '1440-notes-long-inline');
+    await saveInlineNote.click();
+    await longRow.waitFor();
     await page.context().close();
 
     for (const colorScheme of ['light', 'dark'] as const) {
@@ -332,11 +453,15 @@ export function notesGames(browser: Browser) {
     assert((await noteOnLeave).ok());
     await mobile.getByRole('group', { name: '设计分区', exact: true }).waitFor();
     await view(mobile, 'notes');
+    await field(mobile, '动态内容').waitFor();
+    assert.equal(await mobile.locator('.row-with-delete').filter({ hasText: expiringNote.data.text.zh }).count(), 0);
     const notesBeforeReload = await readdir(join(directory, 'notes'));
     assert.equal(notesBeforeReload.length, mobileNotes.length - 2);
     await button(mobile, `删除${reloadingNote.data.text.zh}`).click();
     await mobile.getByText('已移除动态', { exact: true }).waitFor();
+    const resync = observe(mobile.waitForResponse(response => response.url().endsWith('/api/moerise/sync') && response.ok()));
     await mobile.reload();
+    assert.equal((await (await resync).json()).count, 0);
     await mobile.getByText(`${notesBeforeReload.length - 1} 条`, { exact: true }).waitFor();
     assert.equal((await readdir(join(directory, 'notes'))).length, notesBeforeReload.length - 1);
     await mobile.context().close();
