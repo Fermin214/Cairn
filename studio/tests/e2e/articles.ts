@@ -3,6 +3,7 @@ import type { Browser } from 'playwright';
 import { mkdir, readdir, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { bundleMediaPath, parseMarkdownFile, writeBundleFile } from '@cairn/shared';
+import { parseMarkdown } from '@cairn/shared/markdown';
 import type { MediaImportResult } from '../../src/contracts.ts';
 import { assertBook, assertCentered, button, checkLayout, drag, examples, field, mockFetch, observe, publishDialog, put, uploadEvent, view, withSuite } from './harness.ts';
 
@@ -526,10 +527,14 @@ export function articles(browser: Browser) {
     await page.locator('.save-state[data-saving]').filter({ hasText: /^保存中…$/ }).waitFor();
     releaseImage();
     await button(page, '写新文章').waitFor();
-    assert.match(await readFile(article, 'utf8'), /!\[[^\]]*\]\(\.\.\/\.\.\/assets\/media-/);
-    assert.deepEqual(parseMarkdownFile(await readFile(article, 'utf8')).fields.tags, ['观测']);
-    assert((await readFile(article, 'utf8')).includes(table));
+    const savedWithImage = parseMarkdownFile(await readFile(article, 'utf8'));
+    assert.match(savedWithImage.body, /!\[[^\]]*\]\(\.\.\/\.\.\/assets\/media-/);
+    assert.deepEqual(savedWithImage.fields.tags, ['观测']);
+    const savedTable = parseMarkdown(savedWithImage.body).children.find(node => node.type === 'table');
+    const tableContent = (node: unknown) => JSON.stringify(node, (key, value) => key === 'position' ? undefined : value);
+    assert.equal(tableContent(savedTable), tableContent(parseMarkdown(table).children[0]));
     await page.locator('.content-row').filter({ hasText: '在安静的网页里慢慢阅读' }).click();
+    await body.getByRole('table').getByRole('link', { name: '松枝' }).waitFor();
     const quietArticle = (url: URL) => url.pathname === '/api/entities/articles/quiet-web-reading';
     await page.route(quietArticle, async route => {
       if (route.request().method() === 'PUT') await atomicWriteFile(article, articleFile('外部修改'));

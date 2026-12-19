@@ -22,7 +22,7 @@ const notes = [...gameNotes!].flatMap(([key, { id, locale }]) => {
 <script is:inline type="application/json" id="cairn-game-notes" set:html={JSON.stringify(Object.fromEntries(notes)).replaceAll('<', '\\u003c')}></script>
 {notes.some(([, note]) => note.note) && <dialog class="paper-dialog game-note-dialog" aria-labelledby="game-note-title">
   <div class="paper-dialog-content game-note-paper">
-    <form method="dialog"><button class="paper-dialog-close game-note-close" aria-label={translated(locale, '关闭', 'Close')} autofocus>
+    <form method="dialog"><button class="paper-dialog-close game-note-close" aria-label={translated(locale, '关闭', 'Close')}>
       <Icon name="close" />
     </button></form>
     <div class="game-note-head">

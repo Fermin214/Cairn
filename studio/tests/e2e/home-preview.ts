@@ -534,10 +534,11 @@ export function homePreview(browser: Browser) {
     await editor.waitFor();
     await studioFrame.locator('.content-rows .content-row').filter({ hasText: secondNote.data.text.zh }).click();
     const studio = await (await embedded.locator('iframe').elementHandle())!.contentFrame();
-    await studio!.waitForFunction(text => document.querySelector('.composer-inline [contenteditable]')?.textContent === text, secondNote.data.text.zh);
+    const inlineNote = '.composer-inline textarea[aria-label="动态内容"]';
+    await studio!.waitForFunction(({ selector, text }) => document.querySelector<HTMLTextAreaElement>(selector)?.value === text, { selector: inlineNote, text: secondNote.data.text.zh });
     await editor.fill('切回工作台前的最后一笔。');
     await pickNote();
-    await studio!.waitForFunction(text => document.querySelector('.composer-inline [contenteditable]')?.textContent === text, firstNote.data.text.zh);
+    await studio!.waitForFunction(({ selector, text }) => document.querySelector<HTMLTextAreaElement>(selector)?.value === text, { selector: inlineNote, text: firstNote.data.text.zh });
     assert.equal(store.get('notes', secondNote.key)?.data.text.zh, '切回工作台前的最后一笔。');
     await embedded.context().close();
 

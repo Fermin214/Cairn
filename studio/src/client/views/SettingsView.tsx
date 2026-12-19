@@ -7,7 +7,7 @@ import { settingsSchema } from '../../contracts.ts';
 import type { CloudflareAccount, Entry, LocalSettings } from '../../contracts.ts';
 import { canonicalJson } from '../../home-fields.ts';
 import { entryPath, api } from '../api.ts';
-import { useData, useNavigationGuard, useStudio } from '../context.ts';
+import { useData, useDataState, useNavigationGuard, useStudio } from '../context.ts';
 import { Button, Check, Header, Modal, Select, TextField } from '../components/ui.tsx';
 import { DirectoryField, directoryName } from '../components/DirectoryField.tsx';
 import { useAutosaveTask } from '../components/useAutosave.ts';
@@ -73,7 +73,9 @@ function WorkspacePaths({ open, obsidian, onObsidian }: { open(): void; obsidian
   </section>;
 }
 
-function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Entry<'site'>; initialLocal: LocalSettings; openWorkspace(): void }) {
+function SettingsEditor({ initial, initialLocal, updateSite, openWorkspace }: {
+  initial: Entry<'site'>; initialLocal: LocalSettings; updateSite(site: Entry<'site'>): void; openWorkspace(): void;
+}) {
   const last = useStudio().overview?.publication?.last;
   const workersDevUrl = last?.defaultUrl ? last.url : undefined;
   const [base, setBase] = useState({ site: initial, local: initialLocal });
@@ -162,6 +164,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
           written.current = { ...written.current, [key]: site.data[key] };
           setData(current => ({ ...current, [key]: current[key] === snapshot[key] ? site.data[key] : current[key] }));
           setBase(previous => ({ ...previous, site: { ...site, data: { ...previous.site.data, [key]: site.data[key] } } }));
+          updateSite(site);
           refresh();
         } catch (error) { failures[key] = (error as Error).message; }
       }
@@ -192,6 +195,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
     try {
       const saved = await api<typeof base>('/settings/service', 'PATCH', patch);
       setBase(saved);
+      updateSite(saved.site);
       if (unchanged(service, snapshot)) {
         if (service === 'artalk' || service === 'umami') setData(current => ({ ...current, [service]: saved.site.data[service] }));
         setConfig(current => ({
@@ -343,12 +347,12 @@ function PreferencesSettings() {
 }
 
 export function SettingsView() {
-  const site = useData<Entry<'site'>>(entryPath('site'));
+  const [site, setSite] = useDataState<Entry<'site'>>(entryPath('site'));
   const settings = useData<LocalSettings>('/settings');
   const [workspace, setWorkspace] = useState(false);
   const open = () => setWorkspace(true);
   return <>
-    {site && settings ? <SettingsEditor initial={site} initialLocal={settings} openWorkspace={open} /> : <section className="settings-stack">
+    {site && settings ? <SettingsEditor initial={site} initialLocal={settings} updateSite={setSite} openWorkspace={open} /> : <section className="settings-stack">
       <Header title="设置" />
       <WorkspacePaths open={open} />
     </section>}

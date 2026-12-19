@@ -121,12 +121,13 @@ export function gallery(browser: Browser) {
     await button(picker, '图片').first().click();
     await checkLayout(page, '1440-album-picker');
     await button(picker, '插入 2 项').click();
-    await albumBody.locator('img[src*="campfire"]').waitFor();
+    const campfireClip = albumBody.locator('video[src*="campfire"]');
+    await campfireClip.waitFor();
     const videoCover = page.getByRole('button', { name: /^设为封面：视频/ });
     await videoCover.click();
     assert.equal(await videoCover.getAttribute('aria-pressed'), 'true');
     await page.locator('.paper-media-link').filter({ hasText: /^视频/ }).click();
-    await albumBody.locator('img[src*="campfire"]').waitFor({ state: 'visible' });
+    await campfireClip.waitFor({ state: 'visible' });
     await checkLayout(page, '1440-album-media-position');
     await page.evaluate(() => window.scrollTo(0, 0));
     await button(page, '对照').click();

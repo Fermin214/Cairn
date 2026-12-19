@@ -508,7 +508,16 @@ try {
     assert.equal(await page.getByText('在玩', { exact: true }).count(), 0);
     await page.getByRole('link', { name: '2025', exact: true }).click();
     assert.equal(new URL(page.url()).hash, '#games-year-2025');
-    await page.locator('.goty-showcase .goty-title').last().click();
+    const annualGame = page.locator('#games-year-2025 .goty-title');
+    const annualNote = page.locator('.game-note-dialog[open]');
+    await annualGame.click();
+    await annualNote.getByRole('heading', { name: '十三机兵防卫圈' }).waitFor();
+    await annualNote.getByRole('button', { name: '关闭' }).click();
+    await annualNote.waitFor({ state: 'hidden' });
+    assert.equal(new URL(page.url()).hash, '#games-year-2025');
+    await annualGame.click();
+    await annualNote.getByRole('link', { name: '阅读关联文章' }).click();
+    assert.equal(new URL(page.url()).searchParams.get('from'), 'games');
     await page.locator('.back-btn').filter({ hasText: /游戏/ }).click();
     assert.equal(new URL(page.url()).pathname, routes.games);
 

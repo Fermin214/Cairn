@@ -51,8 +51,9 @@ export function settingsPublish(browser: Browser) {
     assert.equal(await page.locator('.service-section:not([open])').count(), 5);
     await capture(page, '1440-settings');
     const saveHome = (field: string, value: string | boolean) => observe(page.waitForResponse(response => response.url().endsWith('/api/home') &&
-      response.request().method() === 'PATCH' && response.ok() &&
-      response.request().postDataJSON().changes.some((change: { field: string; value: unknown }) => change.field === field && change.value === value)));
+      response.request().method() === 'PATCH' &&
+      response.request().postDataJSON().changes.some((change: { field: string; value: unknown }) => change.field === field && change.value === value))
+      .then(async response => assert(response.ok(), await response.text())));
     const saveSite = (field: string, value: string | boolean) => observe(page.waitForResponse(response => response.url().endsWith('/api/settings/site') &&
       response.request().method() === 'PATCH' && response.ok() && response.request().postDataJSON()[field] === value));
     const preview = canvas(page);

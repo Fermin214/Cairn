@@ -75,8 +75,10 @@ export function notesGames(browser: Browser) {
     assert.match(await noteBody.inputValue(), /\/games#game-g-elden-ring "On paper"/);
     await button(composer, '移除游戏卡片').click();
     assert.equal((await noteBody.inputValue()).trim(), '');
+    await shortReview.waitFor({ state: 'hidden' });
+    await noteBody.fill('待清空的临时文字');
     await button(composer, '清空').click();
-    await noteBody.waitFor();
+    assert.equal(await noteBody.inputValue(), '');
     await checkLayout(page, '1440-notes-ready');
     await page.waitForFunction(() => [...document.querySelectorAll('.brand strong, .page-head h1')].every(node => {
       const { fontFamily, fontWeight } = getComputedStyle(node);
@@ -307,11 +309,9 @@ export function notesGames(browser: Browser) {
     await button(page, '对照').click();
     const english = field(page, 'English body');
     await english.getByRole('columnheader', { name: 'Area', exact: true }).waitFor();
-    const emptyHeader = english.locator('table.children').last().locator('tr[data-is-header]');
-    await emptyHeader.waitFor({ state: 'attached' });
-    assert.equal(await emptyHeader.isVisible(), false);
-    await english.focus();
-    assert.equal(await emptyHeader.isVisible(), true);
+    const legacyTable = english.getByRole('table').filter({ has: english.getByRole('cell', { name: 'Legacy', exact: true }) });
+    await legacyTable.getByRole('cell', { name: 'row', exact: true }).waitFor();
+    assert.deepEqual(await legacyTable.getByRole('columnheader').allTextContents(), ['', '']);
     const translate = observe(page.waitForRequest(request => request.url().endsWith('/api/translate')));
     let renderTranslation!: () => void;
     const pendingTranslation = new Promise<void>(resolve => { renderTranslation = resolve; });
