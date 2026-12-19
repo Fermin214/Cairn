@@ -174,20 +174,12 @@ async function checkCommentAndGameFixtures() {
       await markdownMedia.locator('.note-body > figure.media-figure img').waitFor();
       assert.equal(await markdownMedia.locator('.note-expand-btn').isVisible(), false);
       const collapsedHeight = await markdown.evaluate(node => node.clientHeight);
-      assert(collapsedHeight > 0);
       assert(await markdown.evaluate(node => {
-        const containerBottom = node.getBoundingClientRect().bottom;
-        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-        const range = document.createRange();
-        for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-          if (!text.textContent?.trim()) continue;
-          range.selectNodeContents(text);
-          for (const rect of range.getClientRects()) {
-            if (rect.width && rect.height && rect.bottom > containerBottom + 1 && rect.top < containerBottom - 1) return false;
-          }
-        }
-        return true;
-      }), 'Collapsed note should end between complete text lines');
+        const style = getComputedStyle(node);
+        return node.scrollHeight > node.clientHeight
+          && Math.abs(node.clientHeight - 11 * parseFloat(style.lineHeight)) < 1
+          && style.maskImage !== 'none';
+      }), 'Collapsed note should clip to 11 line heights with a fading edge');
       assert.equal(await expand.getAttribute('aria-expanded'), 'false');
       const media = longEntry.locator('.note-media-grid');
       assert((await media.boundingBox())!.y >= (await expand.boundingBox())!.y + (await expand.boundingBox())!.height);
@@ -740,6 +732,7 @@ try {
     const game = mobile.locator('#game-g-phantom-blade');
     await game.locator('.game-title').click();
     const gameDialog = mobile.locator('.game-note-dialog[open]');
+    await gameDialog.evaluate(async node => { await Promise.all(node.getAnimations().map(animation => animation.finished)); });
     const gameBox = (await gameDialog.boundingBox())!;
     assert.equal(gameBox.width, 390);
     assert.equal(gameBox.y + gameBox.height, 844);
