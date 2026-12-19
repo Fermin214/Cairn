@@ -106,7 +106,11 @@ export function notesGames(browser: Browser) {
     await game.locator('.cover-frame').hover();
     await capture(page, '1440-game-modal');
     const gameBox = (await game.boundingBox())!;
-    assert(Math.abs(gameBox.x + gameBox.width / 2 - 720) < 2);
+    const layoutCenter = await page.locator('body').evaluate(node => {
+      const { left, right } = node.getBoundingClientRect();
+      return (left + right) / 2;
+    });
+    assert(Math.abs(gameBox.x + gameBox.width / 2 - layoutCenter) < 2, '游戏弹窗在可用布局宽度内居中');
     await button(game, '取消').click();
     const unsavedGame = page.getByRole('dialog', { name: '游戏尚未保存' });
     await unsavedGame.waitFor();

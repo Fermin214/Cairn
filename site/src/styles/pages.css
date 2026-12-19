@@ -655,11 +655,15 @@ button .hero-portrait-wrap { display: block; }
   letter-spacing: 0.04em;
 }
 
+.game-grid,
 .goty-showcase {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
+  column-gap: 24px;
+}
+
+.goty-showcase {
   align-items: center;
-  gap: 32px;
   padding-bottom: 40px;
   margin-bottom: 40px;
   border-bottom: 1px solid var(--ink-ghost);
@@ -718,9 +722,7 @@ button .hero-portrait-wrap { display: block; }
 }
 
 .game-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 52px 24px;
+  row-gap: 52px;
 }
 
 .game-item {
@@ -1467,13 +1469,13 @@ html:has(.paper-dialog:modal) {
   .pine-whisper {
     text-align: left;
   }
-  .game-grid {
-    grid-template-columns: repeat(3, 1fr);
-    gap: 44px 22px;
-  }
+  .game-grid,
   .goty-showcase {
     grid-template-columns: repeat(3, 1fr);
-    gap: 22px;
+    column-gap: 22px;
+  }
+  .game-grid {
+    row-gap: 44px;
   }
 }
 
@@ -1496,14 +1498,10 @@ html:has(.paper-dialog:modal) {
     gap: 16px;
   }
   .goty-showcase {
-    grid-template-columns: repeat(2, 1fr);
-    gap: 16px;
-    align-items: center;
     padding-bottom: 32px;
     margin-bottom: 32px;
   }
   .goty-showcase .game-detail {
-    grid-column: auto;
     max-width: none;
     justify-content: center;
     gap: 12px;
@@ -1643,9 +1641,13 @@ html:has(.paper-dialog:modal) {
     background: var(--border);
     transform: translateX(-50%);
   }
-  .game-grid {
+  .game-grid,
+  .goty-showcase {
     grid-template-columns: repeat(2, 1fr);
-    gap: 34px 16px;
+    column-gap: 16px;
+  }
+  .game-grid {
+    row-gap: 34px;
   }
   .album-grid {
     grid-template-columns: 1fr;

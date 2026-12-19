@@ -59,7 +59,7 @@ export function workspace(browser: Browser) {
     await view(previewOwner, 'overview');
     await button(previewOwner, '打开导航').click();
     const oldPreviewOpened = observe(previewOwner.waitForEvent('popup'));
-    await button(previewOwner, '本地预览').click();
+    await previewOwner.getByRole('dialog', { name: '工作台导航' }).getByRole('button', { name: /^(本地预览|打开预览)$/ }).click();
     const oldPreview = await oldPreviewOpened;
     await oldPreview.getByRole('heading', { name: /欢迎来到 Cairn/ }).waitFor({ timeout: 40_000 });
     const oldPreviewUrl = oldPreview.url();
