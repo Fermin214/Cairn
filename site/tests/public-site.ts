@@ -35,7 +35,7 @@ async function visit(page: Page, path: string) {
   await page.locator('h1').waitFor();
   await page.evaluate(async () => {
     await document.fonts.ready;
-    for (const image of document.images) image.loading = 'eager';
+    for (const image of document.images) if (image.loading === 'lazy') image.loading = 'eager';
   });
   await page.waitForFunction(() => [...document.images].every(image => !image.hasAttribute('src') || image.complete && image.naturalWidth > 0));
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Horizontal overflow at ${path}`);
@@ -412,13 +412,28 @@ async function checkCommentAndGameFixtures() {
 try {
   for (const colorScheme of ['light', 'dark'] as const) {
     const page = await open({ viewport: { width: 1920, height: 1080 }, colorScheme, permissions: ['clipboard-read', 'clipboard-write'] });
+    let homeAxis = 0;
     for (const [name, path] of Object.entries(routes)) {
       await visit(page, path);
       assert.equal(await page.locator('html').getAttribute('data-theme'), colorScheme);
+      if (['home', 'writing', 'games', 'gallery', 'notes'].includes(name)) {
+        const { x } = (await page.locator('h1').boundingBox())!;
+        if (name === 'home') homeAxis = x;
+        assert(Math.abs(x - homeAxis) < 1, `${name} 的标题应与首页左轴对齐`);
+        for (const selector of ['.header-inner', '.main-wrap', '.site-footer']) {
+          const stage = await page.locator(selector).evaluate(node => {
+            const { width, paddingLeft, paddingRight } = getComputedStyle(node);
+            return { width, paddingLeft, paddingRight, x: node.getBoundingClientRect().x };
+          });
+          assert.deepEqual({ ...stage, x: Math.abs(stage.x + 24 - x) < 1 }, { width: '888px', paddingLeft: '24px', paddingRight: '24px', x: true });
+        }
+        if (name !== 'home') assert.equal(await page.locator('.nav-link.active').evaluate(node => getComputedStyle(node).fontWeight), '400');
+      }
       await capture(page, `1920-${colorScheme}-${name}`, ['home', 'reading', 'games', 'album'].includes(name));
     }
 
     await visit(page, '/');
+    assert.equal(await page.locator('.hero-greeting').evaluate(node => getComputedStyle(node).fontWeight), '460');
     const portrait = page.locator('img.hero-portrait').first();
     assert.equal(await portrait.getAttribute('alt'), '');
     assert.equal(await page.locator('.now-signal-item:first-child .signal-dot').count(), 1);
@@ -459,6 +474,10 @@ try {
     assert.equal(new URL(page.url()).pathname, '/en/writing/outer-wilds-reflection/');
 
     await visit(page, routes.writing);
+    for (const thumb of await page.locator('.post-row').all().then(rows => rows.slice(0, 6))) {
+      const image = thumb.locator('.post-thumb');
+      if (await image.count()) assert.equal(await image.getAttribute('loading'), null);
+    }
     assert.equal(await page.locator('.post-row').getByText(/约 \d+ 分钟/).count(), 0);
     await page.locator('[data-filter="game"]').click();
     assert.equal(await page.locator('.post-row:visible').count(), 3);
@@ -558,6 +577,11 @@ try {
     assert.equal(new URL(page.url()).pathname, routes.games);
 
     await visit(page, routes.gallery);
+    assert.equal(await page.locator('.album-grid').evaluate(node => getComputedStyle(node).gridTemplateColumns), '408px 408px');
+    for (const image of [...(await page.locator('.stream-card img').all()).slice(0, 6),
+      ...(await page.locator('.album-grid-item:not([hidden]) img').all()).slice(0, 4)]) {
+      assert.equal(await image.getAttribute('loading'), null);
+    }
     await page.getByRole('button', { name: '摄影', exact: true }).click();
     await page.locator('.album-cover-card:visible').hover();
     assert.equal(await page.locator('.album-cover-card:visible').evaluate(node => getComputedStyle(node).transform), 'none');
@@ -574,7 +598,7 @@ try {
       page.locator('.photo-essay-col > header').boundingBox(), page.locator('.photo-essay-prose > p').first().boundingBox(),
       page.locator('.photo-essay-prose > figure').first().boundingBox(),
     ]);
-    assert(widePhoto!.width === 960 && paragraph!.width <= 680 && albumHead!.width <= 680);
+    assert(widePhoto!.width === 840 && paragraph!.width <= 640 && albumHead!.width <= 640);
     assert.equal(albumHead!.x + albumHead!.width / 2, widePhoto!.x + widePhoto!.width / 2);
     assert.equal(paragraph!.x + paragraph!.width / 2, widePhoto!.x + widePhoto!.width / 2);
     assert.equal(await page.locator('.photo-essay-prose figure').count(), 3);

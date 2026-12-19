@@ -190,6 +190,50 @@ export function gallery(browser: Browser) {
     assert.deepEqual(removedObjects, [objectKey]);
     assert.equal(store.get('media', 'spare-photo')?.data.objectKey, undefined);
     assert.equal((await readFile(join(directory, 'assets', spare.file))).length > 0, true);
+
+    const orderedAlbum = join(albumDirectory, 'photo-order');
+    const blocks = Array.from({ length: 4 }, (_, group) => [
+      `## 第 ${group + 1} 节`,
+      ...Array.from({ length: 6 }, (_, index) => `![看片台照片 ${group * 6 + index + 1}](../../assets/alley.jpg)`),
+    ]).flat();
+    await atomicWriteBundle(orderedAlbum, {
+      'index.md': writeBundleFile({ title: { zh: '看片台长影集' }, category: 'photo', status: 'draft' }, 'zh', blocks.join('\n\n')),
+    });
+    await view(page, 'gallery/photo-order');
+    await button(page, '整理顺序').click();
+    const order = page.getByRole('dialog', { name: '整理顺序' });
+    const orderBody = order.locator('.modal-body');
+    const head = order.locator('.modal-head');
+    const footer = order.locator('.modal-footer');
+    assert.equal(await order.locator('.album-order-photo').count(), 24);
+    const [headY, footerY] = await Promise.all([head, footer].map(async part => (await part.boundingBox())!.y));
+    assert(await orderBody.evaluate(node => { node.scrollTop = node.scrollHeight; return node.scrollTop > 0; }));
+    assert.equal((await head.boundingBox())!.y, headY);
+    assert.equal((await footer.boundingBox())!.y, footerY);
+    assert(await button(head, '关闭').isVisible() && await button(footer, '取消').isVisible() && await button(footer, '确认').isVisible());
+    await orderBody.evaluate(node => { node.scrollTop = 0; });
+
+    const first = order.locator('.sortable-row').filter({ has: order.locator('.album-order-caption[title="看片台照片 1"]') });
+    const row = (await first.boundingBox())!;
+    const handle = (await button(first, '拖动排序').boundingBox())!;
+    const heading = (await order.getByText('第 2 节', { exact: true }).boundingBox())!;
+    const startX = handle.x + handle.width / 2;
+    const startY = handle.y + handle.height / 2;
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(startX + 10, startY, { steps: 3 });
+    await page.mouse.move(heading.x + heading.width / 2, heading.y + heading.height / 2, { steps: 12 });
+    const overlay = order.locator('.sortable-overlay');
+    await overlay.waitFor();
+    const floated = (await overlay.boundingBox())!;
+    assert(Math.abs(floated.width - row.width) < 1 && Math.abs(floated.height - row.height) < 1);
+    assert.equal(await order.locator('[data-dragging]').evaluate(node => getComputedStyle(node).opacity), '0.3');
+    await page.mouse.up();
+    await overlay.waitFor({ state: 'detached' });
+    const orderSave = put(page);
+    await button(footer, '确认').click();
+    await orderSave;
+    assert.match(await readFile(join(orderedAlbum, 'index.md'), 'utf8'), /## 第 2 节\s+!\[看片台照片 1\]/);
     await page.context().close();
 
     for (const colorScheme of ['light', 'dark'] as const) {

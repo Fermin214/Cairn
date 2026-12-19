@@ -12,6 +12,7 @@ const { locale } = Astro.props as { locale: Locale };
 const t = copy(locale);
 const choices: [string, string][] = [['all', t.filterAll], ...content.site.articleCategories.map(({ id, label }): [string, string] => [id, localize(label, locale)])];
 const years = Map.groupBy(content.articles, post => post.date.slice(0, 4));
+const eagerPosts = new Set(content.articles.slice(0, 6));
 ---
 <div data-filters>
   <div class="page-heading"><h1>{sectionLabel('writing', locale)}</h1></div>
@@ -21,7 +22,7 @@ const years = Map.groupBy(content.articles, post => post.date.slice(0, 4));
   </div>
   {[...years].map(([year, posts]) => <section class="year-group">
     <h2 class="year-heading tabular">{year}</h2>
-    <div class="writing-list">{posts.map(post => <PostRow post={post} locale={locale} />)}</div>
+    <div class="writing-list">{posts.map(post => <PostRow post={post} locale={locale} eagerThumb={eagerPosts.has(post)} />)}</div>
   </section>)}
   <EmptyState message={t.emptyListMsg} reset={content.articles.length ? t.emptyListReset : undefined} />
 </div>

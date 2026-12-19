@@ -12,6 +12,7 @@
     --form-label-gap: 5px;
     --form-field-gap: 17px;
     --form-section-gap: 34px;
+    scrollbar-gutter: stable;
     scrollbar-width: thin;
     scrollbar-color: var(--ink-faint) var(--bg);
   }

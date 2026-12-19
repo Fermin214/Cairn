@@ -5,14 +5,14 @@ import { coverFor, mediaUrl } from '../lib/content.ts';
 import type { PublicAlbum } from '../lib/content.ts';
 import { editable } from '../lib/editable.ts';
 import { href } from '../lib/i18n.ts';
-interface Props { album: PublicAlbum; locale: Locale; }
-const { album, locale } = Astro.props;
+interface Props { album: PublicAlbum; locale: Locale; eagerCover?: boolean; }
+const { album, locale, eagerCover } = Astro.props;
 const title = localize(album.title, locale);
 const cover = coverFor(album.coverMediaId);
 const subtitle = album.subtitle && localize(album.subtitle, locale);
 ---
 <a class="album-cover-card" href={href(locale, `gallery/${album.slug}`)} {...editable({ kind: 'gallery', id: album.slug })}>
-  {cover && <img src={mediaUrl(cover)} alt="" loading="lazy" />}
+  {cover && <img src={mediaUrl(cover)} alt="" loading={eagerCover ? undefined : 'lazy'} />}
   <div class="album-scrim">
     <div class="album-card-title">{title}</div>
     {subtitle && <div class="album-card-sub tabular">{subtitle}</div>}

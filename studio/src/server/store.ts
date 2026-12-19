@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { z } from 'zod';
-import { albumSchema, articleSchema, bundleFiles, ContentValidationError, gameSchema, locales, localize, mediaReferences, mediaSchema, noteSchema, nowSchema, parseBundle, parseContent, parseMarkdown, siteSchema, splitMarkdown, writeBundleFile } from '@cairn/shared';
+import { albumSchema, articleSchema, bundleFiles, ContentValidationError, gameSchema, locales, localize, markdownPlainText, mediaReferences, mediaSchema, noteSchema, nowSchema, parseBundle, parseContent, parseMarkdown, siteSchema, splitMarkdown, writeBundleFile } from '@cairn/shared';
 import { loadContent } from '@cairn/shared/node';
 import type { DraftEntry, Game, Note, Site } from '@cairn/shared';
 import { collections, isWritingCollection, isWritingPage, writingPages } from '@cairn/shared';
@@ -382,7 +382,8 @@ export class ContentStore {
     const folder = this.path(`.cairn/trash/${id}`);
     const mediaIds = [...new Set([...this.references()].filter(([path]) => path === original || path.startsWith(`${original}/`))
       .flatMap(([, ids]) => [...ids]))];
-    const label = localize('title' in entry.data ? entry.data.title : entry.data.text, 'zh').slice(0, 70) || key;
+    const text = 'title' in entry.data ? localize(entry.data.title, 'zh') : markdownPlainText(localize(entry.data.text, 'zh'));
+    const label = [...text.replace(/\s+/g, ' ').trim()].slice(0, 160).join('').trimEnd() || key;
     mkdirSync(folder, { recursive: true });
     writeJson(join(folder, 'entry.json'), { kind, key, label, mediaIds, deletedAt: new Date().toISOString() });
     renameSync(this.path(original), join(folder, 'content'));

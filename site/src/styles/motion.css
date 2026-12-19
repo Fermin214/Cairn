@@ -1,6 +1,10 @@
+@view-transition {
+  navigation: auto;
+}
+
 ::view-transition-old(root),
 ::view-transition-new(root) {
-  animation-duration: 0.28s;
+  animation-duration: 0.18s;
   animation-timing-function: var(--ease-out);
 }
 

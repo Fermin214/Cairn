@@ -19,6 +19,7 @@ const { content: { gallery, site } } = currentRequest();
 const categories = site.albumCategories;
 const frames = mode === 'album' ? [] : gallery.flatMap(item => albumFrames(item, locale));
 const defaultCategory = (categories.find(category => gallery.some(item => item.category === category.id)) ?? categories[0]).id;
+const eagerAlbums = new Set(gallery.filter(item => item.category === defaultCategory).slice(0, 4));
 const subdivision = album?.subtitle && localize(album.subtitle, locale);
 const translation = album && resolveTranslation(album.body, locale);
 const markup = translation && await renderMarkdown(translation.body, translation.locale);
@@ -34,8 +35,8 @@ const markup = translation && await renderMarkdown(translation.body, translation
     </div>}
   </div>
   {frames.length > 0 && <div class="photostream-strip" data-lightbox-group>
-    {frames.map(frame => <LightboxLink frame={frame} class="stream-card">
-      <img src={frame.preview} alt={frame.title} loading="lazy" />
+    {frames.map((frame, index) => <LightboxLink frame={frame} class="stream-card">
+      <img src={frame.preview} alt={frame.title} loading={index < 6 ? undefined : 'lazy'} />
       {frame.duration && <span class="clip-badge">▶ {clipTime(frame.duration)}</span>}
     </LightboxLink>)}
   </div>}
@@ -46,7 +47,7 @@ const markup = translation && await renderMarkdown(translation.body, translation
   </div>
   <div class="album-grid">
     {gallery.map(item => <div class="album-grid-item" data-category={item.category} hidden={item.category !== defaultCategory}>
-      <AlbumCard album={item} locale={locale} />
+      <AlbumCard album={item} locale={locale} eagerCover={eagerAlbums.has(item)} />
     </div>)}
   </div>
   <EmptyState message={t.emptyListMsg} hidden={gallery.some(item => item.category === defaultCategory)} />

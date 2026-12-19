@@ -8,7 +8,7 @@
 .page-heading h1 {
   font-family: var(--font-content);
   font-size: var(--text-page);
-  font-weight: var(--serif-display);
+  font-weight: var(--serif-title);
   letter-spacing: 0.02em;
   line-height: 1.3;
 }
@@ -38,7 +38,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--hero-portrait-size);
   align-items: center;
-  gap: 64px;
+  gap: 56px;
 }
 
 .home-hero-grid:has(.hero-description[data-rich], .now-signal-row:not([hidden]), .hero-socials) {
@@ -55,7 +55,7 @@
 .hero-greeting {
   font-family: var(--font-content);
   font-size: var(--text-hero);
-  font-weight: var(--serif-display);
+  font-weight: var(--serif-hero);
   letter-spacing: var(--hero-tracking);
   line-height: 1.24;
   color: var(--ink);
@@ -720,7 +720,7 @@ button .hero-portrait-wrap { display: block; }
 .game-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 60px 32px;
+  gap: 52px 24px;
 }
 
 .game-item {
@@ -744,7 +744,7 @@ button .hero-portrait-wrap { display: block; }
   align-items: center;
   justify-content: center;
   font-family: var(--font-content);
-  font-weight: var(--serif-display);
+  font-weight: var(--serif-title);
   font-size: 2.9rem;
   color: var(--accent);
   background: linear-gradient(160deg, var(--surface) 0%, var(--bg) 100%);
@@ -1207,8 +1207,8 @@ html:has(.paper-dialog:modal) {
 
 .album-grid {
   display: grid;
-  grid-template-columns: 1fr;
-  gap: 36px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
 }
 
 .album-cover-card {
@@ -1278,14 +1278,14 @@ html:has(.paper-dialog:modal) {
   display: block;
 }
 
-.photo-essay-col > header { max-inline-size: 680px; margin: 0 auto 24px; text-align: center; }
+.photo-essay-col > header { max-inline-size: 640px; margin: 0 auto 24px; text-align: center; }
 .photo-essay-col .page-heading { justify-content: center; }
-.prose.photo-essay-prose > * { max-inline-size: 680px; margin-inline: auto; }
+.prose.photo-essay-prose > * { max-inline-size: 640px; margin-inline: auto; }
 .photo-essay-prose > :is(ul, ol) { padding-inline-start: 1.4em; }
 .photo-essay-prose > .media-figure { max-inline-size: 100%; margin-block-end: 32px; }
 .photo-essay-prose > .media-figure + .media-figure { margin-block-start: -12px; }
 .photo-essay-prose :is(.media-figure, .inline-media, p) img {
-  max-block-size: min(82svh, 860px);
+  max-block-size: min(82svh, 820px);
   inline-size: auto;
   max-inline-size: 100%;
   block-size: auto;
@@ -1495,10 +1495,6 @@ html:has(.paper-dialog:modal) {
     grid-template-columns: 1fr;
     gap: 16px;
   }
-  .game-grid {
-    grid-template-columns: repeat(2, 1fr);
-    column-gap: 16px;
-  }
   .goty-showcase {
     grid-template-columns: repeat(2, 1fr);
     gap: 16px;
@@ -1648,7 +1644,8 @@ html:has(.paper-dialog:modal) {
     transform: translateX(-50%);
   }
   .game-grid {
-    row-gap: 34px;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 34px 16px;
   }
   .album-grid {
     grid-template-columns: 1fr;

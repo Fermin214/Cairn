@@ -32,8 +32,10 @@
 .sidebar-controls { display: flex; gap: 6px; }
 .preview-button { flex: 1; }
 .mobile-bar { display: none; }
-.workspace { margin-inline-start: var(--sidebar-width); padding: 52px clamp(24px, 4.4vw, 84px) 80px; overflow-wrap: anywhere; }
+.workspace { --workbench-bar-height: 56px; --workbench-bar-pad: 24px; margin-inline-start: var(--sidebar-width); padding: 52px clamp(24px, 4.4vw, 84px) 80px; overflow-wrap: anywhere; }
 .workspace > * { max-width: 1160px; margin-inline: auto; }
+:is(.design-topbar, .writing-toolbar) { min-block-size: var(--workbench-bar-height); padding: 5px var(--workbench-bar-pad); border-block-end: 1px solid var(--ink-ghost); }
+.design-title, .writing-label { font: 500 var(--text-body)/1.3 var(--font-sans); color: var(--ink); white-space: nowrap; }
 .page-head, .split { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .page-head { margin-bottom: 28px; min-height: 48px; align-items: flex-end; }
 .page-head h1 { font-family: var(--font-content); font-weight: 550; }
@@ -44,7 +46,7 @@
 .brand > svg { color: var(--accent); flex: none; }
 .actions, .row-with-image { display: flex; align-items: center; gap: 8px; }
 .actions { flex-wrap: wrap; }
-.page-head .actions, .modal-actions { justify-content: flex-end; }
+.page-head .actions, .modal-actions, .modal-footer { justify-content: flex-end; }
 .row-with-image { min-width: 0; gap: 14px; }
 
 .button {

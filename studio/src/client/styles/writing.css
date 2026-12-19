@@ -2,18 +2,16 @@
 
 .workspace:has(> .writing) { padding: 0; }
 .workspace > .writing { max-width: none; }
-.writing { --top-offset: 0px; --writing-bar-height: 57px; --writing-pad: 24px; --paper-bg: var(--paper); }
-.writing-top { position: sticky; inset-block-start: var(--top-offset); z-index: 3; border-bottom: 1px solid var(--ink-ghost); background: var(--bg); }
-.writing-toolbar { display: flex; justify-content: space-between; align-items: center;
-  min-block-size: calc(var(--writing-bar-height) - 1px); padding: 6px var(--writing-pad); gap: 12px; }
-.writing-top .canvas-banner { inline-size: auto; margin: 0 var(--writing-pad) 6px; }
+.writing { --top-offset: 0px; --paper-bg: var(--paper); }
+.writing-top { position: sticky; inset-block-start: var(--top-offset); z-index: 3; background: var(--bg); }
+.writing-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.writing-top .canvas-banner { inline-size: auto; margin: 0 var(--workbench-bar-pad) 6px; }
 .writing-left, .writing-right { display: flex; gap: 8px; align-items: center; }
 .writing-left { position: relative; min-width: 0; }
-.writing-left > .button { padding-inline: 8px; }
-.writing-label { font: 500 var(--text-body)/1.3 var(--font-sans); }
+.writing-left > .button { padding-inline: 0; }
 .writing-top .save-state { position: absolute; inset-inline-start: calc(100% + 12px); }
 .writing-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
-.writing-desk { display: grid; justify-items: center; min-block-size: calc(100dvb - var(--writing-bar-height) - var(--top-offset));
+.writing-desk { display: grid; justify-items: center; min-block-size: calc(100dvb - var(--workbench-bar-height) - var(--top-offset));
   padding: 28px clamp(12px, 3vw, 52px) 0; background: var(--bg); }
 .writing-book { display: grid; grid-template-columns: minmax(0, 1fr); inline-size: min(100%, 800px); min-inline-size: 0;
   background: var(--paper-bg); border: 1px solid var(--border); border-block-end: 0; border-radius: var(--radius-md) var(--radius-md) 0 0; }
@@ -34,7 +32,7 @@
 .paper-meta .tabs button { margin: 0; min-height: 30px; padding: 3px 9px; border: 0; border-radius: var(--radius-xs); }
 .paper-meta .tabs button[aria-pressed="true"] { background: var(--accent-soft); }
 .paper-meta > .button { padding-inline: 7px; }
-.inspector { min-height: calc(100dvh - var(--writing-bar-height)); padding: 20px 21px 28px; border-inline-start: 1px solid var(--border); }
+.inspector { min-height: calc(100dvh - var(--workbench-bar-height)); padding: 20px 21px 28px; border-inline-start: 1px solid var(--border); }
 .inspector.form-stack { display: flex; flex-direction: column; }
 .inspector-head { border-bottom: 1px solid var(--ink-ghost); padding-block-end: 8px; }
 .inspector-footer { margin-block-start: auto; border-top: 1px solid var(--ink-ghost); padding-block-start: 12px; }
@@ -46,17 +44,15 @@
 }
 @media (min-width: 1280px) {
   .writing[data-properties] .writing-layout { grid-template-columns: minmax(0, 1fr) 308px; }
-  .writing[data-properties] .inspector { position: sticky; inset-block-start: var(--writing-bar-height); max-height: calc(100dvh - var(--writing-bar-height)); overflow: auto; }
+  .writing[data-properties] .inspector { position: sticky; inset-block-start: var(--workbench-bar-height); max-height: calc(100dvh - var(--workbench-bar-height)); overflow: auto; }
 }
 @media (max-width: 840px) {
-  .writing { --top-offset: var(--mobile-bar-height, 53px); --writing-pad: 16px; }
+  .writing { --top-offset: var(--mobile-bar-height, 53px); }
   .writing-desk { padding-block-start: 22px; }
 }
 @media (max-width: 640px) {
-  .writing { --writing-pad: 10px; }
   .writing-toolbar { gap: 4px; }
   .writing-top .save-state { inset-block-start: calc(100% + 12px); inset-inline-start: 0; padding: 2px 6px; background: var(--bg); border-radius: var(--radius-xs); }
-  .writing-left > .button { padding-inline: 4px; }
   .writing-right { gap: 4px; }
   .writing-right > .button { padding-inline: 7px; gap: 4px; }
   .writing-right > .button svg { display: none; }
@@ -70,7 +66,7 @@
 .markdown-editor, .markdown-paper { display: grid; grid-template-columns: minmax(0, 1fr); min-inline-size: 0; }
 .markdown-editor { grid-template-rows: auto 1fr; }
 .editor-toolbar { display: flex; align-content: start; align-items: center; gap: 3px 4px; overflow-x: auto; scrollbar-width: thin;
-  position: sticky; inset-block-start: calc(var(--top-offset) + var(--writing-bar-height)); z-index: 2;
+  position: sticky; inset-block-start: calc(var(--top-offset) + var(--workbench-bar-height)); z-index: 2;
   background: var(--paper-bg); border-block: 1px solid var(--ink-ghost); padding-block: 4px; }
 .editor-toolbar > div { display: flex; flex: none; align-items: center; gap: 1px; }
 .editor-toolbar > div + div { border-inline-start: 1px solid var(--ink-ghost); padding-inline-start: 4px; }

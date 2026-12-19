@@ -73,6 +73,8 @@ export function MediaPickerModal({ close, select, imagesOnly = false, multiple =
     trackUpload?.(task);
   }
   return <Modal title="从媒体库选择" close={close} closeDisabled={busy} wide
+    footer={multiple && <Button primary disabled={busy || !selected.length}
+      onClick={() => { select(selected); close(); }}>插入{selected.length ? ` ${selected.length} 项` : ''}</Button>}
     tools={<Files label={busy ? '正在上传…' : '上传文件'} accept={imagesOnly ? imageFiles : videosOnly ? '.mp4,.mov,.webm' : mediaFiles} multiple={multiple} onFiles={importFiles} disabled={busy} />}>
     {error && <p className="field-error" role="alert">{error}</p>}
     <MediaMonthGrid entries={filtered ?? []} picker render={({ data }) => <button type="button" className="picker-tile" key={data.id} aria-label={mediaType(data)}
@@ -80,7 +82,5 @@ export function MediaPickerModal({ close, select, imagesOnly = false, multiple =
       <MediaThumb media={data} />
     </button>} />
     {filtered?.length === 0 && <p className="empty">媒体库暂无{imagesOnly ? '图片' : '内容'}</p>}
-    {multiple && <div className="actions modal-actions"><Button primary disabled={busy || !selected.length}
-      onClick={() => { select(selected); close(); }}>插入{selected.length ? ` ${selected.length} 项` : ''}</Button></div>}
   </Modal>;
 }

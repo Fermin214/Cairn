@@ -40,7 +40,7 @@ export function describeChange(entry: Entry, store?: ContentStore): PendingChang
   const { kind, key, data } = entry;
   if (kind === 'now' || kind === 'site' || kind === 'about' || kind === 'projects') return { kind, key, label: pageLabels[kind] };
   const label = 'title' in data ? localize(data.title, 'zh') : 'text' in data
-    ? markdownPlainText(localize(data.text, 'zh')).slice(0, 70) || (data.images.length
+    ? [...markdownPlainText(localize(data.text, 'zh'))].slice(0, 160).join('').trimEnd() || (data.images.length
       ? store?.get('media', data.images[0].mediaId)?.data.kind === 'video' ? '视频动态' : '配图动态' : '') : data.file;
   const names = { articles: '未命名文章', gallery: '未命名影集', games: '未命名游戏', notes: '无内容动态', media: key };
   return { kind, key, label: label || names[kind] };

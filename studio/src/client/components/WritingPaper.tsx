@@ -89,7 +89,7 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
     <header className="writing-top">
       <div className="writing-toolbar">
         <div className="writing-left">
-          {back ? <Button className="text-button" onClick={back}><ChevronLeft size={16} aria-hidden="true" />{label}</Button> : <span className="writing-label">{label}</span>}
+          {back ? <Button className="text-button" onClick={back}><ChevronLeft size={16} aria-hidden="true" /><span className="writing-label">{label}</span></Button> : <span className="writing-label">{label}</span>}
           {!conflict && <SaveState status={uploads.busy ? 'saving' : status} retry={() => void save()} />}
         </div>
         <div className="writing-right">

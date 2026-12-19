@@ -9,8 +9,9 @@
   .workspace { margin-inline-start: 0; padding: 28px 20px 55px; }
   .drawer { margin: 0; inset: 0 auto 0 0; width: min(300px, calc(100% - 38px)); max-height: 100dvh; height: 100dvh; border-radius: 0; background: var(--sidebar); }
   .drawer[open] { display: flex; flex-direction: column; }
-  .drawer .modal-head { position: absolute; inset: 15px 15px auto auto; margin: 0; }
+  .drawer .modal-head { position: absolute; inset: 15px 15px auto auto; padding: 0; z-index: 1; }
   .drawer .modal-head h1 { position: absolute; clip-path: inset(50%); inline-size: 1px; block-size: 1px; overflow: hidden; padding: 0; }
+  .drawer .modal-body { display: flex; flex-direction: column; padding: 0; }
   .drawer .brand { margin: 5px 44px 22px 6px; }
 }
 @media (max-width: 640px) {
@@ -27,7 +28,7 @@
   .album-caption { display: grid; gap: 3px; }
   .drop-zone { flex-wrap: wrap; padding: 12px; }
   .drop-zone .button { margin-inline-start: 0; }
-  dialog, dialog.wide { --dialog-padding: 15px; padding: var(--dialog-padding); }
+  dialog { --dialog-padding: 15px; }
   dialog form > .modal-actions {
     position: sticky;
     inset-block-end: calc(-1 * var(--dialog-padding));

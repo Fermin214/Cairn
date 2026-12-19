@@ -1,11 +1,12 @@
 @layer base {
   :root {
-    --stage-width: 960px;
+    --stage-width: 840px;
     --reading-width: 700px;
+    --serif-hero: 460;
     --serif-sub: 480;
     --serif-body: 520;
-    --serif-title: 580;
-    --serif-display: 640;
+    --serif-title: 560;
+    --serif-display: 600;
 
     --text-hero: clamp(2.5rem, 2.2rem + 0.55vw, 2.75rem);
     --text-page: 32px;

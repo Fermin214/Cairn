@@ -137,7 +137,7 @@ export class Preview {
       }
       return reply.code(204).send();
     });
-    server.register(fastifyStatic, { root: join(engineClientDirectory, '_astro'), prefix: '/_astro/', decorateReply: false });
+    server.register(fastifyStatic, { root: join(engineClientDirectory, '_astro'), prefix: '/_astro/', decorateReply: false, maxAge: '1y', immutable: true });
     server.setNotFoundHandler(async (request, reply) => {
       if (request.method !== 'GET' && request.method !== 'HEAD') return reply.code(404).send();
       const url = new URL(request.url, `http://${request.headers.host}`);

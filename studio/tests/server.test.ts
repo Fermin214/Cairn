@@ -25,7 +25,8 @@ import { hasFfmpeg, runFile } from '../src/server/ffmpeg.ts';
 import { MediaLibrary, mediaFile } from '../src/server/media.ts';
 import { ObsidianMigration } from '../src/server/migration.ts';
 import { overviewStats } from '../src/server/insights.ts';
-import { validate } from '../src/server/publish.ts';
+import { overview } from '../src/server/overview.ts';
+import { describeChange, validate } from '../src/server/publish.ts';
 import { Preview } from '../src/server/preview.ts';
 import { publishError } from '../src/server/publish-log.ts';
 import { ContentStore } from '../src/server/store.ts';
@@ -66,6 +67,17 @@ function draftArticle(id: string, body: string) {
 }
 
 describe('本机 API 与内容文件', () => {
+  it('发布变更、最近编辑与回收站共用规范化的动态摘要', () => {
+    const text = `**松林**\t  散步\n\n${'路'.repeat(153)}🌲尾字`;
+    store.writeJson('notes/long-note.json', { id: 'long-note', date: '2026-12-10', status: 'draft', text: { zh: text } });
+    const entry = store.get('notes', 'long-note')!;
+    const label = `松林 散步 ${'路'.repeat(153)}🌲`;
+    expect(describeChange(entry, store).label).toBe(label);
+    expect(overview(store, 'fixture', false, false).recent).toContainEqual(expect.objectContaining({ key: entry.key, label, status: 'draft' }));
+    store.moveToTrash('notes', entry.key);
+    expect(store.trash()).toContainEqual(expect.objectContaining({ key: entry.key, label }));
+  });
+
   it('回收站保留视频和封面引用，拒绝覆盖同名条目，清空后解除保护', async () => {
     const core = new CairnCore(directory, { ffmpeg: false });
     const poster = (await library.prepareImage(await png()))().data;

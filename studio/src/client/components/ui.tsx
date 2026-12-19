@@ -56,8 +56,8 @@ export function useLanguageChoice(enabled: boolean, preferred?: Locale) {
     onChange={value => { if (value !== 'split') setChoice(value); }} />] as const;
 }
 
-export function Modal({ title, close, children, wide = false, className = '', tools, showClose = true, closeDisabled = false }: {
-  title: string; close(): void; children: ReactNode; wide?: boolean; className?: string; tools?: ReactNode; showClose?: boolean; closeDisabled?: boolean;
+export function Modal({ title, close, children, wide = false, className = '', tools, footer, showClose = true, closeDisabled = false }: {
+  title: string; close(): void; children: ReactNode; wide?: boolean; className?: string; tools?: ReactNode; footer?: ReactNode; showClose?: boolean; closeDisabled?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
@@ -77,7 +77,8 @@ export function Modal({ title, close, children, wide = false, className = '', to
       {tools}
       {showClose && <Button className="icon-button" aria-label="关闭" disabled={closeDisabled} onClick={close}><X size={19} /></Button>}
     </div></div>
-    {children}
+    <div className="modal-body">{children}</div>
+    {footer && <footer className="actions modal-footer">{footer}</footer>}
   </dialog>;
 }
 

@@ -36,7 +36,15 @@ function AlbumOrder({ source, cover, mediaByFile, close, confirm }: {
   const [blocks, setBlocks] = useState(originalBlocks);
   const [selectedCover, setSelectedCover] = useState<string>();
   const [orderError, setOrderError] = useState(false);
-  return <Modal title="整理顺序" close={close} wide>
+  return <Modal title="整理顺序" close={close} wide footer={<>
+    {orderError && <p role="alert">此顺序会改变 Markdown 块结构，请调整顺序或先在源码中分隔相关内容。</p>}
+    <Button onClick={close}>取消</Button>
+    <Button primary onClick={() => {
+      if (blocks.length === originalBlocks.length && blocks.every((block, index) => block === originalBlocks[index])) return confirm(undefined, selectedCover);
+      const text = reorderMarkdownBlocks(source, blocks.map(block => block.index));
+      if (text === undefined) setOrderError(true);
+      else confirm(text === source ? undefined : text, selectedCover);
+    }}>确认</Button></>}>
     <div className="album-order-grid">
       <SortableList items={blocks} identify={block => String(block.index)} onChange={next => { setBlocks(next); setOrderError(false); }} grid render={(block, index, handle) => {
         if (block.kind === 'text') return <div className="album-order-text" data-heading={block.type === 'heading' || undefined}>
@@ -62,14 +70,6 @@ function AlbumOrder({ source, cover, mediaByFile, close, confirm }: {
         </div>;
       }} />
     </div>
-    {orderError && <p role="alert">此顺序会改变 Markdown 块结构，请调整顺序或先在源码中分隔相关内容。</p>}
-    <div className="actions modal-actions"><Button onClick={close}>取消</Button>
-      <Button primary onClick={() => {
-        if (blocks.length === originalBlocks.length && blocks.every((block, index) => block === originalBlocks[index])) return confirm(undefined, selectedCover);
-        const text = reorderMarkdownBlocks(source, blocks.map(block => block.index));
-        if (text === undefined) setOrderError(true);
-        else confirm(text === source ? undefined : text, selectedCover);
-      }}>确认</Button></div>
   </Modal>;
 }
 
@@ -169,7 +169,8 @@ function AlbumWriting({ initial, site, albums, media, onFirstSave }: {
 function MediaDetails({ initial, close, remove }: { initial: Entry<'media'>; close(): void; remove(id: string): void }) {
   const { data } = initial;
   const references = useData<MediaReference[]>(`/media/${encodeURIComponent(data.id)}/locations`);
-  return <Modal title="媒体详情" close={close} wide>
+  return <Modal title="媒体详情" close={close} wide footer={<Button disabled={!references || !!references.length}
+    onClick={() => { close(); remove(initial.key); }}>从本机移除</Button>}>
     {data.kind === 'video' ? <video className="media-detail-image" src={mediaUrl(data.id)} poster={data.posterMediaId && mediaUrl(data.posterMediaId)} controls preload="metadata" />
       : <img className="media-detail-image" src={mediaUrl(data.id)} alt="" />}
     <p className="meta media-detail-meta"><span>{data.width} × {data.height}</span>{data.exif && <code>{data.exif}</code>}
@@ -178,7 +179,6 @@ function MediaDetails({ initial, close, remove }: { initial: Entry<'media'>; clo
       {references?.length ? <ul className="rows reference-list">{references.map(({ label, route }) => <li key={route ?? label}>{route ? <a href={`#${route}`} onClick={close}>{label}</a> : label}</li>)}</ul>
         : references && <p className="meta">暂无引用</p>}
     </section>
-    <div className="actions modal-actions"><Button disabled={!references || !!references.length} onClick={() => { close(); remove(initial.key); }}>从本机移除</Button></div>
   </Modal>;
 }
 
