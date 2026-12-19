@@ -1,13 +1,13 @@
 import { lazy, Suspense, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
 import { ChevronLeft, PanelRight } from 'lucide-react';
-import type { Locale, Theme } from '@cairn/shared';
+import type { Locale } from '@cairn/shared';
 import { splitMarkdown } from '@cairn/shared/markdown';
 import type { Bilingual } from '../../contracts.ts';
 import type { SaveStatus } from './useAutosave.ts';
 import type { useWritingUploads } from './useWritingUploads.ts';
 import { api } from '../api.ts';
-import { useData, useStudio } from '../context.ts';
+import { useStudio } from '../context.ts';
 import { MediaPickerModal } from './MediaPickerModal.tsx';
 import type { EditorHandle, MediaInsert } from './MarkdownEditor.tsx';
 import { AutoTextarea, Button, LanguageSwitch, SaveConflict, SaveState, TranslateButton } from './ui.tsx';
@@ -37,7 +37,6 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
   ref?: Ref<PaperHandle>;
 }) {
   const { bilingual, notify, refresh, switchHint } = useStudio();
-  const appearance = useData<{ theme: Theme }>('/appearance');
   const [MarkdownEditor] = useState(() => editor?.MarkdownEditor ?? LazyEditor);
   const chinese = splitMarkdown(body.zh ?? '');
   const english = splitMarkdown(body.en ?? '');
@@ -89,7 +88,7 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
     finally { setPreviewing(false); }
   }
 
-  return <section className="writing" data-typography={appearance?.theme.typography} onCompositionStart={composition.onCompositionStart} onCompositionEnd={composition.onCompositionEnd} data-properties={properties?.open || undefined}>
+  return <section className="writing" onCompositionStart={composition.onCompositionStart} onCompositionEnd={composition.onCompositionEnd} data-properties={properties?.open || undefined}>
     <header className="writing-top">
       <div className="writing-toolbar">
         <div className="writing-left">

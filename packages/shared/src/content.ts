@@ -14,6 +14,7 @@ export type DraftEntry = { kind: 'articles' | 'gallery'; slug: string };
 
 export interface SiteContent {
   appearance: string;
+  density: 'comfortable' | 'compact';
   directory: string;
   site: Site;
   about: Translations;

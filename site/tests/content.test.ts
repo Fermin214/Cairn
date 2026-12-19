@@ -120,7 +120,7 @@ describe('public content', () => {
     write(['media', 'clip.json'], { id: 'clip', file: 'clip.mp4', kind: 'video', width: 32, height: 20, posterMediaId: 'photo', duration: 2, url: 'https://example.com/clip.mp4' });
     write(['media', 'inline.json'], { id: 'inline', file: 'inline.jpg', kind: 'image', width: 32, height: 20, url: 'https://example.com/inline.jpg' });
     const common = { date: '2026-12-10', text: {} };
-    write(['notes', 'a.json'], { ...common, id: 'a', createdAt: '2026-12-10T10:00:00Z', images: [image], image: { mediaId: 'missing', title: {} } });
+    write(['notes', 'a.json'], { ...common, id: 'a', createdAt: '2026-12-10T10:00:00Z', images: [image] });
     write(['notes', 'b.json'], { ...common, id: 'b', createdAt: '2026-12-10T11:00:00Z', images: [video] });
     write(['notes', 'c.json'], { ...common, id: 'c', text: { zh: '---\n今天想看一会书。\n---\n\n![图片](../assets/inline.jpg)' } });
     const content = loadContent(directory);
@@ -148,9 +148,18 @@ describe('public content', () => {
 
   it('loads the bilingual demo and rejects malformed article metadata', () => {
     const content = loadContent(demo);
+    expect(content.density).toBe('comfortable');
     expect(content.sections).toEqual({ writing: true, games: true, gallery: true, notes: true, projects: true, about: true });
     expect(content.articles.every(article => article.body.zh && article.body.en)).toBe(true);
     expect(articleSchema.safeParse({ ...content.articles[0], date: '2026-02-31' }).success).toBe(false);
+  });
+
+  it('loads compact density separately from theme colors', () => {
+    const directory = blankSite();
+    write(['theme.json'], { version: 1, density: 'compact' });
+    const content = loadContent(directory);
+    expect(content.density).toBe('compact');
+    expect(content.appearance).not.toContain('.home-hero');
   });
 
   it('reads single-sentence now items and highlights marked passages without rewriting the sentence', () => {
@@ -173,7 +182,7 @@ describe('public content', () => {
 
   it('reports missing nested media references', () => {
     const directory = blankSite();
-    write(['notes', 'note.json'], { id: 'note', date: '2026-12-10', text: { zh: '雨' }, image: { mediaId: 'missing', title: { zh: '雨' } } });
+    write(['notes', 'note.json'], { id: 'note', date: '2026-12-10', text: { zh: '雨' }, images: [{ mediaId: 'missing', title: { zh: '雨' } }] });
     expect(() => loadContent(directory)).toThrow('media/missing: 找不到媒体或视频封面');
   });
 
@@ -348,8 +357,8 @@ describe('public content', () => {
     const original = loadContent(directory).site;
     const site = { ...original, articleCategories: [{ id: 'field-notes', label: { en: 'Field Notes' } }],
       albumCategories: [{ id: 'night', label: { en: 'Night' } }],
-      sections: { writing: { nav: false }, games: { nav: false }, gallery: { nav: false },
-        notes: { public: false }, projects: { public: false }, about: { public: false } },
+      sections: { writing: { enabled: false }, games: { enabled: false }, gallery: { enabled: false },
+        notes: { enabled: false }, projects: { enabled: false }, about: { enabled: false } },
     };
     write(['site.json'], site);
     const article = { id: 'example', slug: 'example', date: '2026-12-10', status: 'published', title: { en: 'Title' }, description: { en: 'Text' } };
@@ -373,7 +382,7 @@ describe('public content', () => {
     expect(publicRoutes(loaded).pages.map(page => page.route)).toEqual(['', '']);
     expect(resolveTranslation(loaded.projects, 'zh')).toEqual({ body: '## Project\n\n[Read more](https://example.com)', locale: 'en', fallback: true });
 
-    write(['site.json'], { ...site, sections: { ...site.sections, writing: { nav: true, public: true }, gallery: { nav: true, public: true } } });
+    write(['site.json'], { ...site, sections: { ...site.sections, writing: { enabled: true }, gallery: { enabled: true } } });
     const restored = loadContent(directory);
     expect(restored.articles[0].category).toBe('field-notes');
     expect(restored.gallery[0].category).toBe('night');

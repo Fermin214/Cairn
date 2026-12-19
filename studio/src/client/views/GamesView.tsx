@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { compareGames } from '@cairn/shared';
-import type { Game, Theme } from '@cairn/shared';
+import type { Game } from '@cairn/shared';
 import type { Entry } from '../../contracts.ts';
 import { entryPath } from '../api.ts';
 import { useData, useEntries, useEntryOrder, useEntrySelection, useStudio } from '../context.ts';
@@ -84,7 +84,6 @@ function GameEditor({ initial, close }: { initial: Entry<'games'>; close(): void
 
 export function GamesView() {
   const entries = useEntries('games');
-  const appearance = useData<{ theme: Theme }>('/appearance');
   const { ordered, reorder } = useEntryOrder('games', entries);
   const media = useEntries('media');
   const [year, setYear] = useState('all');
@@ -105,11 +104,11 @@ export function GamesView() {
     const cover = media?.find(item => item.data.id === data.coverMediaId)?.data;
     const note = showText(data.note);
     return <div key={entry.key} className="row-with-delete sorted-content-row">{handle ?? <span aria-hidden="true" />}<button type="button" className="content-row split" onClick={() => setEdit(entry)}>
-      <span className="row-with-image">{cover ? <MediaThumb media={cover} /> : <span className="game-initial" data-typography={appearance?.theme.typography} aria-hidden="true">{data.typoChar ?? showText(data.title).slice(0, 1)}</span>}
+      <span className="row-with-image">{cover ? <MediaThumb media={cover} /> : <span className="game-initial" aria-hidden="true">{data.typoChar ?? showText(data.title).slice(0, 1)}</span>}
         <span><strong>{showText(data.title)}<Publication status={data.status} /></strong>
           {note && <span className="row-summary">{note}</span>}</span></span>
-      <span className="row-meta"><span>{data.playedAt ?? data.year}</span>
-        {data.goty && <span>年度游戏</span>}</span>
+      <span className="row-meta">{data.goty && <span>年度游戏</span>}
+        <span>{data.playedAt ?? data.year}</span></span>
     </button><div className="actions row-actions"><RowDraft entry={entry} /><RowDelete entry={entry} title={showText(data.title) || '未命名游戏'} /></div></div>;
   };
   return <>

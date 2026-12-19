@@ -50,7 +50,7 @@ export function mediaFigures({ media, assetPaths, games = [], locale = 'zh', all
             ]),
             element('span', { className: ['game-embed-copy'] }, [
               element('span', { className: ['game-embed-title'] }, [text(title)]),
-              element('span', { className: ['game-embed-meta'] }, [text(String(game.playedAt ?? game.year)), ...(note ? [text(` · ${note}`)] : [])]),
+              ...(note ? [element('span', { className: ['game-embed-meta'] }, [text(note)])] : []),
             ]),
           ]);
           continue;

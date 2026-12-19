@@ -5,10 +5,9 @@ import { SECTIONS } from '@cairn/shared/sections';
 import { mapPreviewToStudioHash, studioHashForTarget } from '@cairn/shared/routes';
 import type { DshToStudioMessage, StudioToDshMessage } from '@cairn/shared/frame-messages';
 import { targetSchema } from '@cairn/shared/operations';
-import type { Theme } from '@cairn/shared';
 import type { Overview } from '../contracts.ts';
 import { api, bindWorkspace, mediaUrl, subscribeWorkspace } from './api.ts';
-import { invalidateData, runNavigationGuards, Studio, useData } from './context.ts';
+import { invalidateData, runNavigationGuards, Studio } from './context.ts';
 import type { SwitchHint } from './context.ts';
 import { Button, Modal } from './components/ui.tsx';
 import { preloadMarkdownEditor } from './components/editor-loader.ts';
@@ -71,15 +70,6 @@ function parseInitialSwitch() {
   const hint: SwitchHint | undefined = locale || selection || siteRoute || scrollY
     ? { locale, route: siteRoute ?? undefined, scrollY, selection } : undefined;
   return { route: mapped, hint };
-}
-
-function StudioTypography() {
-  const appearance = useData<{ theme: Theme }>('/appearance');
-  useEffect(() => {
-    document.documentElement.dataset.typography = appearance?.theme.typography ?? 'paper';
-    return () => { delete document.documentElement.dataset.typography; };
-  }, [appearance?.theme.typography]);
-  return null;
 }
 
 export function App() {
@@ -286,7 +276,7 @@ export function App() {
           const { id, name, icon: Icon } = item;
           const options = 'section' in item ? (sectionDraft ?? overview?.sections)?.[item.section] : undefined;
           return <li key={id}><a href={`#${id}`} className="nav-item" aria-current={view === id ? 'page' : undefined}
-            data-disabled={options?.nav === false || options?.public === false || undefined} onClick={() => navigate(id)}><Icon size={18} aria-hidden="true" />{options?.label?.zh?.trim() || name}</a></li>; })}</ul>)}
+            data-disabled={options?.enabled === false || undefined} onClick={() => navigate(id)}><Icon size={18} aria-hidden="true" />{options?.label?.zh?.trim() || name}</a></li>; })}</ul>)}
       </nav>
       <div className="sidebar-footer">
         <div className="sidebar-controls">
@@ -302,7 +292,6 @@ export function App() {
 
   return <Studio.Provider value={{ overview, bilingual, entryKey, revision, switchHint, clearSwitchHint, guardNavigation, flushEdits, setSectionDraft, setSavedBilingual,
     refresh, reloadWorkspace, navigate, notify, notifyUndo }}>
-    {overview && !overview.siteMissing && <StudioTypography />}
     <aside className="sidebar">{navigation()}</aside>
     <header className="mobile-bar"><Button className="icon-button" aria-label="打开导航" aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={22} /></Button>
       <strong>{overview?.siteName ?? 'Cairn'}</strong></header>

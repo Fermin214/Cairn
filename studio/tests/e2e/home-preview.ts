@@ -261,6 +261,14 @@ export function homePreview(browser: Browser) {
     assert.deepEqual(store.site().footer, linksBefore.footer);
     await homePanel(page, '外观');
     await page.getByRole('group', { name: '配色模式' }).getByRole('button', { name: '浅色' }).click();
+    const density = page.getByRole('group', { name: '疏密' });
+    const originalHero = await frame!.locator('.home-hero').evaluate(node => getComputedStyle(node).minHeight);
+    await button(density, '紧凑').click();
+    await frame!.waitForFunction(() => document.documentElement.dataset.density === 'compact');
+    assert.equal(await frame!.locator('.home-hero').evaluate(node => getComputedStyle(node).getPropertyValue('--home-hero-density').trim()), '.75');
+    await button(density, '舒展').click();
+    await frame!.waitForFunction(() => !document.documentElement.dataset.density);
+    assert.equal(await frame!.locator('.home-hero').evaluate(node => getComputedStyle(node).minHeight), originalHero);
     await button(page, '从主图取色').click();
     const sample = page.getByRole('region', { name: '主图取色预览' });
     await sample.locator('.sample-dot-item').first().waitFor();
@@ -296,6 +304,11 @@ export function homePreview(browser: Browser) {
 
     const mobile = await open({ viewport: { width: 390, height: 844 }, colorScheme: 'light', isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     await view(mobile, 'home');
+    assert(await mobile.evaluate(() => {
+      const style = getComputedStyle(document.documentElement);
+      return parseFloat(style.getPropertyValue('--text-meta')) <= parseFloat(style.getPropertyValue('--text-ui'))
+        && parseFloat(style.getPropertyValue('--text-row')) <= parseFloat(style.getPropertyValue('--text-body'));
+    }));
     await canvas(mobile).getByRole('textbox', { name: '开场' }).waitFor({ timeout: 30_000 });
     await checkLayout(mobile, '390-home-closed');
     await homePanel(mobile, '首页近况');
@@ -304,6 +317,11 @@ export function homePreview(browser: Browser) {
     await checkLayout(mobile, '390-home-target-picker');
     await mobile.keyboard.press('Escape');
     await view(mobile, 'home');
+    assert(await mobile.evaluate(() => {
+      const style = getComputedStyle(document.documentElement);
+      return parseFloat(style.getPropertyValue('--text-meta')) <= parseFloat(style.getPropertyValue('--text-ui'))
+        && parseFloat(style.getPropertyValue('--text-row')) <= parseFloat(style.getPropertyValue('--text-body'));
+    }));
     const greeting = canvas(mobile).getByRole('textbox', { name: '开场' });
     await greeting.waitFor({ timeout: 30_000 });
     const savedGreeting = saveHome(mobile);

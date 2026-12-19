@@ -840,16 +840,15 @@ it('合并重复前景对比度告警并应用首页布局配置', () => {
   const merged = validateTheme({ version: 1, colors: { light: { accent: '#c9a96e' } } }).issues;
   const accentIssues = merged.filter(issue => issue.mode === 'light' && issue.use === 'accent');
   expect(accentIssues).toHaveLength(1);
-  expect(accentIssues[0].backgrounds).toEqual(['背景', '卡片底色']);
+  expect(accentIssues[0].backgrounds).toEqual(['背景', '辅助底色']);
   const css = themeCss({ version: 1, density: 'compact' });
-  expect(css).toContain('.home-hero:not(.home-name-card)');
-  expect(css).toContain('.home-shelf-section');
+  expect(css).toBe(themeCss({ version: 1, density: 'comfortable' }));
   expect(css).not.toContain('.main-wrap');
-  const manual = siteSchema.parse({ name: '松间', home: { mode: 'manual', showNow: false, blocks: [{ key: 'gallery', limit: 3 }] } });
+  const manual = siteSchema.parse({ name: '松间', home: { blocks: [{ key: 'gallery', limit: 3 }] } });
   expect(resolveHomeConfig(manual)).toEqual({ blocks: [{ key: 'gallery', limit: 3 }] });
-  const legacyCard = siteSchema.parse({ name: '松间', home: { mode: 'card', showNow: false, blocks: [] } });
-  expect(legacyCard.home).toEqual({ blocks: [] });
-  expect(resolveHomeConfig(legacyCard)).toEqual({ blocks: [] });
+  const emptyHome = siteSchema.parse({ name: '松间', home: { blocks: [] } });
+  expect(emptyHome.home).toEqual({ blocks: [] });
+  expect(resolveHomeConfig(emptyHome)).toEqual({ blocks: [] });
   const defaultSite = siteSchema.parse({ name: '松间' });
   expect(resolveHomeConfig(defaultSite)).toEqual({
     blocks: [{ key: 'writing', limit: 5 }, { key: 'games', limit: 4 }, { key: 'gallery', limit: 2 }],

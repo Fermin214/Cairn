@@ -1,5 +1,5 @@
 ---
-import { introDescription, localize, parseIntroMarkdown, resolveHomeConfig, signalParts } from '@cairn/shared';
+import { localize, parseIntroMarkdown, resolveHomeConfig, signalParts } from '@cairn/shared';
 import type { Locale, Site } from '@cairn/shared';
 import PostRow from '../components/PostRow.astro';
 import GameCard from '../components/GameCard.astro';
@@ -37,7 +37,7 @@ const homeGames = (games.some(game => game.featured) ? games.filter(game => game
 const homeAlbums = (gallery.some(album => album.featured) ? gallery.filter(album => album.featured) : gallery).slice(0, count('gallery', 2));
 const hasExplicitGreeting = !!(site.greeting.zh?.trim() || site.greeting.en?.trim());
 const greeting = localize(site.greeting, locale) || site.name;
-const descriptions = introDescription(site);
+const descriptions = site.description;
 const description = parseIntroMarkdown(localize(descriptions, locale));
 const showGreeting = studioCanvas || hasExplicitGreeting || !!description.html || !!hero || contentBlocks.length > 0 || hasNow || site.social.length > 0 || !!site.email;
 const other = locale === 'zh' ? 'en' : 'zh';

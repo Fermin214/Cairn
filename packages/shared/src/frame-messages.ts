@@ -15,7 +15,7 @@ export type CanvasToStudioMessage = { locale: Locale } & (
 );
 
 export type StudioToCanvasMessage =
-  | { type: 'cairn:appearance'; css: string }
+  | { type: 'cairn:appearance'; css: string; density: 'comfortable' | 'compact' }
   | { type: 'cairn:show-empty'; showEmpty: boolean }
   | { type: 'cairn:set-theme'; theme: ColorMode }
   | { type: 'cairn:focus-field'; field: string }

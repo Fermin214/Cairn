@@ -389,7 +389,7 @@ export function articles(browser: Browser) {
     const siteFile = join(directory, 'site.json');
     const originalSite = await readFile(siteFile, 'utf8');
     await atomicWriteFile(siteFile, JSON.stringify({ ...JSON.parse(originalSite), artalk: { server: 'https://comments.test' },
-      umami: { mode: 'self-hosted', websiteId: 'd84237be-37cb-4095-a4bc-fdde3350193f', scriptUrl: 'https://analytics.test/script.js' } }));
+      umami: { enabled: true, mode: 'self-hosted', websiteId: 'd84237be-37cb-4095-a4bc-fdde3350193f', scriptUrl: 'https://analytics.test/script.js' } }));
     const missingArticle = join(directory, 'articles/preview-missing-image');
     const stagedArticle = join(temp, 'preview-missing-image');
     const missingPhoto = join(directory, 'media/preview-missing-image.json');

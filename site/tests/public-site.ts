@@ -127,11 +127,19 @@ async function checkCommentAndGameFixtures() {
       const main = page.locator('.main-wrap');
       if (!mobile) await useClassicScrollbar(page);
       const mainLeft = (await main.boundingBox())!.x;
+      const coverImage = card.locator(':scope > .game-cover img');
+      if (!mobile) {
+        await coverImage.hover();
+        await page.waitForFunction(() => getComputedStyle(document.querySelector('#game-g-elden-ring > .game-cover img')!).transform === 'matrix(1.02, 0, 0, 1.02, 0, 0)');
+        assert.equal(await card.evaluate(node => getComputedStyle(node).transform), 'none');
+      }
       await excerpt.click();
       const dialog = card.locator('dialog[open]');
       await dialog.waitFor();
       assert.equal((await main.boundingBox())!.x, mainLeft);
       assert.equal(await dialog.locator('.game-note-body').innerText(), fullNote);
+      assert.equal(await coverImage.evaluate(node => getComputedStyle(node).transform), 'none');
+      assert.equal(await coverImage.evaluate(node => getComputedStyle(node).transitionDuration), '0s');
       await dialog.getByRole('button', { name: '关闭' }).click();
       await dialog.waitFor({ state: 'hidden' });
       assert.equal((await main.boundingBox())!.x, mainLeft);
@@ -337,23 +345,29 @@ async function checkCommentAndGameFixtures() {
         await contents.waitFor({ state: 'hidden' });
         assert.equal((await title.boundingBox())!.x, titleLeft);
       }
-      await page.locator('#cairn-appearance').evaluate((node, css) => { node.textContent = css; }, themeCss({ version: 1, typography: 'sans' }));
-      assert(await page.locator('.article-title').evaluate((node, mobile) => {
-        const { fontFamily, fontSize, fontWeight } = getComputedStyle(node);
-        return fontFamily.includes('Noto Sans SC Variable') && fontSize === (mobile ? '23px' : '28px')
-          && fontWeight === (mobile ? '560' : '540');
-      }, mobile));
+      const customCss = themeCss({ version: 1 }) + '@media (max-width: 640px) { :root { --text-ui: 15px; --text-reading: 18px; } }';
+      await page.locator('#cairn-appearance').evaluate((node, css) => { node.textContent = css; }, customCss);
       assert(await page.locator('.reading-page .prose').evaluate((node, mobile) => {
-        const { fontFamily, fontSize, fontWeight, lineHeight } = getComputedStyle(node);
-        return fontFamily.includes('Noto Sans SC Variable') && fontSize === (mobile ? '16px' : '16.5px')
-          && fontWeight === '400' && Math.abs(parseFloat(lineHeight) / parseFloat(fontSize) - 1.88) < 0.01;
+        const { fontFamily, fontSize } = getComputedStyle(node);
+        return fontFamily.includes('Noto Serif SC Variable') && fontSize === (mobile ? '18px' : '17.5px');
       }, mobile));
+      assert.equal(await page.locator('.back-btn').evaluate(node => getComputedStyle(node).fontSize), mobile ? '15px' : '14.5px');
       if (!mobile && colorScheme === 'light') {
         anonymous = false;
         await page.reload();
         await mount.getByRole('button', { name: '登录', exact: true }).waitFor();
         assert(await quick.isHidden());
         assert(await name.isHidden());
+        await submit.hover();
+        assert(await submit.evaluate(node => {
+          const style = getComputedStyle(node);
+          const probe = document.createElement('span');
+          probe.style.backgroundColor = 'var(--accent-soft)';
+          node.append(probe);
+          const expected = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          return style.backgroundColor === expected && expected !== 'rgba(0, 0, 0, 0)';
+        }));
       }
       await page.context().close();
     }
@@ -376,6 +390,12 @@ try {
     assert.equal(await page.locator('.now-signal-item .signal-dot').count(), await page.locator('.now-signal-item').count());
     assert.equal(await page.locator('.post-row').getByText(/约 \d+ 分钟/).count(), 0);
     assert.equal(await page.locator('.home-game-card .status-dot').count(), 0);
+    for (const selector of ['.home-game-card:has(img)', '.home-albums-row .album-cover-card:has(img)']) {
+      const card = page.locator(selector).first();
+      await card.hover();
+      assert.equal(await card.evaluate(node => getComputedStyle(node).transform), 'none');
+      await page.waitForFunction(selector => getComputedStyle(document.querySelector(`${selector} img`)!).transform === 'matrix(1.02, 0, 0, 1.02, 0, 0)', selector);
+    }
     const signal = page.locator('.now-signal-item').first().locator('a.signal-highlight');
     assert.equal(await signal.innerText(), '《星际拓荒》');
     assert.equal(await signal.getAttribute('href'), '/writing/outer-wilds-reflection/');
@@ -479,7 +499,7 @@ try {
         && Math.abs(cover.width - firstCard.width) < 0.5 && Math.abs(cover.right - firstCard.right) < 0.5
         && Math.abs(detail.left - secondCard.left) < 0.5
         && Math.abs((detail.top + detail.bottom) - (cover.top + cover.bottom)) <= 2
-        && kicker.fontSize === '18px' && kicker.fontFamily.includes('Noto Sans SC Variable')
+        && kicker.fontSize === '18px' && kicker.fontFamily.includes('Noto Serif SC Variable')
         && style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderTopWidth === '0px' && style.borderBottomWidth === '1px';
     }));
     assert.equal(await page.locator('.game-item .status-dot').count(), 0);
@@ -493,6 +513,8 @@ try {
     await visit(page, routes.gallery);
     await page.getByRole('button', { name: '摄影', exact: true }).click();
     await page.locator('.album-cover-card:visible').hover();
+    assert.equal(await page.locator('.album-cover-card:visible').evaluate(node => getComputedStyle(node).transform), 'none');
+    await page.waitForFunction(() => [...document.querySelectorAll('.album-cover-card img')].some(img => getComputedStyle(img).transform === 'matrix(1.02, 0, 0, 1.02, 0, 0)'));
     await capture(page, `1920-${nextTheme}-gallery-photo-tab`);
     await page.getByRole('button', { name: '向右滚动' }).click();
     await page.waitForFunction(() => document.querySelector('.photostream-strip')!.scrollLeft > 0);
@@ -511,10 +533,14 @@ try {
     assert.equal(await page.locator('.photo-essay-prose figure').count(), 3);
     await page.locator('.photo-essay-prose figure [data-lightbox]').first().click();
     const modal = page.getByRole('dialog', { name: '图片全屏灯箱' });
+    await modal.locator('.pswp__item[aria-hidden="false"] img.pswp__img:not(.pswp__img--placeholder)').waitFor();
+    assert(await page.locator('.photo-essay-prose img').evaluateAll(nodes => nodes.every(node => {
+      const style = getComputedStyle(node);
+      return style.transform === 'none' && style.transitionDuration === '0s';
+    })));
     const next = modal.getByRole('button', { name: '下一张', includeHidden: true });
     const previous = modal.getByRole('button', { name: '上一张', includeHidden: true });
     const close = modal.getByRole('button', { name: '关闭灯箱' });
-    await modal.locator('.pswp__item[aria-hidden="false"] img.pswp__img:not(.pswp__img--placeholder)').waitFor();
     assert(await previous.isDisabled());
     assert(!await previous.isVisible());
     const positions = await Promise.all([next.boundingBox(), close.boundingBox()]);
@@ -626,6 +652,7 @@ try {
     await visit(mobile, routes.writing);
     assert.equal(await mobile.locator('.year-group:visible').last().evaluate(node => getComputedStyle(node).marginBottom), '0px');
     await mobile.locator('[data-filter="game"]').click();
+    assert.equal(await mobile.locator('.filter-pill.active').evaluate(node => getComputedStyle(node, '::after').bottom), '8px');
     assert.equal(await mobile.locator('.year-group:visible').last().evaluate(node => getComputedStyle(node).marginBottom), '0px');
     assert.equal(await mobile.locator('main').evaluate(node => getComputedStyle(node).paddingBottom), '36px');
     await visit(mobile, routes.games);

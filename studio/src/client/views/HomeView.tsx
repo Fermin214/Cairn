@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Monitor, PanelRightClose, PanelRightOpen, Smartphone, X } from 'lucide-react';
 import { HOME_COPY_FIELDS } from '@cairn/shared/sections';
 import { resolveHomeConfig } from '@cairn/shared/schemas';
-import { introDescription } from '@cairn/shared/text';
 import { mapPreviewToStudioHash, parsePublicRoute } from '@cairn/shared/routes';
 import type { EditTarget } from '@cairn/shared/operations';
 import type { Locale, Site } from '@cairn/shared';
@@ -77,13 +76,13 @@ function isHomePathname(pathname: string) {
 }
 
 async function saveHome(entry: Entry<'site'>, previous: Entry<'site'>, baseRevision?: string) {
-  const stored = { ...previous.data, description: introDescription(previous.data) };
+  const stored = previous.data;
   const changes = homeFields.flatMap(field => {
     const before = homeFieldValue(stored, field);
     const value = homeFieldValue(entry.data, field);
     return canonicalJson(before) === canonicalJson(value) ? [] : [{ field, value }];
   });
-  if (!changes.length && baseRevision && !previous.data.signature) return previous;
+  if (!changes.length && baseRevision) return previous;
   return api<Entry<'site'>>('/home', 'PATCH', { changes, baseRevision });
 }
 
@@ -356,7 +355,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
       type: 'cairn:sync-copy',
       values: {
         greeting: data.greeting[lang] ?? '',
-        description: introDescription(data)[lang] ?? '',
+        description: data.description[lang] ?? '',
         author: data.author[lang] ?? '',
         ...Object.fromEntries(HOME_COPY_FIELDS.map(key => [key, data.copy?.[key]?.[lang] ?? ''])),
       },
@@ -403,8 +402,8 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
       const language = message.locale;
       const field = message.field;
       if (field === 'description') {
-        site.setEntry(previous => ({ ...previous, data: { ...previous.data, signature: undefined,
-          description: { ...introDescription(previous.data), [language]: message.value } } }));
+        site.setEntry(previous => ({ ...previous, data: { ...previous.data,
+          description: { ...previous.data.description, [language]: message.value } } }));
       } else if (field === 'author' || field === 'greeting') {
         site.setEntry(previous => ({ ...previous, data: { ...previous.data, [field]: { ...previous.data[field], [language]: message.value } } }));
       } else {

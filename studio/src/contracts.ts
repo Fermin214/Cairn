@@ -102,7 +102,7 @@ export interface Overview {
     artalkUrl?: string;
     artalkSite?: string;
     umamiUrl?: string;
-    umamiMode: Site['umami']['mode'];
+    umamiMode?: Site['umami']['mode'];
     r2Bucket?: string;
     r2DashboardUrl?: string;
   };

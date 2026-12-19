@@ -67,7 +67,8 @@
     }
   ],
   "umami": {
-    "mode": "disabled"
+    "enabled": false,
+    "mode": "cloud"
   },
   "articleCategories": [
     {

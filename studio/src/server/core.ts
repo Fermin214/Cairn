@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { collections, gameSchema, mediaReferenceFile, operationId, siteSchema, themeModes } from '@cairn/shared';
 import { localMediaPath } from '@cairn/shared/node';
 import { sessionSchema } from '@cairn/shared/operations';
-import { introDescription } from '@cairn/shared/text';
 import type { Entry, MediaImportResult, Overview, PublishProgress, WorkspaceEvent } from '../contracts.ts';
 import { canonicalJson, homeFields, setHomeField } from '../home-fields.ts';
 import { assertInsideRoot, hash, StudioError, withEditLock } from './fs-utils.ts';
@@ -154,7 +153,7 @@ export class CairnCore {
         author: merge(current.author, author),
         greeting: merge(current.greeting, greeting),
         ...(copy !== undefined && { copy: copy === null ? undefined : nextCopy }),
-        ...(description !== undefined && { description: merge(introDescription(current), description), signature: undefined }),
+        ...(description !== undefined && { description: merge(current.description, description) }),
       };
       return store.save('site', 'index', { data, baseRevision });
     });
@@ -170,8 +169,6 @@ export class CairnCore {
     const saved = await withEditLock(store.root, () => {
       store.checkRevision('site', 'index', baseRevision);
       const site = new ContentStore(store.root).site();
-      if (site.signature) site.description = introDescription(site);
-      delete site.signature;
       for (const { field, value } of changes) setHomeField(site, field, value);
       return store.save('site', 'index', { data: site });
     });
@@ -556,7 +553,7 @@ export class CairnCore {
       umami: siteSchema.shape.umami.optional() }).parse(body);
     const local = settingsSchema.parse(service === 'umami' ? { umamiToken: config.umamiToken }
       : { [service]: { ...z.record(z.string(), z.unknown()).parse(config[service] ?? {}), enabled: false } });
-    return testIntegration(service, local, umami ?? { mode: 'disabled' }, fetcher, options.makeR2);
+    return testIntegration(service, local, umami ?? { enabled: false, mode: 'cloud' }, fetcher, options.makeR2);
   }
 
   appearance() {
@@ -569,7 +566,7 @@ export class CairnCore {
     const saved = await withEditLock(store.root, () => {
       const current = appearance(store);
       const theme = { ...current.theme };
-      for (const key of ['colors', 'typography', 'density', 'customCss'] as const) {
+      for (const key of ['colors', 'density', 'customCss'] as const) {
         if (input[key] === null) delete theme[key];
         else if (input[key] !== undefined) Object.assign(theme, { [key]: input[key] });
       }

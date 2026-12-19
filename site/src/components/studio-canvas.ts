@@ -226,6 +226,10 @@ export function initStudioCanvas() {
         currentStyle.textContent = nextStyle.textContent;
         if (performance.now() - inlineSyncAt > 1200) appearance.textContent = '';
       }
+      if (performance.now() - inlineSyncAt > 1200) {
+        if (doc.documentElement.dataset.density === 'compact') root.dataset.density = 'compact';
+        else delete root.dataset.density;
+      }
       let domChanged = false;
       const patchHomeBlocks = (currentMain: HTMLElement, nextMain: HTMLElement) => {
         const curBlocks = currentMain.querySelector('.home-blocks');
@@ -314,6 +318,8 @@ export function initStudioCanvas() {
     if (data.type === 'cairn:appearance' && typeof data.css === 'string') {
       inlineSyncAt = performance.now();
       appearance.textContent = data.css;
+      if (data.density === 'compact') root.dataset.density = 'compact';
+      else delete root.dataset.density;
     } else if (data.type === 'cairn:show-empty') {
       root.classList.toggle('cairn-show-empty', data.showEmpty);
       refreshLinks();

@@ -3,7 +3,6 @@ import { Trash2 } from 'lucide-react';
 import type { Locale, NowItem, Site } from '@cairn/shared';
 import type { StudioToCanvasMessage } from '@cairn/shared/frame-messages';
 import { socialIcons, socialIconPaths } from '@cairn/shared/icons';
-import { introDescription } from '@cairn/shared/text';
 import type { Entry } from '../../contracts.ts';
 import { useEntries, useStudio } from '../context.ts';
 import { CoverFrame } from '../components/CoverFrame.tsx';
@@ -40,7 +39,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
   const [focalDraft, setFocalDraft] = useState<Partial<Record<'light' | 'dark', { x: number; y: number }>>>({});
   const descriptionId = useId();
   const descriptionInput = useRef<HTMLTextAreaElement>(null);
-  const descriptions = introDescription(data);
+  const descriptions = data.description;
   const formatButtons = [
     ['B', '加粗', '**', '**', '文字'],
     ['S', '删除线', '~~', '~~', '文字'],
@@ -48,7 +47,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
   ] as const;
   const updateDescription = (text: string) => {
     setShowEmptyCard(true);
-    update({ description: { ...descriptions, [locale]: text }, signature: undefined });
+    update({ description: { ...descriptions, [locale]: text } });
     postToCanvas({ type: 'cairn:sync-copy', values: { description: text } });
   };
 

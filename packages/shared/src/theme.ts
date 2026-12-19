@@ -10,7 +10,7 @@ const oklch = converter('oklch');
 const color = z.string().refine(value => !!parse(value), '请输入有效的 CSS 颜色');
 const colorPatch = z.partialRecord(z.enum(themeKeys), color);
 export const themeSchema = z.object({ version: z.literal(1), colors: z.object({ light: colorPatch.optional(), dark: colorPatch.optional() }).optional(),
-  typography: z.enum(['paper', 'sans']).optional(), density: z.enum(['comfortable', 'compact']).optional(), customCss: z.boolean().optional() });
+  density: z.enum(['comfortable', 'compact']).optional(), customCss: z.boolean().optional() });
 export type Theme = z.infer<typeof themeSchema>;
 
 export const defaultColors: Record<ColorMode, ThemeColors> = {
@@ -56,14 +56,14 @@ export function validateTheme(input: unknown) {
       return ratio < minimum ? [{ mode, use, foreground, background, backgrounds: [surfaceLabel], ratio, minimum, suggestion: defaultColors[mode][use as keyof ThemeColors] ?? defaultColors[mode].accent }] : [];
     };
     const merged = (key: 'ink' | 'ink-secondary' | 'ink-muted' | 'ink-faint' | 'accent') => {
-      const failures = [...pair(key, c[key], bg, '背景'), ...pair(key, c[key], surface, '卡片底色')];
+      const failures = [...pair(key, c[key], bg, '背景'), ...pair(key, c[key], surface, '辅助底色')];
       if (failures.length <= 1) return failures;
       const worst = failures[0].ratio <= failures[1].ratio ? failures[0] : failures[1];
       return [{ ...worst, backgrounds: failures.flatMap(item => item.backgrounds) }];
     };
     return [
       ...(['ink', 'ink-secondary', 'ink-muted', 'ink-faint', 'accent'] as const).flatMap(merged),
-      ...pair('按钮文字', bg, accent, '强调色'), ...pair('焦点边线', c.accent, surface, '卡片底色', 3),
+      ...pair('按钮文字', bg, accent, '强调色'), ...pair('焦点边线', c.accent, surface, '辅助底色', 3),
     ];
   });
   return { colors, issues };
@@ -133,11 +133,7 @@ export function themeCss(theme: Theme, options?: { strict?: boolean }) {
     const surfaceText = issue.backgrounds?.length ? `（在${issue.backgrounds.join('、')}上）` : '';
     return `${issue.mode === 'light' ? '浅色' : '深色'} ${issue.use}${surfaceText} 的对比度为 ${issue.ratio.toFixed(3)}∶1，至少需要 ${issue.minimum}∶1，建议 ${issue.suggestion}`;
   }).join('\n'));
-  return themeModes.map(mode => `[data-theme="${mode}"]{${Object.entries(colors[mode]).map(([key, value]) => `--${key}:${value}`).join(';')}}`).join('\n')
-    + (theme.typography === 'sans' ? ':root{--font-content:var(--font-sans);--hero-weight:370;--hero-tracking:-0.02em;--text-article-title:28px;--article-title-weight:540;--prose-heading-weight:580;--article-title-tracking:-0.015em;--text-reading:16.5px;--reading-weight:400;--reading-line-height:1.88}@media(max-width:640px){:root{--text-article-title:23px;--article-title-weight:560;--text-reading:16px}}' : '')
-    + (theme.density === 'compact'
-      ? '.home-hero:not(.home-name-card){--home-hero-density:.75}.home-shelf-section{margin-top:40px}@media (max-width:860px){.home-shelf-section{margin-top:32px}}'
-      : '');
+  return themeModes.map(mode => `[data-theme="${mode}"]{${Object.entries(colors[mode]).map(([key, value]) => `--${key}:${value}`).join(';')}}`).join('\n');
 }
 
 export function safeThemeCss(css: string) {

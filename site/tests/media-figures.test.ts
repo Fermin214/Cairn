@@ -1,7 +1,7 @@
 import type { Element, Root } from 'hast';
 import { expect, it } from 'vitest';
 import { mediaFigures } from '../src/lib/media-figures.ts';
-import { gameSchema, parseMediaAlt, mediaAlt, markdownReferences, themeCss } from '@cairn/shared';
+import { gameSchema, parseMediaAlt, mediaAlt, markdownReferences } from '@cairn/shared';
 import { replaceReference } from '../../studio/src/server/migration.ts';
 
 const transform = mediaFigures({ assetPaths: new Map(),
@@ -113,22 +113,12 @@ it('renders standalone game links and leaves missing, external and inline links 
     element('p', link('games#game-pine')), missing, external, inline] };
   mediaFigures({ assetPaths: new Map(), games: [game], media: [{ id: 'alley', kind: 'image', file: 'alley.jpg', width: 800, height: 600 }] })(tree);
   expect(tree.children[0]).toMatchObject({ tagName: 'a', properties: { className: ['game-embed-card'], href: '/games/#game-pine' },
-    children: [{ children: [{ tagName: 'img', properties: { src: '/assets/alley.jpg' } }] }, { children: [{ children: [{ value: '松林' }] }, { children: [{ value: '2026' }, { value: ' · 林间漫步' }] }] }] });
+    children: [{ children: [{ tagName: 'img', properties: { src: '/assets/alley.jpg' } }] }, { children: [{ children: [{ value: '松林' }] }, { children: [{ value: '林间漫步' }] }] }] });
   expect(tree.children[1]).toMatchObject({ properties: { href: '/en/games/#game-pine' } });
   expect(tree.children[2]).toMatchObject({ properties: { href: '/games/#game-pine' } });
   expect(tree.children.slice(3)).toEqual([missing, external, inline]);
 });
 
-it('emits independent sans typography parameters while preserving the serif family', () => {
-  const css = themeCss({ version: 1, typography: 'sans' });
-  expect(css).toContain('--font-content:var(--font-sans)');
-  expect(css).toContain('--hero-weight:370');
-  expect(css).toContain('--text-article-title:28px');
-  expect(css).toContain('--article-title-weight:560');
-  expect(css).toContain('--text-reading:16.5px');
-  expect(css).not.toContain('--font-serif:');
-  expect(themeCss({ version: 1, typography: 'paper' })).not.toContain('--font-content:');
-});
 
 it('keeps EXIF without generating a caption from the asset filename', () => {
   const img = image();

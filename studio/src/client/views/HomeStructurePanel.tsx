@@ -24,10 +24,10 @@ export function HomeStructurePanel({ hidden, data, update, setSiteEntry, isHomeP
   postToCanvas(message: StudioToCanvasMessage): void;
 }) {
   const [stopping, setStopping] = useState<Section>();
-  const updateSection = (key: Section, change: NonNullable<Site['sections']>[Section]) =>
+  const updateSection = (key: Section, change: Partial<NonNullable<NonNullable<Site['sections']>[Section]>>) =>
     setSiteEntry(previous => ({
       ...previous,
-      data: { ...previous.data, sections: { ...previous.data.sections, [key]: { ...previous.data.sections?.[key], ...change } } },
+      data: { ...previous.data, sections: { ...previous.data.sections, [key]: { enabled: true, ...previous.data.sections?.[key], ...change } } },
     }));
 
   const moveBlock = (index: number, delta: -1 | 1) => {
@@ -81,19 +81,19 @@ export function HomeStructurePanel({ hidden, data, update, setSiteEntry, isHomeP
         {Object.values(SECTIONS).map(({ key, defaultLabels: { zh, en }, movable }) => {
           const section = data.sections?.[key];
           const vis = sectionVisibility(data, key);
-          const pos = vis.public ? vis.navPosition : 'disabled';
+          const pos = vis.enabled ? vis.navPosition : 'disabled';
           return <div key={key} className="structure-nav-item">
             <div className="split">
               <TextField label={`${zh}栏目名`} hideLabel placeholder={locale === 'en' ? en : zh}
                 value={section?.label?.[locale] ?? ''}
                 onChange={val => updateSection(key, { label: { ...section?.label, [locale]: val } })} />
-              {!movable && <Check label="启用" value={vis.public}
-                onChange={enabled => enabled ? updateSection(key, { nav: true, public: true }) : setStopping(key)} />}
+              {!movable && <Check label="启用" value={vis.enabled}
+                onChange={enabled => enabled ? updateSection(key, { enabled: true }) : setStopping(key)} />}
             </div>
             {movable && <div className="segmented nav-pos-group" role="group" aria-label={`${zh}导航位置`}>
-              <button type="button" aria-pressed={pos === 'header'} onClick={() => updateSection(key, { nav: true, public: true, navPosition: 'header' })}>顶栏</button>
-              <button type="button" aria-pressed={pos === 'footer'} onClick={() => updateSection(key, { nav: true, public: true, navPosition: 'footer' })}>页脚</button>
-              <button type="button" aria-pressed={pos === 'disabled'} onClick={() => { if (vis.public) setStopping(key); }}>停用</button>
+              <button type="button" aria-pressed={pos === 'header'} onClick={() => updateSection(key, { enabled: true, navPosition: 'header' })}>顶栏</button>
+              <button type="button" aria-pressed={pos === 'footer'} onClick={() => updateSection(key, { enabled: true, navPosition: 'footer' })}>页脚</button>
+              <button type="button" aria-pressed={pos === 'disabled'} onClick={() => { if (vis.enabled) setStopping(key); }}>停用</button>
             </div>}
           </div>;
         })}
@@ -103,7 +103,7 @@ export function HomeStructurePanel({ hidden, data, update, setSiteEntry, isHomeP
       <p>发布后，栏目与详情的原网址将无法访问。稿件仍保存在本机。</p>
       <div className="actions modal-actions">
         <Button autoFocus onClick={() => setStopping(undefined)}>取消</Button>
-        <Button primary onClick={() => { updateSection(stopping, { nav: false, public: false }); setStopping(undefined); }}>停用</Button>
+        <Button primary onClick={() => { updateSection(stopping, { enabled: false }); setStopping(undefined); }}>停用</Button>
       </div>
     </Modal>}
   </section>;

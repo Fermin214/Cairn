@@ -209,7 +209,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
     list: ['列出指定类别（articles、games、gallery、notes、media）。', { kind: 'articles' }],
     get: ['读取工作稿，单页可省略 id。外观用 kind: appearance。', { kind: 'articles', id: 'hello-world' }],
     read: ['读取选区对应的字段。首页介绍 description 支持加粗、删除线和链接。', { target: { kind: 'site', field: 'description', locale: 'zh' } }],
-    save: ['直接保存工作稿。data 是完整结构化内容，body 可传 zh/en Markdown；动态 text 支持 Markdown，images 最多 9 张图片或 1 段视频，createdAt 为 ISO 时间戳，纯媒体动态可用 text: {}。外观用 kind: appearance 和 colors、typography、density、customCss 或 css。', { kind: 'notes', id: 'first-note', data: { id: 'first-note', text: { zh: '一条动态' }, date: '2026-12-14', status: 'draft' } }],
+    save: ['直接保存工作稿。data 是完整结构化内容，body 可传 zh/en Markdown；动态 text 支持 Markdown，images 最多 9 张图片或 1 段视频，createdAt 为 ISO 时间戳，纯媒体动态可用 text: {}。外观用 kind: appearance 和 colors、density、customCss 或 css。', { kind: 'notes', id: 'first-note', data: { id: 'first-note', text: { zh: '一条动态' }, date: '2026-12-14', status: 'draft' } }],
     rename: ['修改文章或影集的 slug，同时保留旧网址跳转。', { kind: 'articles', id: 'old-slug', slug: 'new-slug' }],
     delete: ['删除内容或从本机移除媒体。', { kind: 'notes', id: 'first-note' }],
     reorder: ['按 ID 列表排序。游戏限同日或同年未填游玩日期的组。', { kind: 'games', ids: ['first-game', 'second-game'] }],

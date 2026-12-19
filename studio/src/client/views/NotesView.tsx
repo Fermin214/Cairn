@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, ImagePlus, Images, Trash2, X } from 'lucide-react';
-import { markdownPlainText, noteMedia, videoFilePath } from '@cairn/shared';
-import type { Frame, Media, Note, Theme } from '@cairn/shared';
+import { markdownPlainText, videoFilePath } from '@cairn/shared';
+import type { Frame, Media, Note } from '@cairn/shared';
 import type { Entry, MediaListEntry } from '../../contracts.ts';
 import { api, entryPath, importMedia, mediaImportMessage } from '../api.ts';
-import { useData, useDataState, useEntries, useEntrySelection, useNavigationGuard, useStudio } from '../context.ts';
+import { useDataState, useEntries, useEntrySelection, useNavigationGuard, useStudio } from '../context.ts';
 import { DateField } from '../components/DateField.tsx';
 import { DraftCheck, Publication, RowDraft } from '../components/EntryControls.tsx';
 import { mediaFiles, MediaPickerModal, MediaThumb } from '../components/MediaPickerModal.tsx';
@@ -16,7 +16,7 @@ import { useWritingUploads } from '../components/useWritingUploads.ts';
 
 function newNote(): Entry<'notes'> {
   const key = newKey('note');
-  return { kind: 'notes', key, saved: false, data: { id: key, date: today(), createdAt: new Date().toISOString(), text: {}, status: 'published' } };
+  return { kind: 'notes', key, saved: false, data: { id: key, date: today(), createdAt: new Date().toISOString(), text: {}, images: [], status: 'published' } };
 }
 
 function QuickNote({ media, draftKey }: { media: Entry<'media'>[]; draftKey: string }) {
@@ -24,8 +24,8 @@ function QuickNote({ media, draftKey }: { media: Entry<'media'>[]; draftKey: str
     const empty = newNote();
     try {
       const draft = JSON.parse(localStorage.getItem(draftKey) ?? 'null') as Note | null;
-      if (draft) return { ...empty, key: draft.id, data: { ...draft, image: undefined,
-        images: noteMedia(draft).filter(frame => media.some(item => item.data.id === frame.mediaId)) } };
+      if (draft) return { ...empty, key: draft.id, data: { ...draft,
+        images: (draft.images ?? []).filter(frame => media.some(item => item.data.id === frame.mediaId)) } };
     } catch {}
     return empty;
   });
@@ -40,13 +40,12 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
   }, [quick]);
   const prepare = (entry: Entry<'notes'>) => {
     const text = optionalText(entry.data.text);
-    const images = noteMedia(entry.data).map(frame => ({ ...frame, title: optionalText(frame.title) ?? {} }));
-    return { ...entry, data: { ...entry.data, text: text ?? {}, image: undefined, images } };
+    const images = entry.data.images.map(frame => ({ ...frame, title: optionalText(frame.title) ?? {} }));
+    return { ...entry, data: { ...entry.data, text: text ?? {}, images } };
   };
   const pending = useAutosave({ initial, prepare, enabled: !quick });
   const { entry, setEntry } = pending;
   const [media, setMedia] = useDataState<MediaListEntry[]>('/entities/media');
-  const appearance = useData<{ theme: Theme }>('/appearance');
   const { notify, bilingual, refresh, switchHint, clearSwitchHint } = useStudio();
   const [locale, language] = useLanguageChoice(bilingual, quick ? undefined : switchHint?.locale);
   useEffect(() => { if (!quick && switchHint) clearSwitchHint(); }, [quick, switchHint, clearSwitchHint]);
@@ -59,7 +58,7 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
   const action = useEntryAction();
   const saving = useRef<Promise<boolean>>(undefined);
   const { data } = entry;
-  const frames = noteMedia(data);
+  const frames = data.images;
   const first = media?.find(item => item.data.id === frames[0]?.mediaId)?.data;
   const hasVideo = first?.kind === 'video';
   const dirty = !!optionalText(data.text) || !!frames.length || data.date !== today() || data.status === 'draft';
@@ -88,7 +87,7 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
     try { await saving.current; } finally { saving.current = undefined; }
   };
   useNavigationGuard(flush);
-  const setFrames = (images: Frame[]) => update({ image: undefined, images });
+  const setFrames = (images: Frame[]) => update({ images });
   function accepted<T>(items: T[], isVideo: (item: T) => boolean) {
     const video = frames.length ? hasVideo : items.length > 0 && isVideo(items[0]);
     const compatible = items.filter(item => isVideo(item) === video);
@@ -105,7 +104,7 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
         .map(data => ({ kind: 'media' as const, key: data.id, saved: true, data, updatedAt: Date.now() }))]);
     }
     const images = chosen.map(item => ({ mediaId: item.id, title: {} }));
-    update(note => ({ image: undefined, images: hasVideo ? images : [...noteMedia(note), ...images] }));
+    update(note => ({ images: hasVideo ? images : [...note.images, ...images] }));
     if (!frames.length) setCaption(0);
   }
   const isVideoFile = (file: File) => file.type.startsWith('video/') || videoFilePath(file.name);
@@ -133,7 +132,7 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
     setFrames(images);
     setCaption(to);
   }
-  return <section ref={composer} className={`quick-composer${quick ? '' : ' composer-inline'}`} data-typography={appearance?.theme.typography}
+  return <section ref={composer} className={`quick-composer${quick ? '' : ' composer-inline'}`}
     onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={event => {
       if (!event.dataTransfer.files.length) return;
       event.preventDefault();
@@ -272,7 +271,7 @@ export function NotesView() {
       {moerise && syncStatus === 'failed' && <span>Moerise 同步失败 <Button className="text-button" onClick={() => setRetrySync(value => value + 1)}>重试</Button></span>}
     </div>}
     <ul className="rows content-rows">{shown?.map(item => {
-      const frames = noteMedia(item.data);
+      const frames = item.data.images;
       const first = media?.find(entry => entry.data.id === frames[0]?.mediaId)?.data;
       const video = first?.kind === 'video';
       const summary = markdownPlainText(showText(item.data.text)) || (video ? '视频动态' : frames.length ? `${frames.length} 张图片` : '');

@@ -91,7 +91,7 @@ export function overview(store: ContentStore, id: string, example: boolean, ffmp
       bilingual: true, counts: { articles: 0, gallery: 0, games: 0, notes: 0, media: 0 },
       words: 0, missingEnglish: 0, months: [], issues: [], pending: [], recent: [],
       mediaSummary: { total: 0, r2Published: 0, r2Pending: 0, local: 0 },
-      services: { umamiMode: 'disabled' },
+      services: {},
       ffmpeg, r2: false, moerise: false, translation: false,
     };
   }
@@ -150,7 +150,6 @@ export function overview(store: ContentStore, id: string, example: boolean, ffmp
     const profileReady = !!(
       site && (
         hasLocalizedText(site.greeting)
-        || hasLocalizedText(site.signature)
         || hasLocalizedText(site.description)
         || hasLocalizedText(site.author)
         || !!site.email?.trim()
@@ -176,9 +175,9 @@ export function overview(store: ContentStore, id: string, example: boolean, ffmp
     const services: Overview['services'] = {
       artalkUrl: artalk ? config.dashboards?.artalk ?? artalk : undefined,
       artalkSite: artalk ? site?.artalk?.site ?? site?.name : undefined,
-      umamiMode: umami?.mode ?? 'disabled',
+      umamiMode: umami?.mode,
       umamiUrl: umami ? config.dashboards?.umami ??
-        (umami.mode === 'cloud' ? 'https://cloud.umami.is/' : new URL(umami.scriptUrl).origin) : undefined,
+        (umami.mode === 'cloud' ? 'https://cloud.umami.is/' : new URL(umami.scriptUrl!).origin) : undefined,
       r2Bucket: r2?.bucket,
       r2DashboardUrl: r2 ? config.dashboards?.r2 ??
         `https://dash.cloudflare.com/${encodeURIComponent(r2.accountId)}/r2/default/buckets/${encodeURIComponent(r2.bucket)}` : undefined,

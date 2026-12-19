@@ -1,5 +1,5 @@
 ---
-import { localize, noteMedia } from '@cairn/shared';
+import { localize } from '@cairn/shared';
 import { editable } from '../lib/editable.ts';
 import type { Locale } from '@cairn/shared';
 import Lightbox from '../components/Lightbox.astro';
@@ -12,7 +12,7 @@ const { content } = currentRequest();
 const { locale } = Astro.props as { locale: Locale };
 const notes = await Promise.all(content.notes.map(async note => {
   const { code: html, trailingMedia } = await renderNoteMarkdown(localize(note.text, locale), locale);
-  return { note, frames: noteMedia(note).map(frame => frameFor(frame, locale)).filter(frame => frame !== undefined), html, trailingMedia };
+  return { note, frames: note.images.map(frame => frameFor(frame, locale)).filter(frame => frame !== undefined), html, trailingMedia };
 }));
 ---
 <noscript><style is:inline>note-text:not([data-ready]) .note-markdown { max-height: none; overflow: visible; }</style></noscript>

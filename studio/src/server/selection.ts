@@ -1,7 +1,6 @@
 import { HOME_COPY_FIELDS } from '@cairn/shared';
 import { targetLabel, targetSchema } from '@cairn/shared/operations';
 import { parsePublicRoute } from '@cairn/shared/routes';
-import { introDescription } from '@cairn/shared/text';
 import { appearance } from './appearance.ts';
 import { StudioError } from './fs-utils.ts';
 import type { ContentStore } from './store.ts';
@@ -22,7 +21,7 @@ export function readTarget(store: ContentStore, input: unknown) {
     const copy = HOME_COPY_FIELDS.find(field => field === target.field);
     const { field } = target;
     if (copy) value = currentText(site.copy?.[copy]);
-    else if (field === 'description') value = currentText(introDescription(site));
+    else if (field === 'description') value = currentText(site.description);
     else if (field === 'author' || field === 'greeting') value = currentText(site[field]);
     else if (field === 'social') value = { links: site.social, email: site.email };
     else if (field === 'copyright' || field === 'hero' || field === 'footer' || field === 'sections') value = site[field] ?? {};

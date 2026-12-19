@@ -18,7 +18,7 @@ export function notesGames(browser: Browser) {
     await atomicWriteFile(join(aboutPath, 'index.en.md'), `${englishHeader}${aboutEnglish}\n\n| | |\n| --- | --- |\n| Legacy | row |\n`);
     const pendingNote = join(directory, 'notes/2026-12-08.json');
     const note = JSON.parse(await readFile(pendingNote, 'utf8'));
-    await atomicWriteFile(pendingNote, JSON.stringify({ ...note, status: 'draft', image: { mediaId: 'note-photo', title: {} } }));
+    await atomicWriteFile(pendingNote, JSON.stringify({ ...note, status: 'draft', images: [{ mediaId: 'note-photo', title: {} }] }));
     for (const id of ['note-photo', 'unused-photo']) {
       await atomicWriteFile(join(directory, 'assets', `${id}.jpg`), picture);
       await atomicWriteFile(join(directory, 'media', `${id}.json`), JSON.stringify({ id, file: `${id}.jpg`, kind: 'image', width: 1200, height: 1200 }));

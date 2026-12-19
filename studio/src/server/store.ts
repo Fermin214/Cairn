@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { z } from 'zod';
-import { albumSchema, articleSchema, bundleFiles, ContentValidationError, gameSchema, locales, localize, mediaReferences, mediaSchema, noteMedia, noteSchema, nowSchema, parseBundle, parseContent, parseMarkdown, siteSchema, splitMarkdown, writeBundleFile } from '@cairn/shared';
+import { albumSchema, articleSchema, bundleFiles, ContentValidationError, gameSchema, locales, localize, mediaReferences, mediaSchema, noteSchema, nowSchema, parseBundle, parseContent, parseMarkdown, siteSchema, splitMarkdown, writeBundleFile } from '@cairn/shared';
 import { loadContent } from '@cairn/shared/node';
 import type { Game, Note, Site } from '@cairn/shared';
 import { collections, isWritingCollection, isWritingPage, writingPages } from '@cairn/shared';
@@ -180,12 +180,10 @@ export class ContentStore {
     }
     if (kind === 'notes') {
       const note = data as Note;
-      const frames = note.images ?? noteMedia(note);
+      const frames = note.images;
       if (frames.length > 9 || frames.length > 1 && frames.some(frame => this.get('media', frame.mediaId)?.data.kind === 'video')) {
         throw new StudioError(400, '动态仅支持 1–9 张图片，或 1 段视频');
       }
-      if (note.image || note.images) note.images = frames;
-      delete note.image;
     }
     if (kind === 'games' && (data as Game).goty) {
       const game = data as Game;
@@ -375,7 +373,7 @@ export class ContentStore {
         const markdown = /\.md$/i.test(file.name);
         const data = markdown ? null : readJson(path);
         const note = dir === 'notes' && !markdown ? noteSchema.parse(data) : undefined;
-        const { ids } = mediaReferences(note ? noteMedia(note) : data,
+        const { ids } = mediaReferences(note ? note.images : data,
           markdown ? [readText(path)!] : note ? Object.values(note.text).map(parseMarkdown) : [], dir, byId, byFile, process.platform === 'win32');
         if (ids.size) sources.set(relative(this.root, path).split(sep).join('/'), ids);
       }

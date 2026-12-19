@@ -76,10 +76,10 @@ export function settingsPublish(browser: Browser) {
     const notes = page.locator('.structure-nav-item').filter({ has: field(page, '动态栏目名') });
     await field(notes, '启用').click();
     const stopNotes = page.getByRole('dialog', { name: '停用动态' });
-    const notesDisabled = saveHome('sections.notes.public', false);
+    const notesDisabled = saveHome('sections.notes.enabled', false);
     await button(stopNotes, '停用').click();
     await notesDisabled;
-    assert.deepEqual(store.site().sections?.notes, { nav: false, public: false });
+    assert.deepEqual(store.site().sections?.notes, { enabled: false });
     await button(page, '手机').click();
     await chineseHeader.getByRole('link', { name: '动态', exact: true }).waitFor({ state: 'detached' });
     const { links, origin, centers } = await chineseHeader.evaluate(async header => {
@@ -203,7 +203,7 @@ export function settingsPublish(browser: Browser) {
     assert.equal(await nav.getByRole('link', { name: '动态' }).getAttribute('data-disabled'), 'true');
     assert.equal(store.site().sections?.writing?.label?.en, 'Field Journal');
     await button(page, '结构').click();
-    const notesRestored = saveHome('sections.notes.public', true);
+    const notesRestored = saveHome('sections.notes.enabled', true);
     await field(notes, '启用').click();
     await notesRestored;
     assert.equal((await page.request.get(notesUrl)).status(), 200);
@@ -261,11 +261,11 @@ export function settingsPublish(browser: Browser) {
       await button(stop, '取消').click();
       assert.equal(loadContent(directory).sections[key], true);
       await button(group, '停用').click();
-      const stopped = saveHome(`sections.${key}.public`, false);
+      const stopped = saveHome(`sections.${key}.enabled`, false);
       await button(stop, '停用').click();
       await stopped;
       assert.equal((await page.request.get(new URL(`/${key}/`, origin).href)).status(), 404);
-      const restored = saveHome(`sections.${key}.public`, true);
+      const restored = saveHome(`sections.${key}.enabled`, true);
       await button(group, '页脚').click();
       await restored;
       assert.equal((await page.request.get(new URL(`/${key}/`, origin).href)).status(), 200);

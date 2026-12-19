@@ -100,7 +100,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
   const artalk = data.artalk ?? {};
   const artalkOn = artalk.enabled ?? !!artalk.server;
   const umami = data.umami;
-  const umamiMode = umami.mode === 'disabled' ? umami.lastMode ?? 'cloud' : umami.mode;
+  const umamiMode = umami.mode;
   const umamiDraft = { websiteId: umami.websiteId ?? '', scriptUrl: umami.scriptUrl ?? '' };
   const serviceDirty = (service: Service) =>
     canonicalJson(servicePatch(service, data, config)) !== canonicalJson(servicePatch(service, base.site.data, base.local));
@@ -118,15 +118,15 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
   const setDashboard = (service: DashboardService, url: string) =>
     editService(service, undefined, { dashboards: { ...dashboards, [service]: url.trim() ? url : undefined } });
   const updateUmami = (enabled: boolean, mode = umamiMode, values = umamiDraft) =>
-    editService('umami', { umami: enabled ? { mode, ...values } : { mode: 'disabled', lastMode: mode, ...values } });
+    editService('umami', { umami: { enabled, mode, ...values } });
 
   function toggleService(service: Service, enabled: boolean) {
     const site = service === 'artalk' ? { artalk: { ...artalk, enabled } } : service === 'umami'
-      ? { umami: enabled ? { mode: umamiMode, ...umamiDraft } : { mode: 'disabled' as const, lastMode: umamiMode, ...umamiDraft } } : undefined;
+      ? { umami: { enabled, mode: umamiMode, ...umamiDraft } } : undefined;
     const local = service === 'r2' ? { r2: { ...r2, enabled } } : service === 'moerise'
       ? { moerise: { ...moerise, enabled } } : service === 'translation' ? { translation: { ...translation, enabled } } : undefined;
     const ready = service === 'artalk' ? siteSchema.shape.artalk.safeParse({ ...artalk, enabled: true }).success
-      : service === 'umami' ? siteSchema.shape.umami.safeParse({ mode: umamiMode, ...umamiDraft }).success
+      : service === 'umami' ? siteSchema.shape.umami.safeParse({ enabled: true, mode: umamiMode, ...umamiDraft }).success
       : settingsSchema.safeParse({ [service]: { ...{ r2, moerise, translation }[service], enabled: true } }).success;
     const autoApply = ready && !serviceDirty(service);
     editService(service, site, local);
@@ -218,7 +218,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
     let message: Message;
     try {
       const result = await api<{ message: string }>('/integrations/test', 'POST', {
-        service, config: input, umami: service === 'umami' ? { mode: 'disabled', lastMode: umamiMode, ...umamiDraft } : undefined,
+        service, config: input, umami: service === 'umami' ? { enabled: false, mode: umamiMode, ...umamiDraft } : undefined,
       });
       message = { text: result.message };
     } catch (error) { message = { text: (error as Error).message, error: true }; }

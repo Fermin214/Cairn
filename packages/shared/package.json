@@ -13,6 +13,7 @@
     "./sections": "./src/sections.ts",
     "./text": "./src/text.ts",
     "./theme": "./src/theme.ts",
+    "./styles/tokens.css": "./src/styles/tokens.css",
     "./schemas": "./src/schemas.ts",
     "./preferences": "./src/preferences.ts"
   },
