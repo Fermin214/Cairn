@@ -38,6 +38,13 @@ it('sorts and removes individual consecutive images while keeping mixed paragrap
   expect(reorderMarkdownBlocks(body, [0, 2, 3, 4])).toBe(join(morning, clip, '## 到家', mixed));
 });
 
+it('preserves a remaining photo’s trailing space when removing it from a group', () => {
+  const photo = `${bridge} `;
+  const heading = '## 到家';
+  const body = join(`${morning}\n${photo}`, heading);
+  expect(reorderMarkdownBlocks(body, [1, 2])).toBe(join(photo, heading));
+});
+
 it.each([
   [join('1. 第一组', morning, '1. 第二组'), [0, 2]],
   [join('    第一段', morning, '    第二段'), [0, 2]],

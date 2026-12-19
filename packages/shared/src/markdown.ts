@@ -193,15 +193,16 @@ function markdownBlockSlices(markdown: string) {
     const { start, end } = position;
     const lineStart = start.offset! - start.column + 1;
     const from = /^[ \t]*$/.test(markdown.slice(lineStart, start.offset)) ? lineStart : start.offset!;
-    const to = end.offset!;
+    const endOffset = end.offset!;
+    const trailing = item && /^[ \t]*(?=\r|\n|$)/.exec(markdown.slice(endOffset))?.[0];
+    const to = endOffset + (trailing?.length ?? 0);
     return { node, from, to, source: markdown.slice(from, to), item };
   }
   return tree.children.flatMap(node => {
     if (node.type !== 'paragraph') return [slice(node)];
     const children = node.children.filter(child => child.type !== 'text' || child.value.trim());
     const items = children.map(media);
-    if (items.length === 1 && items[0]) return [slice(node, node.position, items[0])];
-    if (items.length > 1 && items.every(item => item?.image && item.file)) {
+    if ((items.length === 1 && items[0]) || (items.length > 1 && items.every(item => item?.image && item.file))) {
       return children.map((child, index) => slice(node, child.position, items[index]));
     }
     return [slice(node)];
