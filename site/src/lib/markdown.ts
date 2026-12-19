@@ -2,12 +2,15 @@ import { createHash } from 'node:crypto';
 import { isGameEmbedParagraph, markdownDefinitions, markdownGameReferences, mediaReferences, parseMarkdown } from '@cairn/shared/markdown';
 import { resolveMedia } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
+import type { Element, ElementData, Root as HtmlRoot } from 'hast';
 import type { Root, PhrasingContent } from 'mdast';
+import type { BundledLanguage } from 'shiki';
 import { visit } from 'unist-util-visit';
-import { codeTheme } from './code-theme.ts';
+import { codeThemes } from './code-theme.ts';
 import { mediaUrl } from './content.ts';
 import { mediaFigures } from './media-figures.ts';
 import { collectGameNote, currentRequest } from './request.ts';
+import { translated } from './i18n.ts';
 
 const trailingMediaMarker = '<!--cairn:trailing-media-->';
 
@@ -43,14 +46,51 @@ function noteFormatting() {
   };
 }
 
+let highlighter: Promise<import('shiki').Highlighter> | undefined;
+
+function codeBlocks() {
+  return async (tree: HtmlRoot) => {
+    const blocks: { pre: Element; code: Element; language?: string; text: string }[] = [];
+    visit(tree, 'element', pre => {
+      const code = pre.children[0];
+      if (pre.tagName !== 'pre' || code?.type !== 'element' || code.tagName !== 'code'
+        || !code.children.every(child => child.type === 'text')) return;
+      const language = (Array.isArray(code.properties.className) ? code.properties.className : [])
+        .find((value): value is string => typeof value === 'string' && value.startsWith('language-'))?.slice(9);
+      blocks.push({ pre, code, language, text: code.children.map(child => child.value).join('') });
+    });
+    const locale = currentRequest().page?.locale ?? 'zh';
+    for (const { pre, code, language, text } of blocks) {
+      const meta = (code.data as (ElementData & { meta?: string }) | undefined)?.meta;
+      const title = typeof meta === 'string' ? /(?:^|\s)title="([^"]+)"/.exec(meta)?.[1] : undefined;
+      let body: Element = { type: 'element', tagName: 'pre', properties: {}, children: [code] };
+      if (language) {
+        const { bundledLanguages, createHighlighter } = await import('shiki');
+        if (Object.hasOwn(bundledLanguages, language)) {
+          const instance = await (highlighter ??= createHighlighter({ themes: Object.values(codeThemes), langs: [] }));
+          const lang = language as BundledLanguage;
+          await instance.loadLanguage(lang);
+          body = instance.codeToHast(text, { lang, themes: codeThemes, defaultColor: false }).children[0] as Element;
+        }
+      }
+      const button: Element = { type: 'element', tagName: 'button', properties: {
+        type: 'button', className: ['code-copy-btn'], dataCopied: translated(locale, '已复制', 'Copied'),
+      }, children: [{ type: 'text', value: translated(locale, '复制', 'Copy') }] };
+      pre.tagName = 'figure';
+      pre.properties = { className: ['code-block'] };
+      pre.children = [title ? { type: 'element', tagName: 'figcaption', properties: {}, children: [
+        { type: 'element', tagName: 'span', properties: {}, children: [{ type: 'text', value: title }] }, button,
+      ] } : button, body];
+    }
+  };
+}
+
 async function createRenderer(mode: 'article' | 'note') {
-  const [{ createMarkdownProcessor }, { default: rehypeExpressiveCode }] = await Promise.all([
-    import('@astrojs/markdown-remark'), import('rehype-expressive-code'),
-  ]);
+  const { createMarkdownProcessor } = await import('@astrojs/markdown-remark');
   return createMarkdownProcessor({
     syntaxHighlight: false, gfm: true, smartypants: true,
     remarkPlugins: mode === 'note' ? [gameEmbeds, noteFormatting] : [gameEmbeds],
-    rehypePlugins: [[rehypeExpressiveCode, codeTheme], function figures() {
+    rehypePlugins: [codeBlocks, function figures() {
       return tree => {
         const { content, allowDraftRoute, page } = currentRequest();
         if (mode === 'note') visit(tree, 'element', node => {

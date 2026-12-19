@@ -754,12 +754,22 @@ export function articles(browser: Browser) {
     const recoveryTitle = '关闭时尚未落盘的草稿';
     const articlePath = /\/api\/entities\/articles\/article-[^/?]+(?:\?.*)?$/;
     const context = closed.context();
-    await context.route(articlePath, route => route.request().method() === 'PUT' ? route.abort() : route.continue());
-    const pending = observe(closed.waitForRequest(request => request.method() === 'PUT' && articlePath.test(request.url())));
+    await closed.evaluate(({ source, flags }) => {
+      const articlePath = new RegExp(source, flags);
+      const fetchRequest = window.fetch;
+      window.fetch = (url, init) => {
+        if (init?.method === 'PUT' && articlePath.test(String(url))) {
+          localStorage.setItem(init.keepalive ? 'test:close-save' : 'test:open-save', String(init.body));
+          return Promise.reject(new TypeError('模拟保存连接中断'));
+        }
+        return fetchRequest(url, init);
+      };
+    }, { source: articlePath.source, flags: articlePath.flags });
     const closingTitle = field(closed, '文章标题');
     await closingTitle.fill(recoveryTitle);
     await closingTitle.press('Control+s');
-    assert.equal((await pending).postDataJSON().data.title.zh, recoveryTitle);
+    await closed.locator('.save-state').getByRole('button', { name: '重试' }).waitFor();
+    assert.equal(await closed.evaluate(() => JSON.parse(localStorage.getItem('test:open-save')!).data.title.zh), recoveryTitle);
     const closeWarning = observe(closed.waitForEvent('dialog'));
     const closedPage = observe(closed.waitForEvent('close'));
     await closed.close({ runBeforeUnload: true });
@@ -767,10 +777,10 @@ export function articles(browser: Browser) {
     assert.equal(warning.type(), 'beforeunload');
     await warning.accept();
     await closedPage;
-    await context.unroute(articlePath);
     const reopened = await context.newPage();
     await view(reopened, 'articles');
     await button(reopened, '写新文章').waitFor();
+    assert.equal(await reopened.evaluate(() => JSON.parse(localStorage.getItem('test:close-save')!).data.title.zh), recoveryTitle);
     assert.deepEqual((await folders()).sort(), beforeClose);
     await button(reopened, '写新文章').click();
     const recovery = reopened.getByRole('dialog', { name: '发现尚未落盘的本机草稿' });

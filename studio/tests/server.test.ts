@@ -209,10 +209,29 @@ describe('本机 API 与内容文件', () => {
       const headers = { authorization: `Bearer ${original.token}` };
       expect(await callApi(original, 'GET', '/api/connection')).toMatchObject({ id: hash(directory) });
       expect((await app.inject({ method: 'PUT', url: '/api/preferences', headers, payload: { raw: '## 翻译\n- 保留 Cairn\n' } })).statusCode).toBe(200);
-      for (const [method, url] of [['GET', '/api/settings'], ['POST', '/api/publish'],
-        ['DELETE', '/api/media/remote'], ['POST', '/api/workspace/switch'], ['POST', '/local/cairn']] as const) {
-        expect((await app.inject({ method, url, headers })).statusCode).toBe(url.startsWith('/local/') ? 404 : 403);
+      for (const [method, url] of [
+        ['GET', '/api/events'], ['GET', '/api/overview'], ['GET', '/api/overview/pulse'],
+        ['GET', '/api/studio/windows'], ['DELETE', '/api/studio/window'], ['POST', '/api/shutdown'],
+        ['GET', '/api/trash'], ['POST', '/api/trash/fixture/restore'], ['DELETE', '/api/trash'],
+        ['GET', '/api/media/remote'], ['DELETE', '/api/media/remote'], ['GET', '/api/assets/pine.jpg'],
+        ['POST', '/api/translate'], ['GET', '/api/settings'], ['PUT', '/api/settings/obsidian'],
+        ['PATCH', '/api/settings/site'], ['PATCH', '/api/settings/service'], ['POST', '/api/integrations/test'],
+        ['POST', '/api/publish/confirm'], ['GET', '/api/publish/status'], ['GET', '/api/publish/log/fixture'], ['POST', '/api/publish'],
+        ['GET', '/api/cloudflare/accounts'], ['POST', '/api/cloudflare/login'], ['GET', '/api/cloudflare/login'], ['DELETE', '/api/cloudflare/login'],
+        ['POST', '/api/system/pick-directory'], ['POST', '/api/workspace/inspect'], ['POST', '/api/workspace/switch'],
+      ] as const) {
+        expect((await app.inject({ method, url, headers })).statusCode, `${method} ${url}`).toBe(403);
       }
+      saveSettings(directory, { umamiToken: 'local-only-fixture' });
+      for (const [method, url, payload] of [
+        ['POST', '/api/site/update', { changes: { local: { umamiToken: 'denied' } } }],
+        ['PATCH', '/api/home', { changes: [{ field: 'local', value: { umamiToken: 'denied' } }] }],
+      ] as const) expect((await app.inject({ method, url, headers, payload })).statusCode).toBe(400);
+      const site = await app.inject({ method: 'POST', url: '/api/site/update', headers, payload: { greeting: { zh: '纸上见' } } });
+      expect(site.statusCode).toBe(200);
+      expect(site.json().data).not.toHaveProperty('local');
+      expect(site.body).not.toContain('local-only-fixture');
+      expect(readSettings(directory).umamiToken).toBe('local-only-fixture');
       const switchTo = (from: string, to: string) => app.inject({ method: 'POST', url: '/api/workspace/switch',
         headers: workspaceHeaders(from), payload: { directory: to, site: { name: '另一站', url: '', bilingual: false } } });
       expect((await switchTo(directory, other)).statusCode).toBe(200);

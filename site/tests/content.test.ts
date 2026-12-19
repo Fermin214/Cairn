@@ -69,10 +69,11 @@ describe('public content', () => {
   it('renders Markdown headings, code and local images with the request content', async () => {
     const content = loadContent(demo);
     const result = await siteRequest.run({ content, siteUrl: content.site.url, previewMode: false, studioCanvas: false }, () =>
-      renderMarkdown('## 松间\n\n```js\nconst pine = true;\n```\n\n![石阶](../../assets/alley.jpg)', 'zh'));
+      renderMarkdown('## 松间\n\n```ts title="pine.ts"\nconst pine = true;\n```\n\n```unknown\n<script>&\n```\n\n![石阶](../../assets/alley.jpg)', 'zh'));
     expect(result.metadata.headings).toMatchObject([{ depth: 2, text: '松间' }]);
-    expect(result.code).toContain('expressive-code');
-    expect(result.code).toContain('copy');
+    expect(result.code).toContain('<figure class="code-block"><figcaption><span>pine.ts</span><button type="button" class="code-copy-btn"');
+    expect(result.code).toContain('--shiki-light:#2F5E4E;--shiki-dark:#7EB09B');
+    expect(result.code).toMatch(/<pre><code class="language-unknown">&#x3C;script>&#x26;\n<\/code><\/pre>/);
     expect(result.code).toContain('/assets/alley.jpg');
   });
 

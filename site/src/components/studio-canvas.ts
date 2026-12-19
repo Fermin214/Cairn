@@ -1,6 +1,6 @@
 import type { CanvasCopyField, CanvasToStudioMessage, StudioToCanvasMessage } from '@cairn/shared/frame-messages';
 import type { Locale } from '@cairn/shared';
-import { formatCopyrightYear, HOME_COPY_FIELDS, homeContentBlocks } from '@cairn/shared';
+import { formatCopyrightYear, HOME_COPY_FIELDS } from '@cairn/shared';
 import { parseIntroMarkdown } from '@cairn/shared/text';
 
 export function initStudioCanvas() {
@@ -63,16 +63,10 @@ export function initStudioCanvas() {
   };
   const inputs = new Map<string, HTMLTextAreaElement>();
   const fieldState = new Map<string, { setSynced(value: string): void }>();
-  let changedAt = 0;
-  let inlineSyncAt = 0;
-  let timer: ReturnType<typeof setTimeout>;
-  let stale = false;
-  let syncing = false;
+  let reloadPending = false;
   let navigating = false;
 
   const setupInlineFields = () => {
-    inputs.clear();
-    fieldState.clear();
     for (const field of document.querySelectorAll<HTMLElement>('[data-cairn-inline]')) {
       const key = field.dataset.cairnInline as CanvasCopyField;
       const raw = field.dataset.cairnRaw;
@@ -109,20 +103,17 @@ export function initStudioCanvas() {
       const edit = () => {
         if (composing || previous === input.value) return;
         previous = input.value;
-        changedAt = performance.now();
-        inlineSyncAt = changedAt;
         syncDisplay();
         send({ type: 'cairn:copy', locale, field: key, value: input.value });
       };
       input.addEventListener('focus', () => {
         if (intro) intro.hidden = true;
-        clearTimeout(timer);
         send({ type: 'cairn:focus-panel', locale, panel: isSectionHeading ? 'structure' : 'card', anchor: isSectionHeading ? 'home' : key });
       });
       input.addEventListener('compositionstart', () => { composing = true; });
       input.addEventListener('compositionend', () => { composing = false; edit(); });
       input.addEventListener('input', edit);
-      input.addEventListener('blur', () => { composing = false; edit(); syncDisplay(); align(); });
+      input.addEventListener('blur', () => { composing = false; edit(); syncDisplay(); if (reloadPending) reload(); });
       input.addEventListener('keydown', event => {
         if (event.isComposing) return;
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
@@ -146,7 +137,6 @@ export function initStudioCanvas() {
   };
 
   const setupPencils = () => {
-    for (const old of document.querySelectorAll('.cairn-canvas-pencil')) old.remove();
     const pencils = [
       ['.nav-group', 'structure', 'nav', translate('编辑导航', 'Edit navigation')],
       ['.footer-links', 'card', 'footer', translate('编辑链接', 'Edit links')],
@@ -165,8 +155,7 @@ export function initStudioCanvas() {
       element.append(button);
     }
     const portraitWrap = document.querySelector<HTMLElement>('.hero-portrait-wrap');
-    if (portraitWrap && !portraitWrap.dataset.cairnHeroBound) {
-      portraitWrap.dataset.cairnHeroBound = '1';
+    if (portraitWrap) {
       portraitWrap.addEventListener('click', event => {
         if (event.target instanceof Element && event.target.matches('img, .hero-portrait-hit')) {
           event.preventDefault();
@@ -175,8 +164,7 @@ export function initStudioCanvas() {
       });
     }
     const yearEl = document.querySelector<HTMLElement>('.footer-brand-year[data-cairn-copyright]');
-    if (yearEl && !yearEl.dataset.cairnYearBound) {
-      yearEl.dataset.cairnYearBound = '1';
+    if (yearEl) {
       yearEl.tabIndex = 0;
       yearEl.setAttribute('role', 'button');
       yearEl.setAttribute('aria-label', translate('编辑页脚年份', 'Edit footer year'));
@@ -190,107 +178,17 @@ export function initStudioCanvas() {
     }
   };
 
-  const normalizeForCompare = (rootEl: HTMLElement) => {
-    const clone = rootEl.cloneNode(true) as HTMLElement;
-    for (const pencil of clone.querySelectorAll('.cairn-canvas-pencil')) pencil.remove();
-    for (const field of clone.querySelectorAll<HTMLElement>('[data-cairn-inline]')) {
-      const input = field.querySelector<HTMLTextAreaElement>('textarea.cairn-canvas-copy');
-      const raw = input?.value ?? field.dataset.cairnRaw;
-      if (raw !== undefined) field.textContent = raw;
-      delete field.dataset.cairnEmpty;
-      field.removeAttribute('data-rich');
+  const appearance = document.querySelector<HTMLStyleElement>('#cairn-appearance')!;
+
+  function reload() {
+    if (navigating) return;
+    if (document.activeElement?.matches('.cairn-canvas-copy')) {
+      reloadPending = true;
+      return;
     }
-    for (const el of clone.querySelectorAll<HTMLElement>('[data-cairn-canvas-panel]')) delete el.dataset.cairnCanvasPanel;
-    for (const el of clone.querySelectorAll<HTMLElement>('[data-cairn-hero-bound]')) delete el.dataset.cairnHeroBound;
-    for (const el of clone.querySelectorAll<HTMLElement>('[data-cairn-year-bound]')) delete el.dataset.cairnYearBound;
-    return clone.innerHTML;
-  };
-
-  const appearance = document.createElement('style');
-  document.head.append(appearance);
-
-  async function patchFromServer() {
-    if (syncing || navigating) return;
-    if (document.activeElement?.matches('.cairn-canvas-copy')) return;
-    syncing = true;
-    stale = false;
-    const savedScrollY = scrollY;
-    try {
-      const response = await fetch(location.href, { cache: 'no-store' });
-      if (!response.ok) throw new Error(String(response.status));
-      const html = await response.text();
-      const doc = new DOMParser().parseFromString(html, 'text/html');
-      const nextStyle = doc.querySelector('#cairn-appearance');
-      const currentStyle = document.querySelector('#cairn-appearance');
-      if (nextStyle && currentStyle && currentStyle.textContent !== nextStyle.textContent) {
-        currentStyle.textContent = nextStyle.textContent;
-        if (performance.now() - inlineSyncAt > 1200) appearance.textContent = '';
-      }
-      if (performance.now() - inlineSyncAt > 1200) {
-        if (doc.documentElement.dataset.density === 'compact') root.dataset.density = 'compact';
-        else delete root.dataset.density;
-      }
-      let domChanged = false;
-      const patchHomeBlocks = (currentMain: HTMLElement, nextMain: HTMLElement) => {
-        const curBlocks = currentMain.querySelector('.home-blocks');
-        const nextBlocks = nextMain.querySelector('.home-blocks');
-        if (!curBlocks || !nextBlocks) return false;
-        const curMap = new Map((Array.from(curBlocks.children) as HTMLElement[]).map(el => [el.dataset.homeBlock, el]));
-        const nextChildren = Array.from(nextBlocks.children) as HTMLElement[];
-        const nextKeys = new Set(nextChildren.map(el => el.dataset.homeBlock));
-        for (const [key, el] of curMap) {
-          if (!nextKeys.has(key)) { el.remove(); domChanged = true; }
-        }
-        nextChildren.forEach((nextChild, idx) => {
-          const key = nextChild.dataset.homeBlock;
-          const existing = curMap.get(key);
-          let targetNode = existing;
-          if (!existing || normalizeForCompare(existing) !== normalizeForCompare(nextChild) || existing.className !== nextChild.className) {
-            const imported = document.importNode(nextChild, true);
-            if (existing) existing.replaceWith(imported);
-            else curBlocks.appendChild(imported);
-            targetNode = imported;
-            domChanged = true;
-          }
-          const refNode = curBlocks.children[idx];
-          if (targetNode && refNode !== targetNode) {
-            curBlocks.insertBefore(targetNode, refNode ?? null);
-            domChanged = true;
-          }
-        });
-        return true;
-      };
-      for (const selector of ['header.site-header', 'main.main-wrap', 'footer.site-footer']) {
-        const currentEl = document.querySelector<HTMLElement>(selector);
-        const nextEl = doc.querySelector<HTMLElement>(selector);
-        if (!currentEl || !nextEl) continue;
-        if (selector === 'main.main-wrap' && patchHomeBlocks(currentEl, nextEl)) continue;
-        if (normalizeForCompare(currentEl) !== normalizeForCompare(nextEl)) {
-          currentEl.replaceWith(document.importNode(nextEl, true));
-          domChanged = true;
-        }
-      }
-      if (domChanged) {
-        refreshLinks();
-        setupInlineFields();
-        setupPencils();
-        if (typeof window.__cairnInitHome === 'function') window.__cairnInitHome();
-        requestAnimationFrame(() => scrollTo(0, savedScrollY));
-      }
-    } catch {
-      sessionStorage.setItem(scrollKey, JSON.stringify({ path: location.pathname, y: savedScrollY }));
-      location.reload();
-    } finally {
-      syncing = false;
-      if (stale) align();
-    }
-  }
-
-  function align() {
-    clearTimeout(timer);
-    if (!stale || navigating || document.activeElement?.matches('.cairn-canvas-copy')) return;
-    const delay = Math.max(180, Math.max(changedAt + 750, inlineSyncAt + 900) - performance.now());
-    timer = setTimeout(() => { void patchFromServer(); }, delay);
+    navigating = true;
+    sessionStorage.setItem(scrollKey, JSON.stringify({ path: location.pathname, y: scrollY }));
+    location.reload();
   }
 
   document.addEventListener('click', event => {
@@ -304,7 +202,6 @@ export function initStudioCanvas() {
     const target = new URL(link.href);
     if (target.origin === location.origin && (target.pathname !== location.pathname || target.search !== location.search)) {
       navigating = true;
-      clearTimeout(timer);
     }
   });
 
@@ -316,7 +213,6 @@ export function initStudioCanvas() {
     if (event.source !== parent || event.origin !== origin || !event.data) return;
     const data = event.data;
     if (data.type === 'cairn:appearance' && typeof data.css === 'string') {
-      inlineSyncAt = performance.now();
       appearance.textContent = data.css;
       if (data.density === 'compact') root.dataset.density = 'compact';
       else delete root.dataset.density;
@@ -334,16 +230,13 @@ export function initStudioCanvas() {
         target.focus({ preventScroll: true });
       }
     } else if (data.type === 'cairn:sync-copy' && data.values && typeof data.values === 'object') {
-      inlineSyncAt = performance.now();
       for (const [key, value] of Object.entries(data.values)) {
         if (typeof value === 'string') fieldState.get(key)?.setSynced(value);
       }
     } else if (data.type === 'cairn:hero-position' && typeof data.x === 'number' && typeof data.y === 'number') {
-      inlineSyncAt = performance.now();
       const img = document.querySelector<HTMLImageElement>('.hero-portrait');
       if (img) img.style.objectPosition = `${data.x}% ${data.y}%`;
     } else if (data.type === 'cairn:copyright' && data.copyright && typeof data.copyright === 'object') {
-      inlineSyncAt = performance.now();
       const yearNode = document.querySelector<HTMLElement>('.footer-brand-year[data-cairn-copyright]');
       if (yearNode) {
         const hidden = data.copyright.hidden === true;
@@ -353,27 +246,8 @@ export function initStudioCanvas() {
         yearNode.dataset.startYear = Number.isFinite(start) && start > 0 ? String(start) : '';
         yearNode.textContent = formatCopyrightYear(data.copyright, nowYear);
       }
-    } else if (data.type === 'cairn:home-layout' && Array.isArray(data.order)) {
-      const blocksWrap = document.querySelector('.home-blocks');
-      if (blocksWrap) {
-        const desired = new Set(data.order);
-        for (const key of data.order) {
-          const node = blocksWrap.querySelector<HTMLElement>(`:scope > [data-home-block="${key}"]`);
-          if (!node) continue;
-          node.hidden = false;
-          blocksWrap.appendChild(node);
-        }
-        for (const key of homeContentBlocks) {
-          if (desired.has(key)) continue;
-          const node = blocksWrap.querySelector<HTMLElement>(`:scope > [data-home-block="${key}"]`);
-          if (node) node.hidden = true;
-        }
-      }
     }
   });
-  addEventListener('cairn:content-changed', () => {
-    stale = true;
-    align();
-  });
+  addEventListener('cairn:content-changed', reload);
   send({ type: 'cairn:ready', locale, route: location.pathname, theme: root.dataset.theme });
 }

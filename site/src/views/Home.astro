@@ -104,17 +104,7 @@ const siteField = (field: 'greeting' | 'description', text: Site['description'])
 </Fragment>)}
 </div>
 <script>
-  declare global {
-    interface Window {
-      __cairnInitHome?: () => void;
-      __cairnCleanupHome?: () => void;
-    }
-  }
-  function initHomeInteractions() {
-    window.__cairnCleanupHome?.();
-    const ac = new AbortController();
-    const cleanups: (() => void)[] = [() => ac.abort()];
-
+  {
     const frame = document.querySelector<HTMLElement>('.hero-portrait-wrap[data-hero-light]');
     const portraitImage = frame?.querySelector<HTMLImageElement>('img.hero-portrait');
     if (frame && portraitImage) {
@@ -131,7 +121,6 @@ const siteField = (field: 'greeting' | 'description', text: Site['description'])
       updatePortrait();
       const observer = new MutationObserver(updatePortrait);
       observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-      cleanups.push(() => observer.disconnect());
     }
 
     const portrait = document.querySelector<HTMLElement>('[data-whispers]');
@@ -145,7 +134,7 @@ const siteField = (field: 'greeting' | 'description', text: Site['description'])
         whisper.textContent = lines[index];
         whisper.classList.add('visible');
         index = (index + 1) % lines.length;
-      }, { signal: ac.signal });
+      });
     }
 
     const email = document.querySelector<HTMLAnchorElement>('#homeEmailBtn');
@@ -164,8 +153,7 @@ const siteField = (field: 'greeting' | 'description', text: Site['description'])
           status.classList.remove('visible');
           email.classList.remove('is-copied');
         }, 2000);
-      }, { signal: ac.signal });
-      cleanups.push(() => clearTimeout(timer));
+      });
     }
 
     const row = document.querySelector<HTMLElement>('#nowSignalRow');
@@ -174,7 +162,7 @@ const siteField = (field: 'greeting' | 'description', text: Site['description'])
     if (row && items.length > 1) {
       let index = 0;
       let fadeTimer: ReturnType<typeof setTimeout> | undefined;
-      const interval = setInterval(() => {
+      setInterval(() => {
         if (row.matches(':hover, :focus-within') || document.hidden || reduced.matches) return;
         row.classList.add('fading');
         clearTimeout(fadeTimer);
@@ -187,16 +175,7 @@ const siteField = (field: 'greeting' | 'description', text: Site['description'])
           row.classList.remove('fading');
         }, 260);
       }, 5000);
-      cleanups.push(() => {
-        clearInterval(interval);
-        clearTimeout(fadeTimer);
-      });
     }
 
-    window.__cairnCleanupHome = () => {
-      for (const cleanup of cleanups) cleanup();
-    };
   }
-  window.__cairnInitHome = initHomeInteractions;
-  initHomeInteractions();
 </script>

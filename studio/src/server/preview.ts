@@ -89,7 +89,7 @@ export class Preview {
     for (const client of this.eventClients) client.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   }
 
-  notifyContentChanged() { this.sendEvent('content-changed'); }
+  notifyContentChanged(canvas: 'reload' | 'copy' | 'theme' = 'reload') { this.sendEvent('content-changed', { canvas }); }
   private changing: Promise<unknown> = Promise.resolve();
   url?: string;
 

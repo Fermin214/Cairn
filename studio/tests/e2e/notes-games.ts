@@ -309,7 +309,7 @@ export function notesGames(browser: Browser) {
     await button(page, '对照').click();
     const english = field(page, 'English body');
     await english.getByRole('columnheader', { name: 'Area', exact: true }).waitFor();
-    const legacyTable = english.getByRole('table').filter({ has: english.getByRole('cell', { name: 'Legacy', exact: true }) });
+    const legacyTable = english.getByRole('table').filter({ has: page.getByRole('cell', { name: 'Legacy', exact: true }) });
     await legacyTable.getByRole('cell', { name: 'row', exact: true }).waitFor();
     assert.deepEqual(await legacyTable.getByRole('columnheader').allTextContents(), ['', '']);
     const translate = observe(page.waitForRequest(request => request.url().endsWith('/api/translate')));

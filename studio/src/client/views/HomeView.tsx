@@ -131,6 +131,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     }
   }, [workspaceId]);
   const [canvasRoute, setCanvasRoute] = useState<string>(initialRoute);
+  const [canvasReady, setCanvasReady] = useState(0);
   const [appearanceStatus, setAppearanceStatus] = useState<SaveStatus>('saved');
   const [workbenchWidth, setWorkbenchWidth] = useState(1440);
 
@@ -292,7 +293,6 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const update = (value: Partial<Site>) => site.setEntry(previous => ({ ...previous, data: { ...previous.data, ...value } }));
   const resolvedHome = resolveHomeConfig(data);
   const updateHomeConfig = (blocks: typeof resolvedHome.blocks) => {
-    postToCanvas({ type: 'cairn:home-layout', order: blocks.map(item => item.key) });
     update({ home: { blocks } });
   };
   const uploads = useWritingUploads();
@@ -364,11 +364,14 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     });
   };
 
+  useEffect(() => { syncInlineCopyToCanvas(locale); }, [data.greeting, data.description, data.author, data.copy, locale]);
+
   packet.current = event => {
     if (!previewBase || event.origin !== new URL(previewBase).origin || event.source !== frame.current?.contentWindow) return;
     const message = event.data;
     if (!message || (message.locale !== 'zh' && message.locale !== 'en')) return;
     if (message.type === 'cairn:ready') {
+      setCanvasReady(value => value + 1);
       const lang = message.locale;
       setLocale(lang);
       if (typeof message.route === 'string') {
@@ -499,7 +502,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
                 userChoosePanel('card');
                 scrollInspectorTo('hero');
               }}
-              ensureHeroSaved={() => save(false)} postToCanvas={postToCanvas} onStatusChange={setAppearanceStatus} />
+              ensureHeroSaved={() => save(false)} postToCanvas={postToCanvas} onStatusChange={setAppearanceStatus} canvasReady={canvasReady} />
           </div>
         </aside>
       </div>

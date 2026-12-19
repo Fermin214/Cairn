@@ -203,6 +203,9 @@ async function checkCommentAndGameFixtures() {
       await page.route(new URL(routes.about, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: about }));
       await page.route(new URL(routes.reading, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: reading }));
       let anonymous = true;
+      let emailConflict = false;
+      const gravatarRequests: string[] = [];
+      page.on('request', request => { if (/gravatar/i.test(new URL(request.url()).hostname)) gravatarRequests.push(request.url()); });
       await page.route(`${server}/**`, async route => {
         const url = new URL(route.request().url());
         const path = url.pathname.slice(new URL(server).pathname.length);
@@ -212,7 +215,9 @@ async function checkCommentAndGameFixtures() {
           case pluginPath: return route.fulfill({ path: authPlugin });
           case '/api/v2/conf': return route.fulfill({ json: { frontend_conf: { pluginURLs: [pluginPath], vote: true, emoticons: true, uaBadge: true } } });
           case '/api/v2/conf/auth/providers': return route.fulfill({ json: { providers, anonymous } });
-          case '/api/v2/auth/merge': return route.fulfill({ json: { need_merge: false, user_names: [] } });
+          case '/api/v2/auth/merge':
+            assert.equal(route.request().method(), 'GET');
+            return route.fulfill({ json: { need_merge: emailConflict, user_names: emailConflict ? ['原账号', '平台访客'] : [] } });
           case '/api/v2/user': return route.fulfill({ json: {
             is_login: !!route.request().headers()['authorization'], notifies: [], notifies_count: 0,
             user: { name: '平台访客', email: 'platform@example.com', link: '', is_admin: false },
@@ -274,6 +279,7 @@ async function checkCommentAndGameFixtures() {
       assert.equal(sources[0], new URL('/assets/pine.jpg', baseURL).href);
       assert(localPresets.has(sources[1]));
       assert.deepEqual(new Set(sources.slice(2)), localPresets);
+      assert.deepEqual(gravatarRequests, []);
       assert.equal((await avatars.first().boundingBox())?.width, 36);
       await submit.scrollIntoViewIfNeeded();
       await capture(page, `${label}-comments`);
@@ -316,14 +322,27 @@ async function checkCommentAndGameFixtures() {
             if (event.data?.type === 'ATK_LOGIN') event.source.postMessage({ type: 'ATK_AUTH_CALLBACK', payload: 'fixture-token' }, event.origin);
           });</script>`,
         }));
+        emailConflict = true;
+        await quick.getByRole('button', { name: '使用 GitHub 登录' }).click();
+        await section.getByText('此邮箱已关联其他账号，请使用原登录方式。').waitFor();
+        await quick.waitFor();
+        await name.waitFor();
+        emailConflict = false;
+        const checkedEmail = page.waitForResponse(`${server}/api/v2/auth/merge`);
         const opened = page.waitForEvent('popup');
         await quick.getByRole('button', { name: '使用 GitHub 登录' }).click();
         const popup = await opened;
         await editor.locator('.atk-editor-user .atk-name').filter({ hasText: /^平台访客$/ }).waitFor();
+        await checkedEmail;
         assert(popup.isClosed());
         assert(await quick.isHidden());
         assert(await name.isHidden());
         await submit.waitFor();
+        await page.reload();
+        await editor.locator('.atk-editor-user .atk-name').filter({ hasText: /^平台访客$/ }).waitFor();
+        await submit.waitFor();
+        assert(await quick.isHidden());
+        assert(await name.isHidden());
         page.once('dialog', dialog => dialog.accept());
         await editor.locator('.atk-logout').click();
         await quick.waitFor();
@@ -467,10 +486,13 @@ try {
     await capture(page, `1920-${nextTheme}-reading-toc`);
     await page.locator('.side-toc .toc-item-btn').nth(1).click();
     await page.waitForFunction(() => document.querySelectorAll('.side-toc .toc-item-btn')[1].getAttribute('aria-current') === 'location');
-    const code = page.locator('.expressive-code');
+    const code = page.locator('figure.code-block');
     await code.waitFor();
+    assert.match(await code.locator('figcaption').innerText(), /site\/src\/views\/Reading\.astro/);
+    assert((await code.locator('pre.shiki code .line').count()) > 1);
     await code.hover();
     await code.getByRole('button').click();
+    await code.getByRole('button', { name: '已复制' }).waitFor();
     assert.match(await page.evaluate(() => navigator.clipboard.readText()), /resolveTranslation/);
     if (colorScheme === 'light') await capture(page, '1920-dark-code-copy');
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));

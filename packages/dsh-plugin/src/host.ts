@@ -5,6 +5,8 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { collections, writingPages } from '../../shared/src/sections.ts';
+import { operationTopics, toolActions } from '../../shared/src/operation-metadata.ts';
+import type { Command } from '../../shared/src/operation-metadata.ts';
 import Schema from '@deepseek-ai/schemastery';
 import { discoverCairnSetup, readPluginOverride, siteIdOf, writePluginOverride } from './discover.ts';
 import { ConnectionRejected, disconnected, isReadOnlyRequest, LocalStudio } from './lifecycle.ts';
@@ -202,34 +204,15 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
     return studio.call(session, request);
   }
 
-  const actions = {
-    status: ['读取站名、待发布项和健康问题。', {}],
-    describe: ['按主题查询 Cairn 命令签名、JSON 字段格式、示例和约束。省略 topic 查询主题，传 all: true 读取全部契约。', { topic: 'games' }],
-    validate: ['校验全站内容、资源引用和主题配置。', {}],
-    list: ['列出指定类别（articles、games、gallery、notes、media）。', { kind: 'articles' }],
-    get: ['读取工作稿，单页可省略 id。外观用 kind: appearance。', { kind: 'articles', id: 'hello-world' }],
-    read: ['读取选区对应的字段。首页介绍 description 支持加粗、删除线和链接。', { target: { kind: 'site', field: 'description', locale: 'zh' } }],
-    save: ['直接保存工作稿。data 是完整结构化内容，body 可传 zh/en Markdown；动态 text 支持 Markdown，images 最多 9 张图片或 1 段视频，createdAt 为 ISO 时间戳，纯媒体动态可用 text: {}。外观用 kind: appearance 和 colors、density、customCss 或 css。', { kind: 'notes', id: 'first-note', data: { id: 'first-note', text: { zh: '一条动态' }, date: '2026-12-14', status: 'draft' } }],
-    rename: ['修改文章或影集的 slug，同时保留旧网址跳转。', { kind: 'articles', id: 'old-slug', slug: 'new-slug' }],
-    delete: ['删除内容或从本机移除媒体。', { kind: 'notes', id: 'first-note' }],
-    reorder: ['按 ID 列表排序。游戏限同日或同年未填游玩日期的组。', { kind: 'games', ids: ['first-game', 'second-game'] }],
-    'now-add': ['追加一条首页近况，text 可含 zh 和 en。相同请求可安全重试。', { text: { zh: '刚写完一篇旅行笔记' } }],
-    'site-update': ['局部更新站点设置。copy 按文案键和语言合并。省略的字段和翻译保持原值，null 可清空可选字段或单个翻译。可传 baseRevision。', { changes: { description: { zh: '**写点日常。**' } } }],
-    'games-add': ['批量新增游戏。playedAt 为选填的游玩日期（YYYY-MM-DD），须与年份一致。note 为双语感想。', { rows: [{ id: 'peak', title: { en: 'PEAK' }, year: 2026, playedAt: '2026-12-16', note: {} }] }],
-    'games-update': ['按 ID 局部更新游戏。仅修改 playedAt 时同步年份，传 null 清空游玩日期。', { rows: [{ id: 'peak', changes: { playedAt: null } }] }],
-    'import-media': ['导入本机媒体。path 为单文件，paths 为批量路径。接受完整路径或绑定库相对路径。', { paths: ['附件/封面.jpg'] }],
-    import: ['用 source 指定本次稿件目录。paths 或 rows 选稿，传 apply: true 才写入。执行已确认的清单时保留 rows 每行的 revision。可加 category 和 draft。', { source: 'C:\\稿件', paths: ['旅行.md'] }],
-    'import-notes': ['省略参数列出绑定库笔记。传 paths 或 rows 扫描，可加 source 指定目录。写入须显式传 apply: true，保留扫描返回的 revision，rows 可覆盖 category、date 和 slug。', { paths: ['文章/旅行.md'] }],
-    'publish-plan': ['查看紧凑发布清单，可选传 worker 和 accountId 指定目标。传 full: true 可查看全部明细。', {}],
-    preview: ['打开或刷新本机预览。', { route: 'en/writing/hello-world', refresh: true }],
-    selection: ['读取作者主动分享的页面选区，也可传 clear 清除。', {}],
-    preferences: ['读取或直接保存四个分区的 Markdown，保存时传完整 raw。', { subaction: 'get' }],
-  } as const;
+  const commands: Command[] = Object.values(operationTopics).flatMap(({ commands }) => commands as Command[]);
 
   const unregister = ctx.tools.register(defineTool({
     name: 'cairn_site',
-    description: Object.entries(actions).map(([action, [text, args]]) => `${text} ${JSON.stringify({ action, args })}`).join('\n'),
-    parameters: { action: { type: 'string', enum: Object.keys(actions), required: true }, args: { type: 'json' } },
+    description: Object.entries(toolActions).map(([action, tool]) => {
+      const text = commands.find(command => command.action === action)?.constraints[0] ?? '';
+      return [text, 'summary' in tool ? tool.summary : '', JSON.stringify({ action, args: tool.args })].filter(Boolean).join(' ');
+    }).join('\n'),
+    parameters: { action: { type: 'string', enum: Object.keys(toolActions), required: true }, args: { type: 'json' } },
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
     async execute(args, exec) {
       const id = exec.agent?.session.id;

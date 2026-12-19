@@ -54,7 +54,7 @@ const tocLabel = translated(locale, '目录', 'Contents');
       </header>
       <div class="prose" lang={bodyLocale} data-lightbox-group
         {...editable({ kind: 'articles', id: post.slug, field: 'body', locale: bodyLocale })}
-        data-copy={translated(locale, '复制', 'Copy')} data-copied={translated(locale, '已复制', 'Copied')} set:html={code} />
+        set:html={code} />
       <ArtalkComments locale={locale} pageKey={href('zh', `writing/${post.slug}`)} title={title} />
     </article>
   </div>
@@ -82,12 +82,6 @@ const tocLabel = translated(locale, '目录', 'Contents');
     }
   }
   back.addEventListener('click', event => requestReturnPosition(event, back));
-  const prose = document.querySelector<HTMLElement>('.prose[data-copy]')!;
-  for (const button of prose.querySelectorAll<HTMLButtonElement>('.expressive-code .copy button')) {
-    button.title = prose.dataset.copy!;
-    button.dataset.copied = prose.dataset.copied!;
-  }
-
   const progress = document.querySelector<HTMLElement>('.reading-progress');
   if (progress) {
     const body = document.body;

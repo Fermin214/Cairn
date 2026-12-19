@@ -91,7 +91,8 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
       clearTimeout(timer);
       timer = setTimeout(() => {
         for (const kind of changes) broadcast({ kind, source: 'external' });
-        if ([...changes].some(kind => kind !== 'preferences')) preview.notifyContentChanged();
+        if ([...changes].some(kind => kind !== 'preferences')) preview.notifyContentChanged(
+          [...changes].every(kind => kind === 'theme' || kind === 'preferences') ? 'theme' : 'reload');
         changes.clear();
       }, 100);
     });

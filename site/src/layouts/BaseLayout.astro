@@ -154,6 +154,19 @@ const main = await Astro.slots.render('default');
   import { clearReturnRequest } from '../lib/return-position.ts';
 
   const root = document.documentElement;
+  for (const button of document.querySelectorAll<HTMLButtonElement>('.code-copy-btn')) {
+    const label = button.textContent;
+    let timer: ReturnType<typeof setTimeout>;
+    button.addEventListener('click', async () => {
+      const code = button.closest('.code-block')?.querySelector('pre > code');
+      if (!code || !navigator.clipboard) return;
+      try { await navigator.clipboard.writeText(code.textContent); }
+      catch { return; }
+      button.textContent = button.dataset.copied!;
+      clearTimeout(timer);
+      timer = setTimeout(() => { button.textContent = label; }, 1500);
+    });
+  }
   document.querySelector('.site-header')?.addEventListener('click', event => {
     if (event.target instanceof Element && event.target.closest('.nav-link, .brand-btn')) clearReturnRequest();
   });

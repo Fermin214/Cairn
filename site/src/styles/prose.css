@@ -362,29 +362,49 @@ p.missing-media { padding: 12px; text-align: center; }
 .projects-prose :is(p, td) a { text-decoration-color: var(--ink-faint); }
 .prose p a:hover, .prose td a:hover { color: var(--accent); text-decoration-color: var(--accent); }
 .prose figure > a { display: block; }
-.prose .expressive-code { margin: 30px 0; }
-.prose .expressive-code .frame.has-title .copy { inset-block-start: 1px; inset-inline-end: 12px; }
-.prose .expressive-code .frame.has-title .copy button {
-  width: auto;
-  height: 39px;
+.code-block {
+  position: relative;
+  min-width: 0;
+  margin: 30px 0;
+  border: 1px solid var(--ink-ghost);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface) 35%, var(--bg));
+}
+.code-block figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-inline: 16px 12px;
+  border-bottom: 1px solid var(--ink-ghost);
+  background: color-mix(in srgb, var(--surface) 74%, var(--bg));
+  color: var(--ink-muted);
+  font: var(--text-ui) var(--font-mono);
+}
+.code-copy-btn {
+  flex-shrink: 0;
+  min-height: 39px;
   padding: 0 4px;
+  border: 0;
   background: transparent;
   color: var(--ink-faint);
   font: var(--text-ui) var(--font-sans);
-  opacity: 1;
+  cursor: pointer;
 }
-.prose .expressive-code .frame.has-title .copy button:is(:hover, :focus-visible) { color: var(--accent); }
-.prose .expressive-code .frame.has-title .copy button div,
-.prose .expressive-code .frame.has-title .copy button::before { display: none; }
-.prose .expressive-code .frame.has-title .copy button::after {
-  position: static;
+.code-copy-btn:is(:hover, :focus-visible) { color: var(--accent); }
+.code-block > .code-copy-btn { position: absolute; inset: 0 12px auto auto; }
+.code-block > .code-copy-btn + pre { padding-block-start: 39px; }
+.code-block pre {
   margin: 0;
-  background: none;
-  mask: none;
-  content: attr(title);
+  padding: 18px 20px;
+  overflow: auto;
+  color: var(--shiki-light, var(--ink));
+  font: 13px/1.72 var(--font-mono);
 }
-.prose .expressive-code .frame.has-title .copy .feedback { position: absolute; clip-path: inset(50%); }
-.prose .expressive-code .frame.has-title .copy:has(.feedback.show) button::after { color: var(--accent); content: attr(data-copied); }
+.code-block pre code { font: inherit; color: inherit; background: none; padding: 0; }
+.code-block .shiki code span { color: var(--shiki-light); font-style: var(--shiki-light-font-style); }
+[data-theme="dark"] .code-block pre { color: var(--shiki-dark, var(--ink)); }
+[data-theme="dark"] .code-block .shiki code span { color: var(--shiki-dark); font-style: var(--shiki-dark-font-style); }
 .about-prose table { width: 100%; border-collapse: collapse; margin: 18px 0 12px; border-top: 1px solid var(--ink-ghost); }
 .prose thead:has(th):not(:has(th:not(:empty))) { display: none; }
 .about-prose td, .about-prose th { padding: 14px 0; border-bottom: 1px solid var(--ink-ghost); font-size: var(--text-ui); }

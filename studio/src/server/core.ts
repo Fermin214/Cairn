@@ -2,6 +2,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { collections, gameSchema, mediaReferenceFile, operationId, siteSchema, themeModes } from '@cairn/shared';
+import type { Site } from '@cairn/shared';
 import { localMediaPath } from '@cairn/shared/node';
 import { sessionSchema } from '@cairn/shared/operations';
 import type { Entry, MediaImportResult, Overview, PublishProgress, WorkspaceEvent } from '../contracts.ts';
@@ -69,9 +70,10 @@ export class CairnCore {
 
   async close() { await this.preview.stop(); }
 
-  private async notifyChange(kind: WorkspaceEvent['kind'] = 'workspace', key?: string, revision?: string, originWindow?: string) {
+  private async notifyChange(kind: WorkspaceEvent['kind'] = 'workspace', key?: string, revision?: string, originWindow?: string,
+    canvas: 'reload' | 'copy' | 'theme' = kind === 'theme' ? 'theme' : 'reload') {
     this.options.changed?.(this.store, { kind, key, revision, source: 'studio', ...(originWindow && { originWindow }) });
-    if (kind !== 'preferences') this.preview.notifyContentChanged();
+    if (kind !== 'preferences') this.preview.notifyContentChanged(canvas);
   }
 
   status() { return siteStatus(this.store); }
@@ -131,14 +133,20 @@ export class CairnCore {
     return saved;
   }
 
+  private patchSite(allowedPatch: (current: Site) => Site, baseRevision?: string, moves?: Parameters<ContentStore['save']>[3]) {
+    const { store } = this;
+    store.checkRevision('site', 'index', baseRevision);
+    const data = allowedPatch(new ContentStore(store.root).site());
+    return store.save('site', 'index', { data }, moves);
+  }
+
   async updateSite(body: unknown) {
     if (this.usingExampleContent) throw new StudioError(403, '请先建立自己的站点');
     const { store } = this;
     const input = siteUpdateInput.parse(body);
     const { changes, baseRevision } = 'changes' in input ? input : { changes: input };
     const { author, copy, greeting, description, ...fields } = changes;
-    const saved = await withEditLock(store.root, () => {
-      const current = new ContentStore(store.root).site();
+    const saved = await withEditLock(store.root, () => this.patchSite(current => {
       const merge = (before: typeof current.description, patch: typeof description) => patch === null ? {}
         : Object.fromEntries(Object.entries({ ...before, ...patch }).filter(([, value]) => value !== null));
       const nextCopy = { ...current.copy };
@@ -147,7 +155,7 @@ export class CairnCore {
         if (text.zh || text.en) nextCopy[key] = text;
         else delete nextCopy[key];
       }
-      const data = {
+      return {
         ...current,
         ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, value ?? undefined])),
         author: merge(current.author, author),
@@ -155,9 +163,9 @@ export class CairnCore {
         ...(copy !== undefined && { copy: copy === null ? undefined : nextCopy }),
         ...(description !== undefined && { description: merge(current.description, description) }),
       };
-      return store.save('site', 'index', { data, baseRevision });
-    });
-    await this.notifyChange('site', 'index', saved.revision);
+    }, baseRevision));
+    const copyOnly = Object.keys(fields).length === 0 && !Object.hasOwn(copy ?? {}, 'gamesTitle') && copy !== null;
+    await this.notifyChange('site', 'index', saved.revision, undefined, copyOnly ? 'copy' : 'reload');
     return saved;
   }
 
@@ -166,13 +174,12 @@ export class CairnCore {
     const { changes, baseRevision } = z.strictObject({
       changes: z.array(z.strictObject({ field: z.enum(homeFields), value: z.json() })), baseRevision: revisionSchema.optional(),
     }).parse(body);
-    const saved = await withEditLock(store.root, () => {
-      store.checkRevision('site', 'index', baseRevision);
-      const site = new ContentStore(store.root).site();
+    const saved = await withEditLock(store.root, () => this.patchSite(site => {
       for (const { field, value } of changes) setHomeField(site, field, value);
-      return store.save('site', 'index', { data: site });
-    });
-    await this.notifyChange('site', 'index', saved.revision);
+      return site;
+    }, baseRevision));
+    const copyOnly = changes.every(({ field }) => /^(?:author|greeting|description|copy)\./.test(field));
+    await this.notifyChange('site', 'index', saved.revision, undefined, copyOnly ? 'copy' : 'reload');
     return saved;
   }
 
@@ -532,27 +539,31 @@ export class CairnCore {
 
   async saveSiteSettings(body: unknown) {
     const { store } = this;
-    const patch = z.object({ name: z.unknown(), url: z.unknown(), bilingual: z.unknown(),
-      showReadTime: z.unknown() }).partial().parse(body);
-    const saved = await withEditLock(store.root, () => {
-      const current = new ContentStore(store.root).site();
-      return store.save('site', 'index', { data: siteSchema.parse({ ...current, ...patch }) });
-    });
+    const { name, url, bilingual, showReadTime } = siteSchema.shape;
+    const patch = z.strictObject({ name, url, bilingual: bilingual.unwrap(), showReadTime: showReadTime.unwrap() }).partial().parse(body);
+    const saved = await withEditLock(store.root, () => this.patchSite(current => ({ ...current, ...patch })));
     await this.notifyChange();
     return saved;
   }
 
   async saveServiceSettings(body: unknown) {
     const { store } = this;
-    const input = z.object({ site: z.partialRecord(z.enum(['umami', 'artalk']), z.unknown()), local: z.record(z.string(), z.unknown()) }).parse(body);
+    const input = z.strictObject({
+      site: z.strictObject({ artalk: siteSchema.shape.artalk.nullable(), umami: siteSchema.shape.umami.nullable() }).partial(),
+      local: z.strictObject({
+        obsidianDirectory: settingsSchema.shape.obsidianDirectory.nullable(), r2: settingsSchema.shape.r2.nullable(),
+        moerise: settingsSchema.shape.moerise.nullable(), translation: settingsSchema.shape.translation.nullable(),
+        umamiToken: settingsSchema.shape.umamiToken.nullable(),
+        dashboards: z.strictObject({ artalk: z.string().nullable(), umami: z.string().nullable() }).partial(),
+      }).partial(),
+    }).parse(body);
     const assign = (base: object, changes: Record<string, unknown>) => Object.fromEntries(Object.entries({ ...base, ...changes }).filter(([, value]) => value !== null));
     const result = await withEditLock(store.root, () => {
       const before = readSettings(store.root);
       const { dashboards, ...fields } = input.local;
-      const dashboardPatch = z.object({ artalk: z.unknown().optional(), umami: z.unknown().optional() });
-      const local = settingsSchema.parse(assign(before, { ...fields, ...(dashboards ? { dashboards: assign(before.dashboards ?? {}, dashboardPatch.parse(dashboards)) } : {}) }));
-      const site = siteSchema.parse(assign(new ContentStore(store.root).site(), input.site));
-      return { site: store.save('site', 'index', { data: site }), local: saveSettings(store.root, local) };
+      const local = settingsSchema.parse(assign(before, { ...fields, ...(dashboards ? { dashboards: assign(before.dashboards ?? {}, dashboards) } : {}) }));
+      const site = this.patchSite(current => ({ ...current, ...Object.fromEntries(Object.entries(input.site).map(([key, value]) => [key, value ?? undefined])) }));
+      return { site, local: saveSettings(store.root, local) };
     });
     await this.notifyChange();
     return result;
@@ -560,12 +571,8 @@ export class CairnCore {
 
   async reassignCategories(body: unknown) {
     const { store } = this;
-    const { site, moves, field } = z.object({ site: saveSchema, field: z.enum(['articleCategories', 'albumCategories']), moves: z.record(z.string(), z.record(z.string(), z.string())) }).parse(body);
-    const saved = await withEditLock(store.root, () => {
-      store.checkRevision('site', 'index', site.baseRevision);
-      const current = new ContentStore(store.root).site();
-      return store.save('site', 'index', { data: { ...current, [field]: siteSchema.parse(site.data)[field] } }, moves);
-    });
+    const { site, moves, field } = z.strictObject({ site: saveSchema.strict(), field: z.enum(['articleCategories', 'albumCategories']), moves: z.record(z.string(), z.record(z.string(), z.string())) }).parse(body);
+    const saved = await withEditLock(store.root, () => this.patchSite(current => ({ ...current, [field]: siteSchema.parse(site.data)[field] }), site.baseRevision, moves));
     await this.notifyChange();
     return saved;
   }

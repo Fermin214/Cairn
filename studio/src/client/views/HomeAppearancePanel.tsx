@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { adjustThemeContrast, defaultColors, safeThemeCss, themeCss, themeKeys, themeSchema, validateTheme } from '@cairn/shared/theme';
 import type { StudioToCanvasMessage } from '@cairn/shared/frame-messages';
 import type { ColorMode, Theme } from '@cairn/shared/theme';
@@ -65,6 +65,7 @@ function Editor({
   ensureHeroSaved,
   onPreview,
   onStatusChange,
+  canvasReady,
 }: {
   initial: Appearance;
   mode: ColorMode;
@@ -74,6 +75,7 @@ function Editor({
   ensureHeroSaved?(): Promise<boolean>;
   onPreview?(css: string, density: NonNullable<Theme['density']>): void;
   onStatusChange?(status: SaveStatus): void;
+  canvasReady: number;
 }) {
   const { refresh } = useStudio();
   const [value, setValue] = useState<Appearance>({ theme: initial.theme, css: initial.css });
@@ -137,6 +139,13 @@ function Editor({
 
   useNavigationGuard(leaving => flush(leaving));
 
+  const syncAppearance = useEffectEvent((next: Appearance) => {
+    const css = buildPreviewCss(next);
+    if (css !== undefined) onPreview?.(css, next.theme.density ?? 'comfortable');
+  });
+  useEffect(() => {
+    if (canvasReady && !isSameAppearance(latest.current, saved.current)) syncAppearance(latest.current);
+  }, [canvasReady]);
   useEffect(() => subscribeWorkspace(event => {
     if (event.kind !== 'theme') return;
     if (autosave.pending() || autosave.isComposing() || !isSameAppearance(latest.current, saved.current)) return;
@@ -145,8 +154,7 @@ function Editor({
       const fresh = { theme: next.theme, css: next.css };
       saved.current = fresh;
       setValue(fresh);
-      const css = buildPreviewCss(fresh);
-      if (css !== undefined) onPreview?.(css, fresh.theme.density ?? 'comfortable');
+      syncAppearance(fresh);
     }).catch(() => {});
   }), []);
 
@@ -417,6 +425,7 @@ export function HomeAppearancePanel({
   ensureHeroSaved,
   postToCanvas,
   onStatusChange,
+  canvasReady,
 }: {
   hidden: boolean;
   mode?: ColorMode;
@@ -426,6 +435,7 @@ export function HomeAppearancePanel({
   ensureHeroSaved?(): Promise<boolean>;
   postToCanvas(message: StudioToCanvasMessage): void;
   onStatusChange?(status: SaveStatus): void;
+  canvasReady: number;
 }) {
   const value = useData<Appearance>('/appearance');
   return <div hidden={hidden}>{value && (
@@ -438,6 +448,7 @@ export function HomeAppearancePanel({
       ensureHeroSaved={ensureHeroSaved}
       onPreview={(css, density) => postToCanvas({ type: 'cairn:appearance', css, density })}
       onStatusChange={onStatusChange}
+      canvasReady={canvasReady}
     />
   )}</div>;
 }

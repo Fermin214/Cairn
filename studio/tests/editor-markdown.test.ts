@@ -6,6 +6,19 @@ import { markdownExtensions } from '../src/client/components/MarkdownEditor.tsx'
 import { editorToMarkdown, markdownToEditor } from '../src/client/components/editor-markdown.ts';
 
 describe('所见即所得 Markdown 边界', () => {
+  it('空表头可编辑，正文和列对齐随 Markdown 往返', () => {
+    const schema = getSchema(markdownExtensions);
+    const document = schema.nodeFromJSON(markdownToEditor('| | |\n| :--- | ---: |\n| Legacy | row |'));
+    document.check();
+    const table = document.firstChild!;
+    expect(table.firstChild!.children.map(cell => [cell.type.name, cell.textContent])).toEqual([['tableHeader', ''], ['tableHeader', '']]);
+    const edited = document.toJSON();
+    edited.content[0].content[1].content[1].content[0].content[0].text = 'updated row';
+    const saved = editorToMarkdown(edited);
+    expect(saved).toContain('| Legacy | updated row |');
+    expect(schema.nodeFromJSON(markdownToEditor(saved)).toJSON()).toEqual(edited);
+  });
+
   it('媒体的 HTML 使用工作台地址，Markdown 保留正文相对路径', () => {
     const schema = getSchema(markdownExtensions);
     const source = '![松林|400](../../assets/pine.jpg "说明")\n\n![篝火](../../assets/campfire.mp4)\n';
