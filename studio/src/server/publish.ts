@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
-import { loadContent } from '@cairn/shared/node';
-import { localize } from '@cairn/shared';
+import { localize, markdownPlainText } from '@cairn/shared';
 import type { Media } from '@cairn/shared';
 import { exportSite } from '@cairn/site/engine';
 import { lookup } from 'mrmime';
@@ -35,28 +36,40 @@ export class PublishCheckError extends StudioError {
     this.plan = plan;
   }
 }
-export function describeChange(entry: Entry): PendingChange & { kind: Kind } {
+export function describeChange(entry: Entry, store?: ContentStore): PendingChange & { kind: Kind } {
   const { kind, key, data } = entry;
   if (kind === 'now' || kind === 'site' || kind === 'about' || kind === 'projects') return { kind, key, label: pageLabels[kind] };
-  const label = 'title' in data ? localize(data.title, 'zh') : 'text' in data ? localize(data.text, 'zh') : data.file;
+  const label = 'title' in data ? localize(data.title, 'zh') : 'text' in data
+    ? markdownPlainText(localize(data.text, 'zh')).slice(0, 70) || (data.images.length
+      ? store?.get('media', data.images[0].mediaId)?.data.kind === 'video' ? '视频动态' : '配图动态' : '') : data.file;
   const names = { articles: '未命名文章', gallery: '未命名影集', games: '未命名游戏', notes: '无内容动态', media: key };
   return { kind, key, label: label || names[kind] };
 }
 
-function resolveChangeLabel(store: ContentStore, key: string, labels: Map<string, string>) {
-  const label = labels.get(key) ?? fileLabels[key];
+function resolveChangeLabel(store: ContentStore, key: string, labels: Map<string, string>, previous?: Record<string, string>) {
+  const label = labels.get(key) ?? previous?.[key] ?? fileLabels[key];
   if (label !== undefined) return label;
-  const [kind, entryKey, extra] = key.split('/');
-  if (!entryKey || extra !== undefined) return key;
+  const [kind, entryKey] = key.split('/', 2);
+  if (!entryKey) return key;
   if (entryKey === 'index' && Object.hasOwn(pageLabels, kind)) return pageLabels[kind as keyof typeof pageLabels];
   const collection = collections.find(candidate => candidate === kind);
   const entry = collection && store.get(collection, entryKey);
-  return entry ? describeChange(entry).label : key;
+  return entry ? describeChange(entry, store).label : entryKey;
+}
+
+function changeThumbnail(store: ContentStore, key: string) {
+  if (key.startsWith('assets/')) {
+    const file = key.slice(7);
+    return existsSync(store.path(key)) ? `/api/assets/${encodeURIComponent(file)}?thumb=1` : undefined;
+  }
+  if (!key.startsWith('media/')) return;
+  const id = key.slice(6);
+  return store.get('media', id) ? `/api/media/${encodeURIComponent(id)}/file?thumb=1` : undefined;
 }
 
 export function validate(store: ContentStore) {
   return store.remember('validate', () => {
-    const content = loadContent(store.root);
+    const content = store.publicContent();
     const entries = [store.get('site', 'index')!, store.get('now', 'index')!, ...writingPages.map(kind => store.get(kind, 'index')!),
       ...collections.flatMap(kind => store.list(kind))];
     const publicEntries = new Set(['site/index', ...(content.now.length ? ['now/index'] : []),
@@ -75,20 +88,21 @@ function publicMediaInput(item: Media, digest: string | undefined, r2Pending: bo
 }
 
 function publicInput(store: ContentStore, freeze = false) {
-  const content = loadContent(store.root);
+  const content = store.publicContent();
   validateThemeFile(store.root);
   const r2 = readSettings(store.root).r2;
   const r2On = r2Configured(r2);
   const r2PendingMediaIds: string[] = [];
   const items: Record<string, string> = {};
   const labels = new Map<string, string>();
-  const files = new Map<string, string | Buffer>();
-  const media = new Map<string, { item: Media; digest?: string; bytes?: Buffer; revision?: string }>();
+  const files = new Map<string, string>();
+  const assets = new Map<string, { path: string; digest: string }>();
+  const media = new Map<string, { item: Media; digest?: string; revision?: string }>();
   function add(key: string, label: string, value: unknown) {
     items[key] = hash(canonicalJson(value));
     labels.set(key, label);
   }
-  function keep(key: string, value: string | Buffer | undefined) {
+  function keep(key: string, value: string | undefined) {
     if (freeze && value !== undefined) files.set(key, value);
   }
   const site = store.site();
@@ -108,7 +122,7 @@ function publicInput(store: ContentStore, freeze = false) {
     ...writingPages.filter(kind => content.sections[kind]).map(kind => store.get(kind, 'index')!),
   ];
   for (const entry of entries) {
-    const { kind, key, label } = describeChange(entry);
+    const { kind, key, label } = describeChange(entry, store);
     if (entry.kind === 'games') {
       const data = { ...entry.data, postId: entry.data.postId && articleIds.has(entry.data.postId) ? entry.data.postId : undefined };
       add(`${kind}/${key}`, label, { data });
@@ -127,21 +141,23 @@ function publicInput(store: ContentStore, freeze = false) {
   const registered = new Set(content.media.map(item => item.file));
   for (const [file, path] of content.assetPaths) {
     if (registered.has(file)) continue;
-    const bytes = readFileSync(path);
-    add(`assets/${file}`, file, hash(bytes));
-    keep(`assets/${file}`, bytes);
+    const digest = store.mediaHash(file, path)!;
+    add(`assets/${file}`, file, digest);
+    if (freeze) assets.set(file, { path, digest });
   }
   for (const item of content.media) {
     const path = mediaFile(store, item.file);
-    const bytes = statSync(path, { throwIfNoEntry: false })?.isFile() ? readFileSync(path) : undefined;
-    const digest = bytes && hash(bytes);
+    const digest = store.mediaHash(item.file, path);
     const pending = needsR2Upload(item, digest, r2On);
     if (pending) r2PendingMediaIds.push(item.id);
     add(`media/${item.id}`, item.file, publicMediaInput(item, digest, pending));
-    if (freeze) media.set(item.id, { item, digest, bytes, revision: store.get('media', item.id)?.revision });
-    if (!item.url) keep(`assets/${item.file}`, bytes);
+    if (freeze) {
+      media.set(item.id, { item, digest, revision: store.get('media', item.id)?.revision });
+      if (digest && (!item.url || pending)) assets.set(item.file, { path, digest });
+    }
   }
-  return { site, items, files, media, labels, r2, r2PendingMediaIds, contentDigest: hash(canonicalJson(items)) };
+  store.saveMediaHashes();
+  return { site, items, files, assets, media, labels, r2, r2PendingMediaIds, contentDigest: hash(canonicalJson(items)) };
 }
 
 export function planPublish(store: ContentStore, requested?: PublishTarget): PublicationPlan {
@@ -159,7 +175,8 @@ export function planPublish(store: ContentStore, requested?: PublishTarget): Pub
     const { items, labels, contentDigest, r2PendingMediaIds } = publicInput(store);
     const before = receipt?.items ?? {};
     const changes = [...new Set([...Object.keys(items), ...Object.keys(before)])].sort()
-      .filter(key => items[key] !== before[key]).map(key => ({ key, label: resolveChangeLabel(store, key, labels),
+      .filter(key => items[key] !== before[key]).map(key => ({ key, label: resolveChangeLabel(store, key, labels, receipt?.labels),
+        thumbnail: changeThumbnail(store, key),
         action: items[key] === undefined ? 'remove' as const : before[key] === undefined ? 'add' as const : 'update' as const }));
     return { ...base, contentDigest, changes, r2PendingMediaIds, issues: [] };
   } catch (error) {
@@ -233,29 +250,44 @@ async function deployPublication(library: MediaLibrary, input: z.infer<typeof pu
   const url = batch.site.url || `https://${worker}.${await cloud.getSubdomain(accountId)}.workers.dev`;
   const location = mkdtempSync(join(tmpdir(), 'cairn-publish-'));
   const client = r2Configured(r2) ? makeR2(r2) : undefined;
+  let deployed = false;
   try {
+    const source = join(location, 'content');
+    for (const [file, { path, digest }] of batch.assets) {
+      const destination = join(source, 'assets', file);
+      mkdirSync(dirname(destination), { recursive: true });
+      const checksum = createHash('sha256');
+      await pipeline(createReadStream(path), async function* (chunks) {
+        for await (const chunk of chunks) { checksum.update(chunk); yield chunk; }
+      }, createWriteStream(destination));
+      if (checksum.digest('hex') !== digest) throw new PublishCheckError('媒体已变化，请重新确认发布', planPublish(new ContentStore(store.root), target));
+    }
     const totalToUpload = batch.r2PendingMediaIds.length;
     let uploaded = 0;
-    for (const { item, digest, bytes, revision } of batch.media.values()) {
+    const backfill: { item: Media; previous: Media; revision?: string }[] = [];
+    const pending = [...batch.media.values()];
+    async function upload({ item, digest, revision }: typeof pending[number]) {
       let metadata = item;
-      if (r2 && client && digest && bytes && needsR2Upload(item, digest, true)) {
+      if (r2 && client && digest && needsR2Upload(item, digest, true)) {
         progress('uploading', `正在同步媒体 ${++uploaded} / ${totalToUpload}`);
         const objectKey = mediaKey(item, digest);
-        await client.send(new PutObjectCommand({ Bucket: r2.bucket, Key: objectKey, Body: bytes, ContentType: lookup(item.file) ?? 'application/octet-stream' }));
+        const path = join(source, 'assets', item.file);
+        await client.send(new PutObjectCommand({ Bucket: r2.bucket, Key: objectKey, Body: createReadStream(path),
+          ContentLength: statSync(path).size, ContentType: lookup(item.file) ?? 'application/octet-stream' }));
         const url = `${r2.publicBaseUrl.replace(/\/+$/, '')}/${objectKey.split('/').map(encodeURIComponent).join('/')}`;
         metadata = { ...item, hash: digest, url, objectKey };
-        await withEditLock(store.root, () => {
-          if (!revision || disk.get('media', item.id)?.revision !== revision) return;
-          if (objectKey !== item.objectKey) library.rememberRemote(item);
-          store.save('media', item.id, { data: metadata });
-        });
-        batch.files.delete(`assets/${item.file}`);
+        backfill.push({ item: metadata, previous: item, revision });
         batch.items[`media/${item.id}`] = hash(canonicalJson(publicMediaInput(metadata, digest, false)));
       }
       batch.files.set(`media/${item.id}.json`, JSON.stringify(metadata));
       if (metadata.objectKey) batch.media.get(item.id)!.item = metadata;
     }
-    const source = join(location, 'content');
+    for (let index = 0; index < pending.length; index += 4) {
+      const results = await Promise.allSettled(pending.slice(index, index + 4).map(upload));
+      const failed = results.find(result => result.status === 'rejected');
+      if (failed) throw failed.reason;
+    }
+    for (const { item } of backfill) rmSync(join(source, 'assets', item.file), { force: true });
     for (const [file, value] of batch.files) {
       const path = join(source, file);
       mkdirSync(dirname(path), { recursive: true });
@@ -276,14 +308,25 @@ async function deployPublication(library: MediaLibrary, input: z.infer<typeof pu
           { ...plan, verification: plan.contentDigest === batch.contentDigest ? verification : undefined },
           changed ? 'publish_changed' : 'publish_overwrite');
       }
-      return !verification.version;
     });
+    deployed = true;
     progress('finalizing', '正在保存发布回执');
     const remoteObjectKeys = [...new Set([...batch.media.values()].flatMap(({ item }) => item.objectKey ? [item.objectKey] : []))];
     const receipt: PublicationReceipt = { accountId, worker, url, defaultUrl: !batch.site.url, versionId,
-      publishedAt: new Date().toISOString(), items: batch.items, remoteObjectKeys };
+      publishedAt: new Date().toISOString(), items: batch.items, remoteObjectKeys, labels: Object.fromEntries(batch.labels) };
     await withEditLock(store.root, () => writePublicationReceipts(store, { lastTarget: key, targets: { ...receipts.targets, [key]: receipt } }));
+    await withEditLock(store.root, () => {
+      for (const { item, previous, revision } of backfill) {
+        if (!revision || disk.get('media', item.id)?.revision !== revision) continue;
+        if (item.objectKey !== previous.objectKey) library.rememberRemote(previous);
+        store.save('media', item.id, { data: item });
+      }
+    });
     store.invalidateDerived();
+    if (receipt.defaultUrl) {
+      try { await cloud.enableWorkersDev(accountId, worker); }
+      catch { throw new StudioError(502, '站点版本已部署，但未能开启 workers.dev 网址。请检查网络或权限后重新发布。', 'publish_subdomain'); }
+    }
     progress('done', '发布完成', { url });
     const probeStarted = Date.now();
     void fetcher(url, { method: 'HEAD', signal: AbortSignal.timeout(10_000) }).then(response => {
@@ -291,7 +334,13 @@ async function deployPublication(library: MediaLibrary, input: z.infer<typeof pu
     }).catch(error => recordPublish(store, { id, stage: 'probe', elapsedMs: Date.now() - probeStarted, ...publishError(error) }));
     return { id, url, versionId };
   } catch (error) {
-    progress('failed', '发布失败', { error: (error as Error).message });
+    if (error instanceof StudioError && error.code === 'publish_subdomain') {
+      progress('failed', error.message, { error: error.message });
+      throw error;
+    }
+    const message = '线上已发布，本机回填未完成，请重试';
+    progress('failed', deployed ? message : '发布失败', { error: deployed ? `${message}：${(error as Error).message}` : (error as Error).message });
+    if (deployed) throw new StudioError(500, message, 'publish_backfill');
     throw error;
   } finally {
     client?.destroy();

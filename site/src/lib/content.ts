@@ -22,9 +22,9 @@ export function gamePageTitle(locale: Locale) {
 }
 
 export function mediaUrl(item: Pick<Media, 'file' | 'url'>) {
-  const { content, allowDraftRoute } = currentRequest();
+  const { content, allowDraftRoute, previewMode } = currentRequest();
   const draft = allowDraftRoute && content.draftAssetPaths.has(item.file);
-  return publicMediaUrl(item, !!draft) + (draft ? `?${new URLSearchParams({ 'cairn-draft': allowDraftRoute })}` : '');
+  return publicMediaUrl(item, !!draft || previewMode && content.assetPaths.has(item.file)) + (draft ? `?${new URLSearchParams({ 'cairn-draft': allowDraftRoute })}` : '');
 }
 
 export function imageFor(id?: string) {

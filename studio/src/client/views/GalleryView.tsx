@@ -19,12 +19,12 @@ import type { PaperHandle } from '../components/WritingPaper.tsx';
 const mediaFilters = [['all', '全部'], ['image', '图片'], ['video', '视频']] as const;
 
 function newAlbum(category: string, order: number, key = newKey('album')): Entry<'gallery'> {
-  return { kind: 'gallery', key, saved: false, body: {}, data: { id: key, slug: '', status: 'published', category, title: {}, description: {}, order, featured: false } };
+  return { kind: 'gallery', key, saved: false, body: {}, data: { id: key, slug: '', status: 'draft', category, title: {}, description: {}, order, featured: false } };
 }
 
 function prepareAlbum(entry: Entry<'gallery'>, previous: Entry<'gallery'>): Entry<'gallery'> | undefined {
   const { data, body } = entry;
-  if (!entry.saved && data.status === 'published' && !optionalText(data.title) && !optionalText(data.subtitle) && !hasBody(body) && !data.cover && !data.slug.trim()) return;
+  if (!entry.saved && !optionalText(data.title) && !optionalText(data.subtitle) && !optionalText(data.description) && !hasBody(body) && !data.cover && !data.slug.trim()) return;
   return { ...entry, data: { ...data, ...draftWritingFields(entry), slug: previous.saved ? previous.key : savedSlug(data.slug, '', entry.key, 'all') } };
 }
 
@@ -34,9 +34,9 @@ function AlbumWriting({ initial, site, albums, media, onFirstSave }: {
   const { navigate, overview, bilingual, switchHint, clearSwitchHint } = useStudio();
   const paper = useRef<PaperHandle>(null);
   const action = useEntryAction();
-  const { entry, setEntry, updateBody, save, rename, uploads, status, reload, saved, lastSaved, composition, conflict, overwrite } = useWritingEntry<'gallery'>(initial, prepareAlbum, onFirstSave);
   const [initialLanguage] = useState<Locale>(() => switchHint?.locale ?? 'zh');
   const [locale, setLocale] = useState<Locale>(initialLanguage);
+  const { entry, setEntry, updateBody, save, rename, uploads, status, reload, saved, lastSaved, composition, conflict, overwrite, discard } = useWritingEntry<'gallery'>(initial, locale, prepareAlbum, onFirstSave);
   useEffect(() => { if (switchHint) clearSwitchHint(); }, [switchHint, clearSwitchHint]);
   const [manage, setManage] = useState(false);
   const properties = useWritingProperties('影集属性');
@@ -80,7 +80,7 @@ function AlbumWriting({ initial, site, albums, media, onFirstSave }: {
       })}</ul>
     </section>
     {saved && <div className="inspector-footer"><DeleteButton title={showText(data.title) || '未命名影集'} published={data.status === 'published'} disabled={action.busy}
-      remove={async () => { if (await save()) void action.remove(entry, back); }} /></div>}
+      remove={() => { void action.remove(lastSaved()!, () => { discard(); back(); }); }} /></div>}
   </>;
   return <>
     <WritingPaper composition={composition} ref={paper} album summary label={label} back={back} uploads={uploads} save={save} reload={reload} conflict={conflict} overwrite={overwrite}
@@ -200,7 +200,10 @@ function MediaView({ media }: { media?: MediaListEntry[] }) {
       const files = [...event.dataTransfer.files];
       if (!progress && files.length) void importFiles(files);
     }}>
-      <ImagePlus size={24} /><div><strong>{progress || '拖入照片、截图或视频'}</strong>{overview && !overview.ffmpeg && <p className="meta">视频需要 FFmpeg</p>}</div>
+      <ImagePlus size={24} /><div><strong>{progress || '拖入照片、截图或视频'}</strong>{overview && !overview.ffmpeg && <p className="meta">视频需要 FFmpeg。<a href={
+        /Windows/i.test(navigator.userAgent) ? 'https://www.gyan.dev/ffmpeg/builds/' : /Macintosh/i.test(navigator.userAgent)
+          ? 'https://formulae.brew.sh/formula/ffmpeg' : 'https://ffmpeg.org/download.html#build-linux'
+      } target="_blank" rel="noreferrer">安装指引</a></p>}</div>
       <Files label="选择本地文件" accept={mediaFiles} onFiles={importFiles} disabled={!!progress} />
     </div>
     <MediaMonthGrid entries={filtered ?? []} render={entry => <div className="media-quick" data-selected={selection.includes(entry.key) || undefined} key={entry.key}>

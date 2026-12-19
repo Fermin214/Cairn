@@ -13,7 +13,7 @@ export function WorkspaceDialog({ title, close }: { title: string; close(): void
   const [step, setStep] = useState(0);
   const [directory, setDirectory] = useState('');
   const [choice, setChoice] = useState<WorkspaceChoice>();
-  const [site, setSite] = useState({ name: '', url: '', bilingual: true });
+  const [site, setSite] = useState({ name: '', url: '', bilingual: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const heading = useRef<HTMLHeadingElement>(null);
@@ -26,7 +26,7 @@ export function WorkspaceDialog({ title, close }: { title: string; close(): void
       if (step === 0) {
         const selection = await api<WorkspaceChoice>('/workspace/inspect', 'POST', { directory });
         if (selection.site) setSite(selection.site);
-        else if (selection.directory !== choice?.directory) setSite({ name: '', url: '', bilingual: true });
+        else if (selection.directory !== choice?.directory) setSite({ name: '', url: '', bilingual: false });
         setChoice(selection);
         setStep(1);
       } else if (choice) {

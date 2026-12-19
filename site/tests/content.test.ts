@@ -43,6 +43,17 @@ afterEach(() => {
 });
 
 describe('public content', () => {
+  it('adds one route per notes page in each enabled language', () => {
+    const directory = blankSite();
+    for (let index = 0; index < 61; index++) write(['notes', `${index}.json`], {
+      id: `${index}`, date: '2026-12-10', text: { zh: '动态' }, status: 'published',
+    });
+    const content = loadContent(directory);
+    expect(publicRoutes(content).pages.filter(page => page.locale === 'zh' && page.view === 'notes').map(page => page.path))
+      .toEqual(['/notes/', '/notes/page/2/', '/notes/page/3/']);
+    expect(matchRoute('/notes/page/3/', content)).toMatchObject({ kind: 'page', page: { notesPage: 3 } });
+    expect(matchRoute('/notes/page/4/', content)).toMatchObject({ kind: 'missing' });
+  });
   it('labels article titles and summaries independently using the language of each field', () => {
     const content = loadContent(demo);
     const target = { kind: 'articles', id: 'pine' } as const;

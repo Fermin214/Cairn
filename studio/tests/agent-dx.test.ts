@@ -84,7 +84,7 @@ it('describe 的操作示例通过实际写入解析器', () => {
   const overview = describe();
   expect(overview).toMatchObject({ topics: expect.arrayContaining([expect.objectContaining({ topic: 'publish' })]) });
   const [add, update] = examples('games') as unknown[][];
-  expect(gameAddInput.parse(add[0]).status).toBe('published');
+  expect(gameAddInput.parse(add[0]).status).toBe('draft');
   expect(gameAddInput.parse(add[0]).playedAt).toBe('2026-12-16');
   expect(gameUpdateInput.parse(update[0]).changes).toHaveProperty('note.zh');
   const [target, , siteUpdate] = examples('content');

@@ -1,9 +1,9 @@
-import { existsSync, readdirSync, renameSync, rmSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import { albumSchema, articleSchema, bundleFiles, ContentValidationError, gameSchema, locales, localize, mediaReferences, mediaSchema, noteSchema, nowSchema, parseBundle, parseContent, parseMarkdown, siteSchema, splitMarkdown, writeBundleFile } from '@cairn/shared';
 import { loadContent } from '@cairn/shared/node';
-import type { Game, Note, Site } from '@cairn/shared';
+import type { DraftEntry, Game, Note, Site } from '@cairn/shared';
 import { collections, isWritingCollection, isWritingPage, writingPages } from '@cairn/shared';
 import type { Bilingual, Entry, Kind, MediaReference, WorkspaceEvent } from '../contracts.ts';
 import type { Collection } from '@cairn/shared';
@@ -37,12 +37,51 @@ export class ContentStore {
   private entries = new Map<string, Entry | undefined>();
   private keys = new Map<Collection, string[]>();
   private derived = new Map<string, { value: unknown } | { error: unknown }>();
+  private written = new Map<string, { mtime: number | undefined }>();
+  private mediaHashes?: Record<string, { mtimeMs: number; size: number; sha256: string }>;
 
   constructor(root: string, cached = false) { this.root = root; this.cached = cached; }
 
   path(path: string) { return assertInsideRoot(this.root, path); }
 
   previewContent() { return this.remember('preview-content', () => loadContent(this.root, { preview: true })); }
+  draftContent(draft: DraftEntry) {
+    return this.remember(`draft:${draft.kind}/${draft.slug}`, () =>
+      loadContent(this.root, { draft, preview: true, base: this.previewContent(), draftMedia: this.list('media').map(({ data }) => data) }));
+  }
+  publicContent() { return this.remember('public-content', () => loadContent(this.root)); }
+  mediaByFile() { return this.remember('media-by-file', () => new Map(this.list('media').map(({ data }) => [data.file, data]))); }
+
+  mediaHash(file: string, path: string) {
+    const stat = statSync(path, { throwIfNoEntry: false });
+    if (!stat?.isFile()) return undefined;
+    this.mediaHashes ??= (existsSync(this.path('.cairn/media-hash-cache.json'))
+      ? readJson(this.path('.cairn/media-hash-cache.json')) : {}) as NonNullable<ContentStore['mediaHashes']>;
+    const cached = this.mediaHashes[file];
+    if (cached?.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.sha256;
+    const sha256 = hash(readFileSync(path));
+    this.mediaHashes[file] = { mtimeMs: stat.mtimeMs, size: stat.size, sha256 };
+    return sha256;
+  }
+
+  saveMediaHashes() {
+    if (this.mediaHashes) writeJson(this.path('.cairn/media-hash-cache.json'), this.mediaHashes);
+  }
+
+  recordWrite(file: string) {
+    if (!this.cached) return;
+    for (const path of [file, dirname(file).replaceAll('\\', '/')]) {
+      if (path === '.') continue;
+      const revision = { mtime: statSync(this.path(path), { throwIfNoEntry: false })?.mtimeMs };
+      this.written.set(path, revision);
+      setTimeout(() => { if (this.written.get(path) === revision) this.written.delete(path); }, 500).unref();
+    }
+  }
+
+  ownWrite(file?: string) {
+    const revision = file && this.written.get(file);
+    return !!revision && revision.mtime === statSync(this.path(file!), { throwIfNoEntry: false })?.mtimeMs;
+  }
 
   remember<T>(key: string, read: () => T): T {
     if (!this.cached) return read();
@@ -53,15 +92,17 @@ export class ContentStore {
       this.derived.set(key, result);
     }
     if ('error' in result) throw result.error;
-    return structuredClone(result.value) as T;
+    return result.value as T;
   }
 
-  invalidateDerived() {
-    this.derived.clear();
+  invalidateDerived(draft?: string) {
+    if (draft) {
+      for (const key of [draft, 'overview', 'validate', 'references']) this.derived.delete(key);
+    } else this.derived.clear();
     this.version++;
   }
 
-  invalidate(file?: string): WorkspaceEvent['kind'] | undefined {
+  invalidate(file?: string, draft?: string): WorkspaceEvent['kind'] | undefined {
     if (!this.cached || file?.endsWith('.tmp')) return;
     const [top, name] = file?.split('/') ?? [];
     if (file === '.cairn/preferences.md') return 'preferences';
@@ -89,23 +130,34 @@ export class ContentStore {
       if (name === 'about' || name === 'projects') kind = name;
     } else if (top === 'theme.json' || top === 'theme.css') kind = 'theme';
     else if (top === 'assets') kind = 'media';
-    this.invalidateDerived();
+    this.invalidateDerived(draft);
     return kind;
   }
 
   writeJson(file: string, value: unknown) {
     this.invalidate(file);
     writeJson(this.path(file), value);
+    this.recordWrite(file);
   }
 
-  writeText(file: string, value: string) {
-    this.invalidate(file);
+  writeText(file: string, value: string, draft?: string) {
+    this.invalidate(file, draft);
     writeText(this.path(file), value);
+    this.recordWrite(file);
   }
 
-  removeFile(file: string) {
+  writeAsset(name: string, bytes: Buffer) {
+    const file = `assets/${name}`;
+    mkdirSync(this.path('assets'), { recursive: true });
+    writeFileSync(this.path(file), bytes);
     this.invalidate(file);
+    this.recordWrite(file);
+  }
+
+  removeFile(file: string, draft?: string) {
+    this.invalidate(file, draft);
     rmSync(this.path(file), { force: true });
+    this.recordWrite(file);
   }
 
   files(kind: Kind, key: string) {
@@ -118,7 +170,7 @@ export class ContentStore {
     const id = `${kind}/${kind === 'site' || kind === 'now' ? 'index' : key}`;
     if (!this.cached) return this.read(kind, key);
     if (!this.entries.has(id)) this.entries.set(id, this.read(kind, key));
-    return structuredClone(this.entries.get(id)) as Entry<K> | undefined;
+    return this.entries.get(id) as Entry<K> | undefined;
   }
 
   private read<K extends Kind>(kind: K, key: string): Entry<K> | undefined {
@@ -230,14 +282,16 @@ export class ContentStore {
     if (isWritingCollection(kind) || isWritingPage(kind)) {
       const destination = isWritingCollection(kind) && data && 'slug' in data ? data.slug as string : key;
       const paths = this.files(kind, destination);
+      const draft = isWritingCollection(kind) && data && 'status' in data && data.status === 'draft'
+        && this.getValid(kind, destination)?.data.status === 'draft' ? `draft:${kind}/${destination}` : undefined;
       for (const locale of locales) {
         const path = paths[locales.indexOf(locale)];
         const previous = readText(this.path(path)) ?? '';
         const body = input.body?.[locale] ?? markdownBody(previous);
         const text = isWritingCollection(kind) ? writeBundleFile(data as Record<string, unknown>, locale, body, previous, frontmatter?.[locale])
           : splitMarkdown(body).frontmatter ? body : `${splitMarkdown(previous).frontmatter}${body}`;
-        if (text || locale === 'zh' && (writing || input.body)) this.writeText(path, text);
-        else if (previous) this.removeFile(path);
+        if (text || locale === 'zh' && (writing || input.body)) this.writeText(path, text, draft);
+        else if (previous) this.removeFile(path, draft);
       }
       return this.get(kind, destination)!;
     }
@@ -299,6 +353,9 @@ export class ContentStore {
     }
     this.invalidate(from);
     this.invalidate(to);
+    this.recordWrite(from);
+    this.recordWrite(to);
+    for (const file of this.files(kind, slug)) this.recordWrite(file);
     return this.get(kind, slug)!;
   }
 
@@ -308,6 +365,49 @@ export class ContentStore {
       const folder = this.path(contentPath(kind, key));
       if (existsSync(folder) && !readdirSync(folder).length) rmSync(folder, { recursive: true });
     }
+  }
+
+  trash() {
+    return list(this.path('.cairn/trash')).filter(entry => entry.isDirectory()).map(({ name }) => ({
+      id: name, ...(readJson(this.path(`.cairn/trash/${name}/entry.json`)) as {
+        kind: 'articles' | 'gallery' | 'games' | 'notes'; key: string; label: string; mediaIds: string[]; deletedAt: string;
+      }),
+    }));
+  }
+
+  moveToTrash(kind: 'articles' | 'gallery' | 'games' | 'notes', key: string) {
+    const entry = this.get(kind, key)!;
+    const original = contentPath(kind, key);
+    const id = `${Date.now()}-${kind}-${key}`;
+    const folder = this.path(`.cairn/trash/${id}`);
+    const mediaIds = [...new Set([...this.references()].filter(([path]) => path === original || path.startsWith(`${original}/`))
+      .flatMap(([, ids]) => [...ids]))];
+    const label = localize('title' in entry.data ? entry.data.title : entry.data.text, 'zh').slice(0, 70) || key;
+    mkdirSync(folder, { recursive: true });
+    writeJson(join(folder, 'entry.json'), { kind, key, label, mediaIds, deletedAt: new Date().toISOString() });
+    renameSync(this.path(original), join(folder, 'content'));
+    this.invalidate(original);
+    this.recordWrite(original);
+    for (const file of this.files(kind, key)) this.recordWrite(file);
+  }
+
+  restoreTrash(id: string) {
+    const entry = this.trash().find(item => item.id === id);
+    if (!entry) throw new StudioError(404, '回收站条目不存在');
+    const original = contentPath(entry.kind, entry.key);
+    if (existsSync(this.path(original))) throw new StudioError(409, '原位置已有同名条目，请先处理后恢复');
+    mkdirSync(this.path(entry.kind), { recursive: true });
+    renameSync(this.path(`.cairn/trash/${id}/content`), this.path(original));
+    rmSync(this.path(`.cairn/trash/${id}`), { recursive: true, force: true });
+    this.invalidate(original);
+    this.recordWrite(original);
+    for (const file of this.files(entry.kind, entry.key)) this.recordWrite(file);
+    return this.get(entry.kind, entry.key)!;
+  }
+
+  clearTrash() {
+    rmSync(this.path('.cairn/trash'), { recursive: true, force: true });
+    this.invalidateDerived();
   }
 
   reorder(kind: 'games' | 'gallery', keys: string[]) {
@@ -348,6 +448,7 @@ export class ContentStore {
         label = `${type} · 《${title.trim().slice(0, 48) || '未命名'}》`;
         route = `${kind}/${encodeURIComponent(entry.key)}`;
       } else if (kind === 'media') label = '视频封面';
+      else if (kind === '.cairn') label = '回收站';
       else label = '其他内容';
       locations.set(route ?? label, { route, label });
     }
@@ -379,6 +480,7 @@ export class ContentStore {
       }
     };
     visit(this.root);
+    for (const entry of this.trash()) sources.set(`.cairn/trash/${entry.id}`, new Set(entry.mediaIds));
     return sources;
   }
 }

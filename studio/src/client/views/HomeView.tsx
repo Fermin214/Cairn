@@ -266,6 +266,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const savedNowIds = useMemo(() => new Set((initialNow.data ?? []).map(item => item.id)), [initialNow]);
   const site = useAutosave({
     initial,
+    locale,
     prepare: rows.prepare,
     enqueue,
     save: saveHome,
@@ -276,6 +277,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   });
   const now = useAutosave({
     initial: initialNow,
+    locale,
     prepare: prepareNow,
     enqueue,
     incomplete: entry => entry.data.some(item => isNowRowIncomplete(item, savedNowIds)),

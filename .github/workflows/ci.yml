@@ -21,7 +21,7 @@ jobs:
       - run: npm run build:site-engine
       - run: npm test
       - run: npm run build
-      - run: npm exec -- cf deploy ./site/dist --profile cairn --dry-run
+      - run: node --input-type=module -e "import { checkAssetSizes } from './studio/src/server/publish.ts'; checkAssetSizes('site/dist')"
       - run: npm run build:studio
 
   dsh-plugin:

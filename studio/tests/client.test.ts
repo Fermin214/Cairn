@@ -79,7 +79,7 @@ it('awaits the active editor save before applying a new selection and stops on f
 it('opens picked English article, about and project bodies on a monolingual site', () => {
   const render = (selection?: EditTarget, en = 'English body.') => renderToStaticMarkup(createElement(Studio.Provider, {
     value: { bilingual: false, revision: 0, switchHint: selection ? { selection, locale: 'en' } : undefined,
-      clearSwitchHint: vi.fn(), refresh: vi.fn(), reloadWorkspace: vi.fn(), navigate: vi.fn(), setSavedBilingual: vi.fn(),
+      clearSwitchHint: vi.fn(), refresh: vi.fn(), confirm: vi.fn(), reloadWorkspace: vi.fn(), navigate: vi.fn(), setSavedBilingual: vi.fn(),
       setSectionDraft: vi.fn(), flushEdits: vi.fn(), guardNavigation: vi.fn(), notify: vi.fn(), notifyUndo: vi.fn() },
   }, createElement(WritingPaper, {
     label: '写作', status: 'saved', body: { en }, updateBody: vi.fn(), save: vi.fn(), reload: vi.fn(), overwrite: vi.fn(),

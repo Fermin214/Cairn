@@ -1,5 +1,5 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { createRequire, isBuiltin } from 'node:module';
+import { isBuiltin } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { createSourceFile, forEachChild, isCallExpression, isExportDeclaration, isIdentifier, isImportDeclaration, isImportTypeNode, isLiteralTypeNode, isStringLiteralLike, ScriptTarget, SyntaxKind } from 'typescript';
@@ -165,14 +165,11 @@ describe('source boundaries', () => {
     expect(config.compilerOptions.types).toEqual(['vite/client']);
   });
 
-  it('keeps DSH out of Studio source and verifies the pinned cf OAuth exports', async () => {
+  it('keeps DSH out of Studio source and uses public Cloudflare auth exports', () => {
     const plugin = files('packages/dsh-plugin/src', ['.ts', '.tsx']);
     expect(plugin.flatMap(path => dependencies(path).imports.filter(specifier =>
       /^@cairn\/studio(?:\/|$)/.test(specifier) || /^studio\//.test(localImport(path, specifier)),
     ).map(specifier => `${path}: ${specifier}`))).toEqual([]);
-    const require = createRequire(import.meta.url);
-    expect(require('cf/package.json').version).toBe('1.1.0');
-    const { cfOAuthModule } = await import('../studio/src/server/cloudflare.ts');
-    expect(await import(cfOAuthModule)).toMatchObject({ _: expect.any(Function), p: expect.any(Function), c: expect.any(Function) });
+    expect(matches(files('studio/src/server', ['.ts']), /oauth-[\w-]+\.mjs|cf\/dist\//)).toEqual([]);
   });
 });

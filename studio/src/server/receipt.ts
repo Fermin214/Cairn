@@ -6,7 +6,7 @@ import type { ContentStore } from './store.ts';
 
 const receiptPath = '.cairn/publication.json';
 const receiptSchema = publishTarget.extend({ url: z.url({ protocol: /^https?$/ }), defaultUrl: z.boolean(), versionId: z.string(),
-  publishedAt: z.string(), items: z.record(z.string(), z.string()), remoteObjectKeys: z.array(z.string()) });
+  publishedAt: z.string(), items: z.record(z.string(), z.string()), remoteObjectKeys: z.array(z.string()), labels: z.record(z.string(), z.string()).optional() });
 const receiptsSchema = z.object({ lastTarget: z.string().optional(), targets: z.record(z.string(), receiptSchema) });
 
 export function publicationReceipts(store: ContentStore): { lastTarget?: string; targets: Record<string, PublicationReceipt> } {
@@ -19,5 +19,5 @@ export function publishedMediaUsage(store: ContentStore, key: string) {
 }
 
 export function writePublicationReceipts(store: ContentStore, receipts: ReturnType<typeof publicationReceipts>) {
-  writeJson(store.path(receiptPath), receipts);
+  store.writeJson(receiptPath, receipts);
 }

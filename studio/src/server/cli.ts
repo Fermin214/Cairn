@@ -83,7 +83,7 @@ export async function runCli(args: string[]) {
   let formatError: typeof import('./validation.ts')['validationMessage'] | undefined;
   let root = contentDirectory();
   try {
-    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
+    const { values, positionals } = parseArgs({ args, allowPositionals: true, allowNegative: true, options: {
       dir: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean' }, name: { type: 'string' },
       url: { type: 'string' }, bilingual: { type: 'boolean' }, video: { type: 'boolean' }, device: { type: 'boolean' },
       stop: { type: 'boolean' }, refresh: { type: 'boolean' }, session: { type: 'string' }, target: { type: 'string' },
@@ -262,7 +262,7 @@ export async function runCli(args: string[]) {
           const rows = scan.rows.map(row => {
             const chosen = options.get(row.path);
             return { ...row, category: chosen?.category ?? values.category ?? row.category, date: chosen?.date ?? row.date,
-              slug: chosen?.slug ?? row.slug, status: values.draft ? 'draft' : 'published' };
+              slug: chosen?.slug ?? row.slug, status: values.draft === false ? 'published' : 'draft' };
           });
           output({ ...scan, rows, applied: false, message: '仅扫描，未执行导入。将选中的 rows 连同 revision 传给 --input，并加 --apply 写入。' });
           break;

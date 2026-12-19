@@ -15,7 +15,8 @@ export interface StudioContext {
   revision: number;
   switchHint?: SwitchHint;
   clearSwitchHint(): void;
-  refresh(): void;
+  refresh(kind?: WorkspaceEvent['kind'] | 'overview'): void;
+  confirm(title: string, accept: string, cancel?: string): Promise<boolean>;
   reloadWorkspace(id: string): Promise<void>;
   navigate(view: string): void;
   setSavedBilingual(value: boolean): void;
@@ -48,16 +49,44 @@ function revalidate(workspaceId: string, resource: Resource, path: string, notif
   resource.request = request;
 }
 
-export function invalidateData(workspaceId: string, kind: WorkspaceEvent['kind'], notify: StudioContext['notify']) {
+export function invalidateData(workspaceId: string, kind: WorkspaceEvent['kind'] | 'overview', notify: StudioContext['notify'], skipList = false) {
   for (const [path, resource] of resources.get(workspaceId) ?? []) {
     const [, group, entity] = path.split('/');
+    if (skipList && path === `/entities/${kind}`) continue;
     const affected = kind === 'workspace' || group === 'entities' && (entity === kind || kind === 'site' && (entity === 'articles' || entity === 'gallery')) ||
-      group === 'media' && kind !== 'theme' && kind !== 'preferences' ||
+      (group === 'media' || group === 'trash') && ['media', 'articles', 'gallery', 'games', 'notes', 'site', 'now', 'projects', 'about'].includes(kind) ||
       kind === 'preferences' && group === 'preferences' || kind === 'theme' && group === 'appearance';
     if (!affected) continue;
     resource.request = undefined;
     if (resource.listeners.size) revalidate(workspaceId, resource, path, notify);
   }
+}
+
+function updateEntityCache(workspaceId: string, kind: Entry['kind'], notify: StudioContext['notify'], update: (entries: Entry[]) => Entry[]) {
+  const path = `/entities/${kind}`;
+  const resource = resources.get(workspaceId)?.get(path);
+  if (!resource) return;
+  resource.request = undefined;
+  if (!Array.isArray(resource.data)) {
+    if (resource.listeners.size) revalidate(workspaceId, resource, path, notify);
+    return;
+  }
+  resource.data = update(resource.data);
+  for (const listener of resource.listeners) listener();
+}
+
+export function upsertEntityCache(workspaceId: string, kind: Entry['kind'], entry: Entry, notify: StudioContext['notify']) {
+  updateEntityCache(workspaceId, kind, notify, entries => entries.some(item => item.key === entry.key)
+    ? entries.map(item => item.key === entry.key ? entry : item) : [...entries, entry]);
+}
+
+export function removeEntityCache(workspaceId: string, kind: Entry['kind'], key: string, notify: StudioContext['notify']) {
+  updateEntityCache(workspaceId, kind, notify, entries => entries.filter(item => item.key !== key));
+}
+
+export function hasEntityRevision(event: WorkspaceEvent) {
+  const entries = resources.get(event.workspaceId)?.get(`/entities/${event.kind}`)?.data;
+  return !!event.revision && Array.isArray(entries) && entries.some((entry: Entry) => entry.key === event.key && entry.revision === event.revision);
 }
 
 export function useDataState<T>(path: string) {

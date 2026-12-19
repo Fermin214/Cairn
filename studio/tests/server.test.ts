@@ -65,6 +65,25 @@ function draftArticle(id: string, body: string) {
 }
 
 describe('本机 API 与内容文件', () => {
+  it('回收站保留视频和封面引用，拒绝覆盖同名条目，清空后解除保护', async () => {
+    const core = new CairnCore(directory, { ffmpeg: false });
+    const poster = (await library.prepareImage(await png()))().data;
+    store.writeAsset('trashed.mp4', Buffer.from('video'));
+    store.writeJson('media/trashed-video.json', { id: 'trashed-video', kind: 'video', file: 'trashed.mp4', width: 32, height: 20, duration: 1, posterMediaId: poster.id });
+    const data = { id: 'trashed-note', date: '2026-12-10', status: 'draft', text: {}, images: [{ mediaId: 'trashed-video', title: {} }] };
+    store.save('notes', data.id, { data });
+    await core.delete('notes', data.id);
+    const [trashed] = core.trash();
+    expect(trashed.mediaIds).toEqual(expect.arrayContaining(['trashed-video', poster.id]));
+    expect(core.referencedMedia()).toEqual(expect.arrayContaining(['trashed-video', poster.id]));
+    store.save('notes', data.id, { data: { ...data, text: { zh: '同名新稿' }, images: [] } });
+    await expect(core.restoreTrash(trashed.id)).rejects.toMatchObject({ statusCode: 409 });
+    store.removeFile(`notes/${data.id}.json`);
+    await expect(core.restoreTrash(trashed.id)).resolves.toMatchObject({ data: { images: data.images } });
+    await core.delete('notes', data.id);
+    await core.clearTrash();
+    expect(await core.removeLocalMedia(['trashed-video'])).toEqual({ removed: ['trashed-video', poster.id], kept: [] });
+  });
   it('动态保存统一媒体字段并扫描正文引用', () => {
     const data = { id: 'rich-note', date: '2026-12-10', text: {}, status: 'published' as const };
     const old = { mediaId: 'alley', title: {} };
@@ -97,15 +116,37 @@ describe('本机 API 与内容文件', () => {
     expect(store.previewContent().assetPaths.has('preview-only.jpg')).toBe(false);
   });
 
+  it('草稿自动保存只刷新该草稿的预览和概览，转公开后更新基础快照', async () => {
+    const article = draftArticle('preview-article', '旧正文');
+    const core = new CairnCore(directory, { ffmpeg: false });
+    core.store.cached = true;
+    const draft = { kind: 'articles', slug: article.key } as const;
+    const base = core.store.previewContent();
+    const published = core.store.publicContent();
+    const first = core.store.draftContent(draft);
+    const before = core.overview();
+    expect(first.draftArticle?.body.zh).toBe('旧正文');
+    const saved = await core.save(article.kind, article.key, { data: article.data, body: { zh: '更新了草稿正文' } });
+    expect(core.store.previewContent()).toBe(base);
+    expect(core.store.publicContent()).toBe(published);
+    expect(core.store.draftContent(draft).draftArticle?.body.zh).toBe('更新了草稿正文');
+    expect(core.overview().words).toBeGreaterThan(before.words);
+    await core.save(article.kind, article.key, { data: { ...saved.data, status: 'published' } });
+    expect(core.store.previewContent()).not.toBe(base);
+    expect(core.store.publicContent().articles.find(item => item.id === article.key)?.body.zh).toBe('更新了草稿正文');
+    expect(core.store.draftContent(draft).draftArticle).toBeUndefined();
+  });
+
   it('外部修改站点文件后刷新概览缓存并推送 SSE', async () => {
     const app = await createApp({ directory, ffmpeg: false });
     const controller = new AbortController();
     const list = vi.spyOn(ContentStore.prototype, 'list');
     try {
       const address = await app.listen({ host: '127.0.0.1', port: 0 });
+      const before: Overview = await fetch(`${address}/api/overview?window=writer`).then(response => response.json());
       expect(list).toHaveBeenCalled();
       list.mockClear();
-      const before: Overview = await fetch(`${address}/api/overview`).then(response => response.json());
+      await fetch(`${address}/api/overview`).then(response => response.json());
       expect(list).not.toHaveBeenCalled();
       const site = () => fetch(`${address}/api/entities/site/index`).then(response => response.json());
       expect(await site()).toMatchObject({ data: { name: before.siteName } });
@@ -114,6 +155,14 @@ describe('本机 API 与内容文件', () => {
       });
       const reader = events.body!.pipeThrough(new TextDecoderStream()).getReader();
       await reader.read();
+      const note = store.list('notes')[0];
+      const saved = await app.inject({ method: 'PUT', url: `/api/entities/notes/${encodeURIComponent(note.key)}?window=writer`,
+        headers: workspaceHeaders(), payload: { data: { ...note.data, status: 'draft' }, baseRevision: note.revision } });
+      expect(saved.statusCode).toBe(200);
+      const written = (await reader.read()).value!;
+      expect(JSON.parse(written.trim().slice('data: '.length))).toMatchObject({
+        kind: 'notes', key: note.key, source: 'studio', originWindow: 'writer', revision: saved.json().revision,
+      });
       writeJson(store.path('site.json'), { ...store.site(), name: '外部编辑后的站名' });
       const event = (await reader.read()).value!;
       expect(JSON.parse(event.trim().slice('data: '.length))).toMatchObject({
@@ -1026,7 +1075,7 @@ describe('外部只读集成', () => {
     expect(commit()).toEqual({ count: 2, missing: ['私有图.png：Moerise 未提供只读下载地址'] });
     expect(concurrent()).toEqual({ count: 0, missing: [] });
     expect(fetcher.mock.calls.map(([url]) => String(url)).some(url => url.includes('/api/app/'))).toBe(false);
-    expect(store.list('notes').find(entry => entry.data.sourceId === 'memos/a')?.data).toMatchObject({ status: 'published',
+    expect(store.list('notes').find(entry => entry.data.sourceId === 'memos/a')?.data).toMatchObject({ status: 'draft',
       text: { zh: '导入正文' }, createdAt: '2026-12-10T10:30:00.000Z', images: [{ mediaId: expect.stringMatching(/^media-/) }] });
     expect(await moeriseNotes(moerise, library, fetcher)).toEqual([]);
   });
@@ -1049,6 +1098,35 @@ describe('外部只读集成', () => {
     expect(fetcher).toHaveBeenCalledTimes(10);
   });
 
+  it('Moerise 只重试失败附件并保留作者改过的文字和图注', async () => {
+    const moerise = { enabled: true, baseUrl: 'https://moerise.example', token: 'read-token', tag: '公开' };
+    const image = await png();
+    const fetched: string[] = [];
+    let downloadReady = false;
+    const fetcher: typeof fetch = async input => {
+      const { pathname } = new URL(String(input));
+      if (pathname.endsWith('/notes')) return Response.json({ notes: [{ name: 'memos/retry', content: '原文', tags: ['公开'],
+        create_time: '2026-12-10T12:34:56Z', attachments: ['first', 'second'].map(name => ({ name, filename: name, type: 'image/png', content_url: `/${name}` })),
+      }] });
+      fetched.push(pathname);
+      return pathname === '/first' || downloadReady ? asResponse(image) : new Response(null, { status: 404 });
+    };
+    const sync = async () => (await prepareMoerise(undefined, { moerise }, library, fetcher))();
+    expect(await sync()).toMatchObject({ count: 1, missing: [expect.stringContaining('second')] });
+    const entry = store.list('notes').find(item => item.data.sourceId === 'memos/retry')!;
+    store.save('notes', entry.key, { data: { ...entry.data, text: { zh: '改过的正文' }, images: [{ ...entry.data.images[0], title: { zh: '新图注' } }] } });
+    downloadReady = true;
+    expect(await sync()).toEqual({ count: 1, missing: [] });
+    expect(fetched).toEqual(['/first', '/second', '/second']);
+    const restored = store.get('notes', entry.key)!.data;
+    expect(restored.text.zh).toBe('改过的正文');
+    expect(restored.images).toHaveLength(2);
+    expect(restored.images[0].title.zh).toBe('新图注');
+    expect(restored.images[1]).toEqual({ mediaId: restored.images[0].mediaId, title: {} });
+    expect(await sync()).toEqual({ count: 0, missing: [] });
+    expect(fetched).toHaveLength(3);
+  });
+
   it('Moerise 自动同步单飞导入，保留本地修改并记住已删除条目', async () => {
     const image = await png();
     const fetcher = vi.fn<typeof fetch>(async input => String(input).includes('/notes?') ? Response.json({ notes: [{
@@ -1064,9 +1142,9 @@ describe('外部只读集成', () => {
     expect(core.syncMoerise()).toBe(first);
     expect(await first).toEqual({ count: 1, missing: [] });
     expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(changed).toHaveBeenCalledExactlyOnceWith(core.store, expect.objectContaining({ kind: 'notes' }));
+    expect(changed).toHaveBeenCalledExactlyOnceWith(core.store, expect.objectContaining({ kind: 'workspace' }));
     const note = core.store.list('notes').find(entry => entry.data.sourceId === 'memos/auto')!;
-    expect(note.data).toMatchObject({ status: 'published', createdAt: '2026-12-10T12:34:56.000Z', images: [{ mediaId: expect.any(String) }] });
+    expect(note.data).toMatchObject({ status: 'draft', createdAt: '2026-12-10T12:34:56.000Z', images: [{ mediaId: expect.any(String) }] });
     await core.save('notes', note.key, { data: { ...note.data, text: { zh: '本地修改' } } });
     expect(await core.syncMoerise()).toEqual({ count: 0, missing: [] });
     expect(core.store.get('notes', note.key)?.data.text.zh).toBe('本地修改');

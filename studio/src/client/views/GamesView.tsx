@@ -18,7 +18,7 @@ import { useWritingUploads } from '../components/useWritingUploads.ts';
 
 function newGame(order: number): Entry<'games'> {
   const key = newKey('game');
-  return { kind: 'games', key, saved: false, data: { id: key, title: {}, year: new Date().getFullYear(), status: 'published',
+  return { kind: 'games', key, saved: false, data: { id: key, title: {}, year: new Date().getFullYear(), status: 'draft',
     goty: false, note: {}, featured: false, order } };
 }
 
@@ -29,11 +29,11 @@ function GameEditor({ initial, close }: { initial: Entry<'games'>; close(): void
   const savedGame = initial.saved ? games?.find(({ key }) => key === initial.key)?.data ?? initial.data : undefined;
   const awardConflict = ({ goty, year }: Game, previous?: Game) => goty && (!previous?.goty || year !== previous.year)
     && games?.some(({ key, data }) => key !== initial.key && data.year === year && data.goty);
-  const pending = useAutosave({ initial, prepare: (value, previous) =>
-    initial.saved && !dateConflict(value.data) && !awardConflict(value.data, previous.data) ? prepare(value) : undefined });
-  const { entry, setEntry } = pending;
   const { bilingual, switchHint, clearSwitchHint } = useStudio();
   const [locale, language] = useLanguageChoice(bilingual, switchHint?.locale);
+  const pending = useAutosave({ initial, locale, prepare: (value, previous) =>
+    initial.saved && !dateConflict(value.data) && !awardConflict(value.data, previous.data) ? prepare(value) : undefined });
+  const { entry, setEntry } = pending;
   useEffect(() => { if (switchHint) clearSwitchHint(); }, [switchHint, clearSwitchHint]);
   const media = useEntries('media');
   const articles = useEntries('articles');
@@ -46,9 +46,9 @@ function GameEditor({ initial, close }: { initial: Entry<'games'>; close(): void
   const update = (item: Partial<Game>) => setEntry(previous => ({ ...previous, data: { ...previous.data, ...item } }));
   const save = async () => {
     if (busy || dateError || awardError) return false;
-    return initial.saved ? pending.flush() : action.save<'games'>(prepare(entry), close);
+    return initial.saved ? pending.flush() : action.save<'games'>(prepare(entry), () => { pending.discard(); close(); });
   };
-  const { confirm, prompt } = useLeavePrompt({ title: '游戏尚未保存', busy, save, dirty: !initial.saved && JSON.stringify(data) !== JSON.stringify(initial.data) });
+  const { confirm, prompt } = useLeavePrompt({ title: '游戏尚未保存', busy, save, discard: pending.discard, dirty: !initial.saved && JSON.stringify(data) !== JSON.stringify(initial.data) });
   const leave = async () => { if (initial.saved ? !busy && await pending.flush(true) : await confirm()) close(); };
   return <><Modal title={entry.saved ? '编辑游戏' : '新增游戏'} close={() => void leave()} closeDisabled={busy} tools={language} className="game-modal">
     <Language.Provider value={locale}>

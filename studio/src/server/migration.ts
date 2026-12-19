@@ -402,7 +402,7 @@ export class ObsidianMigration {
     return { name: match.asset.path, bytes: match.asset.bytes() };
   }
 
-  async apply(items: { path: string; revision?: string; category?: string; date?: string; slug?: string }[], commit: (write: () => void) => Promise<void>, acceptSuggestions = false, draft = false) {
+  async apply(items: { path: string; revision?: string; category?: string; date?: string; slug?: string }[], commit: (write: () => void) => Promise<void>, acceptSuggestions = false, draft = true) {
     if (this.busy) throw new StudioError(409, '正在写入这批稿件');
     this.busy = true;
     const store = this.library.store;

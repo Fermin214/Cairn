@@ -3,12 +3,13 @@ import { mediaReferences, parseMarkdown } from '@cairn/shared/markdown';
 import { resolveMedia } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
 import type { Root, PhrasingContent } from 'mdast';
-import { defaultTreeAdapter, parseFragment } from 'parse5';
 import { visit } from 'unist-util-visit';
 import { codeTheme } from './code-theme.ts';
 import { mediaUrl } from './content.ts';
 import { mediaFigures } from './media-figures.ts';
 import { currentRequest } from './request.ts';
+
+const trailingMediaMarker = '<!--cairn:trailing-media-->';
 
 function noteFormatting() {
   return (tree: Root) => {
@@ -49,6 +50,24 @@ async function createRenderer(mode: 'article' | 'note') {
         mediaFigures({ media: content.media, assetPaths: new Map([...content.assetPaths, ...content.draftAssetPaths]),
           games: content.games, locale: page?.locale, allowMissing: mode === 'note' || !!allowDraftRoute, mediaUrl,
           docDir: mode === 'note' ? 'notes' : undefined })(tree);
+        if (mode === 'note') {
+          let start = tree.children.length;
+          for (let index = start - 1; index >= 0; index--) {
+            const node = tree.children[index];
+            if (node.type === 'text' && !node.value.trim()) continue;
+            if (node.type !== 'element') break;
+            const figure = node.tagName === 'figure' && Array.isArray(node.properties.className) && node.properties.className.includes('media-figure');
+            let children = node.children.filter(child => child.type !== 'text' || child.value.trim());
+            const link = children[0];
+            if (children.length === 1 && link?.type === 'element' && link.tagName === 'a') {
+              children = link.children.filter(child => child.type !== 'text' || child.value.trim());
+            }
+            const image = node.tagName === 'p' && children.length === 1 && children[0]?.type === 'element' && children[0].tagName === 'img';
+            if (!figure && !image) break;
+            start = index;
+          }
+          if (start < tree.children.length) tree.children.splice(start, 0, { type: 'comment', value: 'cairn:trailing-media' });
+        }
       };
     }],
   });
@@ -61,23 +80,8 @@ const rendered = new Map<string, Promise<Rendered>>();
 
 export async function renderNoteMarkdown(body: string, locale: Locale) {
   const result = await renderMarkdown(body, locale, 'note');
-  const { code } = result;
-  const { isElementNode, isTextNode } = defaultTreeAdapter;
-  const { childNodes } = parseFragment(code, { sourceCodeLocationInfo: true });
-  let mediaStart = code.length;
-  for (const node of childNodes.toReversed()) {
-    if (isTextNode(node) && !node.value.trim()) continue;
-    if (!isElementNode(node)) break;
-    const figure = node.tagName === 'figure' && node.attrs.some(attr => attr.name === 'class' && attr.value.split(/\s+/).includes('media-figure'));
-    let children = node.childNodes.filter(child => !isTextNode(child) || child.value.trim());
-    if (children.length === 1 && isElementNode(children[0]) && children[0].tagName === 'a') {
-      children = children[0].childNodes.filter(child => !isTextNode(child) || child.value.trim());
-    }
-    const image = node.tagName === 'p' && children.length === 1 && isElementNode(children[0]) && children[0].tagName === 'img';
-    if (!figure && !image) break;
-    mediaStart = node.sourceCodeLocation!.startOffset;
-  }
-  return { ...result, code: code.slice(0, mediaStart).trim(), trailingMedia: code.slice(mediaStart) };
+  const [code, trailingMedia = ''] = result.code.split(trailingMediaMarker, 2);
+  return { ...result, code: code.trim(), trailingMedia };
 }
 
 export function renderMarkdown(body: string, locale: Locale, mode: 'article' | 'note' = 'article') {

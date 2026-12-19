@@ -11,7 +11,7 @@ import { dismissedMoeriseIds, prepareMoerise, moeriseNotes, translate } from './
 import { integrations, sitePulse, testIntegration } from './insights.ts';
 import { settingsSchema } from '../contracts.ts';
 import { moeriseConfigured, obsidianVaultRoot, readSettings, saveSettings } from './local-settings.ts';
-import { MediaLibrary, mediaFile, r2Client } from './media.ts';
+import { MediaLibrary, mediaFile, r2Client, thumbnail } from './media.ts';
 import type { ImportFile } from './migration.ts';
 import { importNotePath, ObsidianMigration, portablePath, vaultFiles } from './migration.ts';
 import { readPreferences, savePreferences } from './preferences.ts';
@@ -69,9 +69,8 @@ export class CairnCore {
 
   async close() { await this.preview.stop(); }
 
-  private async notifyChange(kind: WorkspaceEvent['kind'] = 'workspace', key?: string, revision?: string) {
-    this.store.invalidateDerived();
-    this.options.changed?.(this.store, { kind, key, revision, source: 'studio' });
+  private async notifyChange(kind: WorkspaceEvent['kind'] = 'workspace', key?: string, revision?: string, originWindow?: string) {
+    this.options.changed?.(this.store, { kind, key, revision, source: 'studio', ...(originWindow && { originWindow }) });
     if (kind !== 'preferences') this.preview.notifyContentChanged();
   }
 
@@ -114,12 +113,13 @@ export class CairnCore {
 
   readTarget(input: unknown) { return readTarget(this.store, input); }
 
-  async save(kindValue: string, key: string, body: unknown) {
+  async save(kindValue: string, key: string, body: unknown, originWindow?: string) {
     const { store } = this;
     const kind = kinds.exclude(['media']).parse(kindValue);
     const input = saveSchema.parse(body);
     const saved = await withEditLock(store.root, () => store.save(kind, key, input));
-    await this.notifyChange(kind, saved.key, saved.revision);
+    const listWrite = kind === 'articles' || kind === 'gallery' || kind === 'games' || kind === 'notes';
+    await this.notifyChange(kind === 'site' ? 'workspace' : kind, saved.key, saved.revision, listWrite ? originWindow : undefined);
     return saved;
   }
 
@@ -248,7 +248,7 @@ export class CairnCore {
     return { results };
   }
 
-  async delete(kindValue: string, key: string) {
+  async delete(kindValue: string, key: string, originWindow?: string) {
     const { store } = this;
     const kind = z.enum(['articles', 'gallery', 'games', 'notes']).parse(kindValue);
     await withEditLock(store.root, () => {
@@ -261,9 +261,9 @@ export class CairnCore {
         sourceIds.add(entry.data.sourceId);
         store.writeJson('.cairn/moerise-dismissed.json', { sourceIds: [...sourceIds] });
       }
-      store.remove(kind, key);
+      store.moveToTrash(kind, key);
     });
-    await this.notifyChange(kind, key);
+    await this.notifyChange(kind, key, undefined, originWindow);
     return { removed: true };
   }
 
@@ -275,25 +275,47 @@ export class CairnCore {
     return result;
   }
 
-  mediaFile(id: string, poster: boolean) {
+  trash() { return this.store.trash(); }
+
+  async restoreTrash(id: string) {
+    const { store } = this;
+    const entry = await withEditLock(store.root, () => {
+      const restored = store.restoreTrash(id);
+      if (restored.kind === 'notes' && restored.data.sourceId) {
+        store.writeJson('.cairn/moerise-dismissed.json', { sourceIds: dismissedMoeriseIds(store).filter(id => id !== restored.data.sourceId) });
+      }
+      return restored;
+    });
+    await this.notifyChange('workspace');
+    return entry;
+  }
+
+  async clearTrash() {
+    await withEditLock(this.store.root, () => this.store.clearTrash());
+    await this.notifyChange('workspace');
+    return { cleared: true };
+  }
+
+  async mediaFile(id: string, poster: boolean, thumb = false): Promise<{ file?: string; url?: string }> {
     const entry = this.store.get('media', id) ?? this.store.list('media').find(entry => entry.data.id === id);
     if (!entry) throw new StudioError(404, '媒体不存在');
+    if (thumb && entry.data.posterMediaId) return this.mediaFile(entry.data.posterMediaId, false, true);
     if (poster && entry.data.posterMediaId) return { url: `/api/media/${encodeURIComponent(entry.data.posterMediaId)}/file` };
     const file = localMediaPath(this.store.root, entry.data);
-    if (file) return { file };
+    if (file) return { file: thumb ? await thumbnail(this.store, file, entry.data.id) : file };
     if (entry.data.url) return { url: entry.data.url };
     throw new StudioError(404, '媒体文件不存在');
   }
 
-  assetFile(file: string, poster: boolean) {
-    const byFile = new Map(this.store.list('media').map(({ data }) => [data.file, data]));
+  async assetFile(file: string, poster: boolean, thumb = false): Promise<{ file?: string; url?: string }> {
+    const byFile = this.store.mediaByFile();
     const name = mediaReferenceFile(`/assets/${encodeURIComponent(file)}`, undefined, byFile, process.platform === 'win32');
     if (!name) throw new StudioError(404, '媒体文件不存在');
     const item = byFile.get(name);
-    if (item) return this.mediaFile(item.id, poster);
+    if (item) return this.mediaFile(item.id, poster, thumb);
     const path = mediaFile(this.store, name);
     if (!statSync(path, { throwIfNoEntry: false })?.isFile()) throw new StudioError(404, '媒体文件不存在');
-    return { file: path };
+    return { file: thumb ? await thumbnail(this.store, path, name) : path };
   }
 
   referencedMedia() {
@@ -430,7 +452,7 @@ export class CairnCore {
       store.invalidate('media');
       return write();
     }), input.acceptSuggestions, input.draft);
-    if (result.some(row => !row.error)) await this.notifyChange('articles');
+    if (result.some(row => !row.error)) await this.notifyChange('workspace');
     return result;
   }
 
@@ -450,7 +472,7 @@ export class CairnCore {
         if (article) store.save('articles', id, { data: { ...article.data, category } });
       }
     });
-    await this.notifyChange('articles');
+    await this.notifyChange('workspace');
     return { count: ids.length };
   }
 
@@ -479,7 +501,7 @@ export class CairnCore {
       store.invalidate('media');
       return save();
     });
-    if (result.count > 0) await this.notifyChange('notes', undefined);
+    if (result.count > 0) await this.notifyChange('workspace');
     return result;
   }
 
@@ -609,6 +631,10 @@ export class CairnCore {
       .then(result => {
         void this.notifyChange().catch(onError);
         return result;
+      })
+      .catch(error => {
+        if (error instanceof StudioError && (error.code === 'publish_subdomain' || error.code === 'publish_backfill')) void this.notifyChange().catch(onError);
+        throw error;
       })
       .finally(() => { this.publishing = undefined; });
     return this.publishing;

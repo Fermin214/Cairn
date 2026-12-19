@@ -31,7 +31,7 @@ const localizedPatch = z.strictObject({
   zh: gameFields.title.shape.zh.unwrap().nullable().optional(),
   en: gameFields.title.shape.en.unwrap().nullable().optional(),
 });
-export const gameAddInput = gameSchema.strict();
+export const gameAddInput = gameSchema.safeExtend({ status: gameSchema.shape.status.unwrap().default('draft') }).strict();
 export const gameUpdateInput = z.strictObject({
   id: gameFields.id,
   baseRevision: revisionSchema.optional(),

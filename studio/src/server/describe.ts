@@ -52,7 +52,7 @@ const topics = {
     commands: [
       { signature: 'cairn games add --input JSON', input: z.array(gameAddInput).min(1),
         example: [{ id: 'peak', title: { en: 'PEAK' }, year: 2026, playedAt: '2026-12-16', note: {} }],
-        constraints: ['游玩日期选填，填写时须与年份一致。note 是可分段的双语感想。', '相同内容重试会跳过，同 ID 不同内容会报冲突。'] },
+        constraints: ['新游戏默认是草稿。游玩日期选填，填写时须与年份一致。note 是可分段的双语感想。', '相同内容重试会跳过，同 ID 不同内容会报冲突。'] },
       { signature: 'cairn games update --input JSON', input: z.array(gameUpdateInput).min(1),
         example: [{ id: 'peak', changes: { featured: true, note: { zh: '一起爬山。' } } }],
         constraints: ['id 必须存在。省略的字段和语言保持原值。用 null 清空可选字段或单个翻译。baseRevision 可取自 get。', '只修改 playedAt 时同步年份，设为 null 时清空日期并保留年份。', 'coverMediaId 使用图片的媒体 ID，postId 使用文章 ID。按输入顺序逐条返回 saved、skipped、conflict 或 failed。'] },
@@ -73,7 +73,7 @@ const topics = {
         input: importSelection, example: { rows: [{ path: '文章/旅行.md', category: 'essay', date: '2026-12-16', slug: 'trip' }] },
         constraints: ['--source 可指定本次目录，省略时使用已绑定的库。paths 或 --select 接受相对路径数组，rows 可逐篇覆盖分类、日期和 slug。',
           '确认扫描清单后，请在 --input 的 rows 中保留每行 revision。原稿、附件或目标站点发生变化时，该稿单独报告冲突。',
-          '只有 --apply 写入。默认纳入下次发布，--draft 存为草稿。扫描列出封面和其他附件的匹配问题。'] },
+          '只有 --apply 写入。新文章默认存为草稿，--no-draft 纳入下次发布。扫描列出封面和其他附件的匹配问题。'] },
       { signature: 'cairn import-notes [--source DIRECTORY] [--input JSON] [--apply] [--draft]', input: importSelection,
         example: { paths: ['文章/旅行.md'] }, constraints: ['无参数时列出已绑定库中的笔记。有选择时沿用 import 的选稿规则。'] },
     ],

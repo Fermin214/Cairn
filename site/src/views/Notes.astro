@@ -7,15 +7,17 @@ import LightboxLink from '../components/LightboxLink.astro';
 import { frameFor, sectionLabel } from '../lib/content.ts';
 import { currentRequest } from '../lib/request.ts';
 import { renderNoteMarkdown } from '../lib/markdown.ts';
-import { translated } from '../lib/i18n.ts';
-const { content } = currentRequest();
+import { href, translated } from '../lib/i18n.ts';
+import { notesPageSize, notesRoute } from '../lib/routes.ts';
+const { content, page } = currentRequest();
 const { locale } = Astro.props as { locale: Locale };
-const notes = await Promise.all(content.notes.map(async note => {
+const number = page?.notesPage ?? 1;
+const start = (number - 1) * notesPageSize;
+const notes = await Promise.all(content.notes.slice(start, start + notesPageSize).map(async note => {
   const { code: html, trailingMedia } = await renderNoteMarkdown(localize(note.text, locale), locale);
   return { note, frames: note.images.map(frame => frameFor(frame, locale)).filter(frame => frame !== undefined), html, trailingMedia };
 }));
 ---
-<noscript><style is:inline>note-text:not([data-ready]) .note-markdown { max-height: none; overflow: visible; }</style></noscript>
 <div class="narrow-col">
   <div class="page-heading"><h1>{sectionLabel('notes', locale)}</h1></div>
   <div class="notes-timeline">
@@ -46,6 +48,10 @@ const notes = await Promise.all(content.notes.map(async note => {
       </article>;
     })}
   </div>
+  {(number > 1 || start + notesPageSize < content.notes.length) && <nav class="note-pagination" aria-label={translated(locale, '动态分页', 'Notes pagination')}>
+    {number > 1 && <a href={href(locale, notesRoute(number - 1))}>{translated(locale, '上一页', 'Previous')}</a>}
+    {start + notesPageSize < content.notes.length && <a href={href(locale, notesRoute(number + 1))}>{translated(locale, '下一页', 'Next')}</a>}
+  </nav>}
 </div>
 {notes.some(({ frames, html, trailingMedia }) => frames.length || /data-lightbox|data-clip/.test(html + trailingMedia)) && <Lightbox locale={locale} />}
 <script>
@@ -78,29 +84,6 @@ const notes = await Promise.all(content.notes.map(async note => {
           text.style.removeProperty('--note-clamp-height');
           return;
         }
-        const top = text.getBoundingClientRect().top;
-        const rects: DOMRect[] = [];
-        const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
-        const range = document.createRange();
-        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-          if (!node.textContent?.trim()) continue;
-          range.selectNodeContents(node);
-          rects.push(...range.getClientRects());
-        }
-        for (const element of text.querySelectorAll('hr, pre, .game-embed-card, img, video')) {
-          if (element.matches('pre') && element.textContent?.trim()) continue;
-          rects.push(element.getBoundingClientRect());
-        }
-        let lastBottom = 0;
-        let nextTop = Infinity;
-        for (const rect of rects) {
-          if (!rect.width || !rect.height) continue;
-          const bottom = rect.bottom - top;
-          if (bottom <= 320) lastBottom = Math.max(lastBottom, bottom);
-          else nextTop = Math.min(nextTop, rect.top - top);
-        }
-        const clampedHeight = Math.min(Math.ceil(lastBottom) + 2, Math.floor(nextTop));
-        text.style.setProperty('--note-clamp-height', `${lastBottom > 0 && clampedHeight > 0 ? clampedHeight : 320}px`);
       };
       button.onclick = () => {
         const expanded = button.getAttribute('aria-expanded') !== 'true';

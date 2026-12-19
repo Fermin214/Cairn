@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { z } from 'zod';
-import { loadContent } from '@cairn/shared/node';
 import { sessionSchema, targetSchema } from '@cairn/shared/operations';
 import { assertSiteEngineCurrent, draftEntryFor, engineClientDirectory, ensureSiteEngine } from '@cairn/site/engine';
 import type { ContentStore } from './store.ts';
@@ -145,7 +144,7 @@ export class Preview {
       const requestedDraft = url.searchParams.get('cairn-draft');
       const path = url.pathname.endsWith('/') ? url.pathname : `${url.pathname}/`;
       const draft = requestedDraft && (requestedDraft === path || path.startsWith('/assets/')) ? draftEntryFor(requestedDraft) : undefined;
-      const content = draft ? loadContent(store.root, { draft, preview: true }) : store.previewContent();
+      const content = draft ? store.draftContent(draft) : store.previewContent();
       const allowDraftRoute = draft && requestedDraft && (!requestedDraft.startsWith('/en/') || content.site.bilingual)
         ? requestedDraft : undefined;
       const studioCanvas = /^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/.test(url.searchParams.get('cairn-studio') ?? '');

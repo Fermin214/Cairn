@@ -4,7 +4,7 @@ import { markdownPlainText, videoFilePath } from '@cairn/shared';
 import type { Frame, Media, Note } from '@cairn/shared';
 import type { Entry, MediaListEntry } from '../../contracts.ts';
 import { api, entryPath, importMedia, mediaImportMessage } from '../api.ts';
-import { useDataState, useEntries, useEntrySelection, useNavigationGuard, useStudio } from '../context.ts';
+import { removeEntityCache, useDataState, useEntries, useEntrySelection, useNavigationGuard, useStudio } from '../context.ts';
 import { DateField } from '../components/DateField.tsx';
 import { DraftCheck, Publication, RowDraft } from '../components/EntryControls.tsx';
 import { mediaFiles, MediaPickerModal, MediaThumb } from '../components/MediaPickerModal.tsx';
@@ -16,16 +16,15 @@ import { useWritingUploads } from '../components/useWritingUploads.ts';
 
 function newNote(): Entry<'notes'> {
   const key = newKey('note');
-  return { kind: 'notes', key, saved: false, data: { id: key, date: today(), createdAt: new Date().toISOString(), text: {}, images: [], status: 'published' } };
+  return { kind: 'notes', key, saved: false, data: { id: key, date: today(), createdAt: new Date().toISOString(), text: {}, images: [], status: 'draft' } };
 }
 
-function QuickNote({ media, draftKey }: { media: Entry<'media'>[]; draftKey: string }) {
+function QuickNote({ draftKey }: { draftKey: string }) {
   const [initial] = useState(() => {
     const empty = newNote();
     try {
       const draft = JSON.parse(localStorage.getItem(draftKey) ?? 'null') as Note | null;
-      if (draft) return { ...empty, key: draft.id, data: { ...draft,
-        images: (draft.images ?? []).filter(frame => media.some(item => item.data.id === frame.mediaId)) } };
+      if (draft) return { ...empty, key: draft.id, data: { ...draft, images: draft.images ?? [] } };
     } catch {}
     return empty;
   });
@@ -43,11 +42,12 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
     const images = entry.data.images.map(frame => ({ ...frame, title: optionalText(frame.title) ?? {} }));
     return { ...entry, data: { ...entry.data, text: text ?? {}, images } };
   };
-  const pending = useAutosave({ initial, prepare, enabled: !quick });
-  const { entry, setEntry } = pending;
-  const [media, setMedia] = useDataState<MediaListEntry[]>('/entities/media');
+  const [media] = useDataState<MediaListEntry[]>('/entities/media');
+  const [attached, setAttached] = useState<Media[]>([]);
   const { notify, bilingual, refresh, switchHint, clearSwitchHint } = useStudio();
   const [locale, language] = useLanguageChoice(bilingual, quick ? undefined : switchHint?.locale);
+  const pending = useAutosave({ initial, prepare, locale, enabled: !quick });
+  const { entry, setEntry } = pending;
   useEffect(() => { if (!quick && switchHint) clearSwitchHint(); }, [quick, switchHint, clearSwitchHint]);
   const [picker, setPicker] = useState(false);
   const [previews, setPreviews] = useState<{ url: string; video: boolean }[]>([]);
@@ -59,10 +59,12 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
   const saving = useRef<Promise<boolean>>(undefined);
   const { data } = entry;
   const frames = data.images;
-  const first = media?.find(item => item.data.id === frames[0]?.mediaId)?.data;
+  const findMedia = (id?: string) => media?.find(item => item.data.id === id)?.data ?? attached.find(item => item.id === id);
+  const first = findMedia(frames[0]?.mediaId);
   const hasVideo = first?.kind === 'video';
-  const dirty = !!optionalText(data.text) || !!frames.length || data.date !== today() || data.status === 'draft';
-  const empty = data.status === 'published' && !optionalText(data.text) && !frames.length;
+  const dirty = !!optionalText(data.text) || !!frames.length || data.date !== today() || data.status !== 'draft';
+  const empty = !optionalText(data.text) && !frames.length;
+  const resolving = !media && frames.some(frame => !findMedia(frame.mediaId));
   function update(value: Partial<Note> | ((note: Note) => Partial<Note>)) {
     setEntry(previous => {
       const data = { ...previous.data, ...(typeof value === 'function' ? value(previous.data) : value) };
@@ -73,6 +75,7 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
   function clear() {
     if (draftKey) localStorage.removeItem(draftKey);
     setEntry(() => newNote());
+    setAttached([]);
     setCaption(undefined);
   }
   const flush = async (leaving = false) => {
@@ -82,7 +85,7 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
   };
   const save = async () => {
     if (!quick) { if (await flush()) close(); return; }
-    if (empty || saving.current || uploading) return;
+    if (empty || resolving || saving.current || uploading) return;
     saving.current = action.save<'notes'>(prepare({ ...entry, data: { ...data, createdAt: new Date().toISOString() } }), clear);
     try { await saving.current; } finally { saving.current = undefined; }
   };
@@ -99,10 +102,7 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
   function attach(items: Media[]) {
     const chosen = accepted(items, item => item.kind === 'video');
     if (!chosen.length) return;
-    if (chosen.some(item => !media?.some(entry => entry.data.id === item.id))) {
-      setMedia(current => [...current ?? [], ...chosen.filter(item => !current?.some(entry => entry.data.id === item.id))
-        .map(data => ({ kind: 'media' as const, key: data.id, saved: true, data, updatedAt: Date.now() }))]);
-    }
+    setAttached(current => [...current, ...chosen]);
     const images = chosen.map(item => ({ mediaId: item.id, title: {} }));
     update(note => ({ images: hasVideo ? images : [...note.images, ...images] }));
     if (!frames.length) setCaption(0);
@@ -114,14 +114,14 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
     return accepted(supported, isVideoFile);
   };
   function uploadFiles(files: File[]) {
-    if (uploading || saving.current) return;
+    if (uploading || saving.current || resolving) return;
     const chosen = filterFiles(files);
     if (!chosen.length) return;
     const previews = chosen.map(file => ({ url: URL.createObjectURL(file), video: isVideoFile(file) }));
     setPreviews(previews);
     track(importMedia(chosen).then(({ imported, failed }) => {
       if (failed.length) notify(mediaImportMessage(failed), true);
-      if (imported.length) { attach(imported.map(({ entry }) => entry.data)); refresh(); }
+      if (imported.length) { attach(imported.map(({ entry }) => entry.data)); refresh('media'); }
       return imported.length > 0;
     }).catch(error => { notify((error as Error).message, true); return false; })
       .finally(() => { previews.forEach(({ url }) => URL.revokeObjectURL(url)); setPreviews([]); }));
@@ -150,7 +150,7 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
         <TranslateButton visible={locale === 'en'} text={data.text.zh} translation={data.text.en} onResult={en => update(note => ({ text: { ...note.text, en } }))} />
         {(frames.length > 0 || previews.length > 0) && <div className="composer-media">
           {frames.map((frame, index) => {
-            const item = media?.find(({ data }) => data.id === frame.mediaId)?.data;
+            const item = findMedia(frame.mediaId);
             return <div className="composer-image" key={`${frame.mediaId}:${index}`} draggable={!uploading && !action.busy}
               onDragStart={event => { dragged.current = index; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', String(index)); }}
               onDragEnd={() => { dragged.current = undefined; }}
@@ -158,13 +158,13 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
               onDrop={event => { if (dragged.current === undefined) return; event.preventDefault(); event.stopPropagation(); move(dragged.current, index); dragged.current = undefined; }}>
               <button type="button" className="composer-thumb" aria-label={`编辑${item?.kind === 'video' ? '视频' : '配图'} ${index + 1} 说明`}
                 aria-pressed={caption === index} onClick={() => setCaption(caption === index ? undefined : index)}>
-                <MediaThumb media={item} alt={showText(frame.title)} />
+                {!item ? <span className="media-thumb media-placeholder meta">{media ? '媒体已缺失' : '等待媒体列表'}</span> : <MediaThumb media={item} alt={showText(frame.title)} />}
                 {item?.duration && <span className="clip-indicator tabular">{Math.floor(item.duration / 60)}:{String(Math.floor(item.duration % 60)).padStart(2, '0')}</span>}
               </button>
               <div className="composer-image-actions">
                 {frames.length > 1 && <><Button className="text-button icon-button" title="向前移动" aria-label={`向前移动配图 ${index + 1}`} disabled={uploading || index === 0} onClick={() => move(index, index - 1)}><ChevronLeft size={16} /></Button>
                   <Button className="text-button icon-button" title="向后移动" aria-label={`向后移动配图 ${index + 1}`} disabled={uploading || index === frames.length - 1} onClick={() => move(index, index + 1)}><ChevronRight size={16} /></Button></>}
-                <Button className="text-button icon-button" title="移除配图" aria-label={`移除配图 ${index + 1}`} disabled={uploading} onClick={() => { setFrames(frames.filter((_, position) => position !== index)); setCaption(undefined); }}><X size={16} /></Button>
+                <Button className="text-button icon-button" title="移除配图" aria-label={`移除配图 ${index + 1}`} disabled={uploading || resolving} onClick={() => { setFrames(frames.filter((_, position) => position !== index)); setCaption(undefined); }}><X size={16} /></Button>
               </div>
             </div>;
           })}
@@ -181,8 +181,8 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
             uploadFiles(files);
           }} />
           <div className="composer-media-tools">
-            <Button className="text-button icon-button" title="上传图片或视频" aria-label="配图" onClick={() => fileInput.current?.click()} disabled={uploading}><ImagePlus size={17} aria-hidden="true" /></Button>
-            <Button className="text-button icon-button" title="从媒体库选择" aria-label="从媒体库选择" onClick={() => setPicker(true)} disabled={uploading}><Images size={17} aria-hidden="true" /></Button>
+            <Button className="text-button icon-button" title="上传图片或视频" aria-label="配图" onClick={() => fileInput.current?.click()} disabled={uploading || resolving}><ImagePlus size={17} aria-hidden="true" /></Button>
+            <Button className="text-button icon-button" title="从媒体库选择" aria-label="从媒体库选择" onClick={() => setPicker(true)} disabled={uploading || resolving}><Images size={17} aria-hidden="true" /></Button>
             {gamePicker}
           </div>
           <span className="composer-divider" aria-hidden="true" />
@@ -193,7 +193,7 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
             {quick && dirty && <Button className="text-button" disabled={uploading} onClick={clear}>清空</Button>}
             {language}
             <DraftCheck value={data.status} onChange={status => update({ status })} />
-            {quick ? <Button type="submit" primary disabled={empty || action.busy || uploading}>保存</Button> : <>
+            {quick ? <Button type="submit" primary disabled={empty || resolving || action.busy || uploading}>保存</Button> : <>
               <SaveConflict {...pending} /><SaveState status={uploading ? 'saving' : pending.status} retry={() => void pending.flush()} />
               <Button type="submit" disabled={uploading}>保存</Button></>}
           </div>
@@ -210,13 +210,14 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
 const lastMoeriseSync = new Map<string, number>();
 
 export function NotesView() {
-  const [notes, setNotes] = useDataState<Entry<'notes'>[]>('/entities/notes');
+  const notes = useEntries('notes');
   const media = useEntries('media');
-  const { overview, notify, notifyUndo, refresh, flushEdits } = useStudio();
+  const { overview, notify, notifyUndo, refresh, flushEdits, entryKey } = useStudio();
   const [entry, setEntry] = useEntrySelection(notes);
   const [hidden, setHidden] = useState<string[]>([]);
   const [syncStatus, setSyncStatus] = useState<'syncing' | 'failed'>();
   const [retrySync, setRetrySync] = useState(0);
+  const [limit, setLimit] = useState(50);
   const workspaceId = overview?.workspaceId;
   const moerise = overview?.moerise;
 
@@ -230,16 +231,12 @@ export function NotesView() {
       setSyncStatus('syncing');
       try {
         const result = await api<{ count: number; missing: string[] }>('/moerise/sync', 'POST', undefined, false, workspaceId);
-        if (!result.count && result.missing.length) {
-          if (active) setSyncStatus('failed');
-          return;
-        }
         lastMoeriseSync.set(workspaceId, Date.now());
         if (!active) return;
-        setSyncStatus(undefined);
+        setSyncStatus(result.missing.length ? 'failed' : undefined);
         if (result.count > 0) {
-          refresh();
-          notify([`已从 Moerise 同步 ${result.count} 条新动态`, ...result.missing].join('\n'), !!result.missing.length);
+          refresh('notes');
+          notify([`已从 Moerise 同步 ${result.count} 条动态`, ...result.missing].join('\n'), !!result.missing.length);
         }
       } catch {
         if (active) setSyncStatus('failed');
@@ -254,23 +251,27 @@ export function NotesView() {
     const restore = () => setHidden(current => current.filter(key => key !== item.key));
     setHidden(current => [...current, item.key]);
     if (entry?.key === item.key) setEntry(undefined);
-    notifyUndo('已移除动态', restore, () => {
-      void api(entryPath('notes', item.key), 'DELETE', undefined, true)
-        .then(() => { setNotes(current => current?.filter(note => note.key !== item.key)); restore(); refresh(); })
-        .catch(error => { restore(); notify(error.message, true); refresh(); });
+    notifyUndo('已移入回收站', restore, () => {
+      void api(entryPath('notes', item.key, true), 'DELETE', undefined, true)
+        .then(() => { removeEntityCache(workspaceId!, 'notes', item.key, notify); restore(); refresh('overview'); })
+        .catch(error => { restore(); notify(error.message, true); refresh('notes'); });
     });
   }
 
   const shown = notes?.filter(({ key }) => !hidden.includes(key)).sort((a, b) => b.data.date.localeCompare(a.data.date) ||
     (b.data.createdAt ?? '').localeCompare(a.data.createdAt ?? '') || b.data.id.localeCompare(a.data.id));
+  const routed = shown?.findIndex(note => encodeURIComponent(note.key) === entryKey) ?? -1;
+  const visible = Math.max(limit, Math.ceil((routed + 1) / 50) * 50);
   return <div className="notes-page">
     <Header title={overview?.sections?.notes?.label?.zh ?? '动态'} />
-    {media && <QuickNote media={media} draftKey={`cairn:note-draft:${overview!.workspaceId}`} />}
+    <QuickNote draftKey={`cairn:note-draft:${overview!.workspaceId}`} />
     {shown && <div className="list-bar meta split"><span>{shown.length} 条</span>
       {moerise && syncStatus === 'syncing' && <span role="status">正在同步 Moerise…</span>}
-      {moerise && syncStatus === 'failed' && <span>Moerise 同步失败 <Button className="text-button" onClick={() => setRetrySync(value => value + 1)}>重试</Button></span>}
+      {moerise && syncStatus === 'failed' && <span>Moerise 同步未完成 <Button className="text-button" onClick={() => {
+        lastMoeriseSync.delete(workspaceId!); setRetrySync(value => value + 1);
+      }}>重试</Button></span>}
     </div>}
-    <ul className="rows content-rows">{shown?.map(item => {
+    <ul className="rows content-rows">{shown?.slice(0, visible).map(item => {
       const frames = item.data.images;
       const first = media?.find(entry => entry.data.id === frames[0]?.mediaId)?.data;
       const video = first?.kind === 'video';
@@ -285,5 +286,6 @@ export function NotesView() {
       </button><div className="actions row-actions"><RowDraft entry={item} /><Button className="icon-button text-button row-delete" aria-label={`删除${summary}`} title="删除" onClick={() => remove(item)}>
         <Trash2 size={17} aria-hidden="true" />
       </Button></div></div>}</li>; })}</ul>
+    {shown && shown.length > visible && <Button onClick={() => setLimit(visible + 50)}>加载更多</Button>}
   </div>;
 }

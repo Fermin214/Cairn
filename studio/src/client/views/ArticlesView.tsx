@@ -4,7 +4,7 @@ import type { Article, Locale } from '@cairn/shared';
 import { bundleMediaPath, mediaReferenceFile, readingMinutes, splitMarkdown } from '@cairn/shared/markdown';
 import type { Entry } from '../../contracts.ts';
 import { entryPath, api, saveEntry } from '../api.ts';
-import { useData, useEntries, useStudio } from '../context.ts';
+import { upsertEntityCache, useData, useEntries, useStudio } from '../context.ts';
 import { CategoryDialog, categoryOptions } from '../components/CategoryDialog.tsx';
 import { DateField } from '../components/DateField.tsx';
 import { DeleteButton, DraftCheck, Publication, RowDelete, RowDraft } from '../components/EntryControls.tsx';
@@ -17,12 +17,12 @@ import { useEntryAction } from '../components/useEntryAction.ts';
 
 function newArticle(category: string, key = newKey('article')): Entry<'articles'> {
   return { kind: 'articles', key, saved: false, body: {},
-    data: { id: key, slug: '', title: {}, description: {}, date: today(), category, status: 'published' } };
+    data: { id: key, slug: '', title: {}, description: {}, date: today(), category, status: 'draft' } };
 }
 
 function prepareArticle(entry: Entry<'articles'>, previous: Entry<'articles'>): Entry<'articles'> | undefined {
   const { data, body } = entry;
-  if (!entry.saved && data.status === 'published' && !optionalText(data.title) && !optionalText(data.subtitle) && !optionalText(data.description)
+  if (!entry.saved && !optionalText(data.title) && !optionalText(data.subtitle) && !optionalText(data.description)
     && !hasBody(body) && !data.cover && !data.slug.trim()) return;
   const name = (data.title.en || data.title.zh || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 54).replace(/-$/, '');
   const slug = previous.saved ? previous.key : savedSlug(data.slug, '', `${name || `article-${data.date}`}-${entry.key.split('-').at(-1)}`);
@@ -35,11 +35,11 @@ function ArticleEditor({ initial, site, articles, onFirstSave }: {
   const { navigate, overview, switchHint, clearSwitchHint } = useStudio();
   const media = useEntries('media');
   const action = useEntryAction();
-  const { entry, setEntry, updateBody, save, rename, uploads, status, reload, saved, lastSaved, composition, conflict, overwrite } = useWritingEntry<'articles'>(initial, prepareArticle, onFirstSave);
   const properties = useWritingProperties('文章属性');
   const [manage, setManage] = useState(false);
   const [initialLanguage] = useState<Locale>(() => switchHint?.locale ?? 'zh');
   const [locale, setLocale] = useState<Locale>(initialLanguage);
+  const { entry, setEntry, updateBody, save, rename, uploads, status, reload, saved, lastSaved, composition, conflict, overwrite, discard } = useWritingEntry<'articles'>(initial, locale, prepareArticle, onFirstSave);
   useEffect(() => {
     if (!switchHint) return;
     const fieldName = switchHint.selection?.kind === 'articles' ? switchHint.selection.field : undefined;
@@ -71,7 +71,7 @@ function ArticleEditor({ initial, site, articles, onFirstSave }: {
     <SlugField collection="writing" value={data.slug} previous={lastSaved()?.data.slug} onChange={slug => update({ slug })} rename={rename} />
     {site.data.showReadTime && <small className="meta read-estimate">预计阅读 {minutes} 分钟（按字数自动估算）</small>}
     {saved && <div className="inspector-footer"><DeleteButton title={showText(data.title) || '未命名文章'} published={data.status === 'published'} disabled={action.busy} remove={async () => {
-      if (await save()) void action.remove(entry, back);
+      void action.remove(lastSaved()!, () => { discard(); back(); });
     }} /></div>}
   </Language.Provider>;
 
@@ -127,7 +127,7 @@ export function ArticlesView() {
   const term = query.trim().toLowerCase();
   const shown = allArticles.filter(({ data, body }) => (activeFilter === 'all' ||
     (activeFilter === ':missing' ? !data.title.en || !body?.en?.trim() : data.category === activeFilter)) &&
-    (!term || [data.title, data.subtitle, data.description].some(value =>
+    (!term || [data.title, data.subtitle, data.description, body].some(value =>
       Object.values(value ?? {}).some(text => text.toLowerCase().includes(term))))).sort((a, b) => b.data.date.localeCompare(a.data.date));
   const checked = shown.filter(item => selected.includes(item.key));
   async function applyBatch(status?: Article['status']) {
@@ -135,12 +135,13 @@ export function ArticlesView() {
     try {
       if (status) {
         for (const item of checked) if (item.data.status !== status) {
-          await saveEntry<'articles'>({ ...item, data: { ...item.data, status }, baseRevision: item.revision });
+          const saved = await saveEntry<'articles'>({ ...item, data: { ...item.data, status }, baseRevision: item.revision });
+          upsertEntityCache(overview!.workspaceId, 'articles', saved, notify);
         }
       } else await api('/articles/categories', 'POST', { ids: checked.map(item => item.key), category: batchCategory });
       setSelected([]);
     } catch (error) { notify((error as Error).message, true); }
-    finally { refresh(); setBatchBusy(false); }
+    finally { refresh(status ? 'overview' : 'articles'); setBatchBusy(false); }
   }
   return <section onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={event => {
     if (!event.dataTransfer.files.length) return;

@@ -132,13 +132,13 @@ function Editor({
         setStatus('error');
         return false;
       });
-    }, leaving);
+    });
   }
 
   useNavigationGuard(leaving => flush(leaving));
 
   useEffect(() => subscribeWorkspace(event => {
-    if (event.kind !== 'theme' || event.source === 'studio') return;
+    if (event.kind !== 'theme') return;
     if (autosave.pending() || autosave.isComposing() || !isSameAppearance(latest.current, saved.current)) return;
     void api<Appearance>('/appearance').then(next => {
       if (!isSameAppearance(latest.current, saved.current)) return;

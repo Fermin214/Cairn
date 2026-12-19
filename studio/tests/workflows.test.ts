@@ -2,12 +2,14 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { execFile, execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { buffer } from 'node:stream/consumers';
+import type { Readable } from 'node:stream';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { contrast, missingImageUrl, parseMarkdownFile, parsePreferences, resolveHomeConfig, siteAuthor, siteSchema, themeCss, validateTheme, writeBundleFile } from '@cairn/shared';
 import { exampleContentDirectory, loadContent, repositoryRoot } from '@cairn/shared/node';
 import { createApp } from '../src/server/app.ts';
-import { cfOAuthModule, CloudflareClient, startCfLogin } from '../src/server/cloudflare.ts';
+import { CloudflareClient, startCfLogin } from '../src/server/cloudflare.ts';
 import { hash, publishLockFile, readJson, StudioError, withEditLock, withPublishLock, writeJson, writeText } from '../src/server/fs-utils.ts';
 import { readPreferences, savePreferences } from '../src/server/preferences.ts';
 import { ContentStore } from '../src/server/store.ts';
@@ -28,6 +30,12 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const target = { accountId: 'a'.repeat(32), worker: 'cairn' };
 const version = '19cf36aa-4536-4afb-8947-84498b449a26';
+
+async function consumeUpload(command: unknown) {
+  if (!(command instanceof PutObjectCommand)) throw new Error('Expected an R2 upload');
+  await buffer(command.input.Body as Readable);
+  return {};
+}
 
 it('recovers edit and publish locks left by an exited process', async () => {
   const pid = Number(execFileSync(process.execPath, ['-p', 'process.pid'], { encoding: 'utf8' }));
@@ -158,7 +166,9 @@ it('starts cairn OAuth without inheriting global API credentials', async () => {
 
 it('shares one in-flight OAuth token request across parallel Cloudflare checks', async () => {
   const readToken = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce('renewed-token');
-  vi.doMock(cfOAuthModule, () => ({ _: vi.fn(), p: () => ({ oauth_token: 'expired-token' }), c: readToken }));
+  vi.doMock('@cloudflare/workers-auth/cf', () => ({ createCfAuth: () => ({
+    setProfile: vi.fn(), readAuthCredentials: () => ({ oauth_token: 'expired-token' }), getOAuthTokenFromLocalState: readToken,
+  }) }));
   const fetcher = vi.fn<typeof fetch>(async (_input, init) => {
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer renewed-token');
     return Response.json({ success: true, result: [] });
@@ -173,7 +183,7 @@ it('shares one in-flight OAuth token request across parallel Cloudflare checks',
     await expect(Promise.all(checks())).resolves.toEqual([[], undefined]);
     expect(readToken).toHaveBeenCalledTimes(2);
     expect(fetcher).toHaveBeenCalledTimes(2);
-  } finally { vi.doUnmock(cfOAuthModule); }
+  } finally { vi.doUnmock('@cloudflare/workers-auth/cf'); }
 });
 
 it.each(['empty', 'single', 'batch'] as const)('uploads static assets with a %s session', async mode => {
@@ -221,7 +231,8 @@ it.each(['empty', 'single', 'batch'] as const)('uploads static assets with a %s 
       config: { html_handling: 'force-trailing-slash', not_found_handling: '404-page', _redirects: '/old/ / 301\n' } });
     return Response.json({ success: true, result: { deployment_id: version } });
   }, async () => 'oauth-fixture');
-  await expect(cloud.deployStaticAssets(target.accountId, target.worker, files, async () => mode === 'empty')).resolves.toBe(version.replaceAll('-', ''));
+  await expect(cloud.deployStaticAssets(target.accountId, target.worker, files, async () => {})).resolves.toBe(version.replaceAll('-', ''));
+  if (mode === 'empty') await cloud.enableWorkersDev(target.accountId, target.worker);
   expect(uploads.sort()).toEqual(mode === 'empty' ? [] : digests.sort());
 });
 
@@ -338,10 +349,11 @@ it('publishes a fixed public input, retains local R2 files, and confirms changes
   saveSettings(root, { r2: { accountId: 'r2', bucket: 'r2', publicBaseUrl: 'https://cdn.example', accessKeyId: 'key', secretAccessKey: 'secret' } });
   store.writeJson('.cairn/moerise-dismissed.json', { sourceIds: ['memos/private-deleted'] });
   const r2 = new S3Client({ region: 'auto' });
-  const send = vi.spyOn(r2, 'send').mockResolvedValue(undefined);
+  const send = vi.spyOn(r2, 'send').mockImplementation(consumeUpload);
   const cloud = new CloudflareClient();
   const latest = vi.spyOn(cloud, 'inspectWorker').mockResolvedValue(undefined);
   vi.spyOn(cloud, 'getSubdomain').mockResolvedValue('fixture');
+  vi.spyOn(cloud, 'enableWorkersDev').mockResolvedValue();
   vi.spyOn(cloud, 'deployStaticAssets').mockImplementation(async (_account, _worker, _files, beforeDeploy) => {
     await beforeDeploy();
     return version.replaceAll('-', '');
@@ -400,10 +412,11 @@ it('counts an R2 upload as a pending change and clears it after publication', as
   const media = (await library.prepareImage(readFileSync(join(exampleContentDirectory, 'assets/pine.jpg'))))();
   store.save('site', 'index', { data: { ...store.site(), avatarMediaId: media.key } });
   const r2 = new S3Client({ region: 'auto' });
-  const send = vi.spyOn(r2, 'send').mockResolvedValue(undefined);
+  const send = vi.spyOn(r2, 'send').mockImplementation(consumeUpload);
   const cloud = new CloudflareClient();
   const inspect = vi.spyOn(cloud, 'inspectWorker').mockResolvedValue(undefined);
   vi.spyOn(cloud, 'getSubdomain').mockResolvedValue('fixture');
+  vi.spyOn(cloud, 'enableWorkersDev').mockResolvedValue();
   vi.spyOn(cloud, 'deployStaticAssets').mockImplementation(async (_account, _worker, _files, confirm) => {
     await confirm();
     inspect.mockResolvedValue({ createdOn: undefined, version });
@@ -439,6 +452,83 @@ it('counts an R2 upload as a pending change and clears it after publication', as
   expect(summary()).toMatchObject({ r2Pending: 1, r2Published: 0 });
   await publish();
   expect(planPublish(store)).toMatchObject({ changes: [], r2PendingMediaIds: [] });
+});
+
+it('detects a same-size media replacement after reopening the workspace', () => {
+  const directory = initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: '' } });
+  const first = new ContentStore(directory, true);
+  first.writeAsset('photo.webp', Buffer.from('old'));
+  const path = first.path('assets/photo.webp');
+  expect(first.mediaHash('photo.webp', path)).toBe(hash('old'));
+  first.saveMediaHashes();
+  expect(readJson(first.path('.cairn/media-hash-cache.json'))).toMatchObject({ 'photo.webp': { mtimeMs: expect.any(Number), size: 3, sha256: hash('old') } });
+  writeFileSync(path, 'new');
+  const modified = new Date(Date.now() + 1000);
+  utimesSync(path, modified, modified);
+  expect(new ContentStore(directory, true).mediaHash('photo.webp', path)).toBe(hash('new'));
+});
+
+it('keeps the receipt untouched on deployment failure and skips changed media revisions after success', async () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: '' } }), true);
+  const library = new MediaLibrary(store, false);
+  const media = (await library.prepareImage(readFileSync(join(exampleContentDirectory, 'assets/pine.jpg'))))();
+  store.save('site', 'index', { data: { ...store.site(), avatarMediaId: media.key } });
+  saveSettings(root, { r2: { accountId: 'r2', bucket: 'r2', publicBaseUrl: 'https://cdn.example', accessKeyId: 'key', secretAccessKey: 'secret' } });
+  const r2 = new S3Client({ region: 'auto' });
+  vi.spyOn(r2, 'send').mockImplementation(consumeUpload);
+  const cloud = new CloudflareClient();
+  vi.spyOn(cloud, 'inspectWorker').mockResolvedValue(undefined);
+  vi.spyOn(cloud, 'getSubdomain').mockResolvedValue('fixture');
+  vi.spyOn(cloud, 'enableWorkersDev').mockResolvedValue();
+  const deploy = vi.spyOn(cloud, 'deployStaticAssets').mockRejectedValueOnce(new Error('部署测试失败')).mockResolvedValue(version);
+  const run = async () => {
+    const plan = await preparePublish(store, target, cloud);
+    await executePublish(library, { ...target, expectedDigest: plan.contentDigest,
+      expectedConfirmation: (plan.verification as { confirmation: string }).confirmation, confirmOverwrite: false }, cloud, vi.fn(), () => r2,
+      async (_source, dist) => { mkdirSync(dist); }, async () => new Response());
+  };
+  const receipt = store.path('.cairn/publication.json');
+  const before = readFileSync(store.path(`media/${media.key}.json`), 'utf8');
+  await expect(run()).rejects.toThrow('部署测试失败');
+  expect(existsSync(receipt)).toBe(false);
+  expect(readFileSync(store.path(`media/${media.key}.json`), 'utf8')).toBe(before);
+  deploy.mockImplementationOnce(async () => {
+    new ContentStore(root).save('media', media.key, { data: { ...media.data, width: media.data.width + 1 } });
+    return version;
+  });
+  await run();
+  expect(publicationReceipts(store).targets[`${target.accountId}:${target.worker}`]).toMatchObject({ versionId: version, remoteObjectKeys: [expect.any(String)] });
+  const updated = new ContentStore(root).get('media', media.key)?.data;
+  expect(updated?.width).toBe(media.data.width + 1);
+  expect(updated?.url).toBeUndefined();
+});
+
+it('keeps a successful deployment receipt when workers.dev fails and enables it on the next publish', async () => {
+  const store = new ContentStore(initializeWorkspace({ directory: root, site: { name: '松间', bilingual: false, url: '' } }), true);
+  const library = new MediaLibrary(store, false);
+  const cloud = new CloudflareClient();
+  const inspect = vi.spyOn(cloud, 'inspectWorker').mockResolvedValue(undefined);
+  const versionId = version.replaceAll('-', '');
+  vi.spyOn(cloud, 'getSubdomain').mockResolvedValue('fixture');
+  vi.spyOn(cloud, 'deployStaticAssets').mockImplementation(async (_account, _worker, _files, confirm) => {
+    await confirm();
+    inspect.mockResolvedValue({ createdOn: undefined, version: versionId });
+    return versionId;
+  });
+  const enable = vi.spyOn(cloud, 'enableWorkersDev').mockImplementation(async () => {
+    expect(publicationReceipts(store).targets[`${target.accountId}:${target.worker}`]).toMatchObject({ defaultUrl: true, versionId });
+    if (enable.mock.calls.length === 1) throw new Error('无法连接');
+  });
+  const run = async (state: 'new' | 'update') => {
+    const plan = await preparePublish(store, target, cloud);
+    expect(plan.verification).toMatchObject({ state });
+    return executePublish(library, { ...target, expectedDigest: plan.contentDigest,
+      expectedConfirmation: (plan.verification as { confirmation: string }).confirmation, confirmOverwrite: false }, cloud, vi.fn(),
+    undefined, async (_source, dist) => { mkdirSync(dist); }, async () => new Response());
+  };
+  await expect(run('new')).rejects.toMatchObject({ code: 'publish_subdomain' });
+  await expect(run('update')).resolves.toMatchObject({ versionId });
+  expect(enable).toHaveBeenCalledTimes(2);
 });
 
 it('holds the publication lock through R2 deletion and metadata cleanup', async () => {

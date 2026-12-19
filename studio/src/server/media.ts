@@ -1,5 +1,5 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { DeleteObjectCommand, S3Client } from '@aws-sdk/client-s3';
@@ -10,7 +10,7 @@ import sharp from 'sharp';
 import type { LocalSettings, RemoteMedia } from '../contracts.ts';
 import { hash, readJson, StudioError, withEditLock, withPublishLock, writeJson } from './fs-utils.ts';
 import { runFile } from './ffmpeg.ts';
-import { r2Configured } from './local-settings.ts';
+import { r2Configured, readSettings } from './local-settings.ts';
 import { publishedMediaUsage } from './receipt.ts';
 import type { ContentStore } from './store.ts';
 
@@ -36,6 +36,26 @@ export function mediaFile(store: ContentStore, file: string) {
   return contentAssetPath(store.root, file);
 }
 
+const generatingThumbnails = new Map<string, Promise<string>>();
+
+export async function thumbnail(store: ContentStore, file: string, id: string) {
+  const stat = statSync(file, { throwIfNoEntry: false });
+  if (!stat?.isFile()) return file;
+  const folder = store.path('.cairn/thumbs');
+  const target = join(folder, `${hash(id).slice(0, 20)}-${stat.mtimeMs}-${stat.size}.webp`);
+  const pending = generatingThumbnails.get(target);
+  if (pending) return pending;
+  if (existsSync(target)) return target;
+  const generate = async () => {
+    mkdirSync(folder, { recursive: true });
+    await writeFile(target, await sharp(file).rotate().resize({ width: 400, withoutEnlargement: true }).webp().toBuffer());
+    return target;
+  };
+  const request = generate().catch(() => file).finally(() => generatingThumbnails.delete(target));
+  generatingThumbnails.set(target, request);
+  return request;
+}
+
 export class MediaLibrary {
   readonly store: ContentStore;
   readonly ffmpeg: boolean;
@@ -52,14 +72,15 @@ export class MediaLibrary {
   private save(bytes: Buffer, extension: string, fields: { width: number; height: number; exif?: string } & (
     { kind: 'image' | 'gif' } | { kind: 'video'; duration: number; posterMediaId: string }
   ), onReuse?: () => void) {
+    if (bytes.length > 25 * 1024 * 1024 && !r2Configured(readSettings(this.store.root).r2)) {
+      throw new StudioError(400, '处理后的媒体超过 25 MiB。请压缩文件，或在设置中启用 R2 后再导入。');
+    }
     const digest = hash(bytes);
     const existing = this.store.list('media').find(entry => entry.data.hash === digest);
     if (existing) { onReuse?.(); return existing; }
     const id = `media-${digest.slice(0, 24)}`;
     const file = `${id}.${extension}`;
-    const directory = this.store.path('assets');
-    mkdirSync(directory, { recursive: true });
-    writeFileSync(join(directory, file), bytes);
+    this.store.writeAsset(file, bytes);
     return this.store.save('media', id, { data: { id, file, hash: digest, ...fields } });
   }
 
@@ -83,9 +104,10 @@ export class MediaLibrary {
   }
 
   async prepareImport(bytes: Buffer, name: string) {
+    if (/\.hei[cf]$/i.test(name)) throw new StudioError(400, '请先将 HEIC/HEIF 转换为 JPEG、PNG 或 AVIF，再重新导入。');
     const ext = videoExtension(name, bytes);
     if (!ext) return this.prepareImage(bytes);
-    if (!this.ffmpeg) throw new StudioError(400, '视频需要 FFmpeg。可运行 winget install Gyan.FFmpeg，安装后重启工作台。');
+    if (!this.ffmpeg) throw new StudioError(400, `视频需要 FFmpeg。${process.platform === 'win32' ? '运行 winget install Gyan.FFmpeg' : process.platform === 'darwin' ? '运行 brew install ffmpeg' : '用系统包管理器安装 ffmpeg'}，安装后重启工作台。`);
     const directory = await mkdtemp(join(tmpdir(), 'cairn-media-'));
     try {
       const input = join(directory, `source${ext}`);
@@ -113,7 +135,7 @@ export class MediaLibrary {
 
   private removeLocal(key: string, media: Media) {
     if (!this.store.list('media').some(item => item.key !== key && item.data.file === media.file)) {
-      rmSync(mediaFile(this.store, media.file), { force: true });
+      this.store.removeFile(`assets/${media.file}`);
     }
     this.store.remove('media', key);
   }

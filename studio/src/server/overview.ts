@@ -110,8 +110,8 @@ export function overview(store: ContentStore, id: string, example: boolean, ffmp
     const pending: PendingChange[] = plan?.last ? changes.map(change => {
       const [kind, key] = change.key.split('/');
       const parsed = kinds.safeParse(kind);
-      return { kind: parsed.data ?? 'file', key: parsed.success ? key : change.key,
-        label: change.label, deleted: change.action === 'remove' };
+      return { kind: kind === 'assets' ? 'media' : parsed.data ?? 'file', key: parsed.success ? key : change.key,
+        label: change.label, deleted: change.action === 'remove', thumbnail: change.thumbnail };
     }) : [];
     let config: ReturnType<typeof readSettings> = {};
     try { config = readSettings(store.root); } catch (error) { issues.push(validationMessage(error, store.root) ?? (error as Error).message); }
@@ -135,7 +135,7 @@ export function overview(store: ContentStore, id: string, example: boolean, ffmp
     for (const entry of [...entries, aboutEntry, projectsEntry, nowEntry]) {
       if (!entry || entry.kind === 'media' || !entry.saved || (entry.kind === 'now' && !entry.data.length) ||
         ((entry.kind === 'about' || entry.kind === 'projects') && !Object.values(entry.body ?? {}).some(body => markdownBody(body).trim()))) continue;
-      const { kind, key, label } = describeChange(entry);
+      const { kind, key, label } = describeChange(entry, store);
       const files = store.files(kind, key);
       if (kind === 'now') files.push('site.json');
       const updatedAt = Math.max(...files.map(file => statSync(store.path(file), { throwIfNoEntry: false })?.mtimeMs ?? 0));

@@ -322,12 +322,12 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
 }
 
 function PreferencesSettings() {
-  const { overview, notify, refresh } = useStudio();
+  const { overview, notify, refresh, confirm } = useStudio();
   const state = useData<ReturnType<typeof parsePreferences>>('/preferences');
   const [draft, setDraft] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
-  useNavigationGuard(async leaving => draft === undefined || leaving && window.confirm('偏好尚未保存。放弃并离开？'));
+  useNavigationGuard(async leaving => draft === undefined || leaving && await confirm('偏好尚未保存', '放弃并离开'));
   if (!state) return null;
   return <section className="paper-section form-stack" data-preferences-section>
     <div className="split"><div className="actions"><h2>个人偏好</h2>{state.rules.length > 0 && <span className="meta">已记录 {state.rules.length} 条</span>}</div>
@@ -353,5 +353,31 @@ export function SettingsView() {
       <WorkspacePaths open={open} />
     </section>}
     {workspace && <WorkspaceDialog title="切换内容文件夹" close={() => setWorkspace(false)} />}
+    {site && <TrashSection />}
   </>;
+}
+
+function TrashSection() {
+  const [open, setOpen] = useState(false);
+  return <section className="paper-section split"><h2>回收站</h2><Button onClick={() => setOpen(true)}>查看</Button>
+    {open && <TrashDialog close={() => setOpen(false)} />}</section>;
+}
+
+function TrashDialog({ close }: { close(): void }) {
+  const { notify, refresh, overview, confirm } = useStudio();
+  const entries = useData<{ id: string; label: string; deletedAt: string }[]>('/trash');
+  async function restore(id: string) {
+    try { await api(`/trash/${encodeURIComponent(id)}/restore`, 'POST'); refresh('workspace'); notify('已恢复'); }
+    catch (error) { notify((error as Error).message, true); }
+  }
+  async function clear() {
+    if (!await confirm('永久删除回收站中的内容？', '清空回收站')) return;
+    try { await api('/trash', 'DELETE'); refresh('workspace'); notify('已清空回收站'); }
+    catch (error) { notify((error as Error).message, true); }
+  }
+  return <Modal title="回收站" close={close} tools={!!entries?.length && <Button disabled={overview?.usingExampleContent} onClick={() => void clear()}>清空</Button>}>
+    {entries?.length === 0 && <p className="empty">回收站为空</p>}
+    <ul className="rows">{entries?.map(entry => <li className="split" key={entry.id}><span>{entry.label}</span>
+      <Button onClick={() => void restore(entry.id)}>恢复</Button></li>)}</ul>
+  </Modal>;
 }

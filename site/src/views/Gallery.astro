@@ -35,7 +35,7 @@ const markup = translation && await renderMarkdown(translation.body, translation
   </div>
   {frames.length > 0 && <div class="photostream-strip" data-lightbox-group>
     {frames.map(frame => <LightboxLink frame={frame} class="stream-card">
-      <img src={frame.preview} alt={frame.title} />
+      <img src={frame.preview} alt={frame.title} loading="lazy" />
       {frame.duration && <span class="clip-badge">▶ {clipTime(frame.duration)}</span>}
     </LightboxLink>)}
   </div>}

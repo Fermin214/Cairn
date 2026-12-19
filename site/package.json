@@ -21,7 +21,6 @@
     "@fontsource/jetbrains-mono": "^5.2.0",
     "astro": "^7.5.1",
     "mrmime": "^2.0.1",
-    "parse5": "8.1.1",
     "photoswipe": "^5.4.0",
     "rehype-expressive-code": "^0.44.4"
   },

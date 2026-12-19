@@ -1,9 +1,10 @@
 import { SLUG_PATTERN } from '@cairn/shared/sections';
 import { useEffect, useState } from 'react';
-import type { CloudflareAccount, CloudflareLogin, PublicationPlan, PublishProgress, PublishTarget } from '../../contracts.ts';
+import type { CloudflareAccount, CloudflareLogin, PendingChange, PublicationPlan, PublishProgress, PublishTarget } from '../../contracts.ts';
 import { api, ApiError } from '../api.ts';
 import { useStudio } from '../context.ts';
 import { PublishFailureDetails, PublishProgressBar } from './PublishLog.tsx';
+import { PendingChanges } from './PendingChanges.tsx';
 import { Button, Check, Modal, Select, TextField } from './ui.tsx';
 
 const labels = { add: '新增', update: '更新', remove: '撤下' };
@@ -136,6 +137,7 @@ export function PublishDialog({ close }: { close(): void }) {
         } else {
           const status = await api<PublishProgress | null>('/publish/status').catch(() => undefined);
           if (status?.stage === 'failed') setProgress(status);
+          if (cause instanceof ApiError && cause.code === 'publish_subdomain') await loadPlan(target);
           throw cause;
         }
       } finally { setPublishing(false); }
@@ -154,8 +156,11 @@ export function PublishDialog({ close }: { close(): void }) {
       {waiting && <Button disabled={busy} onClick={() => void task(async () => setLogin(await api('/cloudflare/login', 'DELETE')))}>取消授权</Button>}
     </div>
   </>;
-  const changes = plan?.changes.length ? <ul className="rows publish-list">{plan.changes.map(change =>
-    <li key={change.key} className="split"><span>{change.label}</span><span className="meta">{labels[change.action]}</span></li>)}</ul>
+  const changes = plan?.changes.length ? <div className="publish-list"><PendingChanges changes={plan.changes.map(change => {
+    const group = change.key.split('/')[0];
+    const kind = group === 'assets' ? 'media' : change.key.includes('/') ? group as PendingChange['kind'] : 'file';
+    return { ...change, kind, deleted: change.action === 'remove', actionLabel: labels[change.action] };
+  })} /></div>
     : !plan?.issues.length && <p className="meta">没有待发布的变更</p>;
 
   return <Modal title={publishing ? '正在发布' : '发布'} wide className="publication-dialog" close={() => {
