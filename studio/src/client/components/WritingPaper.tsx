@@ -118,7 +118,7 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
           </div>
           <Suspense fallback={<div className="markdown-paper" />}><MarkdownEditor ref={editor => { if (editor) editors.current[locale] = editor; }} value={body[locale] ?? ''} english={locale === 'en'} video={video}
             pickMedia={insert => setPicker(() => insert)}
-            onChange={text => updateBody(locale, text)} trackUpload={uploads.track} /></Suspense>
+            onChange={text => updateBody(locale, text)} uploading={uploads.busy} trackUpload={uploads.track} /></Suspense>
         </div>)}
         </div>
       </div>

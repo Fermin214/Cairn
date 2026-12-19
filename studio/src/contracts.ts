@@ -28,8 +28,8 @@ export type Entry<K extends Kind = Kind> = K extends Kind ? {
 } : never;
 export type MediaListEntry = Entry<'media'> & { updatedAt: number };
 export interface MediaImportResult {
-  imported: { name: string; entry: Entry<'media'> }[];
-  failed: { name: string; message: string }[];
+  imported: { index: number; name: string; entry: Entry<'media'> }[];
+  failed: { index: number; name: string; message: string }[];
 }
 export type SaveEntry<K extends Kind> = K extends Kind ? {
   kind: K;

@@ -125,7 +125,7 @@ export function articles(browser: Browser) {
       await checkLayout(page, `1920-${colorScheme}-article-blank`);
       await field(page, '正文').focus();
       await button(toolbar, '插入游戏卡片').click();
-      const gamePicker = toolbar.getByRole('menu', { name: '插入游戏卡片' });
+      const gamePicker = toolbar.getByRole('dialog', { name: '插入游戏卡片' });
       await gamePicker.waitFor();
       await page.keyboard.press('Escape');
       await gamePicker.waitFor({ state: 'hidden' });
@@ -403,6 +403,8 @@ export function articles(browser: Browser) {
     await body.press('Control+v');
     await pasteRequest;
     await uploadPreview.waitFor();
+    const sourceMode = button(toolbar, 'Markdown 源码');
+    assert(await sourceMode.isDisabled());
     const openDraft = observe(page.waitForEvent('popup'));
     await button(page, '预览').click();
     const draftPreview = await openDraft;
@@ -416,6 +418,7 @@ export function articles(browser: Browser) {
       releaseAsset();
     }
     await uploadPreview.waitFor({ state: 'hidden' });
+    await toolbar.locator('button[aria-label="Markdown 源码"]:enabled').waitFor();
     const slug = draft;
     await draftPreview.getByRole('heading', { name: '自动保存的标题', exact: true }).waitFor({ timeout: 40_000 });
     assert.equal(new URL(draftPreview.url()).pathname, `/writing/${slug}/`);

@@ -588,7 +588,9 @@ try {
     await page.locator('.clip-expand-btn').click();
     await modal.waitFor();
     assert.deepEqual(await modalVideo.evaluate(video => { const clip = video as HTMLVideoElement; return [clip.volume, clip.muted]; }), [0, true]);
-    await modal.locator('.pswp__item[aria-hidden="false"]').getByRole('button', { name: '取消静音' }).click();
+    const activeSlide = modal.locator('.pswp__item[aria-hidden="false"]');
+    await activeSlide.locator('.clip-start').click();
+    await activeSlide.getByRole('button', { name: '取消静音' }).click();
     await page.waitForFunction(() => {
       const video = document.querySelector<HTMLVideoElement>('.clip-card video')!;
       return video.volume === 0.35 && !video.muted;

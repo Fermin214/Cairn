@@ -79,24 +79,43 @@ function GameEmbed({ node, extension, updateAttributes, deleteNode }: NodeViewPr
 
 const mediaAttrs = () => ({ src: { default: '' }, alt: { default: '' }, caption: { default: null }, preview: { default: null }, video: { default: false } });
 
+const readMedia = (element: HTMLElement) => ({
+  src: element.getAttribute('data-src'), alt: element.getAttribute('data-alt'),
+  caption: element.getAttribute('data-caption'), video: element.hasAttribute('data-video'),
+});
+const mediaHTML = ({ src, alt, caption, video }: Record<string, unknown>) => ({
+  'data-src': src, 'data-alt': alt, 'data-caption': caption, 'data-video': video ? '' : null,
+});
+
 export const MediaFigureNode = Node.create({
   name: 'mediaFigure', group: 'block', atom: true,
   addAttributes: mediaAttrs,
-  renderHTML: ({ node }) => ['img', { src: node.attrs.src, alt: node.attrs.alt, title: node.attrs.caption }],
+  parseHTML: () => [{ tag: 'figure[data-cairn-media]', getAttrs: readMedia }],
+  renderHTML: ({ node: { attrs } }) => ['figure', { 'data-cairn-media': '', ...mediaHTML(attrs) },
+    [attrs.video ? 'video' : 'img', { src: attrs.src, alt: attrs.alt, title: attrs.caption }]],
   addNodeView: () => ReactNodeViewRenderer(MediaFigure),
 });
 
 export const MissingImageNode = Node.create<{ replace(file: File, position: number): void }>({
   name: 'missingImage', group: 'block', atom: true,
   addAttributes: mediaAttrs,
-  renderHTML: ({ node }) => ['span', missingImageName(node.attrs.src) ?? ''],
-  addNodeView: () => ReactNodeViewRenderer(MissingImage, { stopEvent: ({ event }) => /^(dragover|drop|mousedown|click|change)$/.test(event.type) }),
+  parseHTML: () => [{ tag: 'div[data-cairn-missing]', getAttrs: readMedia }],
+  renderHTML: ({ node: { attrs } }) => ['div', { 'data-cairn-missing': '', ...mediaHTML(attrs) }, missingImageName(attrs.src) ?? ''],
+  addNodeView: () => ReactNodeViewRenderer(MissingImage, { stopEvent: ({ event }) =>
+    /^(dragover|drop)$/.test(event.type) || event.target instanceof Element && !!event.target.closest('button, input'),
+  }),
 });
 
 export const GameEmbedNode = Node.create<{ locale: Locale }>({
   name: 'gameEmbed', group: 'block', atom: true,
   addAttributes: () => ({ gameId: { default: '' }, title: { default: '' }, customNote: { default: '' }, locale: { default: null }, source: { default: '' } }),
-  renderHTML: ({ node }) => ['p', node.attrs.source],
+  parseHTML: () => [{ tag: 'div[data-cairn-game]', getAttrs: element => ({
+    gameId: element.getAttribute('data-cairn-game'), title: element.getAttribute('data-title'),
+    customNote: element.getAttribute('data-note'), locale: element.getAttribute('data-locale'), source: element.textContent,
+  }) }],
+  renderHTML: ({ node: { attrs } }) => ['div', {
+    'data-cairn-game': attrs.gameId, 'data-title': attrs.title, 'data-note': attrs.customNote, 'data-locale': attrs.locale,
+  }, attrs.source],
   addNodeView: () => ReactNodeViewRenderer(GameEmbed),
 });
 

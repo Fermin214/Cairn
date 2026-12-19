@@ -37,17 +37,23 @@ export function markdownToEditor(source: string): JSONContent {
   const definitions = markdownDefinitions(tree);
   const raw = (node: RootContent) => source.slice(node.position!.start.offset, node.position!.end.offset);
 
-  function convert(node: RootContent): JSONContent | undefined {
+  function convert(node: RootContent, nested = false): JSONContent | undefined {
     switch (node.type) {
       case 'paragraph': {
         const game = isGameEmbedParagraph(node, definitions);
-        if (game) return { type: 'gameEmbed', attrs: { ...game, source: raw(node) } };
+        if (game) {
+          const markdown = raw(node);
+          if (nested && markdown.includes('\n')) return;
+          return { type: 'gameEmbed', attrs: { ...game, source: markdown } };
+        }
         const [image] = node.children;
         if (node.children.length === 1 && image.type === 'image') {
           return { type: missingImageName(image.url) ? 'missingImage' : 'mediaFigure',
             attrs: { src: image.url, alt: image.alt ?? '', caption: image.title } };
         }
-        return paragraph(node.children);
+        const block = paragraph(node.children);
+        if (block && !isGameEmbedParagraph({ type: 'paragraph', children: phrasing(block.content) }, definitions)) return block;
+        return;
       }
       case 'heading': {
         const content = inline(node.children);
@@ -58,7 +64,7 @@ export function markdownToEditor(source: string): JSONContent {
       case 'code': return { type: 'codeBlock', attrs: { language: node.lang, meta: node.meta },
         content: node.value ? [{ type: 'text', text: node.value }] : [] };
       case 'blockquote': {
-        const content = node.children.map(convert);
+        const content = node.children.map(child => convert(child, true));
         if (content.length && content.every(child => child !== undefined)) return { type: 'blockquote', content };
         return;
       }
@@ -66,7 +72,7 @@ export function markdownToEditor(source: string): JSONContent {
         const content: JSONContent[] = [];
         for (const item of node.children) {
           if (item.checked != null) return;
-          const blocks = item.children.map(convert);
+          const blocks = item.children.map(child => convert(child, true));
           if (blocks[0]?.type !== 'paragraph' || !blocks.every(block => block !== undefined)) return;
           content.push({ type: 'listItem', attrs: { spread: item.spread }, content: blocks });
         }

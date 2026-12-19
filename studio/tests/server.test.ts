@@ -633,18 +633,19 @@ describe('本机 API 与内容文件', () => {
     } finally { await app.close(); }
   });
 
-  it('批量媒体上传保留坏文件前后的有效图片与文件名', async () => {
+  it('批量媒体上传按请求顺序标记同名图片的成功和失败结果', async () => {
     const image = await png();
     const other = await sharp(image).negate().png().toBuffer();
     const app = await createApp({ directory, ffmpeg: false });
     try {
       const response = await postFiles(app, 'media/import', [
-        { name: '第一张.png', bytes: image }, { name: '坏图.png', bytes: Buffer.from('bad image') }, { name: '第二张.png', bytes: other },
+        { name: '同名.png', bytes: image }, { name: '同名.png', bytes: Buffer.from('bad image') }, { name: '同名.png', bytes: other },
       ]);
       expect(response.statusCode).toBe(200);
       const { imported, failed } = response.json<MediaImportResult>();
-      expect(failed).toEqual([{ name: '坏图.png', message: '无法读取图片' }]);
-      expect(imported.map(({ name }) => name)).toEqual(['第一张.png', '第二张.png']);
+      expect(failed).toEqual([{ index: 1, name: '同名.png', message: '无法读取图片' }]);
+      expect(imported.map(({ index, name }) => [index, name])).toEqual([[0, '同名.png'], [2, '同名.png']]);
+      expect(imported[0].entry.key).not.toBe(imported[1].entry.key);
       expect(imported.map(({ entry }) => store.get('media', entry.key))).toEqual(imported.map(({ entry }) => entry));
     } finally { await app.close(); }
   });

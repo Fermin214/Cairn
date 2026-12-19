@@ -17,9 +17,9 @@ const formats = [
   ['插入表格', Table2, (chain: ChainedCommands) => chain.insertTable({ rows: 3, cols: 3 }), 'table'],
 ] as const;
 
-export function EditorToolbar({ editor, label, mediaLabel, pick, chooseFromLibrary, sourceMode, toggleSource, gamePicker, slash, inTable }: {
+export function EditorToolbar({ editor, label, mediaLabel, pick, chooseFromLibrary, sourceMode, toggleSource, sourceDisabled, gamePicker, slash, inTable }: {
   editor: Editor; label: string; mediaLabel: string; pick(): void; chooseFromLibrary?(): void; sourceMode?: boolean;
-  toggleSource?(): void; gamePicker?: ReactNode; slash?: boolean; inTable?: boolean;
+  toggleSource?(): void; sourceDisabled?: boolean; gamePicker?: ReactNode; slash?: boolean; inTable?: boolean;
 }) {
   const linkForm = useRef<HTMLDivElement>(null);
   const [url, setUrl] = useState('');
@@ -69,6 +69,6 @@ export function EditorToolbar({ editor, label, mediaLabel, pick, chooseFromLibra
         <Button className="text-button" onMouseDown={mouseDown} onClick={() => chain().deleteColumn().run()}>删除列</Button>
       </div>}
     </>}
-    <div><Button className="text-button icon-button" aria-label="Markdown 源码" title="Markdown 源码" aria-pressed={sourceMode} onClick={toggleSource}><FileCode size={17} /></Button></div>
+    <div><Button className="text-button icon-button" aria-label="Markdown 源码" title="Markdown 源码" aria-pressed={sourceMode} disabled={sourceDisabled} onClick={toggleSource}><FileCode size={17} /></Button></div>
   </div>;
 }

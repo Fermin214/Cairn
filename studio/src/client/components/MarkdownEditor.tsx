@@ -37,9 +37,9 @@ export const markdownExtensions = [
   MediaFigureNode, MissingImageNode, GameEmbedNode, RawMarkdownNode,
 ];
 
-export default function MarkdownEditor({ value, onChange, english, video, pickMedia, trackUpload, ref }: {
+export default function MarkdownEditor({ value, onChange, english, video, pickMedia, uploading, trackUpload, ref }: {
   value: string; onChange(value: string): void; english: boolean; video?: boolean; pickMedia(insert: MediaInsert): void;
-  trackUpload(task: Promise<boolean>): void; ref?: Ref<EditorHandle>;
+  uploading: boolean; trackUpload(task: Promise<boolean>): void; ref?: Ref<EditorHandle>;
 }) {
   const { notify, refresh, bilingual } = useStudio();
   const locale = english ? 'en' : 'zh';
@@ -96,7 +96,7 @@ export default function MarkdownEditor({ value, onChange, english, video, pickMe
   }) });
   const [dismissSlash, setDismissSlash] = useState(false);
   useLayoutEffect(() => { if (!state?.slash) setDismissSlash(false); }, [state?.slash]);
-  const pick = () => fileInput.current?.click();
+  const pick = () => { if (!sourceMode) fileInput.current?.click(); };
   const insert = (instance: Editor, nodes: ReturnType<typeof markdownToEditor>[], position = instance.state.selection.from) => {
     const { doc } = instance.state;
     const $pos = doc.resolve(position);
@@ -146,8 +146,8 @@ export default function MarkdownEditor({ value, onChange, english, video, pickMe
         image.src = assetUrl(data.file);
         await image.decode().catch(() => {});
       }));
-      const items = new Map(imported.map(item => [item.name, item.entry.data]));
-      settle(accepted.map(file => items.get(file.name)));
+      const items = new Map(imported.map(({ index, entry }) => [index, entry.data]));
+      settle(accepted.map((_, index) => items.get(index)));
       return imported.length > 0;
     }).catch(error => { settle([]); config.notify(error.message, true); return false; })
       .finally(() => urls.forEach(url => URL.revokeObjectURL(url))));
@@ -171,13 +171,13 @@ export default function MarkdownEditor({ value, onChange, english, video, pickMe
     if (state?.slash && !dismissSlash && event.key === 'Escape') { event.stopPropagation(); setDismissSlash(true); }
   }}>
     {editor && <EditorToolbar editor={editor} label={english ? '英文格式' : '正文格式'} mediaLabel={mediaLabel} pick={pick}
-      chooseFromLibrary={() => pickMedia(addMedia)} sourceMode={sourceMode} toggleSource={() => setSourceMode(!sourceMode)} inTable={state?.inTable}
+      chooseFromLibrary={() => pickMedia(addMedia)} sourceMode={sourceMode} toggleSource={() => setSourceMode(!sourceMode)} sourceDisabled={uploading} inTable={state?.inTable}
       gamePicker={<GamePickerPopover locale={locale} select={game => {
         insert(editor, markdownToEditor(formatGameEmbedMarkdown(game, { locale, bilingual })).content!);
         editor.commands.focus('end');
       }} />} />}
     <input type="file" accept={video ? mediaFiles : imageFiles} ref={fileInput} hidden multiple onChange={event => {
-      if (editor) upload(editor, [...event.currentTarget.files ?? []]);
+      if (editor && !sourceMode) upload(editor, [...event.currentTarget.files ?? []]);
       event.currentTarget.value = '';
     }} />
     <div className="markdown-paper" hidden={sourceMode}>

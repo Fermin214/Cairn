@@ -14,6 +14,8 @@ describe('所见即所得 Markdown 边界', () => {
       '![引用图片][pine]', '[![带链接图片](pine.jpg "图注")](https://example.com)',
       '正文 ![行内图片](pine.jpg) 与脚注[^note]。', '<section>\n原始 HTML\n</section>',
       '- [x] 保留任务\n- [ ] 下一步', '[pine]: <pine.jpg> "引用图注"', '[^note]: 纸上笔记。',
+      '> [引用\n> 游戏](/games#game-g-pine "引用短评")',
+      '**[普通游戏链接](/games#game-g-pine)**',
     ];
     const source = [body, '原来的一段。', ...raw, '| 左 | 右 |\n| :--- | ---: |\n| 明 | **暗** |', game, '[引用游戏][related]',
       '[related]: /en/games#game-g-pine "On paper"'].join('\n\n');
@@ -29,7 +31,9 @@ describe('所见即所得 Markdown 边界', () => {
     expect(saved).toContain('```ts title="site/src/views/Reading.astro"');
     for (const block of raw) expect(saved).toContain(block);
     expect(saved).toContain('[引用游戏][related]');
-    expect(markdownGameReferences(saved)).toMatchObject([{ title: '松林 [重制版]', customNote }, { locale: 'en', customNote: 'On paper' }]);
+    expect(markdownGameReferences(saved)).toMatchObject([
+      { title: '引用\n游戏', customNote: '引用短评' }, { title: '松林 [重制版]', customNote }, { locale: 'en', customNote: 'On paper' },
+    ]);
     expect(parseMarkdown(saved).children.find(node => node.type === 'table' && node.align?.[0] === 'left')).toMatchObject({ align: ['left', 'right'] });
     expect(schema.nodeFromJSON(markdownToEditor(saved)).toJSON()).toEqual(schema.nodeFromJSON(markdownToEditor(source.replace('原来的一段。', '修改的一段。'))).toJSON());
   });

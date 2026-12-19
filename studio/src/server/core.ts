@@ -377,13 +377,14 @@ export class CairnCore {
     let changed = false;
     for await (const file of files) {
       const { name } = file;
+      const index = result.imported.length + result.failed.length;
       try {
         const { entry, reused } = await this.saveMedia(file);
-        result.imported.push({ name, entry });
+        result.imported.push({ index, name, entry });
         changed ||= !reused;
       } catch (error) {
         const message = error instanceof StudioError ? error.message : validationMessage(error, this.store.root) ?? '无法导入文件';
-        result.failed.push({ name, message });
+        result.failed.push({ index, name, message });
       }
     }
     if (!result.imported.length && !result.failed.length) throw new StudioError(400, '请选择文件');
