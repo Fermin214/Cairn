@@ -55,6 +55,12 @@ export function initStudioCanvas() {
     homeRecentWriting: translate('最近文章标题', 'Recent writing title'),
     homeRecentGames: translate('近期游戏标题', 'Recent games title'),
     homeFeaturedAlbums: translate('精选影集标题', 'Featured albums title'),
+    'sectionTitle:writing': translate('文章页面标题', 'Writing page title'),
+    'sectionTitle:games': translate('游戏页面标题', 'Games page title'),
+    'sectionTitle:gallery': translate('相册页面标题', 'Gallery page title'),
+    'sectionTitle:notes': translate('动态页面标题', 'Notes page title'),
+    'sectionTitle:projects': translate('项目页面标题', 'Projects page title'),
+    'sectionTitle:about': translate('关于页面标题', 'About page title'),
   };
   const placeholders: Partial<Record<CanvasCopyField, string>> & { description: string } = {
     greeting: translate('写一句开场', 'Write a greeting'),
@@ -69,7 +75,8 @@ export function initStudioCanvas() {
   const setupInlineFields = () => {
     for (const field of document.querySelectorAll<HTMLElement>('[data-cairn-inline]')) {
       const key = field.dataset.cairnInline as CanvasCopyField;
-      const isSectionHeading = HOME_COPY_FIELDS.some(field => field === key);
+      const isSectionHeading = HOME_COPY_FIELDS.some(field => field === key) || key.startsWith('sectionTitle:');
+      const sectionTitle = key.startsWith('sectionTitle:');
       const input = document.createElement('textarea');
       input.className = 'cairn-canvas-copy';
       input.rows = 1;
@@ -95,6 +102,7 @@ export function initStudioCanvas() {
           intro.innerHTML = html;
           intro.hidden = !html || document.activeElement === input;
         }
+        if (sectionTitle) document.title = text || fallback;
       };
       const edit = () => {
         if (composing || previous === input.value) return;
@@ -104,7 +112,7 @@ export function initStudioCanvas() {
       };
       input.addEventListener('focus', () => {
         if (intro) intro.hidden = true;
-        send({ type: 'cairn:focus-panel', locale, panel: isSectionHeading ? 'structure' : 'card', anchor: isSectionHeading ? 'home' : key });
+        send({ type: 'cairn:focus-panel', locale, panel: isSectionHeading ? 'structure' : 'card', anchor: sectionTitle ? 'section-title' : isSectionHeading ? 'home' : key });
       });
       input.addEventListener('compositionstart', () => { composing = true; });
       input.addEventListener('compositionend', () => { composing = false; edit(); });

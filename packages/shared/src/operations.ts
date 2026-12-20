@@ -1,11 +1,14 @@
 import { z } from 'zod';
 import { locales } from './schemas.ts';
 import { HOME_COPY_FIELDS, SLUG_PATTERN } from './sections.ts';
+import { SECTIONS } from './sections.ts';
 
 const targetId = z.string().regex(SLUG_PATTERN);
 const localeField = z.enum(locales).optional();
+const sectionTitleFields = Object.keys(SECTIONS).map(key => `sectionTitle:${key}`);
+const siteField = z.enum(['author', 'greeting', 'description', 'copyright', 'hero', 'social', 'footer', 'sections', ...HOME_COPY_FIELDS, ...sectionTitleFields] as [string, ...string[]]);
 export const targetSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('site'), field: z.enum(['author', 'greeting', 'description', 'copyright', 'hero', 'social', 'footer', 'sections', ...HOME_COPY_FIELDS]), locale: localeField }),
+  z.strictObject({ kind: z.literal('site'), field: siteField, locale: localeField }),
   z.strictObject({ kind: z.literal('now'), id: targetId.optional(), locale: localeField }),
   z.strictObject({ kind: z.literal('articles'), id: targetId, field: z.enum(['title', 'subtitle', 'description', 'body']).optional(), locale: localeField }),
   z.strictObject({ kind: z.literal('games'), id: targetId }),
@@ -18,7 +21,7 @@ export const targetSchema = z.discriminatedUnion('kind', [
 export type EditTarget = z.infer<typeof targetSchema>;
 export const sessionSchema = z.string().regex(/^[a-z0-9-]{1,100}$/);
 
-const siteLabels: Record<Extract<EditTarget, { kind: 'site' }>['field'], { zh: string; en: string }> = {
+const siteLabels: Record<string, { zh: string; en: string }> = {
   author: { zh: '署名', en: 'Author' },
   greeting: { zh: '首页问候语', en: 'Home greeting' },
   description: { zh: '首页介绍', en: 'Home introduction' },
@@ -52,7 +55,7 @@ const entryLabels = {
 export function targetLabel(target: EditTarget, locale: 'zh' | 'en' = 'zh') {
   if (target.kind === 'theme') return locale === 'en' ? 'Appearance theme' : '站点外观';
   const lang = 'locale' in target && target.locale ? ` (${target.locale.toUpperCase()})` : '';
-  const label = target.kind === 'site' ? siteLabels[target.field]
+  const label = target.kind === 'site' ? siteLabels[target.field] ?? { zh: '页面标题', en: 'Page title' }
     : target.kind === 'articles' ? articleLabels[target.field ?? 'article'] : entryLabels[target.kind];
   return `${label[locale]}${'id' in target && target.id ? ` · ${target.id}` : ''}${lang}`;
 }

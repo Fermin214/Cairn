@@ -3,10 +3,8 @@ import type { ReactNode } from 'react';
 import { compareGames } from '@cairn/shared';
 import type { Game } from '@cairn/shared';
 import type { Entry } from '../../contracts.ts';
-import { entryPath } from '../api.ts';
-import { useData, useEntries, useEntryOrder, useEntrySelection, useStudio } from '../context.ts';
+import { useEntries, useEntryOrder, useEntrySelection, useStudio } from '../context.ts';
 import { DeleteButton, DraftCheck, Publication, RowDelete, RowDraft } from '../components/EntryControls.tsx';
-import { InlineCopy } from '../components/InlineCopy.tsx';
 import { MediaThumb } from '../components/MediaPickerModal.tsx';
 import { CoverFrame } from '../components/CoverFrame.tsx';
 import { useLeavePrompt } from '../components/useLeavePrompt.tsx';
@@ -88,7 +86,6 @@ export function GamesView() {
   const media = useEntries('media');
   const [year, setYear] = useState('all');
   const [edit, setEdit] = useEntrySelection(entries);
-  const site = useData<Entry<'site'>>(entryPath('site'));
   const years = [...new Set(entries?.map(({ data }) => data.year) ?? [])].sort((a, b) => b - a);
   const games = (ordered ?? []).filter(({ data }) => year === 'all' || String(data.year) === year)
     .sort((a, b) => compareGames(a.data, b.data));
@@ -112,7 +109,7 @@ export function GamesView() {
     </button><div className="actions row-actions"><RowDraft entry={entry} /><RowDelete entry={entry} title={showText(data.title) || '未命名游戏'} /></div></div>;
   };
   return <>
-    <Header title={site ? <InlineCopy initial={site} field="gamesTitle" fallback="游戏记录" label="修改游戏页标题" /> : '游戏记录'} actions={<Button primary onClick={() => setEdit(newGame(Math.max(-1, ...(entries ?? []).map(item => item.data.order)) + 1))}>新增游戏</Button>} />
+    <Header title="游戏" actions={<Button primary onClick={() => setEdit(newGame(Math.max(-1, ...(entries ?? []).map(item => item.data.order)) + 1))}>新增游戏</Button>} />
     <div className="split list-bar"><Select label="按年份筛选" value={year} onChange={setYear}
       options={[[ 'all', '全部年份'], ...years.map(value => [String(value), String(value)] as const)]} />
       {entries && <span className="meta">{games.length} 部</span>}</div>

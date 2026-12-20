@@ -4,7 +4,7 @@ import type { Locale } from '@cairn/shared';
 import PostRow from '../components/PostRow.astro';
 import EmptyState from '../components/EmptyState.astro';
 import Filters from '../components/Filters.astro';
-import { sectionLabel } from '../lib/content.ts';
+import { sectionLabel, sectionTitle } from '../lib/content.ts';
 import { copy, translated } from '../lib/i18n.ts';
 import { currentRequest } from '../lib/request.ts';
 const { content } = currentRequest();
@@ -15,7 +15,9 @@ const years = Map.groupBy(content.articles, post => post.date.slice(0, 4));
 const eagerPosts = new Set(content.articles.slice(0, 6));
 ---
 <div data-filters>
-  <div class="page-heading"><h1>{sectionLabel('writing', locale)}</h1></div>
+  <div class="page-heading"><h1 data-cairn-inline={currentRequest().studioCanvas ? 'sectionTitle:writing' : undefined}
+    data-cairn-raw={currentRequest().studioCanvas ? (content.site.sections?.writing?.title?.[locale] ?? '') : undefined}
+    data-cairn-fallback={currentRequest().studioCanvas ? sectionLabel('writing', locale) : undefined}>{sectionTitle('writing', locale)}</h1></div>
   <div class="filter-bar">
     <Filters class="pill-group" label={translated(locale, '文章分类', 'Writing categories')} active="all"
       choices={choices} />

@@ -11,12 +11,12 @@ import { Header } from '../components/ui.tsx';
 function PageEditor({ initial, label }: { initial: Entry<WritingPage>; label: string }) {
   const { switchHint, clearSwitchHint } = useStudio();
   const [locale, setLocale] = useState<Locale>(switchHint?.locale ?? 'zh');
-  const { entry, updateBody, uploads, save, status, reload, composition, conflict, overwrite } = useWritingEntry<WritingPage>(initial, locale);
+  const { entry, updateBody, uploads, save, status, reload, composition, conflict, overwrite, pulse } = useWritingEntry<WritingPage>(initial, locale);
   useEffect(() => { if (switchHint) clearSwitchHint(); }, [switchHint, clearSwitchHint]);
   return <WritingPaper initialLanguage={locale} onLanguage={setLocale} composition={composition} label={label} uploads={uploads} body={entry.body ?? {}} save={save} reload={reload} conflict={conflict} overwrite={overwrite}
     previewPath={() => ({ path: `${entry.kind}/` })}
     updateBody={updateBody}
-    status={status} />;
+    status={status} pulse={pulse} />;
 }
 
 export function WritingPageView({ kind }: { kind: WritingPage }) {

@@ -145,9 +145,9 @@ export class CairnCore {
     const { store } = this;
     const input = siteUpdateInput.parse(body);
     const { changes, baseRevision } = 'changes' in input ? input : { changes: input };
-    const { author, copy, greeting, description, ...fields } = changes;
+    const { author, copy, greeting, description, sections, ...fields } = changes;
     const saved = await withEditLock(store.root, () => this.patchSite(current => {
-      const merge = (before: typeof current.description, patch: typeof description) => patch === null ? {}
+      const merge = (before?: typeof current.description, patch?: typeof description) => patch === null ? {}
         : Object.fromEntries(Object.entries({ ...before, ...patch }).filter(([, value]) => value !== null));
       const nextCopy = { ...current.copy };
       for (const key of Object.keys(copy ?? {}) as (keyof typeof nextCopy)[]) {
@@ -155,16 +155,38 @@ export class CairnCore {
         if (text.zh || text.en) nextCopy[key] = text;
         else delete nextCopy[key];
       }
+      const nextSections = { ...current.sections };
+      for (const [key, patch] of Object.entries(sections ?? {})) {
+        if (patch === null) {
+          delete nextSections[key as keyof typeof nextSections];
+          continue;
+        }
+        const previous = current.sections?.[key as keyof typeof current.sections];
+        const next = { ...previous, ...patch };
+        if ('label' in patch) {
+          const label = merge(previous?.label, patch.label);
+          if (label.zh || label.en) next.label = label;
+          else delete next.label;
+        }
+        if ('title' in patch) {
+          const title = merge(previous?.title, patch.title);
+          if (title.zh || title.en) next.title = title;
+          else delete next.title;
+        }
+        nextSections[key as keyof typeof nextSections] = next;
+      }
       return {
         ...current,
         ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, value ?? undefined])),
         author: merge(current.author, author),
         greeting: merge(current.greeting, greeting),
+        ...(sections === null ? { sections: undefined } : sections !== undefined && { sections: Object.keys(nextSections).length ? nextSections : undefined }),
         ...(copy !== undefined && { copy: copy === null ? undefined : nextCopy }),
         ...(description !== undefined && { description: merge(current.description, description) }),
       };
     }, baseRevision));
-    const copyOnly = Object.keys(fields).length === 0 && !Object.hasOwn(copy ?? {}, 'gamesTitle') && copy !== null;
+    const copyOnly = Object.keys(fields).length === 0 && Object.entries(sections ?? {}).every(([, patch]) =>
+      patch && Object.keys(patch).every(field => field === 'title')) && copy !== null;
     await this.notifyChange('site', 'index', saved.revision, undefined, copyOnly ? 'copy' : 'reload');
     return saved;
   }
@@ -178,7 +200,7 @@ export class CairnCore {
       for (const { field, value } of changes) setHomeField(site, field, value);
       return site;
     }, baseRevision));
-    const copyOnly = changes.every(({ field }) => /^(?:author|greeting|description|copy)\./.test(field));
+    const copyOnly = changes.every(({ field }) => /^(?:author|greeting|description|copy|sections\.[^.]+\.title\.)/.test(field));
     await this.notifyChange('site', 'index', saved.revision, undefined, copyOnly ? 'copy' : 'reload');
     return saved;
   }
@@ -346,10 +368,12 @@ export class CairnCore {
     return this.library.remoteItems();
   }
 
-  deleteRemoteMedia(body: unknown) {
+  async deleteRemoteMedia(body: unknown) {
     const { library } = this;
     const { objectKey } = z.object({ objectKey: z.string(), confirmed: z.literal(true) }).parse(body);
-    return library.removeRemote(objectKey, this.settings().r2);
+    const result = await library.removeRemote(objectKey, this.settings().r2);
+    await this.notifyChange('media');
+    return result;
   }
 
   importMediaFile(body: unknown) {
@@ -531,10 +555,13 @@ export class CairnCore {
     return result;
   }
 
-  saveObsidianSetting(body: unknown) {
+  async saveObsidianSetting(body: unknown) {
     const { store } = this;
     const { obsidianDirectory } = z.object({ obsidianDirectory: z.string().trim().optional() }).parse(body);
-    return saveSettings(store.root, { ...this.settings(), obsidianDirectory: obsidianDirectory || undefined }, { verifyObsidian: true });
+    const result = await withEditLock(store.root, () =>
+      saveSettings(store.root, { ...this.settings(), obsidianDirectory: obsidianDirectory || undefined }, { verifyObsidian: true }));
+    await this.notifyChange();
+    return result;
   }
 
   async saveSiteSettings(body: unknown) {

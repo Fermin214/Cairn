@@ -4,7 +4,7 @@ import { editable } from '../lib/editable.ts';
 import type { Locale } from '@cairn/shared';
 import Lightbox from '../components/Lightbox.astro';
 import LightboxLink from '../components/LightboxLink.astro';
-import { frameFor, sectionLabel } from '../lib/content.ts';
+import { frameFor, sectionLabel, sectionTitle } from '../lib/content.ts';
 import { currentRequest } from '../lib/request.ts';
 import { renderNoteMarkdown } from '../lib/markdown.ts';
 import { href, translated } from '../lib/i18n.ts';
@@ -19,7 +19,9 @@ const notes = await Promise.all(content.notes.slice(start, start + notesPageSize
 }));
 ---
 <Fragment>
-  <div class="page-heading"><h1>{sectionLabel('notes', locale)}</h1></div>
+  <div class="page-heading"><h1 data-cairn-inline={currentRequest().studioCanvas ? 'sectionTitle:notes' : undefined}
+    data-cairn-raw={currentRequest().studioCanvas ? (content.site.sections?.notes?.title?.[locale] ?? '') : undefined}
+    data-cairn-fallback={currentRequest().studioCanvas ? sectionLabel('notes', locale) : undefined}>{sectionTitle('notes', locale)}</h1></div>
   <div class="notes-timeline">
     {notes.map(({ note, frames, html, trailingMedia }) => {
       const video = frames.length === 1 && frames[0].duration ? frames[0] : undefined;
@@ -54,6 +56,20 @@ const notes = await Promise.all(content.notes.slice(start, start + notesPageSize
   </nav>}
 </Fragment>
 {notes.some(({ frames, html, trailingMedia }) => frames.length || /data-lightbox|data-clip/.test(html + trailingMedia)) && <Lightbox locale={locale} />}
+<script is:inline>
+  for (const note of document.querySelectorAll('note-text')) {
+    const text = note.querySelector('.note-markdown');
+    const button = note.querySelector('.note-expand-btn');
+    if (!text || !button) continue;
+    const styles = getComputedStyle(text);
+    const clampLines = Number.parseFloat(styles.getPropertyValue('--note-clamp-lines')) || 16;
+    const lineHeight = Number.parseFloat(styles.lineHeight) || text.scrollHeight / clampLines;
+    const long = text.scrollHeight > (clampLines + 4) * lineHeight;
+    button.hidden = !long;
+    text.classList.toggle('note-text-clamped', long);
+    note.dataset.ready = '';
+  }
+</script>
 <script>
   class NoteText extends HTMLElement {
     private resize?: () => void;
@@ -76,13 +92,10 @@ const notes = await Promise.all(content.notes.slice(start, start + notesPageSize
       const text = this.querySelector<HTMLElement>('.note-markdown')!;
       const button = this.querySelector<HTMLButtonElement>('.note-expand-btn')!;
       const update = () => {
-        text.classList.remove('note-text-clamped');
-        const fullHeight = text.scrollHeight;
-        const lineHeight = parseFloat(getComputedStyle(text).lineHeight);
-        const fallbackLineHeight = fullHeight / 11;
-        const effectiveLineHeight = Number.isFinite(lineHeight) ? lineHeight : fallbackLineHeight;
-        const clampedHeight = Math.min(fullHeight, 11 * effectiveLineHeight);
-        const long = fullHeight - clampedHeight > effectiveLineHeight * 3;
+        const styles = getComputedStyle(text);
+        const clampLines = Number.parseFloat(styles.getPropertyValue('--note-clamp-lines')) || 16;
+        const lineHeight = Number.parseFloat(styles.lineHeight) || text.scrollHeight / clampLines;
+        const long = text.scrollHeight > (clampLines + 4) * lineHeight;
         button.hidden = !long;
         text.classList.toggle('note-text-clamped', long && button.getAttribute('aria-expanded') !== 'true');
         this.setAttribute('data-ready', '');

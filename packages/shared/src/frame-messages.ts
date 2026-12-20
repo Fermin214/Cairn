@@ -1,11 +1,12 @@
 import type { Locale, Site } from './schemas.ts';
-import type { HOME_COPY_FIELDS } from './sections.ts';
+import { HOME_COPY_FIELDS, SECTIONS } from './sections.ts';
 import type { ColorMode } from './theme.ts';
 import type { EditTarget } from './operations.ts';
 
 export type DesignPanel = 'card' | 'structure' | 'appearance';
 export type HomeCopyKey = typeof HOME_COPY_FIELDS[number];
-export type CanvasCopyField = 'author' | 'greeting' | 'description' | HomeCopyKey;
+export type SectionTitleField = `sectionTitle:${keyof typeof SECTIONS}`;
+export type CanvasCopyField = 'author' | 'greeting' | 'description' | HomeCopyKey | SectionTitleField;
 export type CanvasCopy = { value: string; fallback?: string };
 
 export type CanvasToStudioMessage = { locale: Locale } & (

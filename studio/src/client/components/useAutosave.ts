@@ -276,10 +276,10 @@ export function useAutosave<K extends Kind>({
   };
 }
 
-export function useSaveShortcut(save: () => void) {
+export function useSaveShortcut(save: () => void, onTrigger?: () => void) {
   const current = useRef(save);
   useLayoutEffect(() => { current.current = save; });
-  const saveNow = () => current.current();
+  const saveNow = () => { onTrigger?.(); current.current(); };
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {

@@ -1062,17 +1062,20 @@ html:has(.paper-dialog:modal) {
 .note-body.prose .note-text { margin-bottom: .85em; }
 .note-text:not([hidden]) { display: block; }
 .note-body.prose .note-text:last-child, .note-body.prose .note-markdown > :last-child { margin-bottom: 0; }
-.note-markdown { display: flow-root; }
+.note-markdown { display: flow-root; --note-clamp-lines: 16; }
 @media (scripting: enabled) {
   .note-text:not([data-ready]) .note-markdown {
-    max-height: 11lh;
+    max-height: calc(var(--note-clamp-lines) * 1lh);
     overflow: hidden;
   }
 }
 .note-markdown.note-text-clamped {
-  max-height: 11lh;
+  max-height: calc(var(--note-clamp-lines) * 1lh);
   overflow: hidden;
   mask-image: linear-gradient(to bottom, white calc(100% - 2.6lh), transparent 100%);
+}
+@media (max-width: 640px) {
+  .note-markdown { --note-clamp-lines: 12; }
 }
 .note-pagination { display: flex; gap: var(--space-4); }
 .note-expand-btn { margin-top: 8px; padding: 2px 0; border: 0; background: transparent; color: var(--accent); font: 400 var(--text-ui)/1.5 var(--font-sans); cursor: pointer; }

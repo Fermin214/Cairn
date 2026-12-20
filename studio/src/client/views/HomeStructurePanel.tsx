@@ -11,12 +11,13 @@ import { homeCopy } from './home-helpers.ts';
 
 const contentBlockName = (key: HomeContentBlock) => key === 'gallery' ? '影集' : SECTIONS[key].defaultLabels.zh;
 
-export function HomeStructurePanel({ hidden, data, update, setSiteEntry, isHomePage, locale, resolvedHome, updateHomeConfig }: {
+export function HomeStructurePanel({ hidden, data, update, setSiteEntry, isHomePage, sectionContext, locale, resolvedHome, updateHomeConfig }: {
   hidden: boolean;
   data: Site;
   update(value: Partial<Site>): void;
   setSiteEntry(update: (entry: Entry<'site'>) => Entry<'site'>): void;
   isHomePage: boolean;
+  sectionContext?: Section;
   locale: Locale;
   resolvedHome: ReturnType<typeof resolveHomeConfig>;
   updateHomeConfig(blocks: ReturnType<typeof resolveHomeConfig>['blocks']): void;
@@ -38,6 +39,11 @@ export function HomeStructurePanel({ hidden, data, update, setSiteEntry, isHomeP
   };
 
   return <section hidden={hidden} className="paper-section form-stack">
+    {sectionContext && <div className="form-stack" data-anchor="section-title">
+      <h3>页面标题</h3>
+      <Localized label="页面标题" placeholder={locale === 'en' ? SECTIONS[sectionContext].defaultLabels.en : SECTIONS[sectionContext].defaultLabels.zh}
+        value={data.sections?.[sectionContext]?.title} onChange={value => updateSection(sectionContext, { title: value })} />
+    </div>}
     {isHomePage && <div className="form-stack" data-anchor="home">
         <div className="form-stack">
           <h3>首页内容栏目</h3>

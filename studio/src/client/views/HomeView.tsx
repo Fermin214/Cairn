@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Monitor, PanelRightClose, PanelRightOpen, Smartphone, X } from 'lucide-react';
-import { HOME_COPY_FIELDS } from '@cairn/shared/sections';
+import { HOME_COPY_FIELDS, SECTIONS } from '@cairn/shared/sections';
 import { resolveHomeConfig } from '@cairn/shared/schemas';
 import { mapPreviewToStudioHash, parsePublicRoute } from '@cairn/shared/routes';
 import type { EditTarget } from '@cairn/shared/operations';
-import type { Locale, Site } from '@cairn/shared';
+import type { Locale, Section, Site } from '@cairn/shared';
 import type { ColorMode } from '@cairn/shared/theme';
 import type { CanvasToStudioMessage, DesignPanel, StudioToCanvasMessage } from '@cairn/shared/frame-messages';
 import type { Entry } from '../../contracts.ts';
@@ -75,6 +75,11 @@ function isHomePathname(pathname: string) {
   return clean === '/' || clean === '/en';
 }
 
+function sectionFromCanvasRoute(pathname: string): Section | undefined {
+  const clean = pathname.replace(/^\/+/, '').replace(/^en(?:\/|$)/, '').replace(/\/+$/, '');
+  return Object.keys(SECTIONS).find(key => clean === key) as Section | undefined;
+}
+
 async function saveHome(entry: Entry<'site'>, previous: Entry<'site'>, baseRevision?: string) {
   const stored = previous.data;
   const changes = homeFields.flatMap(field => {
@@ -133,6 +138,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const [canvasRoute, setCanvasRoute] = useState<string>(initialRoute);
   const [canvasReady, setCanvasReady] = useState(0);
   const [appearanceStatus, setAppearanceStatus] = useState<SaveStatus>('saved');
+  const [savePulse, setSavePulse] = useState(0);
 
   const [previewBase, setPreviewBase] = useState<string>();
   const [previewSrc, setPreviewSrc] = useState<string>();
@@ -286,12 +292,13 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const uploads = useWritingUploads();
   const save = async (leaving = false) => await uploads.finish() && (await Promise.all([site.flush(leaving), now.flush(leaving)])).every(Boolean);
   useNavigationGuard(leaving => save(leaving));
-  const saveNow = useSaveShortcut(() => void save(false));
+  const saveNow = useSaveShortcut(() => void save(false), () => setSavePulse(value => value + 1));
 
   const states = [site.status, now.status, appearanceStatus];
   const invalid = rows.invalid(site.entry);
   const status = uploads.busy ? 'saving' : (['error', 'saving', 'pending'] as const).find(state => states.includes(state)) ?? 'saved';
   const isHomePage = isHomePathname(canvasRoute);
+  const sectionContext = isHomePage ? undefined : sectionFromCanvasRoute(canvasRoute);
 
   const editWorkTarget = useMemo(() => {
     const { entry } = parsePublicRoute(canvasRoute);
@@ -341,8 +348,15 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     postToCanvas({ type: 'cairn:set-theme', theme: mode });
   };
 
-  const syncInlineCopyToCanvas = (lang: Locale) => {
+  const syncInlineCopyToCanvas = (lang: Locale, route = canvasRoute) => {
     const other = lang === 'zh' ? 'en' : 'zh';
+    const section = sectionFromCanvasRoute(route);
+    const sectionValues = section ? {
+      [`sectionTitle:${section}`]: {
+        value: data.sections?.[section]?.title?.[lang] ?? '',
+        fallback: data.sections?.[section]?.label?.[lang] ?? SECTIONS[section].defaultLabels[lang],
+      },
+    } : {};
     postToCanvas({
       type: 'cairn:sync-copy',
       values: {
@@ -350,11 +364,12 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
         description: { value: data.description[lang] ?? '', fallback: data.description[other] ?? '' },
         author: { value: data.author[lang] ?? '', fallback: data.author[other]?.trim() || data.name },
         ...Object.fromEntries(HOME_COPY_FIELDS.map(key => [key, { value: data.copy?.[key]?.[lang] ?? '' }])),
+        ...sectionValues,
       },
     });
   };
 
-  useEffect(() => { syncInlineCopyToCanvas(locale); }, [data.name, data.greeting, data.description, data.author, data.copy, locale]);
+  useEffect(() => { syncInlineCopyToCanvas(locale); }, [data.name, data.greeting, data.description, data.author, data.copy, data.sections, locale, canvasRoute]);
 
   packet.current = event => {
     if (!previewBase || event.origin !== new URL(previewBase).origin || event.source !== frame.current?.contentWindow) return;
@@ -366,6 +381,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
       setLocale(lang);
       if (typeof message.route === 'string') {
         setCanvasRoute(message.route);
+        syncInlineCopyToCanvas(lang, message.route);
         try { sessionStorage.setItem(routeCacheKey(workspaceId), message.route); } catch {}
       }
       if (message.theme === 'light' || message.theme === 'dark') setCanvasTheme(message.theme);
@@ -401,12 +417,27 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
           description: { ...previous.data.description, [language]: message.value } } }));
       } else if (field === 'author' || field === 'greeting') {
         site.setEntry(previous => ({ ...previous, data: { ...previous.data, [field]: { ...previous.data[field], [language]: message.value } } }));
+      } else if (field.startsWith('sectionTitle:')) {
+        const section = field.slice('sectionTitle:'.length) as Section;
+        if (Object.hasOwn(SECTIONS, section)) {
+          site.setEntry(previous => ({
+            ...previous,
+            data: {
+              ...previous.data,
+              sections: {
+                ...previous.data.sections,
+                [section]: { ...previous.data.sections?.[section], title: { ...previous.data.sections?.[section]?.title, [language]: message.value } },
+              },
+            },
+          }));
+        }
       } else {
+        const copyField = field as typeof HOME_COPY_FIELDS[number];
         site.setEntry(previous => ({
           ...previous,
           data: {
             ...previous.data,
-            copy: { ...previous.data.copy, [field]: { ...previous.data.copy?.[field], [language]: message.value } },
+            copy: { ...previous.data.copy, [copyField]: { ...previous.data.copy?.[copyField], [language]: message.value } },
           },
         }));
       }
@@ -418,7 +449,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
       <header className="design-topbar">
         <div className="design-topbar-left">
           <h1 className="design-title">网站设计</h1>
-          <SaveState status={status} retry={() => void save(false)} />
+          <SaveState status={status} retry={() => void save(false)} pulse={savePulse} />
           {bilingual && <div className="segmented design-locale" role="group" aria-label="画布语言">
             <button type="button" aria-pressed={locale === 'zh'} onClick={() => switchLocale('zh')}>中</button>
             <button type="button" aria-pressed={locale === 'en'} onClick={() => switchLocale('en')}>EN</button>
@@ -480,7 +511,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
               nowEntry={now.entry} setNowEntry={now.setEntry} savedNowIds={savedNowIds} />
 
             <HomeStructurePanel hidden={panel !== 'structure'} data={data} update={update} setSiteEntry={site.setEntry}
-              isHomePage={isHomePage} locale={locale} resolvedHome={resolvedHome} updateHomeConfig={updateHomeConfig} />
+              isHomePage={isHomePage} sectionContext={sectionContext} locale={locale} resolvedHome={resolvedHome} updateHomeConfig={updateHomeConfig} />
 
             <HomeAppearancePanel hidden={panel !== 'appearance'} mode={canvasTheme} onModeChange={switchCanvasTheme}
               hasHero={Boolean(data.hero?.light?.mediaId || data.hero?.dark?.mediaId)} onJumpToHero={() => {

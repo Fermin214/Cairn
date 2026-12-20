@@ -6,16 +6,18 @@ import { resolveTranslation } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
 import ArtalkComments from '../components/ArtalkComments.astro';
 import Lightbox from '../components/Lightbox.astro';
-import { sectionLabel } from '../lib/content.ts';
+import { sectionLabel, sectionTitle } from '../lib/content.ts';
 import { href, translated } from '../lib/i18n.ts';
 const { locale } = Astro.props as { locale: Locale };
 const { content } = currentRequest();
 const { body, locale: bodyLocale, fallback } = resolveTranslation(content.about, locale);
 const { code } = await renderMarkdown(body, bodyLocale);
-const title = sectionLabel('about', locale);
+const title = sectionTitle('about', locale);
 ---
 <div class="reading-col">
-  <div class="page-heading"><h1>{title}</h1></div>
+  <div class="page-heading"><h1 data-cairn-inline={currentRequest().studioCanvas ? 'sectionTitle:about' : undefined}
+    data-cairn-raw={currentRequest().studioCanvas ? (content.site.sections?.about?.title?.[locale] ?? '') : undefined}
+    data-cairn-fallback={currentRequest().studioCanvas ? sectionLabel('about', locale) : undefined}>{title}</h1></div>
   {fallback && <p class="translation-note">{translated(locale, '此页暂提供英文原文。', 'This page is available in Chinese.')}</p>}
   <div class="prose about-prose" lang={bodyLocale} data-lightbox-group {...editable({ kind: 'about', locale: bodyLocale })} set:html={code} />
   <ArtalkComments locale={locale} pageKey={href('zh', 'about')} title={title} guestbook />

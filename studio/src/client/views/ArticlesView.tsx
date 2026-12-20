@@ -39,7 +39,7 @@ function ArticleEditor({ initial, site, articles, onFirstSave }: {
   const [manage, setManage] = useState(false);
   const [initialLanguage] = useState<Locale>(() => switchHint?.locale ?? 'zh');
   const [locale, setLocale] = useState<Locale>(initialLanguage);
-  const { entry, setEntry, updateBody, save, rename, uploads, status, reload, saved, lastSaved, composition, conflict, overwrite, discard } = useWritingEntry<'articles'>(initial, locale, prepareArticle, onFirstSave);
+  const { entry, setEntry, updateBody, save, rename, uploads, status, reload, saved, lastSaved, composition, conflict, overwrite, discard, pulse } = useWritingEntry<'articles'>(initial, locale, prepareArticle, onFirstSave);
   useEffect(() => {
     if (!switchHint) return;
     const fieldName = switchHint.selection?.kind === 'articles' ? switchHint.selection.field : undefined;
@@ -80,7 +80,7 @@ function ArticleEditor({ initial, site, articles, onFirstSave }: {
       initialLanguage={initialLanguage} previewPath={() => { const saved = lastSaved(); return saved && { path: `writing/${saved.data.slug}/`, draft: saved.data.status === 'draft' }; }} title={data.title} subtitle={data.subtitle} body={entry.body ?? {}}
       updateTitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, title: { ...previous.data.title, [locale]: text } } }))}
       updateSubtitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, subtitle: { ...previous.data.subtitle, [locale]: text } } }))}
-      updateBody={updateBody} status={status} onLanguage={setLocale}
+      updateBody={updateBody} status={status} pulse={pulse} onLanguage={setLocale}
       meta={language => <WritingCategories locale={language} categories={categories} value={data.category} onChange={category => update({ category })} manage={() => void manageCategories()}>
         <DateField label="发布日期" value={data.date} onChange={date => update({ date })} />
       </WritingCategories>} properties={properties.panel(inspector)} />

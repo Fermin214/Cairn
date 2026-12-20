@@ -84,6 +84,22 @@ const siteField = (field: 'greeting' | 'description', text: Site['description'])
         <img class="hero-portrait" src={hero.src} alt="" width={hero.width} height={hero.height} style={{ objectPosition: hero.position }} fetchpriority="high" />
         {whispers.length > 0 && <button type="button" class="hero-portrait-hit" aria-label={translated(locale, '松枝案头短句', 'A note from the desk')}></button>}
       </div>
+      <script is:inline>
+        {
+          const frame = document.querySelector('.hero-portrait-wrap[data-hero-light]');
+          const portraitImage = frame?.querySelector('img.hero-portrait');
+          if (frame && portraitImage) {
+            const raw = document.documentElement.dataset.theme === 'dark' ? frame.dataset.heroDark : frame.dataset.heroLight;
+            if (raw) {
+              try {
+                const source = JSON.parse(raw);
+                if (source?.position) portraitImage.style.objectPosition = source.position;
+                if (source?.src) portraitImage.src = source.src;
+              } catch {}
+            }
+          }
+        }
+      </script>
       {whispers.length > 0 && <p class="pine-whisper" aria-live="polite"></p>}
     </div>}
   </div>

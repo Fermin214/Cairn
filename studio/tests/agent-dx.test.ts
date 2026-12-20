@@ -114,7 +114,7 @@ it('首页介绍点选直接读取并保留其他语言', async () => {
 it('site update 合并顶层与双语字段，校验修订并清空指定值', async () => {
   store.writeJson('site.json', { ...store.site(), bilingual: false, showReadTime: false,
     description: { zh: '**松间一笔**\n旧介绍', en: 'English intro' }, email: 'author@example.test',
-    copy: { homeRecentWriting: { zh: '最近文章', en: 'Recent Writing' }, gamesTitle: { zh: '游戏记录' } } });
+    copy: { homeRecentWriting: { zh: '最近文章', en: 'Recent Writing' } } });
   const baseRevision = store.get('site', 'index')!.revision;
   const args = ['site', 'update', '--input', '-'];
   expect(store.site().showPhotoExif).toBe(true);
@@ -129,9 +129,9 @@ it('site update 合并顶层与双语字段，校验修订并清空指定值', a
       data: { greeting: { zh: '你好' }, description: { zh: '**松间一笔**\n旧介绍' } },
     } });
     expect(store.site().description).toEqual({ zh: '**松间一笔**\n旧介绍' });
-    expect(store.site().copy).toEqual({ homeRecentWriting: { zh: '新文章', en: 'Recent Writing' }, gamesTitle: { zh: '游戏记录' } });
+    expect(store.site().copy).toEqual({ homeRecentWriting: { zh: '新文章', en: 'Recent Writing' } });
     const core = new CairnCore(store.root);
-    await core.updateSite({ copy: { homeRecentWriting: { en: null }, gamesTitle: { zh: null } } });
+    await core.updateSite({ copy: { homeRecentWriting: { en: null } } });
     expect(store.site().copy).toEqual({ homeRecentWriting: { zh: '新文章' } });
     await core.updateSite({ copy: null });
     expect(store.site()).not.toHaveProperty('copy');

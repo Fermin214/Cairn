@@ -17,7 +17,7 @@ const MarkdownEditor = lazy(() => import('./MarkdownEditor.tsx'));
 
 export type PaperHandle = { addMedia(): void; locateMedia(id: string, locale: Locale): void };
 
-export function WritingPaper({ label, back, save, previewPath, reload, status, body, updateBody, title, updateTitle, subtitle, updateSubtitle, meta, properties, onLanguage, initialLanguage = 'zh', uploads, composition, album = false, summary = false, conflict, overwrite, ref }: {
+export function WritingPaper({ label, back, save, previewPath, reload, status, body, updateBody, title, updateTitle, subtitle, updateSubtitle, meta, properties, onLanguage, initialLanguage = 'zh', uploads, composition, album = false, summary = false, conflict, overwrite, ref, pulse }: {
   label: string; back?: () => void; save(): Promise<boolean>; previewPath(): { path: string; draft?: boolean } | undefined;
   reload(): Promise<void>; status: SaveStatus;
   uploads: ReturnType<typeof useWritingUploads>;
@@ -32,7 +32,7 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
   summary?: boolean;
   conflict: boolean;
   overwrite(): Promise<boolean>;
-  ref?: Ref<PaperHandle>;
+  ref?: Ref<PaperHandle>; pulse?: number;
 }) {
   const { bilingual, notify, refresh, switchHint } = useStudio();
   const chinese = splitMarkdown(body.zh ?? '');
@@ -90,7 +90,7 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
       <div className="writing-toolbar">
         <div className="writing-left">
           {back ? <Button className="text-button" onClick={back}><ChevronLeft size={16} aria-hidden="true" /><span className="writing-label">{label}</span></Button> : <span className="writing-label">{label}</span>}
-          {!conflict && <SaveState status={uploads.busy ? 'saving' : status} retry={() => void save()} />}
+          {!conflict && <SaveState status={uploads.busy ? 'saving' : status} retry={() => void save()} pulse={pulse} />}
         </div>
         <div className="writing-right">
           <LanguageSwitch value={mode} split onChange={choose} />

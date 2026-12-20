@@ -90,7 +90,7 @@ const main = await Astro.slots.render('default');
     </>}
     <link rel="alternate" type="application/rss+xml" title={site.name} href={feedPath} />
     {!previewMode && !studioCanvas && <script type="speculationrules" is:inline set:html={JSON.stringify({
-      prefetch: [{
+      prerender: [{
         source: 'document',
         where: { and: [
           { href_matches: '/*' },
@@ -103,9 +103,17 @@ const main = await Astro.slots.render('default');
         eagerness: 'moderate',
       }],
     })}></script>}
-    {!previewMode && analytics && <script is:inline async
-      src={analytics.mode === 'cloud' ? 'https://cloud.umami.is/script.js' : analytics.scriptUrl}
-      data-website-id={analytics.websiteId}></script>}
+    {!previewMode && analytics && <script is:inline set:html={`(() => {
+      const load = () => {
+        const script = document.createElement('script');
+        script.async = true;
+        script.src = ${JSON.stringify(analytics.mode === 'cloud' ? 'https://cloud.umami.is/script.js' : analytics.scriptUrl)};
+        script.dataset.websiteId = ${JSON.stringify(analytics.websiteId)};
+        document.head.append(script);
+      };
+      if (document.prerendering) document.addEventListener('prerenderingchange', load, { once: true });
+      else load();
+    })()`}></script>}
   </head>
   <body class:list={{ 'home-page': route === '' && !errorPage, 'reading-page': reading }} data-studio-canvas={studioCanvas ? '' : undefined}>
     <header class="site-header">
