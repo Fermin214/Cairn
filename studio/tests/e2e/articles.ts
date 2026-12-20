@@ -55,7 +55,9 @@ export function articles(browser: Browser) {
       assert.equal(await prose.locator('pre > code').count(), 1);
       assert.equal(await grid.getByRole('link', { name: '松枝' }).getAttribute('href'), 'https://cairn.example/');
       assert.equal(await grid.locator('td strong').innerText(), '傍晚');
-      await page.locator('.save-state').filter({ hasText: /^已保存$/ }).waitFor();
+      const initialSaveState = page.locator('.save-state[data-status="saved"]');
+      await initialSaveState.waitFor();
+      assert.equal(await initialSaveState.getAttribute('data-visible'), null);
       const toolbar = page.getByRole('toolbar', { name: '正文格式' });
       await button(toolbar, '设为正文').locator('svg').waitFor();
       for (const [label, icon] of [['二级标题', 'heading-2'], ['三级标题', 'heading-3']]) {
@@ -293,15 +295,15 @@ export function articles(browser: Browser) {
     assert.doesNotMatch(await readFile(join(draftPath, 'index.en.md'), 'utf8'), /中文/);
     await button(page, '中文').click();
     const saveState = page.locator('.save-state');
-    const savedState = saveState.filter({ hasText: /^已保存$/ });
+    const savedState = saveState.locator('[data-status="saved"][data-visible]').filter({ hasText: /^已保存$/ });
     const autosavedTitle = put(page);
     await title.fill('自动保存的标题');
-    await saveState.filter({ hasText: /^待保存$/ }).waitFor();
+    await saveState.locator('[data-status="pending"]').waitFor();
     await autosavedTitle;
-    await savedState.waitFor();
     assert.equal(parseMarkdownFile(await readFile(join(directory, 'articles', draft, 'index.md'), 'utf8')).fields.title, '自动保存的标题');
+    const savedPulse = savedState.waitFor();
     await title.press('Control+s');
-    await savedState.waitFor();
+    await savedPulse;
 
     const draftRequest = (url: URL) => url.pathname === `/api/entities/articles/${draft}`;
     let finishSlowSave!: () => void;
@@ -314,7 +316,6 @@ export function articles(browser: Browser) {
       await title.fill('慢速保存的标题');
       await saveState.filter({ hasText: /^保存中…$/ }).waitFor();
     } finally { finishSlowSave(); }
-    await savedState.waitFor();
     await page.unroute(draftRequest);
 
     await page.route(draftRequest, async route => {
@@ -480,8 +481,10 @@ export function articles(browser: Browser) {
     await field(page, '草稿').uncheck();
     await publishedDraft;
     assert.equal(store.get('articles', englishSlug)?.data.status, 'published');
+    const stoppedPreview = observe(page.waitForResponse(response =>
+      response.url().endsWith('/api/preview') && response.request().method() === 'DELETE' && response.ok()));
     await button(page, '停止预览').click();
-    await page.getByText('已停止预览', { exact: true }).waitFor();
+    await stoppedPreview;
     await button(page, '文章').click();
     await button(page, '写新文章').waitFor();
 

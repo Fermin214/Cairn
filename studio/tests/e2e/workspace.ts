@@ -21,7 +21,7 @@ export function workspace(browser: Browser) {
       if (colorScheme === 'light') {
         const title = intro.locator('.workspace .page-head h1:visible');
         const left = (await title.boundingBox())!.x;
-        for (const [route, name] of [['overview', '概览'], ['articles', '文章'], ['games', '修改游戏页标题'], ['gallery', '相册'], ['notes', '动态'], ['settings', '设置']]) {
+        for (const [route, name] of [['overview', '概览'], ['articles', '文章'], ['games', '游戏'], ['gallery', '相册'], ['notes', '动态'], ['settings', '设置']]) {
           await view(intro, route);
           if (route === 'settings') await field(intro, '站点名称').waitFor();
           const heading = title.and(intro.getByRole('heading', { name, exact: true }));

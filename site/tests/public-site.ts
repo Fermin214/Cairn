@@ -176,10 +176,11 @@ async function checkCommentAndGameFixtures() {
       const collapsedHeight = await markdown.evaluate(node => node.clientHeight);
       assert(await markdown.evaluate(node => {
         const style = getComputedStyle(node);
+        const clampLines = Number.parseFloat(style.getPropertyValue('--note-clamp-lines'));
         return node.scrollHeight > node.clientHeight
-          && Math.abs(node.clientHeight - 11 * parseFloat(style.lineHeight)) < 1
+          && Math.abs(node.clientHeight - clampLines * parseFloat(style.lineHeight)) < 1
           && style.maskImage !== 'none';
-      }), 'Collapsed note should clip to 11 line heights with a fading edge');
+      }), 'Collapsed note should clip to the configured line height with a fading edge');
       assert.equal(await expand.getAttribute('aria-expanded'), 'false');
       const media = longEntry.locator('.note-media-grid');
       assert((await media.boundingBox())!.y >= (await expand.boundingBox())!.y + (await expand.boundingBox())!.height);

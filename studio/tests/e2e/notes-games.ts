@@ -91,10 +91,7 @@ export function notesGames(browser: Browser) {
     assert(Math.abs(notesRows.x - (await notesTitle.boundingBox())!.x) < 1);
 
     await view(page, 'games');
-    await button(page, '修改游戏页标题').click();
-    await field(page, '修改游戏页标题').fill('游戏档案');
-    await field(page, '修改游戏页标题').press('Enter');
-    await page.getByRole('heading', { name: '修改游戏页标题' }).getByText('游戏档案').waitFor();
+    await page.getByRole('heading', { name: '游戏', exact: true }).waitFor();
     await button(page, '新增游戏').click();
     const game = page.getByRole('dialog', { name: '新增游戏' });
     await field(game, '年份').fill('2026');
@@ -259,8 +256,9 @@ export function notesGames(browser: Browser) {
     }
     await page.getByText('已移除 2 项', { exact: true }).waitFor();
     await field(page, '动态内容').focus();
+    const noteSaved = put(page);
     await field(page, '动态内容').press('Control+Enter');
-    await page.getByText('已保存', { exact: true }).waitFor();
+    await noteSaved;
     await button(page, '撤销').hover();
     await checkLayout(page, '1440-review-undo-with-notice');
     await button(page, '撤销').click();
@@ -312,7 +310,7 @@ export function notesGames(browser: Browser) {
     await save;
     assert.match(await readFile(join(projectsFile, 'index.en.md'), 'utf8'), /Notes on my tools/);
     assert.equal(await readFile(join(projectsFile, 'index.md'), 'utf8'), originalProject);
-    await page.locator('.save-state').filter({ hasText: /^已保存$/ }).waitFor();
+    await page.locator('.save-state[data-status="saved"][data-visible]').filter({ hasText: /^已保存$/ }).waitFor();
     await view(page, 'about');
     await button(page, '对照').click();
     const english = field(page, 'English body');
