@@ -114,13 +114,13 @@
 .inspector-divider { border-top: 1px solid var(--ink-ghost); padding-top: 16px; }
 .focal-sliders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .home-block-name { flex: 1; min-width: 0; }
-.structure-nav-list { display: grid; gap: 12px; }
-.structure-nav-item { display: grid; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--ink-ghost); }
+.structure-nav-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.structure-nav-item { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--ink-ghost); }
 .structure-nav-item .check { flex: none; white-space: nowrap; }
 .structure-nav-item:last-child { padding-bottom: 0; border-bottom: 0; }
 .structure-nav-item .nav-pos-group { justify-self: start; }
 
-.appearance-panel .appearance-group { display: grid; gap: 12px; padding-top: 14px; border-top: 1px solid var(--ink-ghost); }
+.appearance-panel .appearance-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding-top: 14px; border-top: 1px solid var(--ink-ghost); }
 .appearance-panel .section-head + .appearance-group { border-top: 0; padding-top: 0; }
 .appearance-panel .field-label { color: var(--ink-secondary); }
 .color-primary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
@@ -144,7 +144,7 @@
   cursor: pointer;
 }
 .color-swatch-name { font-size: var(--text-ui); color: var(--ink-muted); }
-.color-detail-list { display: grid; gap: 10px; margin-top: 12px; }
+.color-detail-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 12px; }
 .color-detail-row { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: end; gap: 10px; }
 .color-swatch-mini {
   position: relative;
@@ -191,4 +191,4 @@
 .home-editor [data-anchor="description"] .auto-textarea:focus { border-block-end-color: var(--accent); }
 .site-missing-card { max-inline-size: 540px; }
 .contrast-advisory { padding-top: 8px; border-top: 1px solid var(--ink-ghost); gap: 8px; }
-.contrast-advisory-list { margin: 8px 0 0; padding-inline-start: 18px; display: grid; gap: 4px; }
+.contrast-advisory-list { margin: 8px 0 0; padding-inline-start: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }

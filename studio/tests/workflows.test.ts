@@ -188,7 +188,12 @@ it('shares one in-flight OAuth token request across parallel Cloudflare checks',
 
 it.each(['empty', 'single', 'batch'] as const)('uploads static assets with a %s session', async mode => {
   const uploads: string[] = [];
-  const manifest = new Map([['index.html', '<h1>Cairn</h1>'], ['404.html', '<h1>404</h1>'], ['_redirects', '/old/ / 301\n']]);
+  const manifest = new Map([
+    ['index.html', '<h1>Cairn</h1>'],
+    ['404.html', '<h1>404</h1>'],
+    ['_redirects', '/old/ / 301\n'],
+    ['_headers', '/_astro/*\n  Cache-Control: public, max-age=31536000, immutable\n'],
+  ]);
   const files = new Map([...manifest].map(([name, text]) => {
     const path = join(root, name);
     writeFileSync(path, text);
@@ -229,7 +234,12 @@ it.each(['empty', 'single', 'batch'] as const)('uploads static assets with a %s 
     }
     expect(init?.method).toBe('PUT');
     expect(JSON.parse(String((init!.body as FormData).get('metadata'))).assets).toEqual({ jwt: mode === 'empty' ? token : 'completed',
-      config: { html_handling: 'force-trailing-slash', not_found_handling: '404-page', _redirects: '/old/ / 301\n' } });
+      config: {
+        html_handling: 'force-trailing-slash',
+        not_found_handling: '404-page',
+        _redirects: '/old/ / 301\n',
+        _headers: '/_astro/*\n  Cache-Control: public, max-age=31536000, immutable\n',
+      } });
     return Response.json({ success: true, result: { deployment_id: version } });
   }, async () => 'oauth-fixture');
   await expect(cloud.deployStaticAssets(target.accountId, target.worker, files, async () => {})).resolves.toBe(version.replaceAll('-', ''));

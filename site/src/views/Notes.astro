@@ -76,10 +76,16 @@ const notes = await Promise.all(content.notes.slice(start, start + notesPageSize
       const text = this.querySelector<HTMLElement>('.note-markdown')!;
       const button = this.querySelector<HTMLButtonElement>('.note-expand-btn')!;
       const update = () => {
-        text.classList.add('note-text-clamped');
-        const long = text.scrollHeight > text.clientHeight;
+        text.classList.remove('note-text-clamped');
+        const fullHeight = text.scrollHeight;
+        const lineHeight = parseFloat(getComputedStyle(text).lineHeight);
+        const fallbackLineHeight = fullHeight / 11;
+        const effectiveLineHeight = Number.isFinite(lineHeight) ? lineHeight : fallbackLineHeight;
+        const clampedHeight = Math.min(fullHeight, 11 * effectiveLineHeight);
+        const long = fullHeight - clampedHeight > effectiveLineHeight * 3;
         button.hidden = !long;
         text.classList.toggle('note-text-clamped', long && button.getAttribute('aria-expanded') !== 'true');
+        this.setAttribute('data-ready', '');
       };
       button.onclick = () => {
         const expanded = button.getAttribute('aria-expanded') !== 'true';

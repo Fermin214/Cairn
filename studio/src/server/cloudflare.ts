@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { openAsBlob, readFileSync } from 'node:fs';
+import { existsSync, openAsBlob, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, extname, join } from 'node:path';
 import { repositoryRoot } from '@cairn/shared/node';
@@ -178,7 +178,7 @@ export class CloudflareClient {
     const manifest: Record<string, { hash: string; size: number }> = {};
     const paths = new Map<string, string>();
     for (const [name, path] of files) {
-      if (name === '_redirects') continue;
+      if (name === '_redirects' || name === '_headers') continue;
       const bytes = readFileSync(path);
       const hash = hasher.init().update(bytes.toString('base64')).update(extname(name).slice(1)).digest('hex').slice(0, 32);
       manifest[`/${name}`] = { hash, size: bytes.length };
@@ -214,10 +214,15 @@ export class CloudflareClient {
     }
     if (!jwt) throw new StudioError(502, 'Cloudflare 未返回静态资产上传回执');
     const redirects = files.get('_redirects');
+    const headers = files.get('_headers');
     const metadata = new FormData();
-    metadata.set('metadata', JSON.stringify({ compatibility_date: '2026-12-10', assets: { jwt, config: {
-      html_handling: 'force-trailing-slash', not_found_handling: '404-page', _redirects: redirects && readFileSync(redirects, 'utf8'),
-    } } }));
+    const config = {
+      html_handling: 'force-trailing-slash',
+      not_found_handling: '404-page',
+      ...(redirects && { _redirects: readFileSync(redirects, 'utf8') }),
+      ...(headers && existsSync(headers) && { _headers: readFileSync(headers, 'utf8') }),
+    };
+    metadata.set('metadata', JSON.stringify({ compatibility_date: '2026-12-10', assets: { jwt, config } }));
     await beforeDeploy();
     const deployed = await this.request<{ deployment_id: string }>(script, { init: { method: 'PUT', body: metadata }, retry: false });
     return versionId(deployed.deployment_id);

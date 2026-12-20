@@ -71,9 +71,6 @@ const main = await Astro.slots.render('default');
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <style is:inline>
-      @view-transition { navigation: auto; }
-    </style>
     <script is:inline>
       let theme;
       try { theme = localStorage.getItem('cairn-theme'); } catch {}
@@ -81,7 +78,7 @@ const main = await Astro.slots.render('default');
         ? theme : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     </script>
     <style id="cairn-appearance" is:inline set:html={content.appearance}></style>
-    <title>{title ? `${title} · ${site.name}` : site.name}</title>
+    <title>{title || site.name}</title>
     <meta name="description" content={description || stripIntroMarkdown(localize(site.description, locale)) || site.name} />
     <meta name="author" content={author} />
     {avatar ? <link rel="icon" href={mediaUrl(avatar)} />
@@ -92,6 +89,20 @@ const main = await Astro.slots.render('default');
       {site.bilingual && <link rel="alternate" hreflang={alternate === 'zh' ? 'zh-CN' : 'en'} href={new URL(href(alternate, route), siteUrl)} />}
     </>}
     <link rel="alternate" type="application/rss+xml" title={site.name} href={feedPath} />
+    {!previewMode && !studioCanvas && <script type="speculationrules" is:inline set:html={JSON.stringify({
+      prefetch: [{
+        source: 'document',
+        where: { and: [
+          { href_matches: '/*' },
+          { not: { href_matches: '/assets/*' } },
+          { not: { href_matches: '/*.xml' } },
+          { not: { selector_matches: '[download]' } },
+          { not: { selector_matches: '[target="_blank"]' } },
+          { not: { selector_matches: '[data-lightbox]' } },
+        ] },
+        eagerness: 'moderate',
+      }],
+    })}></script>}
     {!previewMode && analytics && <script is:inline async
       src={analytics.mode === 'cloud' ? 'https://cloud.umami.is/script.js' : analytics.scriptUrl}
       data-website-id={analytics.websiteId}></script>}

@@ -75,6 +75,7 @@ export async function exportSite(directory: string, dist: string, url?: string) 
     ...feeds.map(({ path }) => render(path, path.slice(1))),
     render('/404', '404.html'),
     writeFile(join(dist, '_redirects'), redirects.length ? `${redirects.join('\n')}\n` : ''),
+    writeFile(join(dist, '_headers'), '/_astro/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/assets/media-*\n  Cache-Control: public, max-age=31536000, immutable\n'),
     writeFile(join(dist, 'sitemap-index.xml'), `${sitemap}<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>${xml(publicUrl('/sitemap-0.xml'))}</loc></sitemap></sitemapindex>`),
     writeFile(join(dist, 'sitemap-0.xml'), `${sitemap}<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">${links.join('')}</urlset>`),
   ]);
