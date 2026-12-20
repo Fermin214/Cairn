@@ -308,13 +308,22 @@ export function articles(browser: Browser) {
     let finishSlowSave!: () => void;
     const slowSave = new Promise<void>(resolve => { finishSlowSave = resolve; });
     await page.route(draftRequest, async route => {
-      if (route.request().method() === 'PUT') await slowSave;
-      await route.continue();
-    }, { times: 1 });
+      if (route.request().method() !== 'PUT') {
+        await route.continue();
+        return;
+      }
+      const response = await route.fetch();
+      await slowSave;
+      await route.fulfill({ response });
+    });
+    const slowSaveResponse = put(page);
     try {
       await title.fill('慢速保存的标题');
       await saveState.filter({ hasText: /^保存中…$/ }).waitFor();
-    } finally { finishSlowSave(); }
+    } finally {
+      finishSlowSave();
+      await slowSaveResponse;
+    }
     await page.unroute(draftRequest);
 
     await page.route(draftRequest, async route => {
