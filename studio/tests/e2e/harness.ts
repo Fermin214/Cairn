@@ -229,7 +229,7 @@ export async function withSuite(browser: Browser, name: string, options: SuiteOp
               (text.includes('422') && url.endsWith('/api/media/import')) ||
               (text.includes('503') && /\/api\/entities\/about\/index(?:\?|$)/.test(url)) || (text.includes('409') && url.endsWith('/api/publish')) ||
               (text.includes('409') && url.includes('/api/entities/articles/')) ||
-              (text.includes('412') && url.includes('/api/')) || (text.includes('404') && url.endsWith('/api/entities/site/index'));
+              (text.includes('412') && url.includes('/api/'));
             if (message.type() === 'error' && !expected) errors.push(url ? `${text} (${url})` : text);
           });
           page.setDefaultTimeout(8000);

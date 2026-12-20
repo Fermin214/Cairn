@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import type { Browser } from 'playwright';
+import type { Browser, Request } from 'playwright';
 import { mkdir, readdir, readFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { button, canvas, checkLayout, field, observe, view, withSuite } from './harness.ts';
@@ -167,8 +167,15 @@ export function workspace(browser: Browser) {
     await checkLayout(setup, '390-workspace-settings');
     const moved = join(temp, '搬走的 内容站');
     await rename(newDirectory, moved);
+    const missingHeading = setup.getByRole('heading', { name: '这个文件夹还没有站点配置' });
+    const missingRequests: string[] = [];
+    const trackMissingRequests = (request: Request) => {
+      const { pathname } = new URL(request.url());
+      if (pathname.startsWith('/api/entities/')) missingRequests.push(pathname);
+    };
+    setup.on('request', trackMissingRequests);
     await setup.reload();
-    await setup.getByRole('heading', { name: '这个文件夹还没有站点配置' }).waitFor();
+    await missingHeading.waitFor();
     await capture(setup, '390-review-workspace-missing');
     await button(setup, '选择其他文件夹').click();
     const switcher = setup.getByRole('dialog', { name: '选择内容文件夹' });
@@ -176,6 +183,8 @@ export function workspace(browser: Browser) {
     await field(switcher, '本地路径').fill(moved);
     await button(switcher, '下一步').click();
     assert.equal(await field(switcher, '站点名称').inputValue(), '松间手记');
+    assert.deepEqual(missingRequests, [], '缺站恢复页不应读取内容实体');
+    setup.off('request', trackMissingRequests);
     const [reopened] = await Promise.all([
       setup.waitForResponse(response => response.url().endsWith('/api/workspace/switch')),
       button(switcher, '保存并切换').click(),
@@ -190,12 +199,18 @@ export function workspace(browser: Browser) {
     const restored = join(temp, '已恢复的 内容站');
     await rename(moved, restored);
     await mkdir(join(moved, '.cairn'), { recursive: true });
-    await setup.reload();
-    await setup.getByRole('heading', { name: '这个文件夹还没有站点配置' }).waitFor();
+    missingRequests.length = 0;
+    setup.on('request', trackMissingRequests);
+    await setup.goto('/?missing#home');
+    await missingHeading.waitFor();
     const [initialized] = await Promise.all([
-      setup.waitForResponse(response => response.url().endsWith('/api/workspace/switch')),
+      setup.waitForResponse(response => response.url().endsWith('/api/workspace/switch')).then(response => {
+        setup.off('request', trackMissingRequests);
+        return response;
+      }),
       button(setup, '在此目录初始化站点').click(),
     ]);
+    assert.deepEqual(missingRequests, [], '从网站设计进入缺站恢复页也不应读取内容实体');
     assert(initialized.ok(), await initialized.text());
     await setup.locator('.mobile-bar').getByText('我的站点', { exact: true }).waitFor();
     await setup.getByRole('heading', { name: '概览', exact: true }).waitFor();

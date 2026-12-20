@@ -465,14 +465,15 @@ try {
     await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, nextTheme);
     assert.equal(await portrait.getAttribute('alt'), '');
     await page.locator('#langToggle').click();
-    assert.equal(new URL(page.url()).pathname, '/en/');
+    await page.waitForURL('/en/');
+    await page.getByRole('heading', { level: 1, name: /^Hi, welcome/ }).waitFor();
     assert.equal(await page.locator('html').getAttribute('data-theme'), nextTheme);
     assert.match(await page.locator('h1').innerText(), /^Hi, welcome/);
     const englishSignal = page.locator('.now-signal-item').first().locator('a.signal-highlight');
     assert.equal(await englishSignal.innerText(), 'Outer Wilds');
     assert.equal(await englishSignal.getAttribute('href'), '/en/writing/outer-wilds-reflection/');
     await englishSignal.click();
-    assert.equal(new URL(page.url()).pathname, '/en/writing/outer-wilds-reflection/');
+    await page.waitForURL('/en/writing/outer-wilds-reflection/');
 
     await visit(page, routes.writing);
     for (const thumb of await page.locator('.post-row').all().then(rows => rows.slice(0, 6))) {
@@ -539,7 +540,7 @@ try {
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await page.locator('#themeToggle').click();
     await page.locator('#langToggle').click();
-    assert.equal(new URL(page.url()).pathname, `/en${routes.reading}`);
+    await page.waitForURL(`/en${routes.reading}`);
 
     await visit(page, routes.games);
     const showcase = page.locator('.goty-showcase').first();
@@ -563,7 +564,7 @@ try {
     assert.equal(await page.locator('.game-item .status-dot').count(), 0);
     assert.equal(await page.getByText('在玩', { exact: true }).count(), 0);
     await page.getByRole('link', { name: '2025', exact: true }).click();
-    assert.equal(new URL(page.url()).hash, '#games-year-2025');
+    await page.waitForURL(`${routes.games}#games-year-2025`);
     const annualGame = page.locator('#games-year-2025 .goty-title');
     const annualNote = page.locator('.game-note-dialog[open]');
     await annualGame.click();
@@ -573,9 +574,9 @@ try {
     assert.equal(new URL(page.url()).hash, '#games-year-2025');
     await annualGame.click();
     await annualNote.getByRole('link', { name: '阅读关联文章' }).click();
-    assert.equal(new URL(page.url()).searchParams.get('from'), 'games');
+    await page.waitForURL('/writing/sentinels-reflection/?from=games');
     await page.locator('.back-btn').filter({ hasText: /游戏/ }).click();
-    assert.equal(new URL(page.url()).pathname, routes.games);
+    await page.waitForURL(url => url.pathname === routes.games);
 
     await visit(page, routes.gallery);
     assert.equal(await page.locator('.album-grid').evaluate(node => getComputedStyle(node).gridTemplateColumns), '408px 408px');
@@ -591,6 +592,7 @@ try {
     await page.getByRole('button', { name: '向右滚动' }).click();
     await page.waitForFunction(() => document.querySelector('.photostream-strip')!.scrollLeft > 0);
     await page.getByRole('link', { name: '查看全部' }).click();
+    await page.waitForURL(routes.wall);
     assert.equal(await page.locator('.stream-wall-item').count(), 7);
 
     await visit(page, routes.album);
@@ -801,9 +803,10 @@ try {
     await capture(mobile, `390-${colorScheme}-reading-toc`);
     const heading = contents.getByRole('link').nth(1);
     const hash = await heading.getAttribute('href');
+    assert(hash?.startsWith('#'));
     await heading.click();
     await contents.waitFor({ state: 'hidden' });
-    assert.equal(new URL(mobile.url()).hash, hash);
+    await mobile.waitForURL(`${routes.reading}${hash}`);
     await visit(mobile, routes.album);
     await capture(mobile, `390-${colorScheme}-album`, true);
     await visit(mobile, routes.wall);

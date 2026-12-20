@@ -327,8 +327,8 @@ export function App() {
     </Modal>}
     <main className="workspace" id="workspace">
       <Suspense fallback={<p className="meta">正在读取</p>}>{overview ? <>
-        <HomeView key={overview.workspaceId} active={view === 'home'} />
-        {view !== 'home' && <ActiveView key={`${overview.workspaceId}:${section === 'articles' || section === 'gallery' ? section : routePath}`} />}
+        {!overview.siteMissing && <HomeView key={overview.workspaceId} active={view === 'home'} />}
+        {(overview.siteMissing || view !== 'home') && <ActiveView key={`${overview.workspaceId}:${section === 'articles' || section === 'gallery' ? section : routePath}`} />}
       </> : <p className="meta">正在读取</p>}</Suspense>
     </main>
     {(undoNotice || toast) && <div className="toast-stack" role="region" aria-label="提示">
