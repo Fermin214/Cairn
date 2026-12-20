@@ -272,7 +272,7 @@ export function markdownPlainText(body: Markdown) {
   return blocks.join(' ').replace(/\s+/g, ' ').trim();
 }
 
-export function markdownSummary(body: Markdown, limit = 120) {
+export function markdownSummary(body: Markdown, limit = 160) {
   const source = typeof body === 'string' ? body : markdownPlainText(body);
   const firstLine = source.split(/\r?\n/).find(line => line.trim())?.trim() ?? '';
   const summary = markdownPlainText(firstLine ? parseMarkdown(firstLine) : body);

@@ -388,7 +388,7 @@ export class ContentStore {
         ? this.get('media', entry.data.images[0].mediaId)?.data.kind === 'video' ? '视频动态' : '配图动态'
         : '无内容动态'
       : key;
-    const label = [...text.replace(/\s+/g, ' ').trim()].slice(0, 120).join('').trimEnd() || fallback;
+    const label = [...text.replace(/\s+/g, ' ').trim()].slice(0, 160).join('').trimEnd() || fallback;
     mkdirSync(folder, { recursive: true });
     writeJson(join(folder, 'entry.json'), { kind, key, label, mediaIds, deletedAt: new Date().toISOString() });
     renameSync(this.path(original), join(folder, 'content'));
