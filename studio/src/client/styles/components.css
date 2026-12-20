@@ -371,7 +371,10 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .service-fields { padding: 8px 12px 16px; }
 .service-actions .button { white-space: nowrap; }
 .service-actions .meta { white-space: pre-wrap; }
-.setting-checks { gap: 8px 24px; }
+.setting-checks { gap: 8px 24px; margin-block-start: 20px; }
+@media (max-width: 1280px) {
+  .setting-checks { margin-block-start: 44px; }
+}
 .site-url-field { position: relative; }
 #site-url-hint {
   display: none;
@@ -387,7 +390,7 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
   box-shadow: var(--shadow-soft);
   z-index: 2;
 }
-.site-url-field:focus-within > #site-url-hint { display: block; }
+.site-url-field:focus-within:not(:has([aria-invalid="true"])) > #site-url-hint { display: block; }
 .path-label { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; min-inline-size: 0; }
 .path-name { overflow-wrap: anywhere; font-family: var(--font-mono); }
 .path-item > .text-button { flex: none; }

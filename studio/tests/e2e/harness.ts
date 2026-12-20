@@ -224,7 +224,8 @@ export async function withSuite(browser: Browser, name: string, options: SuiteOp
           page.on('console', message => {
             const text = message.text();
             const url = message.location().url;
-            const expected = (text.includes('422') && url.endsWith('/api/media/import')) ||
+            const expected = (name === 'settings-publish' && text.includes('400') && url.endsWith('/api/settings/site')) ||
+              (text.includes('422') && url.endsWith('/api/media/import')) ||
               (text.includes('503') && /\/api\/entities\/about\/index(?:\?|$)/.test(url)) || (text.includes('409') && url.endsWith('/api/publish')) ||
               (text.includes('409') && url.includes('/api/entities/articles/')) ||
               (text.includes('412') && url.includes('/api/')) || (text.includes('404') && url.endsWith('/api/entities/site/index'));

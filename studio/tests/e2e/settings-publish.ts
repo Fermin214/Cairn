@@ -258,6 +258,10 @@ export function settingsPublish(browser: Browser) {
     await page.unroute('**/api/settings/site');
     assert.equal(store.site().name, savedName);
 
+    await domain.fill('example.com');
+    await page.getByRole('alert').and(page.locator('.field-error')).waitFor();
+    assert(await domain.evaluate(element => element === document.activeElement));
+    assert(await hint.isHidden());
     const domainSaved = saveSite('url', '');
     await domain.fill('');
     await domainSaved;
@@ -398,8 +402,16 @@ export function settingsPublish(browser: Browser) {
     await mobile.keyboard.press('Escape');
     await view(mobile, 'settings');
     await field(mobile, '站点名称').waitFor();
-    assert.equal(await field(mobile, '站点公开网址').getAttribute('placeholder'), `选填，留空则使用 ${url}`);
+    const mobileDomain = field(mobile, '站点公开网址');
+    assert.equal(await mobileDomain.getAttribute('placeholder'), `选填，留空则使用 ${url}`);
     await capture(mobile, '390-settings');
+    const mobileChecks = mobile.locator('.setting-checks');
+    const mobileChecksY = (await mobileChecks.boundingBox())!.y;
+    await mobileDomain.focus();
+    const mobileHint = await mobile.locator('#site-url-hint').boundingBox();
+    assert(mobileHint && mobileHint.y + mobileHint.height <= mobileChecksY);
+    assert.equal((await mobileChecks.boundingBox())!.y, mobileChecksY);
+    await mobileDomain.blur();
     await atomicWriteFile(projectEnglish, originalEnglish);
     await view(mobile, 'overview');
     const unchanged = await publishDialog(mobile);
