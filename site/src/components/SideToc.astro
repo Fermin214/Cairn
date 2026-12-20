@@ -39,6 +39,11 @@ const visible = headings.filter(heading => heading.depth === 2 || heading.depth 
   </div>
 </dialog>}
 <script>
+  import { registerLifecycle } from '../lib/lifecycle.ts';
+
+  registerLifecycle(() => {
+  const scope = new AbortController();
+  const signal = scope.signal;
   const links = [...document.querySelectorAll<HTMLAnchorElement>('.side-toc .toc-item-btn')];
   const mobileLinks = [...document.querySelectorAll<HTMLAnchorElement>('.reading-toc-dialog .toc-item-btn')];
   const dashes = [...document.querySelectorAll('.toc-dash')];
@@ -64,24 +69,26 @@ const visible = headings.filter(heading => heading.depth === 2 || heading.depth 
   }
   if (links.length) {
     sync();
-    window.addEventListener('scroll', sync, { passive: true });
-    window.addEventListener('hashchange', sync);
+    window.addEventListener('scroll', sync, { passive: true, signal });
+    window.addEventListener('hashchange', sync, { signal });
   }
 
   const dialog = document.querySelector<HTMLDialogElement>('.reading-toc-dialog');
   if (dialog) {
     for (const button of document.querySelectorAll('.reading-toc-toggle')) {
-      button.addEventListener('click', () => dialog.showModal());
+      button.addEventListener('click', () => dialog.showModal(), { signal });
     }
-    dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+    dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); }, { signal });
     mobileLinks.forEach((link, index) => link.addEventListener('click', event => {
       const heading = headings[index];
       if (!heading || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       dialog.close();
-      if (location.hash !== link.hash) history.pushState(history.state, '', link.hash);
+      if (location.hash !== link.hash) location.hash = link.hash;
       heading.focus({ preventScroll: true });
       heading.scrollIntoView();
-    }));
+    }, { signal }));
   }
+  return () => scope.abort();
+  });
 </script>

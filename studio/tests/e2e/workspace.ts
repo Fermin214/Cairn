@@ -4,6 +4,39 @@ import { mkdir, readdir, readFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { button, canvas, checkLayout, field, observe, view, withSuite } from './harness.ts';
 
+export function workspaceStartup(browser: Browser) {
+  return withSuite(browser, 'workspace-startup', {}, async ({ open }) => {
+    for (const [kind, delay] of [['projects', 0], ['about', 50], ['projects', -1], ['about', -1]] as const) {
+      const page = await open({ viewport: { width: 1440, height: 900 } });
+      const requests: string[] = [];
+      page.on('request', request => requests.push(new URL(request.url()).pathname));
+      await page.addInitScript(({ kind, delay }) => {
+        const observer = new MutationObserver(() => {
+          const link = document.querySelector<HTMLAnchorElement>(`nav a[href="#${kind}"]`);
+          if (!link) return;
+          observer.disconnect();
+          if (delay === 0) link.click();
+          if (delay > 0) setTimeout(() => link.click(), delay);
+          const sample = () => {
+            if (location.hash !== `#${kind}`) return requestAnimationFrame(sample);
+            const editor = document.querySelector<HTMLElement>('.ProseMirror[contenteditable="true"]');
+            document.body.dataset.testStartup = JSON.stringify({ editing: !!editor, text: editor?.textContent?.trim() ?? '' });
+          };
+          requestAnimationFrame(sample);
+        });
+        observer.observe(document, { childList: true, subtree: true });
+      }, { kind, delay });
+      await page.goto(delay < 0 ? `/#${kind}` : '/', { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => document.body.hasAttribute('data-test-startup'));
+      const frame = JSON.parse((await page.locator('body').getAttribute('data-test-startup'))!);
+      assert(frame.editing && frame.text, `#${kind}, ${delay}ms：首帧需要有可编辑正文`);
+      assert(!requests.includes(`/api/entities/${kind}/index`));
+      assert(!requests.includes('/api/settings'));
+      await page.context().close();
+    }
+  });
+}
+
 export function workspace(browser: Browser) {
   return withSuite(browser, 'workspace', { example: true }, async ({ atomicWriteFile, capture, envFile, open, temp }) => {
     for (const colorScheme of ['light', 'dark'] as const) {

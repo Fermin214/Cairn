@@ -184,6 +184,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
   }
 
   useEffect(() => {
+    if (!visible) return;
     let mounted = true;
     let timer: ReturnType<typeof setTimeout>;
     let attempted = false;
@@ -229,7 +230,24 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
       } catch (error) { if (mounted) setError((error as Error).message); }
       finally { if (mounted) timer = setTimeout(poll, 1400); }
     }
-    void poll();
+    void (async () => {
+      try {
+        const result = await callApi('open-sidebar', { sessionId, skipSelection: !canQuote() }) as CairnStatusReply & { url: string };
+        if (!mounted) return;
+        connection.current = { generation: result.generation, studioUrl: result.studioUrl, ready: true };
+        view.current = result.viewState ?? null;
+        studioKey.current = result.studioKey;
+        setFrame({ url: result.url, studioUrl: result.studioUrl! });
+        setPreviewView(view.current);
+        setError('');
+        if (result.selection !== undefined) {
+          const next = result.selection && { ...result.selection, consumed: result.consumed };
+          syncSelection(next);
+          if (next) await quote(next);
+        }
+      } catch (error) { if (mounted) setError((error as Error).message); }
+      finally { if (mounted) timer = setTimeout(poll, 1400); }
+    })();
     return () => {
       mounted = false; scope.current++; clearTimeout(timer); connection.current = undefined;
       window.removeEventListener('message', trackStudio);
@@ -238,7 +256,7 @@ function CairnSidebarPane({ sessionId, callApi, getStatus, shareToComposer, visi
       shared.current = null;
       void callApi('end-session', { sessionId }).catch(() => {});
     };
-  }, [sessionId]);
+  }, [sessionId, visible]);
 
   return <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, gap: 8, padding: 8, boxSizing: 'border-box' }}>
     <div style={{ ...toolbar, gap: 6, justifyContent: 'space-between' }}>

@@ -41,9 +41,13 @@ const t = copy(locale);
   import 'photoswipe/style.css';
   import { connectClip } from '../lib/clip.ts';
   import { clipTime } from '../lib/i18n.ts';
+  import { registerLifecycle } from '../lib/lifecycle.ts';
 
-  const caption = document.querySelector<HTMLTemplateElement>('#darkroom-caption')!;
-  const clip = document.querySelector<HTMLTemplateElement>('#darkroom-clip')!;
+  registerLifecycle(() => {
+  const caption = document.querySelector<HTMLTemplateElement>('#darkroom-caption');
+  const clip = document.querySelector<HTMLTemplateElement>('#darkroom-clip');
+  if (!caption || !clip) return;
+  const instances: PhotoSwipeLightbox[] = [];
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const icon = (path: string, size: number) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
   for (const stage of document.querySelectorAll<HTMLElement>('[data-clip]')) {
@@ -155,5 +159,8 @@ const t = copy(locale);
       });
     });
     lightbox.init();
+    instances.push(lightbox);
   }
+  return () => instances.forEach(lightbox => lightbox.destroy());
+  });
 </script>

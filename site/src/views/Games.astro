@@ -31,9 +31,12 @@ const eagerCover = (game: (typeof content.games)[number]) => !!imageFor(game.cov
   })}
 </> : <EmptyState message={copy(locale).emptyListMsg} />}
 <script>
-  import { rememberGameReturnPosition, restoreReturnPosition } from '../lib/return-position.ts';
+  import { rememberGameReturnPosition } from '../lib/return-position.ts';
+  import { registerLifecycle } from '../lib/lifecycle.ts';
 
-  document.addEventListener('click', rememberGameReturnPosition);
-  void restoreReturnPosition();
-
+  registerLifecycle(() => {
+    const body = document.body;
+    body.addEventListener('click', rememberGameReturnPosition);
+    return () => body.removeEventListener('click', rememberGameReturnPosition);
+  });
 </script>

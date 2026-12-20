@@ -83,6 +83,14 @@ export class ContentStore {
     return !!revision && revision.mtime === statSync(this.path(file!), { throwIfNoEntry: false })?.mtimeMs;
   }
 
+  recheckSite() {
+    if (!this.cached) return;
+    const previous = this.entries.get('site/index');
+    const latest = this.read('site', 'index');
+    if (previous?.revision !== latest?.revision) this.invalidate('site.json');
+    this.entries.set('site/index', latest);
+  }
+
   remember<T>(key: string, read: () => T): T {
     if (!this.cached) return read();
     let result = this.derived.get(key);

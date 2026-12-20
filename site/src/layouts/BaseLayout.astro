@@ -69,7 +69,7 @@ const main = await Astro.slots.render('default');
 <!doctype html>
 <html lang={lang} data-theme="light" data-density={content.density === 'compact' ? 'compact' : undefined}
   data-client-router={!previewMode && !studioCanvas ? '1' : undefined}
-  class:list={{ 'cairn-canvas': studioCanvas }}>
+  data-umami={!previewMode && analytics ? '' : undefined} class:list={{ 'cairn-canvas': studioCanvas }}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -77,6 +77,11 @@ const main = await Astro.slots.render('default');
     <script is:inline>
       let theme;
       try { theme = localStorage.getItem('cairn-theme'); } catch {}
+      if (document.documentElement.classList.contains('cairn-canvas')) {
+        const params = new URLSearchParams(location.search);
+        theme = params.get('cairn-theme') || theme;
+        document.documentElement.classList.toggle('cairn-show-empty', params.get('cairn-empty') === '1');
+      }
       document.documentElement.dataset.theme = theme === 'light' || theme === 'dark'
         ? theme : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     </script>
@@ -99,18 +104,9 @@ const main = await Astro.slots.render('default');
     </>}
     <link rel="alternate" type="application/rss+xml" title={site.name} href={feedPath} />
     {!previewMode && !studioCanvas && <ClientRouter fallback="swap" />}
-    {!previewMode && analytics && <script is:inline set:html={`(() => {
-      const load = () => {
-        const script = document.createElement('script');
-        script.async = true;
-        script.src = ${JSON.stringify(analytics.mode === 'cloud' ? 'https://cloud.umami.is/script.js' : analytics.scriptUrl)};
-        script.dataset.websiteId = ${JSON.stringify(analytics.websiteId)};
-        script.dataset.autoTrack = 'false';
-        script.addEventListener('load', () => document.dispatchEvent(new Event('cairn:umami-ready')), { once: true });
-        document.head.append(script);
-      };
-      load();
-    })()`}></script>}
+    {!previewMode && analytics && <script is:inline async
+      src={analytics.mode === 'cloud' ? 'https://cloud.umami.is/script.js' : analytics.scriptUrl}
+      data-website-id={analytics.websiteId} data-auto-track="false" transition:persist="cairn-umami"></script>}
   </head>
   <body class:list={{ 'home-page': route === '' && !errorPage, 'reading-page': reading }} data-studio-canvas={studioCanvas ? '' : undefined}>
     <header class="site-header">
@@ -130,7 +126,7 @@ const main = await Astro.slots.render('default');
           <div class="nav-tools">
             {primaryNav.length > 0 && <span class="nav-divider" aria-hidden="true"></span>}
             <slot name="nav-tools" />
-            {site.bilingual && <a class="tool-btn" id="langToggle" href={alternatePath + draftLink} data-astro-reload hreflang={alternate}
+            {site.bilingual && <a class="tool-btn" id="langToggle" href={alternatePath + draftLink} hreflang={alternate}
               lang={alternate} aria-label={translated(locale, 'English', '中文')}>{translated(locale, 'EN', 'ZH')}</a>}
             <button type="button" class="tool-btn" id="themeToggle" aria-label={translated(locale, '切换明暗主题', 'Toggle color theme')}>
               <Icon name="sun" />
@@ -210,18 +206,20 @@ const main = await Astro.slots.render('default');
     try { chosen = !!localStorage.getItem('cairn-theme'); } catch {}
     setTheme(root.dataset.theme!);
     const onSystem = () => { if (!chosen) setTheme(system.matches ? 'dark' : 'light'); };
+    let spinTimer: ReturnType<typeof setTimeout>;
     const onToggle = () => {
       const theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
       chosen = true;
       toggle.classList.add('theme-spin');
-      setTimeout(() => toggle.classList.remove('theme-spin'), 350);
+      clearTimeout(spinTimer);
+      spinTimer = setTimeout(() => toggle.classList.remove('theme-spin'), 350);
       try { localStorage.setItem('cairn-theme', theme); } catch {}
       if (document.startViewTransition && !reduced.matches) document.startViewTransition(() => setTheme(theme));
       else setTheme(theme);
     };
     system.addEventListener('change', onSystem);
     toggle.addEventListener('click', onToggle);
-    listeners.push(() => { system.removeEventListener('change', onSystem); toggle.removeEventListener('click', onToggle); });
+    listeners.push(() => { system.removeEventListener('change', onSystem); toggle.removeEventListener('click', onToggle); clearTimeout(spinTimer); });
     const yearNode = document.querySelector<HTMLElement>('.footer-brand-year[data-build-year]');
     if (yearNode && !yearNode.hidden) {
       const nowYear = new Date().getFullYear();

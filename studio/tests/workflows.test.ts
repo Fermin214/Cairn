@@ -169,8 +169,9 @@ it('shares one in-flight OAuth token request across parallel Cloudflare checks',
   vi.doMock('@cloudflare/workers-auth/cf', () => ({ createCfAuth: () => ({
     setProfile: vi.fn(), readAuthCredentials: () => ({ oauth_token: 'expired-token' }), getOAuthTokenFromLocalState: readToken,
   }) }));
-  const fetcher = vi.fn<typeof fetch>(async (_input, init) => {
+  const fetcher = vi.fn<typeof fetch>(async (input, init) => {
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer renewed-token');
+    if (String(input).includes('/workers/workers/')) return Response.json({ success: false, errors: [{ code: 10007 }] }, { status: 404 });
     return Response.json({ success: true, result: [] });
   });
   const cloud = new CloudflareClient(fetcher);
@@ -182,7 +183,7 @@ it('shares one in-flight OAuth token request across parallel Cloudflare checks',
     expect(fetcher).not.toHaveBeenCalled();
     await expect(Promise.all(checks())).resolves.toEqual([[], undefined]);
     expect(readToken).toHaveBeenCalledTimes(2);
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenCalledTimes(3);
   } finally { vi.doUnmock('@cloudflare/workers-auth/cf'); }
 });
 
@@ -273,7 +274,10 @@ it('verifies all four publish target states and rejects a stale replacement conf
   let exists = false;
   let authorized = true;
   let offline = false;
+  let metadataError = false;
+  let workerId = 'worker-a';
   let changeDuringUpload = false;
+  let loseIdentityDuringUpload = false;
   let deployments = [{ id: 'deployment-a', versions: [{ version_id: version, percentage: 100 }] }];
   const putWorker = vi.fn(() => Response.json({ success: true, result: { deployment_id: version } }));
   const fetcher = vi.fn<typeof fetch>(async (input, init) => {
@@ -284,12 +288,17 @@ it('verifies all four publish target states and rejects a stale replacement conf
     }
     if (path.endsWith('/assets/upload')) {
       if (changeDuringUpload) deployments[0].versions = [{ version_id: 'other-publish', percentage: 100 }];
+      if (loseIdentityDuringUpload) metadataError = true;
       return Response.json({ success: true, result: { jwt: 'fixture-completion' } });
     }
     if (init?.method === 'PUT') return putWorker();
     if (offline) throw new TypeError('offline');
-    if (path.endsWith('/scripts')) return Response.json({ success: true, result: exists ? [{ id: target.worker }, { id: 'another' }] : [] });
+    if (path.includes('/workers/workers/')) return metadataError
+      ? Response.json({ success: false }, { status: 503 })
+      : exists ? Response.json({ success: true, result: { id: workerId, name: path.split('/').at(-1), created_on: '2026-12-12' } })
+        : Response.json({ success: false, errors: [{ code: 10007 }] }, { status: 404 });
     expect(path).toMatch(/\/(cairn|another)\/deployments$/);
+    if (!exists) return Response.json({ success: false }, { status: 404 });
     return Response.json({ success: true, result: { deployments } });
   });
   const cloud = new CloudflareClient(fetcher, async () => {
@@ -301,11 +310,18 @@ it('verifies all four publish target states and rejects a stale replacement conf
   expect(fetcher).not.toHaveBeenCalled();
   const missing = await prepare();
   expect(missing.verification).toMatchObject({ state: 'new' });
-  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(fetcher).toHaveBeenCalledTimes(2);
   exists = true;
   expect((await prepare()).verification).toMatchObject({ state: 'update', version: receiptVersion });
+  expect(fetcher).toHaveBeenCalledTimes(3);
   const emptyDeployments = deployments.splice(0);
-  expect((await prepare()).verification).toMatchObject({ state: 'replace', version: undefined });
+  const empty = await prepare();
+  expect(empty.verification).toMatchObject({ state: 'replace', confirmation: expect.any(String) });
+  metadataError = true;
+  expect((await prepare()).verification).toMatchObject({ state: 'unavailable' });
+  metadataError = false;
+  workerId = 'worker-b';
+  expect((await prepare()).verification).not.toEqual(empty.verification);
   deployments = emptyDeployments;
   expect((await prepare({ ...target, accountId: 'b'.repeat(32) })).verification).toMatchObject({ state: 'replace' });
   expect((await prepare({ ...target, worker: 'another' })).verification).toMatchObject({ state: 'replace' });
@@ -342,9 +358,39 @@ it('verifies all four publish target states and rejects a stale replacement conf
   await expect(run(beforeUpload)).rejects.toMatchObject({ code: 'publish_changed', plan: { verification: { state: 'replace', version: 'otherpublish' } } });
   expect(putWorker).not.toHaveBeenCalled();
   changeDuringUpload = false;
+  const existingDeployments = deployments;
+  deployments = [];
+  const emptyBeforeUpload = await prepare();
+  loseIdentityDuringUpload = true;
+  await expect(run(emptyBeforeUpload)).rejects.toMatchObject({ plan: { verification: { state: 'unavailable' } } });
+  expect(putWorker).not.toHaveBeenCalled();
+  loseIdentityDuringUpload = metadataError = false;
+  deployments = existingDeployments;
   const replacement = await prepare();
   await expect(run(replacement)).resolves.toMatchObject({ versionId: receiptVersion });
   expect(putWorker).toHaveBeenCalledTimes(1);
+});
+
+it('deduplicates Worker checks and discards a result from an invalidated authorization epoch', async () => {
+  let resolveOld!: (response: Response) => void;
+  const old = new Promise<Response>(resolve => { resolveOld = resolve; });
+  let resolveRequested!: () => void;
+  const requested = new Promise<void>(resolve => { resolveRequested = resolve; });
+  const deployment = (id: string) => Response.json({ success: true, result: { deployments: [{ id,
+    versions: [{ version_id: id, percentage: 100 }] }] } });
+  const fetcher = vi.fn<typeof fetch>().mockImplementationOnce(() => { resolveRequested(); return old; })
+    .mockImplementationOnce(async () => deployment('current'));
+  const cloud = new CloudflareClient(fetcher, async () => 'test-token');
+  cloud.enableCache();
+  const inspect = (force = false) => cloud.inspectWorker(target.accountId, target.worker, force);
+  const superseded = Promise.allSettled([inspect(), inspect()]);
+  await requested;
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await expect(inspect(true)).resolves.toMatchObject({ deploymentId: 'current' });
+  resolveOld(deployment('old'));
+  expect(await superseded).toEqual(Array(2).fill({ status: 'rejected', reason: expect.objectContaining({ statusCode: 409 }) }));
+  await expect(inspect()).resolves.toMatchObject({ deploymentId: 'current' });
+  expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
 it('shows a published article as removed by title after marking it as draft', () => {
@@ -416,6 +462,7 @@ it('publishes a fixed public input, retains local R2 files, and confirms changes
   await run(plan().contentDigest);
   expect(existsSync(store.path(publishLockFile))).toBe(false);
   expect(send).toHaveBeenCalledExactlyOnceWith(expect.any(PutObjectCommand));
+  expect((send.mock.calls[0][0] as PutObjectCommand).input.CacheControl).toBe('public, max-age=31536000, immutable');
   const recorded = store.get('media', kept.key)!.data;
   expect(recorded).toMatchObject({ file: kept.data.file, url: expect.stringMatching(/^https:\/\/cdn.example\//) });
   expect(existsSync(store.path(`assets/${recorded.file}`))).toBe(true);

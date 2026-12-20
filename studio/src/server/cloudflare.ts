@@ -1,10 +1,13 @@
 import { execFile } from 'node:child_process';
-import { existsSync, openAsBlob, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, openAsBlob, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, extname, join } from 'node:path';
 import { repositoryRoot } from '@cairn/shared/node';
 import { createBLAKE3 } from 'hash-wasm';
 import { lookup } from 'mrmime';
+import { getCfConfigPath } from '@cloudflare/workers-auth/cf';
+import { getAuthConfigFilePath, getEncryptedAuthConfigFilePath } from '@cloudflare/workers-auth';
 import type { CloudflareAccount, CloudflareLogin } from '../contracts.ts';
 import { StudioError } from './fs-utils.ts';
 import { accountIdSchema, workerSchema } from './operation-inputs.ts';
@@ -76,6 +79,7 @@ export class CloudflareAuthorization {
     this.status = { state: 'waiting', mode };
     const current = this.current = this.launch(mode, info => { this.status = { state: 'waiting', mode, ...info }; });
     void current.done.then(async () => {
+      if (this.current !== current) return;
       const accounts = await this.accounts();
       if (this.current === current) this.status = { state: 'ready', accounts };
     }).catch(error => {
@@ -116,7 +120,7 @@ type ApiResult<T> = { success: boolean; result: T; errors?: { code: number; mess
 const apiRoot = 'https://api.cloudflare.com/client/v4';
 const scriptPath = (accountId: string, worker: string) => `/accounts/${accountId}/workers/scripts/${worker}`;
 const versionId = (value: string) => value.replaceAll('-', '').toLowerCase();
-type WorkerInspection = { createdOn?: string; version?: string; deploymentId?: string };
+type WorkerInspection = { workerId?: string; createdOn?: string; version?: string; deploymentId?: string; versions?: unknown[] };
 
 function singleAssetUploads(jwt: string) {
   try { return JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString()).wrangler_single_asset_uploads === true; }
@@ -128,14 +132,15 @@ export class CloudflareClient {
   private readonly token: () => Promise<string>;
   private cacheEnabled = false;
   private authEpoch = 0;
+  private credentialFingerprint?: string;
   private accountsCache?: { epoch: number; expires: number; value?: Promise<CloudflareAccount[]> };
   private workerCache = new Map<string, { epoch: number; expires: number; value: Promise<WorkerInspection | undefined> }>();
 
   constructor(fetcher = fetch, token = oauthToken) { this.fetcher = fetcher; this.token = token; }
   enableCache() { this.cacheEnabled = true; }
 
-  private async request<T>(path: string, { init, jwt, optional, retry = true, timeout = 15_000 }: {
-    init?: RequestInit; jwt?: string; optional?: boolean; retry?: boolean; timeout?: number;
+  private async request<T>(path: string, { init, jwt, optional, missingWorker, retry = true, timeout = 15_000 }: {
+    init?: RequestInit; jwt?: string; optional?: boolean; missingWorker?: boolean; retry?: boolean; timeout?: number;
   } = {}): Promise<T> {
     const authorization = jwt ?? await this.token();
     const send = () => this.fetcher(`${apiRoot}${path}`, { ...init,
@@ -149,7 +154,9 @@ export class CloudflareClient {
     if (response.status === 403) throw new StudioError(403, 'Cloudflare 账号权限不足，请核对授权范围。');
     const body: ApiResult<T> | undefined = await response.json().catch(() => undefined);
     if (optional && (response.status === 404 || body?.errors?.some(error => error.code === 10007))) return undefined as T;
+    if (missingWorker && response.status === 404 && body?.errors?.some(error => error.code === 10007)) return undefined as T;
     if (!response.ok || !body?.success) throw Object.assign(new StudioError(502, body?.errors?.[0]?.message ?? 'Cloudflare 操作失败'), { httpStatus: response.status });
+    if (missingWorker && body.result == null) throw new StudioError(502, 'Cloudflare 操作失败');
     return body.result;
   }
 
@@ -159,13 +166,34 @@ export class CloudflareClient {
     this.workerCache.clear();
   }
 
+  private checkCredentials(force: boolean) {
+    if (!this.cacheEnabled) return;
+    const config = getCfConfigPath();
+    const fingerprint = this.token === oauthToken ? [getAuthConfigFilePath(config, cfProfile, 'json'), getEncryptedAuthConfigFilePath(config, cfProfile)].map(path => {
+      const stat = statSync(path, { throwIfNoEntry: false });
+      if (!stat) return '';
+      try { return `${stat.mtimeMs}:${stat.size}:${createHash('sha256').update(readFileSync(path)).digest('hex')}`; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''; throw error; }
+    }).join('/') : undefined;
+    if (force || fingerprint !== this.credentialFingerprint) this.invalidateAuth();
+    this.credentialFingerprint = fingerprint;
+  }
+
   listAccounts(force = false) {
+    this.checkCredentials(force);
     const now = Date.now();
     if (this.cacheEnabled && !force && this.accountsCache && this.accountsCache.epoch === this.authEpoch && this.accountsCache.expires > now) {
       return this.accountsCache.value!;
     }
-    const value = this.request<CloudflareAccount[]>('/accounts?per_page=50');
-    if (this.cacheEnabled) this.accountsCache = { epoch: this.authEpoch, expires: now + 5 * 60_000, value };
+    const epoch = this.authEpoch;
+    const value = this.request<CloudflareAccount[]>('/accounts?per_page=50').then(accounts => {
+      if (epoch !== this.authEpoch) throw new StudioError(409, '暂时无法核实 Cloudflare 目标，请检查网络后重试。');
+      return accounts;
+    });
+    if (this.cacheEnabled) {
+      const entry = this.accountsCache = { epoch: this.authEpoch, expires: now + 5 * 60_000, value };
+      void value.catch(() => { if (this.accountsCache === entry) this.accountsCache = undefined; });
+    }
     return value;
   }
 
@@ -176,46 +204,48 @@ export class CloudflareClient {
   }
 
   async inspectWorker(accountId: string, worker: string, force = false): Promise<WorkerInspection | undefined> {
+    this.checkCredentials(force);
     const key = `${accountId}:${worker}`;
     const now = Date.now();
     const cached = this.workerCache.get(key);
     if (this.cacheEnabled && !force && cached && cached.epoch === this.authEpoch && cached.expires > now) return cached.value;
-    const value = this.inspectWorkerFresh(accountId, worker);
-    if (this.cacheEnabled) this.workerCache.set(key, { epoch: this.authEpoch, expires: now + 2 * 60_000, value });
+    const epoch = this.authEpoch;
+    const value = this.inspectWorkerFresh(accountId, worker).then(inspection => {
+      if (epoch !== this.authEpoch) throw new StudioError(409, '暂时无法核实 Cloudflare 目标，请检查网络后重试。');
+      return inspection;
+    });
+    if (this.cacheEnabled) {
+      const entry = { epoch: this.authEpoch, expires: now + 2 * 60_000, value };
+      this.workerCache.set(key, entry);
+      void value.catch(() => { if (this.workerCache.get(key) === entry) this.workerCache.delete(key); });
+    }
     return value;
   }
 
   private async inspectWorkerFresh(accountId: string, worker: string): Promise<WorkerInspection | undefined> {
-    const scripts = await this.request<{ id: string; created_on?: string }[]>(`/accounts/${accountId}/workers/scripts`, { retry: false });
-    const script = scripts.find(item => item.id === worker);
-    if (!script) return;
+    const path = scriptPath(accountId, worker);
+    const jwt = await this.token();
     try {
-      const result = await this.request<{ deployments?: unknown[] } | unknown[]>(`${scriptPath(accountId, worker)}/deployments`, { retry: false });
+      const result = await this.request<{ deployments?: unknown[] } | unknown[]>(`${path}/deployments`, { jwt, retry: false });
       const deployments = Array.isArray(result) ? result : result?.deployments;
-      if (!Array.isArray(deployments) || !deployments.length) return await this.getWorkerMetadata(accountId, worker) ?? { createdOn: script.created_on, version: undefined };
-      const deployment = deployments[0] as { id?: string; versions?: { version_id?: string; percentage?: number }[] };
-      if (!Array.isArray(deployment.versions) || !deployment.versions.length) return await this.getWorkerMetadata(accountId, worker) ?? { createdOn: script.created_on, version: undefined };
-      const versions = deployment.versions;
-      return {
-        createdOn: script.created_on,
-        version: versions.length === 1 && versions[0].percentage === 100 ? versionId(versions[0].version_id ?? '') : 'split',
-        ...(versions.length > 1 && { deploymentId: deployment.id }),
-      };
+      const deployment = (Array.isArray(deployments) ? deployments[0] : undefined) as
+        { id?: string; versions?: { version_id?: string; percentage?: number }[] } | null | undefined;
+      const versions = deployment?.versions;
+      if (typeof deployment?.id === 'string' && deployment.id && Array.isArray(versions) && versions.length &&
+        versions.every(item => typeof item?.version_id === 'string' && !!versionId(item.version_id) &&
+          typeof item.percentage === 'number' && item.percentage > 0 && item.percentage <= 100) &&
+        Math.abs(versions.reduce((sum, item) => sum + item.percentage!, 0) - 100) < 0.001) {
+        return { version: versions.length === 1 ? versionId(versions[0].version_id!) : 'split', deploymentId: deployment.id,
+          ...(versions.length > 1 && { versions }) };
+      }
     } catch (error) {
-      if ((error as { httpStatus?: number }).httpStatus === 404) return await this.getWorkerMetadata(accountId, worker) ?? { createdOn: script.created_on, version: undefined };
-      throw error;
+      if ((error as { httpStatus?: number }).httpStatus !== 404) throw error;
     }
-  }
-
-  private async getWorkerMetadata(accountId: string, worker: string) {
-    try {
-      const metadata = await this.request<{ id?: string; created_on?: string }>(scriptPath(accountId, worker), { retry: false });
-      if (metadata.id !== worker) return undefined;
-      return { createdOn: metadata.created_on, version: undefined };
-    } catch (error) {
-      if ((error as { httpStatus?: number }).httpStatus === 404) return undefined;
-      return undefined;
-    }
+    const result = await this.request<{ id?: string; name?: string; created_on?: string } | undefined>(
+      `/accounts/${accountId}/workers/workers/${worker}`, { jwt, retry: false, missingWorker: true });
+    if (result === undefined) return;
+    if (result?.name === worker && result.id && result.created_on) return { workerId: result.id, createdOn: result.created_on };
+    throw new StudioError(502, '暂时无法核实 Cloudflare 目标，请检查网络后重试。');
   }
 
   async deployStaticAssets(accountId: string, worker: string, files: ReadonlyMap<string, string>, beforeDeploy: () => Promise<void>) {

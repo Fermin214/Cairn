@@ -144,7 +144,7 @@ function Editor({
     if (css !== undefined) onPreview?.(css, next.theme.density ?? 'comfortable');
   });
   useEffect(() => {
-    if (canvasReady && !isSameAppearance(latest.current, saved.current)) syncAppearance(latest.current);
+    if (canvasReady) syncAppearance(latest.current);
   }, [canvasReady]);
   useEffect(() => subscribeWorkspace(event => {
     if (event.kind !== 'theme') return;

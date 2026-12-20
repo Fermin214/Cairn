@@ -12,9 +12,9 @@ const { locale } = Astro.props as { locale: Locale };
 const t = copy(locale);
 const choices: [string, string][] = [['all', t.filterAll], ...content.site.articleCategories.map(({ id, label }): [string, string] => [id, localize(label, locale)])];
 const years = Map.groupBy(content.articles, post => post.date.slice(0, 4));
-const eagerPosts = new Set(content.articles.slice(0, 6));
+const eagerPosts = new Set(content.articles.slice(0, 8));
 ---
-<div data-filters>
+<div data-filters data-writing-page>
   <div class="page-heading"><h1 data-cairn-inline={currentRequest().studioCanvas ? 'sectionTitle:writing' : undefined}
     data-cairn-raw={currentRequest().studioCanvas ? (content.site.sections?.writing?.title?.[locale] ?? '') : undefined}
     data-cairn-fallback={currentRequest().studioCanvas ? sectionLabel('writing', locale) : undefined}>{sectionTitle('writing', locale)}</h1></div>
@@ -29,18 +29,18 @@ const eagerPosts = new Set(content.articles.slice(0, 6));
   <EmptyState message={t.emptyListMsg} reset={content.articles.length ? t.emptyListReset : undefined} />
 </div>
 <script>
-  import { rememberReturnPosition, restoreReturnPosition } from '../lib/return-position.ts';
+  import { rememberReturnPosition } from '../lib/return-position.ts';
+  import { registerLifecycle } from '../lib/lifecycle.ts';
 
-  const writing = document.querySelector<HTMLElement>('[data-filters]')!;
-  writing.addEventListener('click', event => {
+  registerLifecycle(() => {
+  const writing = document.querySelector<HTMLElement>('[data-writing-page]');
+  if (!writing) return;
+  const click = (event: MouseEvent) => {
     if (!(event.target instanceof Element) || !event.target.closest('.post-row[href]')) return;
     const category = writing.querySelector<HTMLElement>('.filter-pill[aria-pressed="true"]')?.dataset.filter;
     rememberReturnPosition(event, category);
-  });
-  document.addEventListener('DOMContentLoaded', () => {
-    void restoreReturnPosition(category => {
-      const filters = writing.querySelectorAll<HTMLButtonElement>('.filter-pill');
-      [...filters].find(button => button.dataset.filter === category)?.click();
-    });
+  };
+  writing.addEventListener('click', click);
+  return () => writing.removeEventListener('click', click);
   });
 </script>

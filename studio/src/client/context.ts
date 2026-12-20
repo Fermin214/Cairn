@@ -59,6 +59,7 @@ export function invalidateData(workspaceId: string, kind: WorkspaceEvent['kind']
     if (!affected) continue;
     resource.request = undefined;
     if (resource.listeners.size) revalidate(workspaceId, resource, path, notify);
+    else resource.data = undefined;
   }
 }
 
@@ -104,7 +105,7 @@ export function useDataState<T>(path: string) {
     return () => { resource.listeners.delete(listener); };
   }, [resource]);
   const data = useSyncExternalStore(subscribe, () => resource.data) as T | undefined;
-  useEffect(() => { revalidate(workspaceId, resource, path, notify); }, [workspaceId, resource, path]);
+  useEffect(() => { if (resource.data === undefined) revalidate(workspaceId, resource, path, notify); }, [workspaceId, resource, path]);
   function setData(next: SetStateAction<T | undefined>) {
     resource.request = undefined;
     resource.data = typeof next === 'function' ? (next as (current?: T) => T | undefined)(resource.data as T | undefined) : next;
@@ -125,6 +126,16 @@ export function seedOverviewData(workspaceId: string, overview: Overview) {
     cache.set(path, resource);
     for (const listener of resource.listeners) listener();
   }
+}
+
+export function clearWorkspaceData(workspaceId: string) { resources.delete(workspaceId); }
+
+export function preloadData(workspaceId: string, path: string, notify: StudioContext['notify']) {
+  const cache = resources.get(workspaceId) ?? new Map<string, Resource>();
+  resources.set(workspaceId, cache);
+  const resource = cache.get(path) ?? { listeners: new Set<() => void>() };
+  cache.set(path, resource);
+  if (resource.data === undefined) revalidate(workspaceId, resource, path, notify);
 }
 
 export function useData<T>(path: string) {

@@ -92,7 +92,7 @@ async function saveHome(entry: Entry<'site'>, previous: Entry<'site'>, baseRevis
 }
 
 function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; initialNow: Entry<'now'>; active: boolean }) {
-  const { overview, bilingual, refresh, switchHint, clearSwitchHint, navigate, setSectionDraft } = useStudio();
+  const { overview, bilingual, switchHint, clearSwitchHint, navigate, setSectionDraft } = useStudio();
   const workspaceId = overview!.workspaceId;
   const isEmptySite = !overview?.profileReady && !overview?.hasContent && !overview?.publication?.last;
 
@@ -141,8 +141,10 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
   const [savePulse, setSavePulse] = useState(0);
 
   const [previewBase, setPreviewBase] = useState<string | undefined>(overview?.previewUrl);
-  const [previewSrc, setPreviewSrc] = useState<string>();
-  const [localeNavigation, setLocaleNavigation] = useState(0);
+  const [previewSrc, setPreviewSrc] = useState(() => overview?.previewUrl &&
+    buildIframeUrl(overview.previewUrl, initialRoute, locale, showEmptyCard, initialHint?.scrollY));
+  const instance = useRef(overview?.previewInstanceId);
+  const committedCanvas = useRef({ locale, navId: 0 });
   const [previewError, setPreviewError] = useState('');
   const frame = useRef<HTMLIFrameElement>(null);
   const inspectorRef = useRef<HTMLElement>(null);
@@ -150,7 +152,7 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
   const [pendingAnchor, scrollInspectorTo] = useState(boot.anchor);
   const packet = useRef<(event: MessageEvent<CanvasToStudioMessage>) => void>(() => {});
 
-  const buildIframeUrl = (base: string, routePath: string, lang: Locale, emptyFlag: boolean, scrollY?: number) => {
+  function buildIframeUrl(base: string, routePath: string, lang: Locale, emptyFlag: boolean, scrollY?: number) {
     const clean = routePath.replace(/^\/+/, '');
     const normalized = lang === 'en' && bilingual
       ? (clean.startsWith('en/') || clean === 'en' ? clean : `en/${clean}`)
@@ -161,7 +163,7 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
     if (emptyFlag) target.searchParams.set('cairn-empty', '1');
     if (scrollY && scrollY > 0) target.hash = `cairn-scroll=${Math.round(scrollY)}`;
     return target.href;
-  };
+  }
 
   function postToCanvas(payload: StudioToCanvasMessage) {
     if (!previewBase || !frame.current?.contentWindow) return;
@@ -177,24 +179,26 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
 
   function startPreview() {
     setPreviewError('');
+    function setInstance(url: string, id?: string) {
+      if (instance.current === id && previewBase === url && previewSrc) return;
+      instance.current = id;
+      committedCanvas.current = { locale, navId: 0 };
+      setPreviewBase(url);
+      setPreviewSrc(buildIframeUrl(url, canvasRoute, locale, showEmptyCard, initialHint?.scrollY));
+    }
     if (overview?.previewUrl) {
-      setPreviewBase(overview.previewUrl);
-      setPreviewSrc(buildIframeUrl(overview.previewUrl, initialRoute, locale, showEmptyCard, initialHint?.scrollY));
+      setInstance(overview.previewUrl, overview.previewInstanceId);
       return Promise.resolve();
     }
-    setPreviewBase(undefined);
-    setPreviewSrc(undefined);
-    return api<{ url: string }>('/preview', 'POST').then(({ url }) => {
-      setPreviewBase(url);
-      setPreviewSrc(buildIframeUrl(url, initialRoute, locale, showEmptyCard, initialHint?.scrollY));
-      refresh();
-    }, error => setPreviewError(error.message));
+    return api<{ url: string; previewInstanceId?: string }>('/preview', 'POST').then(({ url, previewInstanceId }) => {
+      setInstance(url, previewInstanceId);
+    }, error => { setPreviewSrc(undefined); setPreviewError(error.message); });
   }
 
-  useEffect(() => { if (active) void startPreview(); }, [active, overview?.previewUrl]);
+  useEffect(() => { if (active) void startPreview(); }, [active, overview?.previewUrl, overview?.previewInstanceId]);
   useEffect(() => {
     if (active) return;
-    for (const video of frame.current?.contentDocument?.querySelectorAll('video') ?? []) video.pause();
+    postToCanvas({ type: 'cairn:pause' });
   }, [active]);
 
   useEffect(() => {
@@ -210,8 +214,7 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
         setShowEmptyCard(showEmpty);
         scrollInspectorTo(selection.anchor);
       }
-      setLocale(lang);
-      setPreviewSrc(buildIframeUrl(previewBase, switchHint.route ?? canvasRoute, lang, showEmpty, switchHint.scrollY));
+      postToCanvas({ type: 'cairn:navigate', url: buildIframeUrl(previewBase, switchHint.route ?? canvasRoute, lang, showEmpty, switchHint.scrollY) });
     }
     clearSwitchHint();
   }, [active, switchHint, previewBase]);
@@ -232,8 +235,8 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
   }, [workspaceId, desktopPref]);
 
   useEffect(() => {
+    if (!active) return;
     const onHash = () => {
-      if (!active) return;
       const next = parseHashQuery();
       if (!next.panel && !next.focus) return;
       if (next.panel) setPanel(next.panel);
@@ -245,7 +248,7 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
       if (next.focus && cardCopyFields.includes(next.focus)) {
         if (!isHomePathname(canvasRoute) && previewBase) {
           pendingFocusField.current = next.focus;
-          setPreviewSrc(buildIframeUrl(previewBase, '', locale, true));
+          postToCanvas({ type: 'cairn:navigate', url: buildIframeUrl(previewBase, '', locale, true) });
         } else {
           postToCanvas({ type: 'cairn:focus-field', field: next.focus });
         }
@@ -264,8 +267,8 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
   }, []);
 
   useEffect(() => {
-    postToCanvas({ type: 'cairn:show-empty', showEmpty: showEmptyCard });
-  }, [showEmptyCard]);
+    if (active) postToCanvas({ type: 'cairn:show-empty', showEmpty: showEmptyCard });
+  }, [active, showEmptyCard]);
 
   const enqueue = useSaveQueue();
   const savedNowIds = useMemo(() => new Set((initialNow.data ?? []).map(item => item.id)), [initialNow]);
@@ -292,7 +295,7 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
   const gallery = useEntries('gallery');
 
   const data = site.entry.data;
-  useEffect(() => { setSectionDraft(data.sections); }, [data.sections, setSectionDraft]);
+  useEffect(() => { setSectionDraft(active ? data.sections : undefined); }, [active, data.sections, setSectionDraft]);
   useEffect(() => () => setSectionDraft(undefined), [setSectionDraft]);
   const update = (value: Partial<Site>) => site.setEntry(previous => ({ ...previous, data: { ...previous.data, ...value } }));
   const resolvedHome = resolveHomeConfig(data);
@@ -324,7 +327,7 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
     if (nextPanel === 'card') {
       setShowEmptyCard(true);
       if (!isHomePage && previewBase) {
-        setPreviewSrc(buildIframeUrl(previewBase, '', locale, true));
+        postToCanvas({ type: 'cairn:navigate', url: buildIframeUrl(previewBase, '', locale, true) });
       }
     }
     if (!isNarrow) {
@@ -346,10 +349,8 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
 
   const switchLocale = (nextLocale: Locale) => {
     if (nextLocale === locale) return;
-    setLocale(nextLocale);
     if (previewBase) {
-      setPreviewSrc(buildIframeUrl(previewBase, canvasRoute, nextLocale, showEmptyCard));
-      setLocaleNavigation(value => value + 1);
+      postToCanvas({ type: 'cairn:navigate', url: buildIframeUrl(previewBase, canvasRoute, nextLocale, showEmptyCard) });
     }
   };
 
@@ -369,6 +370,8 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
     } : {};
     postToCanvas({
       type: 'cairn:sync-copy',
+      locale: lang,
+      navId: committedCanvas.current.navId,
       values: {
         greeting: { value: data.greeting[lang] ?? '', fallback: data.greeting[other]?.trim() || data.name },
         description: { value: data.description[lang] ?? '', fallback: data.description[other] ?? '' },
@@ -379,24 +382,25 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
     });
   };
 
-  useEffect(() => { syncInlineCopyToCanvas(locale); }, [data.name, data.greeting, data.description, data.author, data.copy, data.sections, locale, canvasRoute]);
+  useEffect(() => { if (active) syncInlineCopyToCanvas(locale); }, [active, data.name, data.greeting, data.description, data.author, data.copy, data.sections, locale, canvasRoute]);
 
   packet.current = event => {
     if (!previewBase || event.origin !== new URL(previewBase).origin || event.source !== frame.current?.contentWindow) return;
     const message = event.data;
-    if (!message || (message.locale !== 'zh' && message.locale !== 'en')) return;
+    if (!message || (message.locale !== 'zh' && message.locale !== 'en') || message.navId < committedCanvas.current.navId) return;
     if (message.type === 'cairn:ready') {
+      committedCanvas.current = { locale: message.locale, navId: message.navId };
       setCanvasReady(value => value + 1);
       const lang = message.locale;
       setLocale(lang);
       if (typeof message.route === 'string') {
         setCanvasRoute(message.route);
-        syncInlineCopyToCanvas(lang, message.route);
+        if (active) syncInlineCopyToCanvas(lang, message.route);
         try { sessionStorage.setItem(routeCacheKey(workspaceId), message.route); } catch {}
       }
       if (message.theme === 'light' || message.theme === 'dark') setCanvasTheme(message.theme);
+      if (!active) return;
       postToCanvas({ type: 'cairn:show-empty', showEmpty: showEmptyCard });
-      syncInlineCopyToCanvas(lang);
       if (pendingFocusField.current) {
         const field = pendingFocusField.current;
         pendingFocusField.current = undefined;
@@ -404,6 +408,7 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
       }
       return;
     }
+    if (!active || message.navId !== committedCanvas.current.navId || message.locale !== committedCanvas.current.locale) return;
     if (message.type === 'cairn:panel') {
       setPanel(message.panel);
       setInspectorOpen(true);
@@ -497,7 +502,7 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
           <SaveConflict {...now} />
           {previewSrc ? (
             <div className="canvas-viewport" data-device={device}>
-              <iframe key={localeNavigation} ref={frame} title="网站编辑预览" src={previewSrc} />
+              <iframe key={instance.current} ref={frame} title="网站编辑预览" src={previewSrc} />
             </div>
           ) : (
             <div className="canvas-message">
@@ -543,5 +548,5 @@ export function HomeView({ active = true }: { active?: boolean }) {
   const { overview } = useStudio();
   const site = useData<Entry<'site'>>(entryPath('site'));
   const now = useData<Entry<'now'>>(entryPath('now'));
-  return overview && site && now ? <HomeEditor initial={site} initialNow={now} active={active} /> : <Header title="网站设计" />;
+  return overview && site && now ? <HomeEditor initial={site} initialNow={now} active={active} /> : active ? <Header title="网站设计" /> : null;
 }

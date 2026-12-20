@@ -34,7 +34,7 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
   overwrite(): Promise<boolean>;
   ref?: Ref<PaperHandle>; pulse?: number;
 }) {
-  const { bilingual, notify, refresh, switchHint } = useStudio();
+  const { bilingual, notify, switchHint } = useStudio();
   const chinese = splitMarkdown(body.zh ?? '');
   const english = splitMarkdown(body.en ?? '');
   const selection = switchHint?.selection;
@@ -80,7 +80,6 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
       const route = `/${bilingual && chosen === 'en' ? 'en/' : ''}${target.path}`;
       const { url } = await api<{ url: string }>('/preview', 'POST', { route, allowDraftRoute: target.draft ? route : undefined });
       tab.location.href = url;
-      refresh();
     } catch (error) { tab.close(); notify((error as Error).message, true); }
     finally { setPreviewing(false); }
   }

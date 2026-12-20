@@ -107,7 +107,9 @@ export function OverviewView() {
   return <>
     <Header title="概览" actions={<>
       {live?.url && <a className="button" href={live.url} target="_blank" rel="noreferrer">访问线上站</a>}
-      {!overview?.usingExampleContent && <Button primary={!live || pending.length > 0 || issues.length > 0} disabled={!overview} onClick={() => setPublicationOpen(true)}>发布</Button>}
+      {!overview?.usingExampleContent && <Button primary={!live || pending.length > 0 || issues.length > 0} disabled={!overview}
+        onPointerEnter={() => { if (overview?.publication?.target || live) void api('/publish/warm').catch(() => {}); }}
+        onClick={() => setPublicationOpen(true)}>发布</Button>}
     </>} />
     <div className="overview">
       {overview?.usingExampleContent && showSetup && <section className="workspace-intro split">

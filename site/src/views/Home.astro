@@ -63,9 +63,9 @@ const siteField = (field: 'greeting' | 'description', text: Site['description'])
           const parts = signalParts(text);
           return <span class="now-signal-item" hidden={index !== 0} {...editable({ kind: 'now', id: item.id, locale: item.text[locale] ? locale : item.text.zh ? 'zh' : 'en' })}>
             <span class="signal-dot" aria-hidden="true"></span>
-            {link && !parts.some(part => part.emphasis) ? <a class="signal-highlight" href={link} data-astro-reload>{text}</a>
+            {link && !parts.some(part => part.emphasis) ? <a class="signal-highlight" href={link}>{text}</a>
               : <span>{parts.map(part => part.emphasis ? (link
-                ? <a class="signal-highlight" href={link} data-astro-reload>{part.text}</a>
+                ? <a class="signal-highlight" href={link}>{part.text}</a>
                 : <span class="signal-highlight">{part.text}</span>) : part.text)}</span>}
           </span>;
         })}
@@ -121,7 +121,7 @@ const siteField = (field: 'greeting' | 'description', text: Site['description'])
 </div>
 <script>
   import { registerLifecycle } from '../lib/lifecycle.ts';
-  {
+  registerLifecycle(() => {
     const cleanups: (() => void)[] = [];
     const frame = document.querySelector<HTMLElement>('.hero-portrait-wrap[data-hero-light]');
     const portraitImage = frame?.querySelector<HTMLImageElement>('img.hero-portrait');
@@ -165,7 +165,8 @@ const siteField = (field: 'greeting' | 'description', text: Site['description'])
       const onEmail = async (event: MouseEvent) => {
         event.preventDefault();
         try { await navigator.clipboard.writeText(email.dataset.email!); }
-        catch { location.href = email.href; return; }
+        catch { if (email.isConnected) location.href = email.href; return; }
+        if (!email.isConnected) return;
         status.textContent = email.dataset.copied!;
         status.classList.add('visible');
         email.classList.add('is-copied');
@@ -200,6 +201,6 @@ const siteField = (field: 'greeting' | 'description', text: Site['description'])
       }, 5000);
       cleanups.push(() => { clearInterval(interval); clearTimeout(fadeTimer); });
     }
-    registerLifecycle(() => () => { for (const cleanup of cleanups) cleanup(); });
-  }
+    return () => { for (const cleanup of cleanups) cleanup(); };
+  });
 </script>

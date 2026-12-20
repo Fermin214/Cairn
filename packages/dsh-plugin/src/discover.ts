@@ -71,15 +71,13 @@ function readSiteSummary(directory: string): DiscoveredSite | undefined {
     const sessionPath = join(directory, '.cairn', 'studio-session.json');
     let active = false;
     if (existsSync(sessionPath)) {
-      const session = JSON.parse(readFileSync(sessionPath, 'utf8')) as { pid?: number };
-      if (typeof session.pid === 'number') {
-        try {
+      try {
+        const session = JSON.parse(readFileSync(sessionPath, 'utf8')) as { pid?: number };
+        if (typeof session?.pid === 'number') {
           process.kill(session.pid, 0);
           active = true;
-        } catch {
-          active = false;
         }
-      }
+      } catch {}
     }
     return { directory: resolve(directory), name: site.name || resolve(directory), active };
   } catch {

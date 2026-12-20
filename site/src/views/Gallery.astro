@@ -31,7 +31,7 @@ const markup = translation && await renderMarkdown(translation.body, translation
   <div class="gal-section-head">
     <h2 class="gal-section-label">{t.photostreamTitle}</h2>
     {frames.length > 0 && <div class="stream-nav">
-      <a class="view-all-btn" href={href(locale, 'gallery/all')} data-astro-reload>{t.viewAllPhotos}</a>
+      <a class="view-all-btn" href={href(locale, 'gallery/all')}>{t.viewAllPhotos}</a>
       <button type="button" class="stream-arrow" data-scroll="-270" aria-label={translated(locale, '向左滚动', 'Scroll left')}>‹</button>
       <button type="button" class="stream-arrow" data-scroll="270" aria-label={translated(locale, '向右滚动', 'Scroll right')}>›</button>
     </div>}
@@ -59,7 +59,7 @@ const markup = translation && await renderMarkdown(translation.body, translation
   <div class="page-heading"><h1>{t.allPhotosTitle}</h1></div>
   {frames.length ? <div class="stream-wall-grid" data-lightbox-group>
     {frames.map(frame => <LightboxLink frame={frame} class="stream-wall-item">
-      <img src={frame.preview} alt={frame.title} loading="lazy" />
+      <img src={frame.preview} alt={frame.title} width={frame.width} height={frame.height} loading="lazy" />
       {frame.duration && <span class="clip-badge">▶ {clipTime(frame.duration)}</span>}
     </LightboxLink>)}
   </div> : <EmptyState message={t.emptyListMsg} />}
@@ -74,8 +74,15 @@ const markup = translation && await renderMarkdown(translation.body, translation
 </article>}
 {(mode === 'album' || frames.length > 0) && <Lightbox locale={locale} />}
 <script>
+  import { registerLifecycle } from '../lib/lifecycle.ts';
+
+  registerLifecycle(() => {
   const stream = document.querySelector('.photostream-strip');
+  if (!stream) return;
+  const scope = new AbortController();
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-scroll]')) {
-    button.addEventListener('click', () => stream?.scrollBy({ left: Number(button.dataset.scroll) }));
+    button.addEventListener('click', () => stream.scrollBy({ left: Number(button.dataset.scroll) }), { signal: scope.signal });
   }
+  return () => scope.abort();
+  });
 </script>

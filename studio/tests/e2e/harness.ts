@@ -107,7 +107,7 @@ function publicationCloud() {
   return new CloudflareClient(async input => {
     const endpoint = String(input);
     const result = endpoint.endsWith('/scripts') ? [{ id: worker }, { id: 'fixture-overwrite' }]
-      : endpoint.endsWith('/deployments') ? { deployments: [{ versions: [{ version_id: deployment, percentage: 100 }] }] }
+      : endpoint.endsWith('/deployments') ? { deployments: [{ id: 'fixture-deployment', versions: [{ version_id: deployment, percentage: 100 }] }] }
       : endpoint.endsWith('/assets-upload-session') ? { jwt: 'upload-token', buckets: [] }
       : endpoint.endsWith('/subdomain') ? { subdomain: 'fixture' } : { deployment_id: deployment };
     return Response.json({ success: true, result });
@@ -133,6 +133,7 @@ type App = Awaited<ReturnType<typeof createApp>>;
 type SuiteOptions = {
   example?: boolean;
   publication?: boolean;
+  cloudflare?: CloudflareClient;
   beforeBuild?: (source: string) => Promise<void>;
   makeR2?: Parameters<typeof createApp>[0]['makeR2'];
   settings?: LocalSettings;
@@ -203,7 +204,7 @@ export async function withSuite(browser: Browser, name: string, options: SuiteOp
       const ffmpeg = !options.example && await hasFfmpeg();
       app = await createApp({ directory, envFile, ffmpeg, clientDirectory: join(repositoryRoot, 'studio', 'dist', 'client'),
         accounts: async () => options.publication ? [account] : [],
-        ...(options.publication && { cloudflare: publicationCloud(),
+        ...(options.publication && { cloudflare: options.cloudflare ?? publicationCloud(),
           build: async (source, output) => {
             await options.beforeBuild?.(source);
             await mkdir(output, { recursive: true });

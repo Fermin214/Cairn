@@ -580,3 +580,82 @@ export function homePreview(browser: Browser) {
 
   });
 }
+
+export function canvasNavigation(browser: Browser) {
+  return withSuite(browser, 'canvas-navigation', {}, async ({ app, sameOrigin, open }) => {
+    const page = await open({ viewport: { width: 1440, height: 900 } });
+    await view(page, 'home');
+    const iframe = page.locator('iframe[title="网站编辑预览"]');
+    const greeting = canvas(page).getByRole('textbox', { name: '开场' });
+    await greeting.waitFor();
+    const element = (await iframe.elementHandle())!;
+    const frame = (await element.contentFrame())!;
+    const src = await iframe.getAttribute('src');
+    await frame.evaluate(() => { document.documentElement.dataset.testDocument = 'retained'; });
+    await greeting.focus();
+    await greeting.dispatchEvent('compositionstart');
+    const loaded = observe(page.waitForResponse(response => new URL(response.url()).pathname === '/en/' && response.request().resourceType() === 'fetch'));
+    await frame.locator('#langToggle').evaluate(link => (link as HTMLElement).click());
+    assert((await loaded).ok());
+    await frame.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert(await greeting.evaluate(input => input === input.ownerDocument.activeElement));
+    assert.equal(await frame.locator('html').getAttribute('lang'), 'zh-CN');
+    await greeting.dispatchEvent('compositionend');
+    await greeting.blur();
+    await canvas(page).getByRole('textbox', { name: 'Greeting' }).waitFor();
+    assert.equal(await iframe.getAttribute('src'), src);
+    assert.equal(await frame.locator('html.cairn-canvas').getAttribute('data-test-document'), 'retained');
+    let started!: () => void;
+    const preparing = new Promise<void>(resolve => { started = resolve; });
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route(url => url.pathname === '/en/writing/' && url.searchParams.has('cairn-studio'), async route => {
+      started();
+      await held;
+      await route.continue().catch(() => {});
+    });
+    await frame.locator('a.nav-link[href*="/en/writing/"]').click();
+    await preparing;
+    try {
+      assert.equal(new URL(frame.url()).pathname, '/en/');
+      await frame.locator('a.nav-link[href*="/en/games/"]').click();
+      await frame.waitForURL(url => url.pathname === '/en/games/');
+    } finally { release(); }
+    await page.unrouteAll({ behavior: 'wait' });
+    assert.equal(new URL(frame.url()).pathname, '/en/games/');
+    await frame.locator('a.brand-btn').click();
+    await canvas(page).getByRole('textbox', { name: 'Greeting' }).waitFor();
+    await page.locator('nav a[href="#notes"]').click();
+    await page.waitForURL('**/#notes');
+    await iframe.waitFor({ state: 'hidden' });
+    await page.locator('nav a[href="#home"]').click();
+    await canvas(page).getByRole('textbox', { name: 'Greeting' }).waitFor();
+    assert(await element.evaluate(node => node.isConnected));
+    assert.equal(await frame.locator('html').getAttribute('data-test-document'), 'retained');
+    await homePanel(page, '外观');
+    const mode = (await frame.locator('html').getAttribute('data-theme')) === 'dark' ? 'dark' : 'light';
+    await page.getByText('展开颜色明细', { exact: true }).click();
+    await field(page, '背景').fill('invalid');
+    const invalid = page.getByText(/颜色值格式无效/);
+    await invalid.waitFor();
+    await page.locator('nav a[href="#notes"]').click();
+    await page.waitForURL('**/#notes');
+    const updated = await app.inject({ method: 'PATCH', url: '/api/appearance', headers: sameOrigin,
+      payload: { colors: { [mode]: { bg: '#fafafa' } } } });
+    assert.equal(updated.statusCode, 200, updated.body);
+    await page.locator('nav a[href="#home"]').click();
+    await homePanel(page, '外观');
+    await page.getByText('展开颜色明细', { exact: true }).click();
+    await frame.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() === '#fafafa');
+    assert.equal(await field(page, '背景').inputValue(), '#fafafa');
+    assert.equal(await invalid.count(), 0);
+    await page.locator('nav a[href="#notes"]').click();
+    await page.waitForURL('**/#notes');
+    assert.equal((await app.inject({ method: 'DELETE', url: '/api/preview', headers: sameOrigin })).statusCode, 200);
+    assert.equal((await app.inject({ method: 'POST', url: '/api/preview', headers: sameOrigin })).statusCode, 200);
+    await page.locator('nav a[href="#home"]').click();
+    await canvas(page).getByRole('textbox', { name: 'Greeting' }).waitFor();
+    assert.notEqual(await iframe.getAttribute('src'), src);
+    assert.equal(await canvas(page).locator('html').getAttribute('data-test-document'), null);
+  });
+}

@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
-import { createReadStream, existsSync, rmSync, watch, writeFileSync, renameSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, rmSync, watch, writeFileSync, renameSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
+import { join } from 'node:path';
 import Fastify from 'fastify';
 import type { FastifyRequest } from 'fastify';
 import multipart from '@fastify/multipart';
@@ -18,7 +19,8 @@ import { CloudflareAuthorization } from './cloudflare.ts';
 import type { CloudflareAccount } from '../contracts.ts';
 import { hasActivePublishLock, StudioError } from './fs-utils.ts';
 import { privateDirectory } from './local-settings.ts';
-import { detectFfmpeg } from './ffmpeg.ts';
+import { detectFfmpeg, ffmpegStatus } from './ffmpeg.ts';
+import type { FfmpegState } from './ffmpeg.ts';
 import type { ImportFile } from './migration.ts';
 import { PublishCheckError, summarizePublishPlan } from './publish.ts';
 import { validationMessage } from './validation.ts';
@@ -56,17 +58,22 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   accounts?: () => Promise<CloudflareAccount[]>; authorize?: ConstructorParameters<typeof CloudflareAuthorization>[1];
 }) {
   const accounts = options.accounts ?? (() => core.cloudflare.listAccounts());
-  const authorization = new CloudflareAuthorization(accounts, options.authorize);
+  const authorization = new CloudflareAuthorization(() => { core.cloudflare.invalidateAuth(); return accounts(); }, options.authorize);
   const app = Fastify({ bodyLimit: 8 * 1024 * 1024 });
-  const ffmpeg = options.ffmpeg ?? false;
-  const ffmpegReady = options.ffmpeg === undefined ? detectFfmpeg() : Promise.resolve(ffmpeg);
+  let ffmpegState: FfmpegState = options.ffmpeg === undefined ? ffmpegStatus() : options.ffmpeg ? 'available' : 'unavailable';
+  const ffmpegReady = options.ffmpeg === undefined ? detectFfmpeg() : Promise.resolve(options.ffmpeg);
   const eventClients = new Map<ServerResponse, string | undefined>();
   const windows = new Set<string>();
   const makeCore = (directory: string, configuredDirectory = options.configuredDirectory) => new CairnCore(directory, {
-    ...options, ffmpeg, ffmpegReady, ffmpegState: options.ffmpeg === undefined ? 'unknown' : options.ffmpeg ? 'available' : 'unavailable', configuredDirectory,
+    ...options, ffmpeg: ffmpegState === 'available', ffmpegReady, ffmpegState, configuredDirectory,
     changed: (store, change) => { if (store === core.store) broadcast(change); },
   });
   let core = makeCore(options.directory);
+  if (ffmpegState === 'unknown') void ffmpegReady.then(value => {
+    ffmpegState = value ? 'available' : 'unavailable';
+    core.setFfmpegState(ffmpegState);
+    broadcast({ kind: 'capabilities', source: 'studio', ffmpegState });
+  });
   let connection: Connection | undefined;
   let stopWatching: (() => void) | undefined;
   let shutdownCleanup: Promise<void> | undefined;
@@ -152,14 +159,8 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.addHook('onListen', async () => {
     stopWatching = mountWorkspace();
     bind();
-    if (options.localOwner === 'plugin' && existsSync(core.store.path('site.json'))) {
-      void core.openPreview().catch(() => {});
-    }
-    if (options.ffmpeg === undefined) {
-      void detectFfmpeg().then(value => {
-        core.setFfmpegState(value ? 'available' : 'unavailable');
-        broadcast({ kind: 'capabilities', source: 'studio' });
-      });
+    if ((options.localOwner === 'plugin' || options.localOwner === 'cli') && existsSync(core.store.path('site.json'))) {
+      void core.warmPreview().catch(() => {});
     }
   });
   app.addHook('preClose', async () => { if (!shutdownCleanup) releaseWorkspace(); });
@@ -180,6 +181,10 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
     reply.hijack();
     reply.raw.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
     reply.raw.write(': cairn\n\n');
+    reply.raw.write(`data: ${JSON.stringify({ kind: 'capabilities', source: 'studio', workspaceId: core.workspaceId,
+      at: Date.now(), version: core.store.version, ffmpegState })}\n\n`);
+    reply.raw.write(`data: ${JSON.stringify({ kind: 'preview', source: 'studio', workspaceId: core.workspaceId,
+      at: Date.now(), version: core.store.version, previewUrl: core.preview.url, previewInstanceId: core.preview.instanceId })}\n\n`);
     if (window) windows.add(window);
     eventClients.set(reply.raw, window);
     reply.raw.on('close', () => {
@@ -189,7 +194,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   });
   app.get<{ Querystring: { window?: string } }>('/api/overview', request => {
     if (typeof request.query.window === 'string') windows.add(request.query.window);
-    return core.overview();
+    return bootstrap();
   });
   app.get('/api/studio/windows', () => [...windows]);
   app.delete<{ Querystring: { id?: string } }>('/api/studio/window', request => {
@@ -276,6 +281,10 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
     return full === false ? summarizePublishPlan(plan) : plan;
   });
   app.post('/api/publish/confirm', request => core.preparePublish(request.body));
+  app.get('/api/publish/warm', () => {
+    warmPublication(core.publishPlan());
+    return { warming: true };
+  });
   app.get('/api/publish/status', () => core.publishProgress ?? null);
   app.get<{ Params: { id: string } }>('/api/publish/log/:id', request => core.publishLog(request.params.id));
   app.post('/api/publish', request => core.publish(request.body, error => app.log.error(error)));
@@ -299,6 +308,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   });
   app.post('/api/cloudflare/login', request => {
     const { mode } = z.object({ mode: z.enum(['browser', 'device']).default('browser') }).parse(request.body ?? {});
+    core.cloudflare.invalidateAuth();
     return authorization.start(mode);
   });
   app.get('/api/cloudflare/login', () => authorization.status);
@@ -306,6 +316,14 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.post('/api/preview', assistant, async request => {
     const result = await core.openPreview(request.body);
     return { ...result, studioUrl: `http://${request.headers.host}/` };
+  });
+  app.post('/api/open-sidebar', assistant, async (request, reply) => {
+    const { session, skipSelection } = z.object({ session: sessionSchema, skipSelection: z.boolean().default(false) }).parse(request.body);
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    reply.raw.once('close', cancel);
+    try { return { ...await core.openSidebar(session, skipSelection, controller.signal), studioUrl: `http://${request.headers.host}/` }; }
+    finally { reply.raw.removeListener('close', cancel); }
   });
   app.delete('/api/preview', assistant, request => {
     const session = z.object({ session: sessionSchema.optional() }).parse(request.body ?? {}).session;
@@ -345,7 +363,26 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
     return { directory, workspaceId: core.workspaceId };
   });
 
-  if (options.clientDirectory) await app.register(serveStatic, { root: options.clientDirectory });
+  function warmPublication(plan: ReturnType<CairnCore['publishPlan']> | undefined) {
+    const target = plan?.target ?? plan?.last;
+    if (target) void core.cloudflare.inspectWorker(target.accountId, target.worker).catch(() => {});
+  }
+
+  function bootstrap() {
+    const overview = core.overview();
+    warmPublication(overview.publication);
+    return overview;
+  }
+
+  if (options.clientDirectory) {
+    const index = readFileSync(join(options.clientDirectory, 'index.html'), 'utf8');
+    app.get('/', (_request, reply) => {
+      const data = JSON.stringify(bootstrap()).replaceAll('<', '\\u003c');
+      return reply.header('Cache-Control', 'no-store').type('text/html').send(index.replace('</body>', () =>
+        `<script type="application/json" id="cairn-overview">${data}</script></body>`));
+    });
+    await app.register(serveStatic, { root: options.clientDirectory, index: false });
+  }
   else app.get('/', (_request, reply) => reply.type('text/html').send('<!doctype html><html lang="zh-CN"><title>Cairn Studio</title>Cairn Studio</html>'));
   return app;
 }

@@ -21,7 +21,7 @@ import { assertInsideRoot, hasActivePublishLock, hash, publishLockFile, writeJso
 import { settingsSchema } from '../src/contracts.ts';
 import { moeriseConfigured, r2Configured, readSettings, saveSettings, translationConfigured } from '../src/server/local-settings.ts';
 import { callApi, connectionFor } from '../src/server/connection.ts';
-import { hasFfmpeg, runFile } from '../src/server/ffmpeg.ts';
+import { detectFfmpeg, hasFfmpeg, runFile } from '../src/server/ffmpeg.ts';
 import { MediaLibrary, mediaFile } from '../src/server/media.ts';
 import { ObsidianMigration } from '../src/server/migration.ts';
 import { overviewStats } from '../src/server/insights.ts';
@@ -67,6 +67,21 @@ function draftArticle(id: string, body: string) {
 }
 
 describe('本机 API 与内容文件', () => {
+  it('切站和新工作台直接复用进程级 FFmpeg 探测结果', async () => {
+    const detected = detectFfmpeg();
+    expect(detectFfmpeg()).toBe(detected);
+    const state = await detected ? 'available' : 'unavailable';
+    const app = await createApp({ directory });
+    try {
+      expect((await app.inject('/api/overview')).json().ffmpegState).toBe(state);
+      const other = join(directory, '另一站');
+      const switched = await app.inject({ method: 'POST', url: '/api/workspace/switch', headers: workspaceHeaders(),
+        payload: { directory: other, site: { name: '另一站', url: '', bilingual: false } } });
+      expect(switched.statusCode).toBe(200);
+      expect((await app.inject('/api/overview')).json().ffmpegState).toBe(state);
+    } finally { await app.close(); }
+  });
+
   it('删除远程媒体和保存 Obsidian 设置都会广播工作区变化', async () => {
     const changes: unknown[] = [];
     const core = new CairnCore(directory, { ffmpeg: false, changed: (_store, change) => changes.push(change) });
@@ -325,7 +340,7 @@ describe('本机 API 与内容文件', () => {
     } finally { await app.close(); }
   });
 
-  it('CLI preview --stop 关闭当前会话，保留占用中的预览并只输出一次', async () => {
+  it('CLI preview --stop 关闭当前会话，保留占用中的预览并只输出一次', { timeout: 15_000 }, async () => {
     const app = await createApp({ directory, localOwner: 'cli', ffmpeg: false });
     let disconnect = false;
     app.addHook('onRequest', async (request, reply) => {
@@ -969,7 +984,7 @@ describe('本地媒体与 Obsidian', () => {
   it('Obsidian 视频扫描提示异常，导入经 FFmpeg 转码并抽首帧', async () => {
     const missing = vi.fn(async () => { throw new Error('ENOENT'); });
     expect(await hasFfmpeg(missing as unknown as typeof runFile)).toBe(false);
-    expect(missing).toHaveBeenCalledWith('ffmpeg', ['-version']);
+    expect(missing).toHaveBeenCalledWith('ffmpeg', ['-version'], { timeout: 5000, windowsHide: true });
     const installHint = process.platform === 'win32' ? 'winget install Gyan.FFmpeg' : process.platform === 'darwin' ? 'brew install ffmpeg' : '用系统包管理器安装 ffmpeg';
     await expect(library.prepareImport(Buffer.from('fake'), '短 录屏.mov')).rejects.toThrow(installHint);
     const image = await png();

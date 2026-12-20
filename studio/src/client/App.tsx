@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { BookOpen, Camera, FileText, Folder, Gamepad2, House, LayoutDashboard, Menu, MessageSquare, Moon, Settings2, Square, Sun, Sprout, X } from 'lucide-react';
 import type { EditTarget } from '@cairn/shared/operations';
 import { SECTIONS } from '@cairn/shared/sections';
@@ -7,7 +7,7 @@ import type { DshToStudioMessage, StudioToDshMessage } from '@cairn/shared/frame
 import { targetSchema } from '@cairn/shared/operations';
 import type { Overview } from '../contracts.ts';
 import { api, bindWorkspace, mediaUrl, subscribeWorkspace, windowId } from './api.ts';
-import { hasEntityRevision, invalidateData, runNavigationGuards, seedOverviewData, Studio } from './context.ts';
+import { clearWorkspaceData, hasEntityRevision, invalidateData, preloadData, runNavigationGuards, seedOverviewData, Studio } from './context.ts';
 import type { SwitchHint } from './context.ts';
 import { Button, Modal } from './components/ui.tsx';
 import { OverviewView } from './views/OverviewView.tsx';
@@ -81,7 +81,15 @@ export function App() {
   const [routePath] = route.split('?');
   const [section, entryKey] = routePath.split('/');
   const view = items.find(item => item.id === section)?.id ?? 'overview';
-  const [overview, setOverview] = useState<Overview>();
+  const [overview, setOverview] = useState<Overview | undefined>(() => {
+    const raw = document.getElementById('cairn-overview')?.textContent;
+    if (!raw) return;
+    const data = JSON.parse(raw) as Overview;
+    bindWorkspace(data.workspaceId);
+    seedOverviewData(data.workspaceId, data);
+    return data;
+  });
+  const bootstrapped = useRef(!!overview);
   const [revision, setRevision] = useState(0);
   const [drawer, setDrawer] = useState(false);
   const [theme, setTheme] = useState(initialTheme);
@@ -126,19 +134,27 @@ export function App() {
   }, [overview?.workspaceId]);
 
   async function reloadWorkspace(id: string) {
+    if (overview && overview.workspaceId !== id) clearWorkspaceData(overview.workspaceId);
     bindWorkspace(id, true);
     setSavedBilingual(undefined);
     const next = await api<Overview>(`/overview?window=${encodeURIComponent(windowId)}`);
     history.replaceState(null, '', '#overview');
     setRoute('overview');
+    seedOverviewData(id, next);
     setOverview(next);
     window.scrollTo(0, 0);
-    invalidateData(id, 'workspace', notify);
   }
 
+  const updateRoute = useRef<() => void>(() => {});
   useEffect(() => {
     if (!overview?.workspaceId) return;
     return subscribeWorkspace(event => {
+      if (event.kind === 'preview' || event.kind === 'capabilities') {
+        setOverview(current => current && (event.kind === 'preview' ? {
+          ...current, previewUrl: event.previewUrl, previewInstanceId: event.previewInstanceId,
+        } : { ...current, ffmpegState: event.ffmpegState }));
+        return;
+      }
       const local = event.originWindow === windowId;
       if (!local && hasEntityRevision(event)) return;
       invalidateData(event.workspaceId, event.kind, notify, local);
@@ -146,8 +162,17 @@ export function App() {
     });
   }, [overview?.workspaceId]);
 
+  useEffect(() => {
+    if (!overview || overview.siteMissing) return;
+    const id = overview.workspaceId;
+    const task = requestIdleCallback(() => {
+      for (const kind of ['articles', 'notes', 'games', 'gallery']) preloadData(id, `/entities/${kind}`, notify);
+    });
+    return () => cancelIdleCallback(task);
+  }, [overview?.workspaceId, overview?.siteMissing]);
 
   useEffect(() => {
+    if (revision === 0 && bootstrapped.current) return;
     let active = true;
     api<Overview>(`/overview?window=${encodeURIComponent(windowId)}`).then(data => {
       if (active && bindWorkspace(data.workspaceId)) {
@@ -158,7 +183,7 @@ export function App() {
       .catch(error => { if (active) notify(error.message, true); });
     return () => { active = false; };
   }, [revision, windowId]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     let moving = false;
     let requested: { route: string; hint: SwitchHint } | undefined;
     const sendLocation = () => {
@@ -167,7 +192,7 @@ export function App() {
     const update = async () => {
       if (moving || (location.hash.slice(1) === route && !requested)) return;
       moving = true;
-      if (!await runNavigationGuards(guards.current, true)) {
+      if (guards.current.size && !await runNavigationGuards(guards.current, true)) {
         moving = false;
         requested = undefined;
         history.replaceState(null, '', route ? `#${route}` : `${location.pathname}${location.search}`);
@@ -179,11 +204,13 @@ export function App() {
       const hint = requested?.route === next ? requested.hint : undefined;
       requested = undefined;
       moving = false;
-      startTransition(() => {
+      const applyRoute = () => {
         setSwitchHint(hint);
         setRoute(next);
         if (!next || next === 'overview') setRevision(value => value + 1);
-      });
+      };
+      if (next === 'projects' || next === 'about') applyRoute();
+      else startTransition(applyRoute);
       sendLocation();
     };
     const onMessage = (event: MessageEvent<DshToStudioMessage>) => {
@@ -204,6 +231,7 @@ export function App() {
         else location.hash = next;
       }
     };
+    updateRoute.current = () => void update();
     addEventListener('hashchange', update);
     addEventListener('message', onMessage);
     return () => {
@@ -252,12 +280,11 @@ export function App() {
         const { url } = await api<{ url: string }>('/preview', 'POST');
         if (tab) tab.location.href = url;
       }
-      refresh();
     } catch (error) { tab?.close(); notify((error as Error).message, true); }
     finally { setPreviewBusy(false); }
   }
 
-  const navigate = (target: string) => { location.hash = target; setDrawer(false); };
+  const navigate = (target: string) => { location.hash = target; updateRoute.current(); setDrawer(false); };
   const component = overview?.siteMissing ? items[0] : items.find(item => item.id === view)!;
   const ActiveView = component.component;
   const toast = notice && <div className="toast">
@@ -266,7 +293,7 @@ export function App() {
 
   function navigation() {
     return <>
-      <a className="brand" href="#overview" onClick={() => navigate('overview')}>
+      <a className="brand" href="#overview" onClick={event => { event.preventDefault(); navigate('overview'); }}>
         {overview?.avatarMediaId ? <img src={mediaUrl(overview.avatarMediaId)} alt="" /> : <Sprout size={23} aria-hidden="true" />}
         <strong>{overview?.siteName ?? 'Cairn'}</strong></a>
       <nav aria-label="工作台导航">
@@ -274,7 +301,7 @@ export function App() {
           const { id, name, icon: Icon } = item;
           const options = 'section' in item ? (sectionDraft ?? overview?.sections)?.[item.section] : undefined;
           return <li key={id}><a href={`#${id}`} className="nav-item" aria-current={view === id ? 'page' : undefined}
-            data-disabled={options?.enabled === false || undefined} onClick={() => navigate(id)}><Icon size={18} aria-hidden="true" />{options?.label?.zh?.trim() || name}</a></li>; })}</ul>)}
+            data-disabled={options?.enabled === false || undefined} onClick={event => { event.preventDefault(); navigate(id); }}><Icon size={18} aria-hidden="true" />{options?.label?.zh?.trim() || name}</a></li>; })}</ul>)}
       </nav>
       <div className="sidebar-footer">
         <div className="sidebar-controls">
@@ -300,7 +327,7 @@ export function App() {
     </Modal>}
     <main className="workspace" id="workspace">
       <Suspense fallback={<p className="meta">正在读取</p>}>{overview ? <>
-        <HomeView active={view === 'home'} />
+        <HomeView key={overview.workspaceId} active={view === 'home'} />
         {view !== 'home' && <ActiveView key={`${overview.workspaceId}:${section === 'articles' || section === 'gallery' ? section : routePath}`} />}
       </> : <p className="meta">正在读取</p>}</Suspense>
     </main>

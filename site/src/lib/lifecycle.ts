@@ -1,4 +1,6 @@
-import type { TransitionBeforePreparationEvent } from 'astro:transitions/client';
+import type { TransitionBeforePreparationEvent, TransitionBeforeSwapEvent } from 'astro:transitions/client';
+import { prepareReturnPosition, restoreReturnPosition } from './return-position.ts';
+import { defineNoteText } from './note-text.ts';
 
 type PreparedImage = { image: HTMLImageElement; source: string };
 
@@ -8,40 +10,60 @@ let retainedImages: PreparedImage[] = [];
 let installed = false;
 const setups = new Set<() => void | (() => void)>();
 const cleanups = new Set<() => void>();
-const pageViews: string[] = [];
-const pendingPageViews: string[] = [];
+type PageView = { url: string; title: string; referrer: string };
+const pendingPageViews: PageView[] = [];
+let previousUrl = document.referrer;
 
 function ready() {
   if (document.readyState !== 'loading') return Promise.resolve();
   return new Promise<void>(resolve => document.addEventListener('DOMContentLoaded', () => resolve(), { once: true }));
 }
 
-function withTimeout<T>(promise: Promise<T>, signal: AbortSignal, timeout = 800) {
-  return Promise.race([
-    promise,
-    new Promise<T>((_, reject) => {
-      const timer = setTimeout(() => reject(new Error('timed out')), timeout);
-      signal.addEventListener('abort', () => {
-        clearTimeout(timer);
-        reject(signal.reason);
-      }, { once: true });
-    }),
-  ]);
+async function withTimeout<T>(promise: Promise<T>, signal: AbortSignal, timeout = 800) {
+  signal.throwIfAborted();
+  let timer: ReturnType<typeof setTimeout>;
+  let abort: () => void;
+  return Promise.race([promise, new Promise<T>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('timed out')), timeout);
+    abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+  })]).finally(() => { clearTimeout(timer); signal.removeEventListener('abort', abort); });
 }
 
-async function decodeImages(documentToPrepare: Document, signal: AbortSignal) {
-  const sources = [...documentToPrepare.querySelectorAll<HTMLImageElement>('img')]
-    .filter(image => !image.closest('[hidden]'))
-    .slice(0, 12)
-    .map(image => image.currentSrc || image.src)
-    .filter(Boolean);
-  retainedImages = [];
-  await Promise.all(sources.map(async source => {
+export async function preparePage(next: Document, base: URL, signal: AbortSignal) {
+  const portrait = next.querySelector<HTMLElement>('.hero-portrait-wrap');
+  const hero = document.documentElement.dataset.theme === 'dark' ? portrait?.dataset.heroDark : portrait?.dataset.heroLight;
+  if (hero) {
+    try {
+      const source = JSON.parse(hero) as { src?: string; position?: string } | null;
+      const image = portrait?.querySelector<HTMLImageElement>('img');
+      if (image && source?.src) image.src = source.src;
+      if (image && source?.position) image.style.objectPosition = source.position;
+    } catch {}
+  }
+  const sources = new Set([...next.querySelectorAll('img[src]:not([loading="lazy"]), video[poster]')]
+    .filter(media => !media.closest('[hidden]'))
+    .map(media => media.getAttribute(media.localName === 'video' ? 'poster' : 'src')!).filter(Boolean));
+  const images: PreparedImage[] = [];
+  const text = [...next.querySelectorAll('header, main h1, main h2, main p, main a, main button')].slice(0, 100)
+    .map(node => node.textContent?.trim()).join(' ');
+  const fonts = ['400 1em "Noto Serif SC Variable"', '520 1em "Noto Serif SC Variable"', '600 1em "Noto Serif SC Variable"',
+    '400 1em "Newsreader Variable"', 'italic 400 1em "Newsreader Variable"', '400 1em Inter', '500 1em Inter'];
+  await Promise.all([...Array.from(sources, async path => {
+    const source = new URL(path, base).href;
     const image = new Image();
     image.src = source;
-    retainedImages.push({ image, source });
+    images.push({ image, source });
     try { await withTimeout(image.decode(), signal); } catch {}
-  }));
+  }), ...fonts.map(font => withTimeout(document.fonts.load(font, text), signal).catch(() => undefined))]);
+  return images;
+}
+
+export function prepareInteractions(next: Document, base: URL, signal: AbortSignal) {
+  const modules = new Set([...next.querySelectorAll<HTMLScriptElement>('script[type="module"][src]')]
+    .map(script => new URL(script.getAttribute('src')!, base)).filter(url => url.origin === location.origin && url.pathname.startsWith('/_astro/'))
+    .map(url => url.href));
+  return Promise.all([...modules].map(url => withTimeout(import(/* @vite-ignore */ url), signal).catch(() => undefined)));
 }
 
 async function prepare(event: TransitionBeforePreparationEvent) {
@@ -51,75 +73,65 @@ async function prepare(event: TransitionBeforePreparationEvent) {
     await originalLoader();
     if (generation !== navigationGeneration) return;
     const next = event.newDocument;
+    prepareReturnPosition(next, event.to.pathname);
     next.documentElement.dataset.theme = document.documentElement.dataset.theme ?? 'light';
     next.documentElement.removeAttribute('data-header-hidden');
-    const theme = next.documentElement.dataset.theme;
-    const portrait = next.querySelector<HTMLElement>('.hero-portrait-wrap');
-    if (portrait) {
-      const raw = theme === 'dark' ? portrait.dataset.heroDark : portrait.dataset.heroLight;
-      if (raw) {
-        try {
-          const source = JSON.parse(raw) as { src?: string; position?: string };
-          const image = portrait.querySelector<HTMLImageElement>('img');
-          if (image && source.src) image.src = source.src;
-          if (image && source.position) image.style.objectPosition = source.position;
-        } catch {}
-      }
-    }
-    (event as TransitionBeforePreparationEvent & { viewTransition?: { skipTransition(): void } }).viewTransition?.skipTransition();
-    await Promise.all([
-      decodeImages(next, event.signal),
-      withTimeout(document.fonts.load('400 1em "Noto Serif SC Variable"'), event.signal).catch(() => undefined),
-      withTimeout(document.fonts.load('400 1em Newsreader'), event.signal).catch(() => undefined),
-    ]);
+    const [images] = await Promise.all([preparePage(next, event.to, event.signal), prepareInteractions(next, event.to, event.signal)]);
+    if (generation === navigationGeneration && !event.signal.aborted) retainedImages = images;
   };
 }
 
-function submitView() {
-  const path = location.pathname;
-  if (pageViews.at(-1) === path) return;
-  pageViews.push(path);
-  const umami = (window as Window & { umami?: { track: (event: string) => void } }).umami;
-  if (umami) {
-    while (pendingPageViews.shift()) umami.track('pageview');
-    umami.track('pageview');
-  } else pendingPageViews.push(path);
+function flushViews() {
+  const umami = (window as Window & { umami?: { track: (payload: (defaults: object) => object) => void } }).umami;
+  if (!umami) return;
+  for (const view of pendingPageViews.splice(0)) umami.track(payload => ({ ...payload, ...view }));
+}
+
+export function leavePage() {
+  for (const cleanup of cleanups) cleanup();
+  cleanups.clear();
+  currentBody = undefined;
+}
+
+export function enterPage() {
+  if (currentBody === document.body) return;
+  currentBody = document.body;
+  restoreReturnPosition();
+  for (const setup of setups) {
+    const cleanup = setup();
+    if (cleanup) cleanups.add(cleanup);
+  }
+  document.dispatchEvent(new CustomEvent('cairn:after-swap'));
+  if (document.documentElement.dataset.clientRouter === '1' && document.documentElement.hasAttribute('data-umami')) {
+    pendingPageViews.push({ url: location.href, title: document.title, referrer: previousUrl });
+    previousUrl = location.href;
+    flushViews();
+  }
 }
 
 export function installLifecycle() {
   if (installed) return;
   installed = true;
-  document.addEventListener('cairn:umami-ready', () => {
-    const umami = (window as Window & { umami?: { track: (event: string) => void } }).umami;
-    if (!umami) return;
-    while (pendingPageViews.shift()) umami.track('pageview');
-  });
+  defineNoteText();
+  document.addEventListener('load', event => {
+    if (event.target instanceof HTMLScriptElement && event.target.hasAttribute('data-website-id')) flushViews();
+  }, { capture: true });
   if (document.documentElement.dataset.clientRouter === '1') {
     document.addEventListener('astro:before-preparation', event => {
-      for (const cleanup of cleanups) cleanup();
-      cleanups.clear();
       void prepare(event as unknown as TransitionBeforePreparationEvent);
     });
+    document.addEventListener('astro:before-swap', event => {
+      const { viewTransition } = event as TransitionBeforeSwapEvent;
+      void viewTransition?.ready.catch(() => {});
+      viewTransition?.skipTransition();
+      leavePage();
+    });
     document.addEventListener('astro:after-swap', () => {
-      currentBody = document.body;
-      retainedImages = [];
-      for (const setup of setups) {
-        const cleanup = setup();
-        if (cleanup) cleanups.add(cleanup);
-      }
-      document.dispatchEvent(new CustomEvent('cairn:after-swap'));
-      submitView();
+      enterPage();
+      retainedImages.length = 0;
     });
   }
-  void ready().then(() => {
-    currentBody = document.body;
-    for (const setup of setups) {
-      const cleanup = setup();
-      if (cleanup) cleanups.add(cleanup);
-    }
-    document.dispatchEvent(new CustomEvent('cairn:after-swap'));
-    submitView();
-  });
+  void ready().then(enterPage);
 }
 
 export function registerLifecycle(setup: () => void | (() => void)) {

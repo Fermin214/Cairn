@@ -1,16 +1,18 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { clearReturnRequest, rememberGameReturnPosition, rememberReturnPosition, requestReturnPosition, restoreReturnPosition } from '../src/lib/return-position.ts';
+import { clearReturnRequest, prepareReturnPosition, rememberGameReturnPosition, rememberReturnPosition, requestReturnPosition, restoreReturnPosition } from '../src/lib/return-position.ts';
 
 const event = new Event('click') as MouseEvent;
 const writing = { href: 'https://cairn.example/writing/' } as HTMLAnchorElement;
 const scroll = vi.fn();
-const origin = { pathname: '/writing/' };
-const page = { referrer: writing.href, fonts: { ready: Promise.resolve() } };
+const origin = { origin: 'https://cairn.example', pathname: '/writing/' };
+const choice = { dataset: { filter: 'essay' }, classList: { toggle: vi.fn() }, setAttribute: vi.fn() };
+const filters = { querySelectorAll: (selector: string) => selector === '.filter-pill' ? [choice] : [], querySelector: () => null };
+const page = { querySelector: () => filters };
 
 beforeEach(() => {
   const values = new Map<string, string>();
   origin.pathname = '/writing/';
-  page.referrer = writing.href;
+  choice.setAttribute.mockClear();
   scroll.mockClear();
   vi.stubGlobal('sessionStorage', { getItem: values.get.bind(values), setItem: values.set.bind(values), removeItem: values.delete.bind(values) });
   vi.stubGlobal('location', origin);
@@ -21,39 +23,37 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-it('文章返回先恢复分类和滚动位置，并且只恢复一次', async () => {
-  const category = vi.fn(() => expect(scroll).not.toHaveBeenCalled());
+it('文章返回先准备目标分类，再同步恢复滚动位置，并且只恢复一次', () => {
   rememberReturnPosition(event, 'essay');
   requestReturnPosition(event, writing);
-  await restoreReturnPosition(category);
-  expect(category).toHaveBeenCalledExactlyOnceWith('essay');
+  expect(prepareReturnPosition(page as unknown as Document, '/writing/')).toMatchObject({ y: 413, category: 'essay' });
+  expect(choice.setAttribute).toHaveBeenCalledExactlyOnceWith('aria-pressed', 'true');
+  expect(scroll).not.toHaveBeenCalled();
+  restoreReturnPosition();
   expect(scroll).toHaveBeenCalledExactlyOnceWith({ top: 413, behavior: 'instant' });
-  await restoreReturnPosition(category);
-  expect(category).toHaveBeenCalledTimes(1);
+  restoreReturnPosition();
   expect(scroll).toHaveBeenCalledTimes(1);
 });
 
-it('关联文章能返回游戏墙原位置，直接打开文章和顶栏跳转保持在顶部', async () => {
+it('关联文章能返回游戏墙原位置，外站链接和顶栏跳转不恢复位置', () => {
   origin.pathname = '/games/';
   const games = { href: 'https://cairn.example/games/' } as HTMLAnchorElement;
   rememberReturnPosition(event);
-  page.referrer = 'https://elsewhere.example/games/';
-  requestReturnPosition(event, games);
-  await restoreReturnPosition();
+  requestReturnPosition(event, { href: 'https://elsewhere.example/games/' } as HTMLAnchorElement);
+  restoreReturnPosition();
   expect(scroll).not.toHaveBeenCalled();
 
-  page.referrer = games.href;
   requestReturnPosition(event, games);
   clearReturnRequest();
-  await restoreReturnPosition();
+  restoreReturnPosition();
   expect(scroll).not.toHaveBeenCalled();
 
   requestReturnPosition(event, games);
-  await restoreReturnPosition();
+  restoreReturnPosition();
   expect(scroll).toHaveBeenCalledExactlyOnceWith({ top: 413, behavior: 'instant' });
 });
 
-it('画布追加查询参数后，从关联文章仍能返回游戏墙原位置', async () => {
+it('画布追加查询参数后，从关联文章仍能返回游戏墙原位置', () => {
   const studio = 'cairn-studio=http%3A%2F%2F127.0.0.1%3A4321';
   const games = { href: `https://cairn.example/games/?${studio}` } as HTMLAnchorElement;
   class ClickTarget {
@@ -63,22 +63,20 @@ it('画布追加查询参数后，从关联文章仍能返回游戏墙原位置'
   }
   vi.stubGlobal('Element', ClickTarget);
   origin.pathname = '/games/';
-  page.referrer = games.href;
   const click = new Event('click');
   Object.defineProperty(click, 'target', { value: new ClickTarget() });
 
   rememberGameReturnPosition(click as MouseEvent);
   requestReturnPosition(event, games);
-  await restoreReturnPosition();
+  restoreReturnPosition();
 
   expect(scroll).toHaveBeenCalledExactlyOnceWith({ top: 413, behavior: 'instant' });
 });
 
-it('切换语言后返回当前语言频道顶部', async () => {
+it('切换语言后返回当前语言频道顶部', () => {
   rememberReturnPosition(event, 'essay');
-  page.referrer = 'https://cairn.example/writing/article/';
   requestReturnPosition(event, { href: 'https://cairn.example/en/writing/' } as HTMLAnchorElement);
   origin.pathname = '/en/writing/';
-  await restoreReturnPosition();
+  restoreReturnPosition();
   expect(scroll).not.toHaveBeenCalled();
 });

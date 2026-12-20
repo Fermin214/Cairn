@@ -69,7 +69,15 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
   };
 
   let resolved: ReturnType<typeof resolveSetup> | undefined;
-  const currentSetup = () => resolved ??= resolveSetup();
+  const setupIdentity = ({ programDirectory, contentDirectory, node }: ReturnType<typeof resolveSetup>) =>
+    JSON.stringify([programDirectory, contentDirectory, node]);
+  const currentSetup = () => {
+    if (!resolved) {
+      resolved = resolveSetup();
+      setupKey = setupIdentity(resolved);
+    }
+    return resolved;
+  };
 
   function program(setup = currentSetup()) {
     const { programDirectory, node } = setup;
@@ -109,26 +117,30 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
     const path = join(contentDirectory, '.cairn', 'studio-session.json');
     if (!existsSync(path)) return;
     const connection = JSON.parse(readFileSync(path, 'utf8'));
-    if (Number.isInteger(connection.port) && connection.port > 0 && connection.port <= 65535 && /^[a-f\d]{64}$/.test(connection.token)) return connection;
+    if (Number.isInteger(connection.port) && connection.port > 0 && connection.port <= 65535 && Number.isInteger(connection.pid) &&
+      /^[a-f\d]{64}$/.test(connection.token)) return connection;
+    throw new SyntaxError('Cairn 本机连接文件格式无效。');
   }
 
   async function readConnectionEventually(contentDirectory: string) {
-    for (let attempt = 0; attempt < 8; attempt++) {
+    const deadline = Date.now() + 160;
+    for (;;) {
       try { return readConnection(contentDirectory); }
       catch (error) {
         if (!(error instanceof Error)) throw error;
         const code = (error as NodeJS.ErrnoException).code;
-        if (code && !['ENOENT', 'EACCES'].includes(code) && !(error instanceof SyntaxError)) throw error;
+        if (code === 'ENOENT') return;
+        if (!(error instanceof SyntaxError) && code !== 'EACCES' || Date.now() >= deadline) throw error;
         await delay(20);
       }
     }
-    return undefined;
   }
 
-  const call = async (connection: Connection, { method, path, body }: ApiRequest) => {
+  const call = async (connection: Connection, { method, path, body }: ApiRequest, cancelled?: AbortSignal) => {
     const cleanup = path === '/end-session' || path === '/shutdown';
     const longWrite = ['/media/import', '/media/import-batch', '/obsidian/apply'].includes(path);
-    const signal = AbortSignal.timeout(cleanup ? 1500 : longWrite ? 600_000 : path === '/preview' && method === 'POST' ? 120_000 : 4000);
+    const timeout = AbortSignal.timeout(cleanup ? 1500 : longWrite ? 600_000 : ['/preview', '/open-sidebar'].includes(path) && method === 'POST' ? 120_000 : 4000);
+    const signal = cancelled ? AbortSignal.any([timeout, cancelled]) : timeout;
     try {
       const reply = await fetch(`http://127.0.0.1:${connection.port}/api${path}`, {
         method,
@@ -153,7 +165,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
 
   async function checkSite(connection: Connection, target: ReturnType<typeof location>) {
     const status = await call(connection, { method: 'GET', path: '/connection' });
-    if (status.id !== target.expectedSite || status.name !== target.name) {
+    if (status.id !== target.expectedSite) {
       throw new ConnectionRejected('工作台连接指向其他站点，请检查插件配置的站点目录。');
     }
     return connection;
@@ -161,9 +173,13 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
 
   const studio = new LocalStudio({
     call,
+    async isCurrent(connection) {
+      const existing = await readConnectionEventually(location().contentDirectory);
+      return existing?.token === connection.token && existing.pid === connection.pid && existing.port === connection.port;
+    },
     async find() {
       const target = location();
-      const connection = readConnection(target.contentDirectory);
+      const connection = await readConnectionEventually(target.contentDirectory);
       if (connection) {
         try { return await checkSite(connection, target); }
         catch (error) { if (!disconnected(error)) throw error; }
@@ -182,16 +198,18 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
       let failure: Error | undefined;
       child.on('error', error => { failure = error; });
       child.unref();
-      for (let i = 0; i < 600 && !disposed && !failure && child.exitCode === null; i++) {
-        const connection = await readConnectionEventually(contentDirectory);
-        if (connection && connection.pid === child.pid) {
-          try { await checkSite(connection, target); return connection; }
-          catch (error) { child.kill(); throw error; }
+      const deadline = Date.now() + 12_000;
+      try {
+        while (Date.now() < deadline && !disposed && !failure && child.exitCode === null) {
+          const connection = await readConnectionEventually(contentDirectory);
+          if (connection && connection.pid === child.pid) return await checkSite(connection, target);
+          await delay(20);
         }
-        await delay(20);
+        throw failure ?? new Error('Cairn 未能启动，请先运行仓库的 doctor。');
+      } catch (error) {
+        if (child.pid && child.exitCode === null) child.kill();
+        throw error;
       }
-      if (child.pid && child.exitCode === null) child.kill();
-      throw failure ?? new Error('Cairn 未能启动，请先运行仓库的 doctor。');
     },
   });
 
@@ -199,6 +217,14 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
     setupError = undefined;
     generation++;
     return studio.reset();
+  }
+  function updateSetup(setup: ReturnType<typeof resolveSetup>) {
+    const nextKey = setupIdentity(setup);
+    const changed = !!setupKey && setupKey !== nextKey;
+    setupKey = nextKey;
+    resolved = setup;
+    if (changed) return reconnect();
+    setupError = undefined;
   }
   function checkSetup(setup: ReturnType<typeof resolveSetup>) {
     try { location(setup); }
@@ -209,8 +235,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
     const setup = resolveSetup(undefined, next);
     checkSetup(setup);
     config = next;
-    resolved = setup;
-    await reconnect();
+    await updateSetup(setup);
   });
 
   function callStudio(session: string, request: ApiRequest) {
@@ -341,13 +366,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
           if (action === 'status' || action === 'discover' || action === 'sidebar-status') {
             const setup = action === 'discover' ? resolveSetup() : currentSetup();
             if (action === 'discover') {
-              const nextKey = `${setup.programDirectory}\0${setup.contentDirectory}\0${setup.node}`;
-              if (setupKey && setupKey !== nextKey) {
-                generation++;
-                await studio.reset();
-              }
-              setupKey = nextKey;
-              resolved = setup;
+              await updateSetup(setup);
             }
             const revision = generation;
             const { discovery, ...effective } = setup;
@@ -383,9 +402,8 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
           }
 
           if (action === 'open-sidebar') {
-            const connection = await studio.call(session, { method: 'GET', path: `/selection?session=${session}` });
-            const status = await callStudio(session, { method: 'GET', path: '/status' });
-            return Response.json({ ...status as object, selection: (connection as { selection?: unknown }).selection, generation });
+            const result = await callStudio(session, { method: 'POST', path: '/open-sidebar', body: { session, skipSelection: payload.skipSelection === true } });
+            return Response.json({ ...(result as object), generation, running: true, ready: true });
           }
 
           if (action === 'selection') {
@@ -403,7 +421,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
           }
 
           if (action === 'save-setup') {
-            const setup = currentSetup();
+            currentSetup();
             const saved = readPluginOverride();
             for (const field of fields) {
               const value = payload[field];
@@ -412,9 +430,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
             const next = resolveSetup(saved);
             checkSetup(next);
             writePluginOverride(saved);
-            resolved = next;
-            if (fields.some(field => setup[field] !== next[field])) await reconnect();
-            else setupError = undefined;
+            await updateSetup(next);
             return Response.json({ saved: true });
           }
 

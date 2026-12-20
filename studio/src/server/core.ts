@@ -71,6 +71,7 @@ export class CairnCore {
     this.options = options;
     this.fetcher = options.fetcher ?? fetch;
     this.ffmpegState = options.ffmpegState ?? (options.ffmpeg ? 'available' : 'unavailable');
+    this.library.ffmpegState = this.ffmpegState;
     this.cloudflare = options.cloudflare ?? new CloudflareClient(this.fetcher);
     this.cloudflare.enableCache();
   }
@@ -92,13 +93,14 @@ export class CairnCore {
   overview(): Overview {
     const { store, workspaceId, usingExampleContent } = this;
     return { ...overview(store, workspaceId, usingExampleContent, this.options.ffmpeg), ffmpegState: this.ffmpegState,
-      previewUrl: this.preview.url, activePublish: this.publishProgress };
+      previewUrl: this.preview.url, previewInstanceId: this.preview.instanceId, activePublish: this.publishProgress };
   }
 
   setFfmpegState(state: FfmpegState) {
     this.ffmpegState = state;
     this.options.ffmpeg = state === 'available';
     this.library.ffmpeg = state === 'available';
+    this.library.ffmpegState = state;
   }
 
   pulse() {
@@ -687,16 +689,20 @@ export class CairnCore {
         if (error instanceof StudioError && (error.code === 'publish_subdomain' || error.code === 'publish_backfill')) void this.notifyChange().catch(onError);
         throw error;
       })
-      .finally(() => { this.publishing = undefined; });
+      .finally(() => { this.publishing = undefined; this.cloudflare.invalidateAuth(); });
     return this.publishing;
   }
 
-  async openPreview(body?: unknown) {
+  async openPreview(body?: unknown, signal?: AbortSignal) {
     const input = z.strictObject({ session: sessionSchema.optional(), route: z.string().max(400).optional(), refresh: z.boolean().optional(),
       allowDraftRoute: z.string().max(400).optional(),
       scrollY: z.number().optional(), entry: z.object({ kind: z.enum(['articles', 'gallery']), id: z.string() }).optional() }).parse(body ?? {});
     if (input.refresh) this.store.invalidateDerived();
+    const previous = this.preview.instanceId;
     const base = await this.preview.start(this.store);
+    if (previous !== this.preview.instanceId) this.previewChanged();
+    signal?.throwIfAborted();
+    const previewInstanceId = this.preview.instanceId;
     const url = new URL(input.route ? `./${input.route.replace(/^\/+/, '')}` : '', base);
     if (input.entry) {
       const entry = this.store.getValid(input.entry.kind, input.entry.id);
@@ -704,25 +710,44 @@ export class CairnCore {
     }
     if (input.allowDraftRoute === url.pathname) url.searchParams.set('cairn-draft', url.pathname);
     if (input.refresh) this.preview.notifyContentChanged();
-    if (!input.session) return { url: url.href };
+    if (!input.session) return { url: url.href, previewInstanceId };
     const { session } = input;
     this.sessions.add(session);
     const params = new URLSearchParams({ 'cairn-session': session });
     if (input.scrollY) params.set('cairn-scroll', String(Math.round(input.scrollY)));
     url.hash = params.toString();
-    return { url: url.href, studioKey: studioKeyForRoute(this.store, url.pathname), siteId: this.workspaceId,
+    return { url: url.href, previewInstanceId, studioKey: studioKeyForRoute(this.store, url.pathname), siteId: this.workspaceId,
       session, viewState: this.preview.viewState(session) ?? null };
+  }
+
+  async warmPreview() {
+    const previous = this.preview.instanceId;
+    await this.preview.warm(this.store);
+    if (previous !== this.preview.instanceId) this.previewChanged();
+  }
+
+  private previewChanged() {
+    this.options.changed?.(this.store, { kind: 'preview', source: 'studio', previewUrl: this.preview.url, previewInstanceId: this.preview.instanceId });
   }
 
   async stopPreview(session?: string) {
     if (session && [...this.sessions].some(id => id !== session)) throw new StudioError(409, '其他会话仍在使用预览');
     await this.preview.stop();
+    this.previewChanged();
     return { stopped: true };
   }
 
   selection(session: string) {
     const viewState = this.preview.viewState(session) ?? null;
     return { ...this.preview.selection(session), viewState, studioKey: studioKeyForRoute(this.store, viewState?.route) };
+  }
+
+  async openSidebar(session: string, skipSelection: boolean, signal: AbortSignal) {
+    const { selection, consumed, viewState } = this.selection(session);
+    const route = viewState?.route ?? selection?.route;
+    const result = await this.openPreview({ session,
+      route: viewState?.locale === 'en' ? `en/${route?.replace(/^\/+/, '') ?? ''}` : route, scrollY: viewState?.scrollY }, signal);
+    return { ...result, selection: skipSelection ? undefined : selection, consumed, viewState };
   }
 
   endSession(session: string) {

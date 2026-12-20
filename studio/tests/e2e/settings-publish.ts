@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { bundleMediaPath, writeBundleFile } from '@cairn/shared';
 import { loadContent } from '@cairn/shared/node';
+import { CloudflareClient } from '../../src/server/cloudflare.ts';
 import { button, canvas, checkLayout, deployment, field, mockFetch, navigation, observe, publishDialog, put, view, withSuite } from './harness.ts';
 
 export function settingsPublish(browser: Browser) {
@@ -504,5 +505,61 @@ export function settingsPublish(browser: Browser) {
       }
       await prefPage.context().close();
     }
+  });
+}
+
+export function publishRetry(browser: Browser) {
+  let requests = 0;
+  let failFirst!: () => void;
+  const first = new Promise<void>(resolve => { failFirst = resolve; });
+  const cloudflare = new CloudflareClient(async input => {
+    assert(String(input).endsWith('/deployments'));
+    if (++requests === 1) {
+      await first;
+      return Response.json({ success: false }, { status: 503 });
+    }
+    return Response.json({ success: true, result: { deployments: [{ id: 'fixture', versions: [{ version_id: deployment, percentage: 100 }] }] } });
+  }, async () => 'fixture-token');
+  return withSuite(browser, 'publish-retry', { publication: true, cloudflare }, async ({ open }) => {
+    const page = await open({ viewport: { width: 1440, height: 900 } });
+    await view(page, 'overview');
+    const confirm = observe(page.waitForRequest(request => request.url().endsWith('/api/publish/confirm')));
+    await button(page, '发布').click();
+    await confirm;
+    await page.getByRole('status').getByText('正在检查线上状态…', { exact: true }).waitFor();
+    failFirst();
+    const dialog = page.getByRole('dialog');
+    const retried = observe(page.waitForRequest(request => request.url().endsWith('/api/publish/confirm') && request.postDataJSON().force === true));
+    await button(dialog, '重试检查').click();
+    await retried;
+    await button(dialog, '确认发布').waitFor();
+    const settled = requests;
+    assert.equal(settled, 2);
+    await button(dialog, '关闭').click();
+    await page.evaluate(() => {
+      new MutationObserver(() => {
+        if (document.querySelector('[role="dialog"]')?.textContent?.includes('正在检查线上状态…')) document.body.dataset.testPublishSpinner = 'shown';
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    await button(page, '发布').click();
+    await button(dialog, '确认发布').waitFor();
+    assert.equal(requests, settled);
+    assert.equal(await page.locator('body').getAttribute('data-test-publish-spinner'), null);
+    await button(dialog, '关闭').click();
+    await view(page, 'articles');
+    await page.locator('.content-row').filter({ hasText: '在安静的网页里慢慢阅读' }).click();
+    const title = field(page, '文章标题');
+    const updated = '刚保存的发布清单标题';
+    const saved = observe(page.waitForResponse(response => new URL(response.url()).pathname === '/api/entities/articles/quiet-web-reading' && response.request().method() === 'PUT'));
+    const plan = observe(page.waitForResponse(response => response.url().endsWith('/api/publish/confirm')));
+    await title.fill(updated);
+    await page.locator('nav a[href="#overview"]').click();
+    await button(page, '发布').click();
+    assert((await saved).ok());
+    const response = await plan;
+    assert(response.ok());
+    assert((await response.json()).changes.some((change: { label: string }) => change.label === updated), '首次发布清单必须包含刚保存的标题');
+    await button(dialog, '确认发布').waitFor();
+    assert.equal(requests, settled);
   });
 }

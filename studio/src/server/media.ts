@@ -10,6 +10,7 @@ import sharp from 'sharp';
 import type { LocalSettings, RemoteMedia } from '../contracts.ts';
 import { hash, readJson, StudioError, withEditLock, withPublishLock, writeJson } from './fs-utils.ts';
 import { runFile } from './ffmpeg.ts';
+import type { FfmpegState } from './ffmpeg.ts';
 import { r2Configured, readSettings } from './local-settings.ts';
 import { publishedMediaUsage } from './receipt.ts';
 import type { ContentStore } from './store.ts';
@@ -60,10 +61,12 @@ export class MediaLibrary {
   readonly store: ContentStore;
   ffmpeg: boolean;
   ffmpegReady?: Promise<boolean>;
+  ffmpegState: FfmpegState;
   private readonly run: typeof runFile;
   private readonly makeR2: typeof r2Client;
 
   constructor(store: ContentStore, ffmpeg: boolean, run = runFile, makeR2 = r2Client) {
+    this.ffmpegState = ffmpeg ? 'available' : 'unavailable';
     this.store = store;
     this.ffmpeg = ffmpeg;
     this.run = run;
