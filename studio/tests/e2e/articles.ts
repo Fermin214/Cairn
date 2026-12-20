@@ -295,19 +295,14 @@ export function articles(browser: Browser) {
     assert.doesNotMatch(await readFile(join(draftPath, 'index.en.md'), 'utf8'), /中文/);
     await button(page, '中文').click();
     const saveState = page.locator('.save-state');
-    const waitForSavedPulse = () => page.waitForFunction(() =>
-      [...document.querySelectorAll('.save-state')].some(node =>
-        node.getAttribute('data-status') === 'saved' &&
-        node.hasAttribute('data-visible') &&
-        node.textContent === '已保存'));
+    const savedPulse = saveState.filter({ hasText: /^已保存$/ });
     const autosavedTitle = put(page);
     await title.fill('自动保存的标题');
-    await saveState.locator('[data-status="pending"]').waitFor();
+    await page.locator('.save-state[data-status="pending"]').waitFor({ state: 'attached' });
     await autosavedTitle;
     assert.equal(parseMarkdownFile(await readFile(join(directory, 'articles', draft, 'index.md'), 'utf8')).fields.title, '自动保存的标题');
-    const savedPulse = waitForSavedPulse();
     await title.press('Control+s');
-    await savedPulse;
+    await savedPulse.waitFor({ state: 'visible' });
 
     const draftRequest = (url: URL) => url.pathname === `/api/entities/articles/${draft}`;
     let finishSlowSave!: () => void;
@@ -315,7 +310,7 @@ export function articles(browser: Browser) {
     await page.route(draftRequest, async route => {
       if (route.request().method() === 'PUT') await slowSave;
       await route.continue();
-    });
+    }, { times: 1 });
     try {
       await title.fill('慢速保存的标题');
       await saveState.filter({ hasText: /^保存中…$/ }).waitFor();

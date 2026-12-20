@@ -114,11 +114,7 @@ export function homePreview(browser: Browser) {
     await canvas(page).getByRole('textbox', { name: '开场' }).waitFor();
     await homePanel(page, '首页近况');
     const frame = await (await page.locator('iframe[title="网站编辑预览"]').elementHandle())!.contentFrame();
-    const waitForSavedPulse = () => page.waitForFunction(() =>
-      [...document.querySelectorAll('.save-state')].some(node =>
-        node.getAttribute('data-status') === 'saved' &&
-        node.hasAttribute('data-visible') &&
-        node.textContent === '已保存'));
+    const savedPulse = page.locator('.save-state[data-status="saved"]').filter({ hasText: /^已保存$/ });
     const waitForCopy = (fieldName: string, text: string | null) => observe(page.waitForResponse(response =>
       response.url().endsWith('/api/home') && response.request().method() === 'PATCH' && response.ok() &&
       response.request().postDataJSON().changes.some((change: { field: string; value: unknown }) => change.field === fieldName && change.value === text)));
@@ -131,9 +127,8 @@ export function homePreview(browser: Browser) {
       await inline.waitFor();
       const cardSaved = waitForCopy(`${key}.zh`, fromCard);
       await cardInput.fill(fromCard);
-      const cardPulse = waitForSavedPulse();
       await cardInput.press('Control+s');
-      await Promise.all([cardSaved, cardPulse]);
+      await Promise.all([cardSaved, savedPulse.waitFor({ state: 'visible' })]);
       await frame!.waitForFunction(({ label, text }) => document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${label}"]`)?.value === text,
         { label, text: fromCard }, { polling: 100 });
       if (key === 'description') await canvas(page).locator('.hero-description strong').filter({ hasText: '介绍从名片写入画布。' }).waitFor();
@@ -141,9 +136,8 @@ export function homePreview(browser: Browser) {
       const canvasSaved = waitForCopy(`${key}.zh`, fromCanvas);
       await inline.fill(fromCanvas);
       if (key === 'description') {
-        const canvasPulse = waitForSavedPulse();
         await inline.press('Control+s');
-        await Promise.all([canvasSaved, canvasPulse]);
+        await Promise.all([canvasSaved, savedPulse.waitFor({ state: 'visible' })]);
       } else {
         await canvasSaved;
       }
@@ -157,9 +151,8 @@ export function homePreview(browser: Browser) {
         await cardInput.press('Control+End');
         await cardInput.press('Enter');
         await returnSaved;
-        const returnPulse = waitForSavedPulse();
         await cardInput.press('Control+s');
-        await returnPulse;
+        await savedPulse.waitFor({ state: 'visible' });
         assert.equal(await cardInput.inputValue(), `${nextParagraph}\n`);
         assert.equal(await cardInput.evaluate((input: HTMLTextAreaElement) => input.selectionStart), nextParagraph.length + 1);
       }
@@ -251,10 +244,9 @@ export function homePreview(browser: Browser) {
     const documentStart = await frame!.evaluate(() => performance.timeOrigin);
     assert.equal(await title.inputValue(), '自定义文章标题');
     const titleCleared = waitForCopy('copy.homeRecentWriting.zh', null);
-    const titlePulse = waitForSavedPulse();
     await title.fill('');
     await title.press('Control+s');
-    await Promise.all([titleCleared, titlePulse]);
+    await Promise.all([titleCleared, savedPulse.waitFor({ state: 'visible' })]);
     assert.equal(store.site().copy?.homeRecentWriting?.zh, undefined);
     await canvas(page).getByRole('textbox', { name: '最近文章标题' }).and(canvas(page).getByPlaceholder('最近文章', { exact: true })).waitFor();
 

@@ -451,12 +451,12 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
       <header className="design-topbar">
         <div className="design-topbar-left">
           <h1 className="design-title">网站设计</h1>
-          <SaveState status={status} retry={() => void save(false)} pulse={savePulse} />
           {bilingual && <div className="segmented design-locale" role="group" aria-label="画布语言">
             <button type="button" aria-pressed={locale === 'zh'} onClick={() => switchLocale('zh')}>中</button>
             <button type="button" aria-pressed={locale === 'en'} onClick={() => switchLocale('en')}>EN</button>
           </div>}
           {editWorkTarget && <Button className="text-button" onClick={() => navigate(editWorkTarget.hash)}>{editWorkTarget.label}</Button>}
+          <SaveState status={status} retry={() => void save(false)} pulse={savePulse} />
         </div>
 
         <div className="segmented design-device" role="group" aria-label="视口设备">

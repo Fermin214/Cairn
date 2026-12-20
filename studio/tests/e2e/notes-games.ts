@@ -310,11 +310,7 @@ export function notesGames(browser: Browser) {
     await save;
     assert.match(await readFile(join(projectsFile, 'index.en.md'), 'utf8'), /Notes on my tools/);
     assert.equal(await readFile(join(projectsFile, 'index.md'), 'utf8'), originalProject);
-    await page.waitForFunction(() =>
-      [...document.querySelectorAll('.save-state')].some(node =>
-        node.getAttribute('data-status') === 'saved' &&
-        node.hasAttribute('data-visible') &&
-        node.textContent === '已保存'));
+    await page.locator('.save-state[data-status="saved"]').filter({ hasText: /^已保存$/ }).waitFor({ state: 'visible' });
     await view(page, 'about');
     await button(page, '对照').click();
     const english = field(page, 'English body');
@@ -352,6 +348,7 @@ export function notesGames(browser: Browser) {
     await english.fill('English edited by hand.');
     await english.press('Control+s');
     await save;
+    await page.locator('.save-state[data-status="saved"]').filter({ hasText: /^已保存$/ }).waitFor({ state: 'visible' });
     assert.equal((await readFile(join(aboutPath, 'index.en.md'), 'utf8')).trimEnd(), englishHeader + 'English edited by hand.');
     await page.reload();
     await button(page, 'EN').click();

@@ -67,6 +67,21 @@ function draftArticle(id: string, body: string) {
 }
 
 describe('本机 API 与内容文件', () => {
+  it('删除远程媒体和保存 Obsidian 设置都会广播工作区变化', async () => {
+    const changes: unknown[] = [];
+    const core = new CairnCore(directory, { ffmpeg: false, changed: (_store, change) => changes.push(change) });
+    const removeRemote = vi.spyOn(core.library, 'removeRemote').mockResolvedValue({ removed: true });
+    await expect(core.deleteRemoteMedia({ objectKey: 'media/remote', confirmed: true })).resolves.toEqual({ removed: true });
+    expect(removeRemote).toHaveBeenCalledExactlyOnceWith('media/remote', undefined);
+    expect(changes).toContainEqual(expect.objectContaining({ kind: 'media', source: 'studio' }));
+
+    const vault = join(directory, 'Obsidian Vault');
+    mkdirSync(vault);
+    await core.saveObsidianSetting({ obsidianDirectory: vault });
+    expect(changes).toContainEqual(expect.objectContaining({ kind: 'workspace', source: 'studio' }));
+    expect(readSettings(directory).obsidianDirectory).toBe(vault);
+  });
+
   it('发布变更、最近编辑与回收站共用规范化的动态摘要', () => {
     const text = `**松林**\t  散步\n\n${'路'.repeat(153)}🌲尾字`;
     store.writeJson('notes/long-note.json', { id: 'long-note', date: '2026-12-10', status: 'draft', text: { zh: text } });

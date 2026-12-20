@@ -194,9 +194,10 @@ dialog .toast { position: sticky; margin-top: 12px; inset: auto 0 0; max-width: 
 .language-switch button:hover { color: var(--accent); }
 .language-switch button[aria-pressed="true"] { background: var(--bg); color: var(--accent); }
 
-.save-state { display: inline-block; inline-size: 0; color: var(--ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; transition: opacity .2s ease, visibility .2s ease; }
+.save-state { display: inline-block; color: var(--ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; transition: opacity .2s ease, visibility .2s ease; }
 .save-state[data-saving] { color: var(--accent); }
 .save-state:not([data-visible]) { opacity: 0; visibility: hidden; }
+.actions > .save-state:not([data-visible]) { display: none; }
 .publish-list li { padding-block: 8px; }
 .publish-list { max-block-size: min(44dvh, 360px); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
 .publish-list + p { overflow-wrap: anywhere; }

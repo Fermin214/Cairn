@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { articleSchema, nowSchema, resolveTranslation, signalParts, siteSchema, socialIcons, writeBundleFile } from '@cairn/shared';
 import { contentDirectory, loadContent } from '@cairn/shared/node';
 import { draftEntryFor, matchRoute, publicRedirects, publicRoutes } from '../src/lib/routes.ts';
-import { gameArticleUrl, readTime } from '../src/lib/content.ts';
+import { gameArticleUrl, readTime, sectionTitle } from '../src/lib/content.ts';
 import { editableText } from '../src/lib/editable.ts';
 import { renderMarkdown, renderNoteMarkdown } from '../src/lib/markdown.ts';
 import { currentRequest, siteRequest } from '../src/lib/request.ts';
@@ -43,6 +43,34 @@ afterEach(() => {
 });
 
 describe('public content', () => {
+  it('频道页标题按自定义 title、label、默认 label 依次回退', () => {
+    const content = loadContent(demo);
+    const sections = {
+      ...content.site.sections,
+      writing: { ...content.site.sections?.writing, enabled: true, label: { zh: '文章栏目' }, title: { zh: '随笔集' } },
+      games: { ...content.site.sections?.games, enabled: true, label: { zh: '游玩记录' } },
+    };
+    siteRequest.run({ content: { ...content, site: { ...content.site, sections } }, siteUrl: content.site.url, previewMode: false, studioCanvas: false }, () => {
+      expect(sectionTitle('writing', 'zh')).toBe('随笔集');
+      expect(sectionTitle('games', 'zh')).toBe('游玩记录');
+      expect(sectionTitle('about', 'zh')).toBe('关于');
+    });
+  });
+
+  it('导出页面保留 prerender 规则、Umami 激活门控和 notes 首帧同步脚本', () => {
+    const layout = readFileSync(join(import.meta.dirname, '../src/layouts/BaseLayout.astro'), 'utf8');
+    const notes = readFileSync(join(import.meta.dirname, '../src/views/Notes.astro'), 'utf8');
+    expect(layout).toContain("prerender: [{");
+    expect(layout).toContain("eagerness: 'moderate'");
+    expect(layout).toContain('document.prerendering');
+    expect(layout).toContain("prerenderingchange', load, { once: true }");
+    expect(layout).not.toContain("prefetch: [{");
+    expect(notes).toContain('<script is:inline>');
+    expect(notes).toContain('text.scrollHeight > (clampLines + 4) * lineHeight');
+    expect(notes).toContain('note.dataset.ready');
+    expect(notes).not.toContain("classList.remove('note-text-clamped')");
+  });
+
   it('adds one route per notes page in each enabled language', () => {
     const directory = blankSite();
     for (let index = 0; index < 61; index++) write(['notes', `${index}.json`], {

@@ -6,10 +6,33 @@ import { siteSchema } from '@cairn/shared/schemas';
 import { parseIntroMarkdown } from '@cairn/shared/text';
 import type { Entry } from '../src/contracts.ts';
 import { WritingPaper } from '../src/client/components/WritingPaper.tsx';
+import { SaveState } from '../src/client/components/ui.tsx';
 import { selectedFiles } from '../src/client/components/ObsidianImport.tsx';
 import { savedDraft } from '../src/client/components/useAutosave.ts';
 import { runNavigationGuards, Studio } from '../src/client/context.ts';
 import { formatIntroSelection, scrollInspectorAnchor } from '../src/client/views/home-helpers.ts';
+
+it('保存态在静默、慢保存、手动回响和报错状态下输出正确标记', () => {
+  const retry = vi.fn();
+  const silent = renderToStaticMarkup(createElement(SaveState, { status: 'saved', retry }));
+  expect(silent).toContain('data-status="saved"');
+  expect(silent).not.toContain('data-visible');
+  expect(silent).not.toContain('已保存');
+
+  const saving = renderToStaticMarkup(createElement(SaveState, { status: 'saving', retry }));
+  expect(saving).toContain('data-status="saving"');
+  expect(saving).toContain('data-saving="true"');
+  expect(saving).not.toContain('保存中…');
+
+  const pulse = renderToStaticMarkup(createElement(SaveState, { status: 'saved', retry, pulse: 1 }));
+  expect(pulse).toContain('data-status="saved"');
+  expect(pulse).not.toContain('已保存');
+
+  const error = renderToStaticMarkup(createElement(SaveState, { status: 'error', retry }));
+  expect(error).toContain('role="alert"');
+  expect(error).toContain('保存失败');
+  expect(error).toContain('重试');
+});
 
 it('介绍的跨段加粗和删除线可以渲染，链接只格式化单段', () => {
   const selection = '第一段\n\n第二段';
