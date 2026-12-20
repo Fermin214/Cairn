@@ -114,8 +114,11 @@ export function homePreview(browser: Browser) {
     await canvas(page).getByRole('textbox', { name: '开场' }).waitFor();
     await homePanel(page, '首页近况');
     const frame = await (await page.locator('iframe[title="网站编辑预览"]').elementHandle())!.contentFrame();
-    const savedState = page.locator('.save-state[data-status="saved"][data-visible]').filter({ hasText: /^已保存$/ });
-    const waitForSavedPulse = () => savedState.waitFor();
+    const waitForSavedPulse = () => page.waitForFunction(() =>
+      [...document.querySelectorAll('.save-state')].some(node =>
+        node.getAttribute('data-status') === 'saved' &&
+        node.hasAttribute('data-visible') &&
+        node.textContent === '已保存'));
     const waitForCopy = (fieldName: string, text: string | null) => observe(page.waitForResponse(response =>
       response.url().endsWith('/api/home') && response.request().method() === 'PATCH' && response.ok() &&
       response.request().postDataJSON().changes.some((change: { field: string; value: unknown }) => change.field === fieldName && change.value === text)));

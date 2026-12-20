@@ -56,8 +56,8 @@ export function articles(browser: Browser) {
       assert.equal(await grid.getByRole('link', { name: '松枝' }).getAttribute('href'), 'https://cairn.example/');
       assert.equal(await grid.locator('td strong').innerText(), '傍晚');
       const initialSaveState = page.locator('.save-state[data-status="saved"]');
-      await initialSaveState.waitFor();
-      assert.equal(await initialSaveState.getAttribute('data-visible'), null);
+      await initialSaveState.first().waitFor({ state: 'attached' });
+      assert.equal(await initialSaveState.first().textContent(), '');
       const toolbar = page.getByRole('toolbar', { name: '正文格式' });
       await button(toolbar, '设为正文').locator('svg').waitFor();
       for (const [label, icon] of [['二级标题', 'heading-2'], ['三级标题', 'heading-3']]) {
@@ -295,13 +295,17 @@ export function articles(browser: Browser) {
     assert.doesNotMatch(await readFile(join(draftPath, 'index.en.md'), 'utf8'), /中文/);
     await button(page, '中文').click();
     const saveState = page.locator('.save-state');
-    const savedState = saveState.locator('[data-status="saved"][data-visible]').filter({ hasText: /^已保存$/ });
+    const waitForSavedPulse = () => page.waitForFunction(() =>
+      [...document.querySelectorAll('.save-state')].some(node =>
+        node.getAttribute('data-status') === 'saved' &&
+        node.hasAttribute('data-visible') &&
+        node.textContent === '已保存'));
     const autosavedTitle = put(page);
     await title.fill('自动保存的标题');
     await saveState.locator('[data-status="pending"]').waitFor();
     await autosavedTitle;
     assert.equal(parseMarkdownFile(await readFile(join(directory, 'articles', draft, 'index.md'), 'utf8')).fields.title, '自动保存的标题');
-    const savedPulse = savedState.waitFor();
+    const savedPulse = waitForSavedPulse();
     await title.press('Control+s');
     await savedPulse;
 

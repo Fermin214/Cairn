@@ -310,7 +310,11 @@ export function notesGames(browser: Browser) {
     await save;
     assert.match(await readFile(join(projectsFile, 'index.en.md'), 'utf8'), /Notes on my tools/);
     assert.equal(await readFile(join(projectsFile, 'index.md'), 'utf8'), originalProject);
-    await page.locator('.save-state[data-status="saved"][data-visible]').filter({ hasText: /^已保存$/ }).waitFor();
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('.save-state')].some(node =>
+        node.getAttribute('data-status') === 'saved' &&
+        node.hasAttribute('data-visible') &&
+        node.textContent === '已保存'));
     await view(page, 'about');
     await button(page, '对照').click();
     const english = field(page, 'English body');
