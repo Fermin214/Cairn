@@ -81,7 +81,7 @@ const siteField = (field: 'greeting' | 'description', text: Site['description'])
     </div>
     {hero && !nameCard && <div class="hero-portrait-col" data-whispers={JSON.stringify(whispers)}>
       <div class="hero-portrait-wrap" data-hero-light={JSON.stringify(light)} data-hero-dark={JSON.stringify(dark)} {...editable({ kind: 'site', field: 'hero' })}>
-        <img class="hero-portrait" src={hero.src} alt="" width={hero.width} height={hero.height} style={{ objectPosition: hero.position }} fetchpriority="high" />
+        <img class="hero-portrait" alt="" width={hero.width} height={hero.height} fetchpriority="high" />
         {whispers.length > 0 && <button type="button" class="hero-portrait-hit" aria-label={translated(locale, '松枝案头短句', 'A note from the desk')}></button>}
       </div>
       <script is:inline>

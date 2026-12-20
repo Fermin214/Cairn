@@ -161,8 +161,9 @@ export class CairnCore {
           delete nextSections[key as keyof typeof nextSections];
           continue;
         }
+        if (!patch) continue;
         const previous = current.sections?.[key as keyof typeof current.sections];
-        const next = { ...previous, ...patch };
+        const next = { enabled: previous?.enabled ?? true, ...previous, ...patch };
         if ('label' in patch) {
           const label = merge(previous?.label, patch.label);
           if (label.zh || label.en) next.label = label;
@@ -173,7 +174,7 @@ export class CairnCore {
           if (title.zh || title.en) next.title = title;
           else delete next.title;
         }
-        nextSections[key as keyof typeof nextSections] = next;
+        nextSections[key as keyof typeof nextSections] = next as never;
       }
       return {
         ...current,
@@ -185,7 +186,7 @@ export class CairnCore {
         ...(description !== undefined && { description: merge(current.description, description) }),
       };
     }, baseRevision));
-    const copyOnly = Object.keys(fields).length === 0 && Object.entries(sections ?? {}).every(([, patch]) =>
+    const copyOnly = Object.keys(fields).length === 0 && sections !== null && Object.entries(sections ?? {}).every(([, patch]) =>
       patch && Object.keys(patch).every(field => field === 'title')) && copy !== null;
     await this.notifyChange('site', 'index', saved.revision, undefined, copyOnly ? 'copy' : 'reload');
     return saved;

@@ -402,7 +402,9 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
       return;
     }
     if (message.type === 'cairn:focus-panel') {
-      if (inspectorOpen) setPanel(message.panel);
+      setPanel(message.panel);
+      setInspectorOpen(true);
+      scrollInspectorTo(message.anchor);
       return;
     }
     if (message.type === 'cairn:save') {
