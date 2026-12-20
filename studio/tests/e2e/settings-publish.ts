@@ -49,7 +49,21 @@ export function settingsPublish(browser: Browser) {
     await field(page, '站点名称').waitFor();
     assert.equal(await page.getByRole('heading', { name: '导航栏目', exact: true }).count(), 0);
     assert.equal(await page.locator('.service-section:not([open])').count(), 5);
+    const domain = field(page, '站点公开网址');
+    const hint = page.locator('#site-url-hint');
+    const bilingual = field(page, '启用英文版（双语站）');
+    assert.equal(await domain.getAttribute('placeholder'), '选填，留空则使用 Cloudflare 默认地址');
+    assert(await hint.isHidden());
+    const trash = page.locator('.paper-section').filter({ has: page.getByRole('heading', { name: '回收站', exact: true }) });
+    assert.equal(await button(trash, '查看').evaluate(element => getComputedStyle(element).borderWidth), '0px');
     await capture(page, '1440-settings');
+    const bilingualY = (await bilingual.boundingBox())!.y;
+    await domain.focus();
+    assert(await hint.isVisible());
+    assert.equal((await bilingual.boundingBox())!.y, bilingualY);
+    await capture(page, '1440-settings-url-focus');
+    await domain.blur();
+    assert(await hint.isHidden());
     const saveHome = (field: string, value: string | boolean | null) => observe(page.waitForResponse(response => response.url().endsWith('/api/home') &&
       response.request().method() === 'PATCH' &&
       response.request().postDataJSON().changes.some((change: { field: string; value: unknown }) => change.field === field && change.value === value))
@@ -244,8 +258,6 @@ export function settingsPublish(browser: Browser) {
     await page.unroute('**/api/settings/site');
     assert.equal(store.site().name, savedName);
 
-    const domain = field(page, '站点公开网址（选填）');
-    assert.match(await domain.getAttribute('placeholder') ?? '', /Cloudflare 默认地址/);
     const domainSaved = saveSite('url', '');
     await domain.fill('');
     await domainSaved;
@@ -386,7 +398,7 @@ export function settingsPublish(browser: Browser) {
     await mobile.keyboard.press('Escape');
     await view(mobile, 'settings');
     await field(mobile, '站点名称').waitFor();
-    assert.equal(await field(mobile, '站点公开网址（选填）').getAttribute('placeholder'), `留空则使用 ${url}`);
+    assert.equal(await field(mobile, '站点公开网址').getAttribute('placeholder'), `选填，留空则使用 ${url}`);
     await capture(mobile, '390-settings');
     await atomicWriteFile(projectEnglish, originalEnglish);
     await view(mobile, 'overview');

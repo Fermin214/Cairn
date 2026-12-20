@@ -372,6 +372,22 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .service-actions .button { white-space: nowrap; }
 .service-actions .meta { white-space: pre-wrap; }
 .setting-checks { gap: 8px 24px; }
+.site-url-field { position: relative; }
+#site-url-hint {
+  display: none;
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-start: 0;
+  max-inline-size: 100%;
+  padding: 4px 8px;
+  pointer-events: none;
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-soft);
+  z-index: 2;
+}
+.site-url-field:focus-within > #site-url-hint { display: block; }
 .path-label { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; min-inline-size: 0; }
 .path-name { overflow-wrap: anywhere; font-family: var(--font-mono); }
 .path-item > .text-button { flex: none; }

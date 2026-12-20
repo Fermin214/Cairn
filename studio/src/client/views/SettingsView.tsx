@@ -245,9 +245,11 @@ function SettingsEditor({ initial, initialLocal, updateSite, openWorkspace }: {
       <div className="form-stack">
         <div className="columns"><div><TextField label="站点名称" value={data.name} onChange={name => update({ name })} required aria-invalid={!!errors.name} />
           {errors.name && <p role="alert" className="field-error">{errors.name}</p>}</div>
-          <div><TextField label="站点公开网址（选填）" type="url" value={data.url} onChange={url => update({ url })} aria-invalid={!!errors.url}
-            placeholder={`留空则使用 ${workersDevUrl ?? 'Cloudflare 默认地址'}`} aria-describedby="site-url-hint" />
-          <p id="site-url-hint" className="meta">使用自己的域名时，需先在 Cloudflare 为站点绑定该域名。</p>
+          <div><div className="site-url-field">
+            <TextField label="站点公开网址" type="url" value={data.url} onChange={url => update({ url })} aria-invalid={!!errors.url}
+              placeholder={`选填，留空则使用 ${workersDevUrl ?? 'Cloudflare 默认地址'}`} aria-describedby="site-url-hint" />
+            <p id="site-url-hint" className="meta">使用自己的域名时，需先在 Cloudflare 为站点绑定该域名。</p>
+          </div>
           {errors.url && <p role="alert" className="field-error">{errors.url}</p>}</div></div>
         <div className="actions setting-checks"><Check label="启用英文版（双语站）" value={data.bilingual} onChange={bilingual => update({ bilingual })} />
           <Check label="文章显示预计阅读时间" value={data.showReadTime} onChange={showReadTime => update({ showReadTime })} />
@@ -364,7 +366,7 @@ export function SettingsView() {
 
 function TrashSection() {
   const [open, setOpen] = useState(false);
-  return <section className="paper-section split"><h2>回收站</h2><Button onClick={() => setOpen(true)}>查看</Button>
+  return <section className="paper-section split"><h2>回收站</h2><Button className="text-button" onClick={() => setOpen(true)}>查看</Button>
     {open && <TrashDialog close={() => setOpen(false)} />}</section>;
 }
 
