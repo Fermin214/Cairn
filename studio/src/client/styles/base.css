@@ -1,0 +1,68 @@
+@layer base {
+  :root {
+    --sidebar: color-mix(in srgb, var(--surface) 42%, var(--bg));
+    --text-page: 34px;
+    --text-section: 23px;
+    --text-body: 19px;
+    --text-row: 17px;
+    --text-ui: 16.5px;
+    --text-meta: 15px;
+    --text-btn: 15px;
+    --sidebar-width: 236px;
+    --form-label-gap: 5px;
+    --form-field-gap: 17px;
+    --form-section-gap: 34px;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scrollbar-color: var(--ink-faint) var(--bg);
+  }
+  @media (max-width: 1120px) {
+    :root { --sidebar-width: 195px; }
+  }
+  @media (max-width: 840px) and (pointer: coarse) {
+    :root { --mobile-bar-height: 61px; }
+  }
+  @media (max-width: 640px) {
+    :root {
+      --text-page: 26px;
+      --text-section: 20px;
+      --text-body: 16.5px;
+      --text-row: 15px;
+      --text-ui: 14px;
+      --text-meta: 13px;
+      --text-btn: 13px;
+    }
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: var(--text-ui)/1.65 var(--font-sans); font-variant-numeric: tabular-nums; }
+:where(h1, h2, h3, p, ul) { margin: 0; }
+:where(h1, h2, h3) { font-family: var(--font-sans); font-weight: 500; line-height: 1.42; }
+h1 { font-size: var(--text-page); }
+h2 { font-size: var(--text-section); }
+h3 { font-size: var(--text-body); }
+strong { font-weight: 600; }
+:where(a) { color: inherit; }
+:where(button, input, select, textarea) { font: inherit; color: inherit; }
+:where(button, summary, input[type="checkbox"], select) { cursor: pointer; }
+details > summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary::before {
+  content: "";
+  inline-size: 15px;
+  block-size: 15px;
+  flex: none;
+  background-color: var(--ink-muted);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 6 6 6-6 6'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: transform 0.18s ease, background-color 0.18s ease;
+}
+details[open] > summary::before { transform: rotate(90deg); }
+details > summary:hover::before { background-color: var(--accent); }
+:where(button:disabled) { cursor: default; }
+:where(img, video) { display: block; max-inline-size: 100%; }
+:where(code, pre) { font-family: var(--font-mono); }
+code { overflow-wrap: anywhere; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+input[type="checkbox"] { inline-size: 16px; block-size: 16px; flex: none; accent-color: var(--accent); margin: 0; }
+

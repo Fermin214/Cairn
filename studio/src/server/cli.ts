@@ -7,24 +7,16 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { isatty, ReadStream } from 'node:tty';
 import { fileURLToPath } from 'node:url';
 import { inspect, parseArgs } from 'node:util';
+import { describeMetadata, operationTopics } from '@cairn/shared/operation-metadata';
 import type { Connection } from './connection.ts';
 import type { CairnCore } from './core.ts';
 import type { ContentStore } from './store.ts';
 import { exampleWorkspaceHint, isExampleWorkspace } from './workspace-paths.ts';
 
 const repositoryRoot = fileURLToPath(new URL('../../..', import.meta.url));
-const help = `Cairn Studio
-  serve | doctor [--video] | describe [主题|--all] | init --name 名称 [--url 网址] [--bilingual] | validate | status
-  list [类别] | get 类别 [ID] | read --target JSON
-  save 类别 [ID] --input JSON | rename 类别 ID --input JSON | delete 类别 ID | reorder 类别 --input JSON
-  site update --input JSON | now add [文字] [--input JSON] | games add|update --input JSON
-  import-media 文件 | import-media --input JSON
-  import | import-notes [--source 目录] [--input JSON] [--apply] [--select JSON] [--category 分类] [--draft]
-  preview [--route 路径] [--refresh|--stop] | selection [--clear]
-  preferences [get] | preferences save --input JSON
-  publish login [--device] | publish plan [--input JSON] [--full] | publish run [--input JSON] [--worker 名称] [--account 名称]
-  JSON 参数接受内联 JSON、@文件路径或 -（标准输入）
-  通用参数 --dir 目录、--json，预览和选区可加 --session ID`;
+const help = ['Cairn Studio', '  serve', `  ${describeMetadata.signature}`, ...Object.values(operationTopics)
+  .flatMap(({ commands }) => commands.map(({ signature }) => `  ${signature}`)),
+`  ${describeMetadata.input}`, `  通用参数 ${describeMetadata.options.join('、')}`].join('\n');
 
 async function activeConnection(core: CairnCore, stopping: boolean) {
   const { callApi, connectionFor } = await import('./connection.ts');
@@ -83,7 +75,7 @@ export async function runCli(args: string[]) {
   let formatError: typeof import('./validation.ts')['validationMessage'] | undefined;
   let root = contentDirectory();
   try {
-    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
+    const { values, positionals } = parseArgs({ args, allowPositionals: true, allowNegative: true, options: {
       dir: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean' }, name: { type: 'string' },
       url: { type: 'string' }, bilingual: { type: 'boolean' }, video: { type: 'boolean' }, device: { type: 'boolean' },
       stop: { type: 'boolean' }, refresh: { type: 'boolean' }, session: { type: 'string' }, target: { type: 'string' },
@@ -262,7 +254,7 @@ export async function runCli(args: string[]) {
           const rows = scan.rows.map(row => {
             const chosen = options.get(row.path);
             return { ...row, category: chosen?.category ?? values.category ?? row.category, date: chosen?.date ?? row.date,
-              slug: chosen?.slug ?? row.slug, status: values.draft ? 'draft' : 'published' };
+              slug: chosen?.slug ?? row.slug, status: values.draft === false ? 'published' : 'draft' };
           });
           output({ ...scan, rows, applied: false, message: '仅扫描，未执行导入。将选中的 rows 连同 revision 传给 --input，并加 --apply 写入。' });
           break;

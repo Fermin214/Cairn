@@ -48,7 +48,9 @@ export async function assertCentered(page: Page) {
   const paper = await page.locator('.writing-paper:not([hidden])').boundingBox();
   assert(desk && paper);
   const screenCenter = page.viewportSize()!.width >= 1440 && await page.locator('.writing:not([data-properties]) .writing-desk:not(.writing-compare)').count();
-  const center = screenCenter ? page.viewportSize()!.width / 2 : desk.x + desk.width / 2;
+  const center = screenCenter
+    ? await page.locator('body').evaluate(node => { const { left, right } = node.getBoundingClientRect(); return (left + right) / 2; })
+    : desk.x + desk.width / 2;
   assert(Math.abs(paper.x + paper.width / 2 - center) < 1, '稿纸居中');
 }
 
@@ -222,8 +224,9 @@ export async function withSuite(browser: Browser, name: string, options: SuiteOp
           page.on('console', message => {
             const text = message.text();
             const url = message.location().url;
-            const expected = (text.includes('422') && url.endsWith('/api/media/import')) ||
-              (text.includes('503') && url.endsWith('/api/entities/about/index')) || (text.includes('409') && url.endsWith('/api/publish')) ||
+            const expected = (name === 'settings-publish' && text.includes('400') && url.endsWith('/api/settings/site')) ||
+              (text.includes('422') && url.endsWith('/api/media/import')) ||
+              (text.includes('503') && /\/api\/entities\/about\/index(?:\?|$)/.test(url)) || (text.includes('409') && url.endsWith('/api/publish')) ||
               (text.includes('409') && url.includes('/api/entities/articles/')) ||
               (text.includes('412') && url.includes('/api/')) || (text.includes('404') && url.endsWith('/api/entities/site/index'));
             if (message.type() === 'error' && !expected) errors.push(url ? `${text} (${url})` : text);

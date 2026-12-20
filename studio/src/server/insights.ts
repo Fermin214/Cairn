@@ -39,9 +39,9 @@ const stats = z.object({ visitors: metric, pageviews: metric });
 const comments = z.object({ data: z.array(z.object({ nick: z.string(), content: z.string(), date: z.string(),
   is_pending: z.boolean().optional(), visible: z.boolean().optional() })) });
 
-async function umamiStats(umami: Exclude<Site['umami'], { mode: 'disabled' }>, token: string | undefined, fetcher: typeof fetch) {
+async function umamiStats(umami: Site['umami'], token: string | undefined, fetcher: typeof fetch) {
   if (!token) throw new StudioError(400, '请填写 Umami 网站标识和 API Token');
-  const endpoint = umami.mode === 'cloud' ? 'https://api.umami.is/v1' : `${new URL(umami.scriptUrl).origin}/api`;
+  const endpoint = umami.mode === 'cloud' ? 'https://api.umami.is/v1' : `${new URL(umami.scriptUrl!).origin}/api`;
   const headers: Record<string, string> = umami.mode === 'cloud' ? { 'x-umami-api-key': token } : { Authorization: `Bearer ${token}` };
   const endAt = Date.now();
   const data = await fetchJson(`${endpoint}/websites/${umami.websiteId}/stats?startAt=${endAt - 7 * 86_400_000}&endAt=${endAt}`, {
@@ -107,8 +107,8 @@ export async function testIntegration(service: typeof integrations[number], conf
     });
     if (!result?.choices?.[0]?.message?.content) throw new StudioError(502, invalidJson);
   } else {
-    const result = siteSchema.shape.umami.safeParse(umami.mode === 'disabled' ? { ...umami, mode: umami.lastMode ?? 'cloud' } : umami);
-    if (!result.success || result.data.mode === 'disabled') throw new StudioError(400, '请填写 Umami 网站标识和统计脚本地址');
+    const result = siteSchema.shape.umami.safeParse({ ...umami, enabled: true });
+    if (!result.success) throw new StudioError(400, '请填写 Umami 网站标识和统计脚本地址');
     await umamiStats(result.data, config.umamiToken, fetcher);
   }
   return { message: '连接成功' };

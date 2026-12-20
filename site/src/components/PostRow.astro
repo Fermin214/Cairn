@@ -4,8 +4,8 @@ import type { Locale, SiteContent } from '@cairn/shared';
 import { articleCategory, coverFor, mediaUrl } from '../lib/content.ts';
 import { editableText } from '../lib/editable.ts';
 import { href } from '../lib/i18n.ts';
-interface Props { post: SiteContent['articles'][number]; locale: Locale; }
-const { post, locale } = Astro.props;
+interface Props { post: SiteContent['articles'][number]; locale: Locale; eagerThumb?: boolean; }
+const { post, locale, eagerThumb } = Astro.props;
 const category = articleCategory(post.category);
 const thumbnail = coverFor(post.coverMediaId);
 const dimensions = thumbnail && 'width' in thumbnail ? thumbnail : undefined;
@@ -20,6 +20,6 @@ const target = { kind: 'articles', id: post.slug } as const;
     <div class="post-title-line"><span class="post-title" {...editableText({ ...target, field: 'title' }, post.title, locale)}>{localize(post.title, locale)}</span></div>
     <p class="post-excerpt" {...editableText({ ...target, field: 'description' }, post.description, locale)}>{localize(post.description, locale)}</p>
   </div>
-  {thumbnail && <img class="post-thumb" src={mediaUrl(thumbnail)} alt="" loading="lazy" decoding="async"
+  {thumbnail && <img class="post-thumb" src={mediaUrl(thumbnail)} alt="" loading={eagerThumb ? undefined : 'lazy'} decoding="async"
     width={dimensions?.width} height={dimensions?.height} data-portrait={dimensions && dimensions.width < dimensions.height ? '' : undefined} />}
 </a>

@@ -9,10 +9,12 @@
     "./markdown": "./src/markdown.ts",
     "./node": "./src/loader.ts",
     "./operations": "./src/operations.ts",
+    "./operation-metadata": "./src/operation-metadata.ts",
     "./routes": "./src/routes.ts",
     "./sections": "./src/sections.ts",
     "./text": "./src/text.ts",
     "./theme": "./src/theme.ts",
+    "./styles/tokens.css": "./src/styles/tokens.css",
     "./schemas": "./src/schemas.ts",
     "./preferences": "./src/preferences.ts"
   },

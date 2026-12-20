@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { compareGames } from '@cairn/shared';
-import type { Game, Theme } from '@cairn/shared';
+import type { Game } from '@cairn/shared';
 import type { Entry } from '../../contracts.ts';
 import { entryPath } from '../api.ts';
 import { useData, useEntries, useEntryOrder, useEntrySelection, useStudio } from '../context.ts';
@@ -18,7 +18,7 @@ import { useWritingUploads } from '../components/useWritingUploads.ts';
 
 function newGame(order: number): Entry<'games'> {
   const key = newKey('game');
-  return { kind: 'games', key, saved: false, data: { id: key, title: {}, year: new Date().getFullYear(), status: 'published',
+  return { kind: 'games', key, saved: false, data: { id: key, title: {}, year: new Date().getFullYear(), status: 'draft',
     goty: false, note: {}, featured: false, order } };
 }
 
@@ -29,11 +29,11 @@ function GameEditor({ initial, close }: { initial: Entry<'games'>; close(): void
   const savedGame = initial.saved ? games?.find(({ key }) => key === initial.key)?.data ?? initial.data : undefined;
   const awardConflict = ({ goty, year }: Game, previous?: Game) => goty && (!previous?.goty || year !== previous.year)
     && games?.some(({ key, data }) => key !== initial.key && data.year === year && data.goty);
-  const pending = useAutosave({ initial, prepare: (value, previous) =>
-    initial.saved && !dateConflict(value.data) && !awardConflict(value.data, previous.data) ? prepare(value) : undefined });
-  const { entry, setEntry } = pending;
   const { bilingual, switchHint, clearSwitchHint } = useStudio();
   const [locale, language] = useLanguageChoice(bilingual, switchHint?.locale);
+  const pending = useAutosave({ initial, locale, prepare: (value, previous) =>
+    initial.saved && !dateConflict(value.data) && !awardConflict(value.data, previous.data) ? prepare(value) : undefined });
+  const { entry, setEntry } = pending;
   useEffect(() => { if (switchHint) clearSwitchHint(); }, [switchHint, clearSwitchHint]);
   const media = useEntries('media');
   const articles = useEntries('articles');
@@ -46,9 +46,9 @@ function GameEditor({ initial, close }: { initial: Entry<'games'>; close(): void
   const update = (item: Partial<Game>) => setEntry(previous => ({ ...previous, data: { ...previous.data, ...item } }));
   const save = async () => {
     if (busy || dateError || awardError) return false;
-    return initial.saved ? pending.flush() : action.save<'games'>(prepare(entry), close);
+    return initial.saved ? pending.flush() : action.save<'games'>(prepare(entry), () => { pending.discard(); close(); });
   };
-  const { confirm, prompt } = useLeavePrompt({ title: '游戏尚未保存', busy, save, dirty: !initial.saved && JSON.stringify(data) !== JSON.stringify(initial.data) });
+  const { confirm, prompt } = useLeavePrompt({ title: '游戏尚未保存', busy, save, discard: pending.discard, dirty: !initial.saved && JSON.stringify(data) !== JSON.stringify(initial.data) });
   const leave = async () => { if (initial.saved ? !busy && await pending.flush(true) : await confirm()) close(); };
   return <><Modal title={entry.saved ? '编辑游戏' : '新增游戏'} close={() => void leave()} closeDisabled={busy} tools={language} className="game-modal">
     <Language.Provider value={locale}>
@@ -84,7 +84,6 @@ function GameEditor({ initial, close }: { initial: Entry<'games'>; close(): void
 
 export function GamesView() {
   const entries = useEntries('games');
-  const appearance = useData<{ theme: Theme }>('/appearance');
   const { ordered, reorder } = useEntryOrder('games', entries);
   const media = useEntries('media');
   const [year, setYear] = useState('all');
@@ -105,11 +104,11 @@ export function GamesView() {
     const cover = media?.find(item => item.data.id === data.coverMediaId)?.data;
     const note = showText(data.note);
     return <div key={entry.key} className="row-with-delete sorted-content-row">{handle ?? <span aria-hidden="true" />}<button type="button" className="content-row split" onClick={() => setEdit(entry)}>
-      <span className="row-with-image">{cover ? <MediaThumb media={cover} /> : <span className="game-initial" data-typography={appearance?.theme.typography} aria-hidden="true">{data.typoChar ?? showText(data.title).slice(0, 1)}</span>}
+      <span className="row-with-image">{cover ? <MediaThumb media={cover} /> : <span className="game-initial" aria-hidden="true">{data.typoChar ?? showText(data.title).slice(0, 1)}</span>}
         <span><strong>{showText(data.title)}<Publication status={data.status} /></strong>
           {note && <span className="row-summary">{note}</span>}</span></span>
-      <span className="row-meta"><span>{data.playedAt ?? data.year}</span>
-        {data.goty && <span>年度游戏</span>}</span>
+      <span className="row-meta">{data.goty && <span>年度游戏</span>}
+        <span>{data.playedAt ?? data.year}</span></span>
     </button><div className="actions row-actions"><RowDraft entry={entry} /><RowDelete entry={entry} title={showText(data.title) || '未命名游戏'} /></div></div>;
   };
   return <>

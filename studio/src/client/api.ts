@@ -2,6 +2,7 @@ import type { Entry, Kind, MediaImportResult, PublicationPlan, SaveEntry, Worksp
 import { workspaceHeader } from '../contracts.ts';
 
 let workspaceId: string | undefined;
+export const windowId = Math.random().toString(36).slice(2) + Date.now().toString(36);
 const workspaceListeners = new Set<(event: WorkspaceEvent) => void>();
 let events: EventSource | undefined;
 
@@ -9,7 +10,7 @@ function connectEvents() {
   events?.close();
   events = undefined;
   if (!workspaceId || !workspaceListeners.size) return;
-  events = new EventSource(`/api/events?workspace=${encodeURIComponent(workspaceId)}`);
+  events = new EventSource(`/api/events?workspace=${encodeURIComponent(workspaceId)}&window=${windowId}`);
   events.onmessage = message => {
     const event = JSON.parse(message.data) as WorkspaceEvent;
     if (event.workspaceId === workspaceId) for (const listener of workspaceListeners) listener(event);
@@ -52,12 +53,13 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, keepa
   return data as T;
 }
 
-export const entryPath = (kind: Kind, key = 'index') => `/entities/${kind}/${encodeURIComponent(key)}`;
+export const entryPath = (kind: Kind, key = 'index', localUpdate = false) =>
+  `/entities/${kind}/${encodeURIComponent(key)}${localUpdate ? `?window=${windowId}` : ''}`;
 export const switchWorkspace = (input: WorkspaceSwitchInput) => api<{ directory: string; workspaceId: string }>('/workspace/switch', 'POST', input);
 export const getEntry = <K extends Kind>(kind: K, key?: string) => api<Entry<K>>(entryPath(kind, key));
 export function saveEntry<K extends Kind>(entry: SaveEntry<K>) {
   const { kind, key, data, body, baseRevision, revision } = entry as SaveEntry<Kind> & { revision?: string };
-  return api<Entry<K>>(entryPath(kind, key), 'PUT', { data, body, baseRevision: 'baseRevision' in entry ? baseRevision : revision });
+  return api<Entry<K>>(entryPath(kind, key, true), 'PUT', { data, body, baseRevision: 'baseRevision' in entry ? baseRevision : revision });
 }
 export const mediaUrl = (id: string) => `/api/media/${encodeURIComponent(id)}/file`;
 export const assetUrl = (file: string) => `/api/assets/${encodeURIComponent(file)}?poster=1`;

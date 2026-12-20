@@ -25,20 +25,20 @@ const t = copy(locale);
       <div class="clip-progress-wrap"><input type="range" class="clip-range" min="0" step="0.1" value="0"
         aria-label={translated(locale, '播放进度', 'Playback position')} /></div>
       <span class="clip-time tabular"></span>
-      <button type="button" class="clip-mute-btn" data-mute={translated(locale, '静音', 'Mute')} data-unmute={translated(locale, '取消静音', 'Unmute')} aria-label={translated(locale, '静音', 'Mute')}>
+      <div class="clip-volume"><button type="button" class="clip-mute-btn" data-mute={translated(locale, '静音', 'Mute')} data-unmute={translated(locale, '取消静音', 'Unmute')} aria-label={translated(locale, '静音', 'Mute')}>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M3 9h4l5-4v14l-5-4H3z"/>
           <path class="clip-sound-icon" d="M16 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>
           <path class="clip-muted-icon" d="m16 9 6 6m0-6-6 6"/>
         </svg>
       </button>
+      <input type="range" class="clip-volume-range" min="0" max="1" step="0.01" value="0.8" aria-label={translated(locale, '音量', 'Volume')} /></div>
     </div>
   </div>
 </template>
 <script>
   import PhotoSwipeLightbox from 'photoswipe/lightbox';
   import 'photoswipe/style.css';
-  import '../styles/darkroom.css';
   import { connectClip } from '../lib/clip.ts';
   import { clipTime } from '../lib/i18n.ts';
 
@@ -51,7 +51,7 @@ const t = copy(locale);
     const link = stage.querySelector('a')!;
     link.setAttribute('aria-label', clip.dataset.expand!);
     link.innerHTML = icon('M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5', 18);
-    controls.querySelector('input')!.max = link.dataset.duration!;
+    controls.querySelector<HTMLInputElement>('.clip-range')!.max = link.dataset.duration!;
     controls.querySelector('.clip-time')!.textContent = `0:00 / ${clipTime(Number(link.dataset.duration))}`;
     const start = clip.content.querySelector('.clip-start')!.cloneNode(true) as HTMLElement;
     controls.append(link);
@@ -97,7 +97,7 @@ const t = copy(locale);
       video.poster = link.dataset.video!;
       video.style.aspectRatio = `${link.dataset.width} / ${link.dataset.height}`;
       if (link.dataset.title) video.setAttribute('aria-label', link.dataset.title);
-      player.querySelector('input')!.max = link.dataset.duration!;
+      player.querySelector<HTMLInputElement>('.clip-range')!.max = link.dataset.duration!;
       player.querySelector('.clip-time')!.textContent = `0:00 / ${clipTime(Number(link.dataset.duration))}`;
       const controls = player.querySelector('.clip-controls')!;
       controls.addEventListener('pointerdown', event => event.stopPropagation());
@@ -105,7 +105,9 @@ const t = copy(locale);
       controls.addEventListener('keydown', event => {
         if (event instanceof KeyboardEvent && event.key !== 'Escape' && event.target instanceof HTMLInputElement) event.stopPropagation();
       });
-      connectClip(player);
+      const inline = link.closest('[data-clip]')?.querySelector('video');
+      connectClip(player, inline);
+      if (inline) video.addEventListener('volumechange', () => { inline.volume = video.volume; inline.muted = video.muted; });
       content.element = player;
       content.onLoaded();
     });

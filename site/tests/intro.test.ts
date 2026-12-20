@@ -1,4 +1,4 @@
-import { introDescription, parseIntroMarkdown, stripIntroMarkdown } from '@cairn/shared/text';
+import { parseIntroMarkdown, stripIntroMarkdown } from '@cairn/shared/text';
 import { expect, it } from 'vitest';
 
 it('首页介绍按换行分段，仅渲染加粗、删除线和安全链接', () => {
@@ -18,12 +18,3 @@ it('首页介绍将原始 HTML 和非白名单链接按文本显示', () => {
     '<p>&lt;img src=x onerror=alert(1)&gt; *斜体* [脚本](javascript:alert) [协议相对](//example.test) [反斜线](/\\example.test) <a href="https://example.test/&quot;onmouseover=&quot;test">注入</a></p>');
 });
 
-it('旧签名和介绍分别回退语言再合并，摘要保留纯文本', () => {
-  const descriptions = introDescription({ signature: { zh: '松间一笔', en: 'Among the pines' }, description: { zh: '记一些日常。' } });
-  expect(descriptions).toEqual({ zh: '**松间一笔**\n记一些日常。', en: '**Among the pines**\n记一些日常。' });
-  expect(stripIntroMarkdown(descriptions.en!)).toBe('Among the pines 记一些日常。');
-  expect(introDescription({ signature: { zh: '松间一笔' }, description: { en: 'Notes and more.' } })).toEqual({
-    zh: '**松间一笔**\nNotes and more.', en: '**松间一笔**\nNotes and more.',
-  });
-  expect(introDescription({ description: { zh: '记一些日常。' } })).toEqual({ zh: '记一些日常。' });
-});

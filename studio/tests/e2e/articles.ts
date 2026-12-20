@@ -3,6 +3,7 @@ import type { Browser } from 'playwright';
 import { mkdir, readdir, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { bundleMediaPath, parseMarkdownFile, writeBundleFile } from '@cairn/shared';
+import { parseMarkdown } from '@cairn/shared/markdown';
 import type { MediaImportResult } from '../../src/contracts.ts';
 import { assertBook, assertCentered, button, checkLayout, drag, examples, field, mockFetch, observe, publishDialog, put, uploadEvent, view, withSuite } from './harness.ts';
 
@@ -47,14 +48,14 @@ export function articles(browser: Browser) {
       await row.click();
       await field(page, '文章标题').waitFor();
       const prose = field(page, '正文');
-      const grid = prose.locator('.milkdown-table-block table.children');
+      const grid = prose.getByRole('table');
       await grid.waitFor();
       await prose.locator('img[src="/api/assets/pine.jpg?poster=1"]').waitFor();
       assert.equal(await prose.locator('blockquote').evaluate(quote => getComputedStyle(quote).paddingInlineStart), '16px');
-      assert.equal(await prose.locator('.milkdown-code-block').count(), 1);
+      assert.equal(await prose.locator('pre > code').count(), 1);
       assert.equal(await grid.getByRole('link', { name: '松枝' }).getAttribute('href'), 'https://cairn.example/');
       assert.equal(await grid.locator('td strong').innerText(), '傍晚');
-      assert.equal(await page.locator('.save-state').count(), 0);
+      await page.locator('.save-state').filter({ hasText: /^已保存$/ }).waitFor();
       const toolbar = page.getByRole('toolbar', { name: '正文格式' });
       await button(toolbar, '设为正文').locator('svg').waitFor();
       for (const [label, icon] of [['二级标题', 'heading-2'], ['三级标题', 'heading-3']]) {
@@ -73,25 +74,19 @@ export function articles(browser: Browser) {
       await cell.click();
       await page.waitForFunction(() => document.getSelection()?.anchorNode?.parentElement?.closest('td')?.textContent === '傍晚');
       const linkedText = grid.getByRole('link', { name: '松枝' });
-      await linkedText.hover();
-      const linkPreview = page.locator('.milkdown-link-preview[data-show="true"]');
-      await linkPreview.waitFor();
-      await checkLayout(page, `1920-${colorScheme}-link-preview`);
-      await linkPreview.locator('.link-edit-button').click();
-      const linkInput = page.locator('.milkdown-link-edit[data-show="true"]').getByPlaceholder('粘贴链接');
+      await linkedText.click();
+      await button(toolbar, '链接').click();
+      const linkInput = field(page.getByRole('dialog', { name: '链接' }), '粘贴链接');
       await linkInput.waitFor();
       assert.equal(await linkInput.inputValue(), 'https://cairn.example/');
       assert.equal(await linkInput.evaluate(input => getComputedStyle(input).outlineStyle), 'none');
-      const linkRect = (await linkedText.boundingBox())!;
-      assert((await linkInput.boundingBox())!.y >= linkRect.y + linkRect.height);
       await checkLayout(page, `1920-${colorScheme}-link-edit`);
       await linkInput.press('Escape');
       await linkInput.waitFor({ state: 'hidden' });
       await checkLayout(page, `1920-${colorScheme}-table-edit`);
       const strong = cell.locator('strong');
       await strong.selectText();
-      await page.locator('.milkdown-toolbar[data-show="true"]').waitFor();
-      await button(page.locator('.milkdown-toolbar[data-show="true"]'), '加粗').hover();
+      await button(toolbar, '加粗').hover();
       await checkLayout(page, `1920-${colorScheme}-table-toolbar`);
       await button(page, '属性').click();
       assert.equal(await button(page, '属性').getAttribute('aria-expanded'), 'false');
@@ -104,8 +99,8 @@ export function articles(browser: Browser) {
       await field(page, 'English body').waitFor();
       await checkLayout(page, `1920-${colorScheme}-writing-compare`);
       if (colorScheme === 'dark') {
-        const image = prose.locator('.pixel-width-image img');
-        const handle = prose.locator('.pixel-width-image .image-resize-handle');
+        const image = prose.getByRole('img', { name: '松枝' });
+        const handle = button(prose, '调整图片宽度');
         await image.evaluate(node => (node as HTMLImageElement).decode());
         await handle.scrollIntoViewIfNeeded();
         const original = (await image.boundingBox())!;
@@ -114,7 +109,7 @@ export function articles(browser: Browser) {
         const saved = put(page);
         await page.mouse.move(resize.x + resize.width / 2, resize.y + resize.height / 2);
         await page.mouse.down();
-        await page.mouse.move(resize.x + resize.width / 2, resize.y + resize.height / 2 - original.height / 2);
+        await page.mouse.move(resize.x + resize.width / 2 - original.width / 4, resize.y + resize.height / 2);
         await page.mouse.up();
         await saved;
         const width = Math.round((await image.boundingBox())!.width);
@@ -131,7 +126,7 @@ export function articles(browser: Browser) {
       await checkLayout(page, `1920-${colorScheme}-article-blank`);
       await field(page, '正文').focus();
       await button(toolbar, '插入游戏卡片').click();
-      const gamePicker = toolbar.getByRole('menu', { name: '插入游戏卡片' });
+      const gamePicker = toolbar.getByRole('dialog', { name: '插入游戏卡片' });
       await gamePicker.waitFor();
       await page.keyboard.press('Escape');
       await gamePicker.waitFor({ state: 'hidden' });
@@ -168,7 +163,7 @@ export function articles(browser: Browser) {
     await checkLayout(page, '1440-article-blank');
     assert.equal(await button(page, '随笔').getAttribute('aria-pressed'), 'true');
     await button(page, '选择文章封面').waitFor();
-    assert.equal(await field(page, '草稿').isChecked(), false);
+    assert.equal(await field(page, '草稿').isChecked(), true);
     const coverFiles = observe(page.waitForEvent('filechooser'));
     await button(page, '选择文章封面').click();
     await (await coverFiles).setFiles([]);
@@ -182,7 +177,7 @@ export function articles(browser: Browser) {
     const pause = new Promise<void>(resolve => { unblock = resolve; });
     let writeStarted!: () => void;
     const started = new Promise<void>(resolve => { writeStarted = resolve; });
-    await page.route('**/api/entities/articles/article-*', async route => {
+    await page.route(/\/api\/entities\/articles\/article-[^/?]+(?:\?.*)?$/, async route => {
       const response = await route.fetch();
       writeStarted();
       await pause;
@@ -196,7 +191,6 @@ export function articles(browser: Browser) {
     const draftBody = await body.elementHandle();
     const uploadPreview = body.locator('.upload-preview img[src^="blob:"]');
     await body.fill('开始落笔。');
-    assert.equal(await page.locator('.milkdown-block-handle').count(), 0);
     const finalWrite = observe(page.waitForResponse(response => response.request().method() === 'PUT' && response.request().postDataJSON().data.title.zh === '第二稿'));
     unblock();
     assert((await finalWrite).ok());
@@ -210,10 +204,10 @@ export function articles(browser: Browser) {
     await assertCentered(page);
     await body.press('Control+End');
     await page.keyboard.type(' A/B 2026/12/11 https://cairn.example/');
-    assert.equal(await page.locator('.milkdown-slash-menu[data-show="true"]').count(), 0);
+    assert.equal(await page.getByRole('group', { name: '插入格式' }).count(), 0);
     await body.press('Enter');
     await page.keyboard.type('/');
-    const menu = page.locator('.milkdown-slash-menu[data-show="true"]');
+    const menu = page.getByRole('group', { name: '插入格式' });
     const chooseImage = menu.getByText('插入图片或视频', { exact: true });
     await chooseImage.waitFor();
     await checkLayout(page, '1440-editor-slash-menu');
@@ -227,7 +221,7 @@ export function articles(browser: Browser) {
     const picker = page.getByRole('dialog', { name: '从媒体库选择' });
     await picker.waitFor();
     await checkLayout(page, '1440-media-picker');
-    await button(picker, '图片').filter({ has: page.locator('img[src="/api/media/pine/file"]') }).click();
+    await button(picker, '图片').filter({ has: page.locator('img[src="/api/media/pine/file?thumb=1"]') }).click();
     await button(picker, '插入 1 项').click();
     await body.locator('img[alt=""]').first().waitFor();
     await body.press('Control+End');
@@ -240,15 +234,18 @@ export function articles(browser: Browser) {
     assert.equal(await button(toolbar, '从媒体库选择').locator('.lucide-images').count(), 1);
     await body.press('Control+End');
     await button(toolbar, '插入游戏卡片').click();
-    const gamePicker = toolbar.getByRole('menu', { name: '插入游戏卡片' });
+    const gamePicker = toolbar.getByRole('dialog', { name: '插入游戏卡片' });
     await gamePicker.waitFor();
     await capture(page, '1440-article-game-picker');
     await page.keyboard.press('Escape');
     await gamePicker.waitFor({ state: 'hidden' });
     await button(toolbar, '插入游戏卡片').click();
-    await gamePicker.getByRole('menuitem', { name: '艾尔登法环 2026' }).click();
+    const gameSearch = field(gamePicker, '搜索游戏');
+    await gameSearch.fill('Elden Ring');
+    await gameSearch.press('ArrowDown');
+    await gameSearch.press('Enter');
     await gamePicker.waitFor({ state: 'hidden' });
-    await body.locator('p > a[href="/games#game-g-elden-ring"]').waitFor();
+    await field(body, '游戏卡片短评').fill('「纸上」的 "法环"');
     await button(page, 'EN').click();
     const articleEnglish = field(page, 'English body');
     await articleEnglish.fill('A separate English manuscript.');
@@ -264,34 +261,22 @@ export function articles(browser: Browser) {
     await articleEnglish.press('End');
     await articleEnglish.press('Enter');
     await button(page.getByRole('toolbar', { name: '英文格式' }), '插入表格').click();
-    const englishTable = articleEnglish.locator('table.children');
+    const englishTable = articleEnglish.getByRole('table');
     await englishTable.waitFor();
     const rowsBefore = await englishTable.locator('tr').count();
     const columnCount = await englishTable.locator('th').count();
-    const lastCell = englishTable.locator('td').last();
-    const box = (await lastCell.boundingBox())!;
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height - 3);
-    const tableBlock = articleEnglish.locator('.milkdown-table-block');
-    const addRow = tableBlock.locator('[data-role="x-line-drag-handle"][data-show="true"] button');
-    await addRow.click();
+    const englishToolbar = page.getByRole('toolbar', { name: '英文格式' });
+    await englishTable.locator('td').last().click();
+    await button(englishToolbar, '插入行').click();
     assert.equal(await englishTable.locator('tr').count(), rowsBefore + 1);
-    const tableHeader = englishTable.locator('th').first();
-    await articleEnglish.focus();
-    await tableHeader.evaluate(element => element.scrollIntoView({ block: 'center' }));
-    const headerCell = (await tableHeader.boundingBox())!;
-    await page.mouse.move(headerCell.x + headerCell.width - 3, headerCell.y + headerCell.height / 2);
-    const addColumn = tableBlock.locator('[data-role="y-line-drag-handle"][data-show="true"] button');
-    await addColumn.click();
+    await englishTable.locator('th').first().click();
+    await button(englishToolbar, '插入列').click();
     assert.equal(await englishTable.locator('th').count(), columnCount + 1);
-    await englishTable.locator('td').last().hover();
-    const rowHandle = tableBlock.locator('[data-role="row-drag-handle"][data-show="true"]');
-    await rowHandle.click();
-    await rowHandle.locator('.button-group button').click();
+    await englishTable.locator('td').last().click();
+    await button(englishToolbar, '删除行').click();
     assert.equal(await englishTable.locator('tr').count(), rowsBefore);
-    await englishTable.locator('td').last().hover();
-    const columnHandle = tableBlock.locator('[data-role="col-drag-handle"][data-show="true"]');
-    await columnHandle.click();
-    await columnHandle.locator('.button-group button').last().click();
+    await englishTable.locator('td').last().click();
+    await button(englishToolbar, '删除列').click();
     assert.equal(await englishTable.locator('th').count(), columnCount);
 
     const bilingualWrite = put(page);
@@ -300,6 +285,7 @@ export function articles(browser: Browser) {
     const draftPath = join(directory, 'articles', draft);
     const droppedMarkdown = await readFile(join(draftPath, 'index.md'), 'utf8');
     assert.match(droppedMarkdown, /开始落笔。[\s\S]*中文对照补记。/);
+    assert.match(droppedMarkdown, /\/games#game-g-elden-ring "「纸上」的 \\"法环\\""/);
     assert.match(droppedMarkdown, /!\[\]\(\.\.\/\.\.\/assets\/media-[\da-f]+\.webp\)/);
     assert.doesNotMatch(droppedMarkdown, /观测站/);
     assert.doesNotMatch(await readFile(join(draftPath, 'index.md'), 'utf8'), /English/);
@@ -310,15 +296,14 @@ export function articles(browser: Browser) {
     const savedState = saveState.filter({ hasText: /^已保存$/ });
     const autosavedTitle = put(page);
     await title.fill('自动保存的标题');
-    assert.equal(await saveState.count(), 0);
+    await saveState.filter({ hasText: /^待保存$/ }).waitFor();
     await autosavedTitle;
-    assert.equal(await saveState.count(), 0);
+    await savedState.waitFor();
     assert.equal(parseMarkdownFile(await readFile(join(directory, 'articles', draft, 'index.md'), 'utf8')).fields.title, '自动保存的标题');
     await title.press('Control+s');
     await savedState.waitFor();
-    await savedState.waitFor({ state: 'hidden' });
 
-    const draftRequest = `**/api/entities/articles/${draft}`;
+    const draftRequest = (url: URL) => url.pathname === `/api/entities/articles/${draft}`;
     let finishSlowSave!: () => void;
     const slowSave = new Promise<void>(resolve => { finishSlowSave = resolve; });
     await page.route(draftRequest, async route => {
@@ -330,7 +315,6 @@ export function articles(browser: Browser) {
       await saveState.filter({ hasText: /^保存中…$/ }).waitFor();
     } finally { finishSlowSave(); }
     await savedState.waitFor();
-    await savedState.waitFor({ state: 'hidden' });
     await page.unroute(draftRequest);
 
     await page.route(draftRequest, async route => {
@@ -382,14 +366,12 @@ export function articles(browser: Browser) {
     }
     page.off('request', recordWritingAction);
     assert.deepEqual(blockedActions, []);
-    const draftedArticle = put(page);
-    await field(page, '草稿').check();
-    await draftedArticle;
+    assert.equal(store.get('articles', draft)?.data.status, 'draft');
 
     const siteFile = join(directory, 'site.json');
     const originalSite = await readFile(siteFile, 'utf8');
     await atomicWriteFile(siteFile, JSON.stringify({ ...JSON.parse(originalSite), artalk: { server: 'https://comments.test' },
-      umami: { mode: 'self-hosted', websiteId: 'd84237be-37cb-4095-a4bc-fdde3350193f', scriptUrl: 'https://analytics.test/script.js' } }));
+      umami: { enabled: true, mode: 'self-hosted', websiteId: 'd84237be-37cb-4095-a4bc-fdde3350193f', scriptUrl: 'https://analytics.test/script.js' } }));
     const missingArticle = join(directory, 'articles/preview-missing-image');
     const stagedArticle = join(temp, 'preview-missing-image');
     const missingPhoto = join(directory, 'media/preview-missing-image.json');
@@ -422,6 +404,8 @@ export function articles(browser: Browser) {
     await body.press('Control+v');
     await pasteRequest;
     await uploadPreview.waitFor();
+    const sourceMode = button(toolbar, 'Markdown 源码');
+    assert(await sourceMode.isDisabled());
     const openDraft = observe(page.waitForEvent('popup'));
     await button(page, '预览').click();
     const draftPreview = await openDraft;
@@ -435,6 +419,7 @@ export function articles(browser: Browser) {
       releaseAsset();
     }
     await uploadPreview.waitFor({ state: 'hidden' });
+    await toolbar.locator('button[aria-label="Markdown 源码"]:enabled').waitFor();
     const slug = draft;
     await draftPreview.getByRole('heading', { name: '自动保存的标题', exact: true }).waitFor({ timeout: 40_000 });
     assert.equal(new URL(draftPreview.url()).pathname, `/writing/${slug}/`);
@@ -542,11 +527,16 @@ export function articles(browser: Browser) {
     await page.locator('.save-state[data-saving]').filter({ hasText: /^保存中…$/ }).waitFor();
     releaseImage();
     await button(page, '写新文章').waitFor();
-    assert.match(await readFile(article, 'utf8'), /!\[[^\]]*\]\(\.\.\/\.\.\/assets\/media-/);
-    assert.deepEqual(parseMarkdownFile(await readFile(article, 'utf8')).fields.tags, ['观测']);
-    assert((await readFile(article, 'utf8')).includes(table));
+    const savedWithImage = parseMarkdownFile(await readFile(article, 'utf8'));
+    assert.match(savedWithImage.body, /!\[[^\]]*\]\(\.\.\/\.\.\/assets\/media-/);
+    assert.deepEqual(savedWithImage.fields.tags, ['观测']);
+    const savedTable = parseMarkdown(savedWithImage.body).children.find(node => node.type === 'table');
+    const tableContent = (node: unknown) => JSON.stringify(node, (key, value) => key === 'position' ? undefined : value);
+    assert.equal(tableContent(savedTable), tableContent(parseMarkdown(table).children[0]));
     await page.locator('.content-row').filter({ hasText: '在安静的网页里慢慢阅读' }).click();
-    await page.route('**/api/entities/articles/quiet-web-reading', async route => {
+    await body.getByRole('table').getByRole('link', { name: '松枝' }).waitFor();
+    const quietArticle = (url: URL) => url.pathname === '/api/entities/articles/quiet-web-reading';
+    await page.route(quietArticle, async route => {
       if (route.request().method() === 'PUT') await atomicWriteFile(article, articleFile('外部修改'));
       await route.continue();
     });
@@ -555,7 +545,7 @@ export function articles(browser: Browser) {
     const conflictWrite = observe(page.waitForResponse(response => response.request().method() === 'PUT' && response.status() === 409));
     await body.press('Control+s');
     await conflictWrite;
-    await page.unroute('**/api/entities/articles/quiet-web-reading');
+    await page.unroute(quietArticle);
     const conflict = page.getByRole('alert').filter({ hasText: '文件已在外部修改' });
     await conflict.waitFor();
     const banner = (await conflict.boundingBox())!;
@@ -634,7 +624,7 @@ export function articles(browser: Browser) {
     const vault = page.getByRole('dialog', { name: '导入文章' });
     await vault.getByRole('checkbox', { name: '散步.md', exact: true }).check();
     await vault.getByRole('checkbox', { name: '选择文件夹 notes', exact: true }).check();
-    await button(vault, '下一步').click();
+    await button(vault.locator('.modal-footer'), '下一步').click();
     const importing = page.getByRole('dialog', { name: '导入清单' });
     await importing.getByText(/缺失.png · 缺少图片/).waitFor();
     const walkRow = importing.locator('.import-row').filter({ has: page.getByRole('checkbox', { name: '散步手记', exact: true }) });
@@ -643,7 +633,7 @@ export function articles(browser: Browser) {
     assert.equal(await walkRow.getByText('散步.md', { exact: true }).count(), 0);
     assert.equal(await field(importing, '为未分类稿件指定分类').count(), 0);
     assert.equal(await field(walkRow, '分类').inputValue(), store.site().articleCategories[0].id);
-    assert.equal(await field(importing, '导入为草稿').isChecked(), false);
+    assert.equal(await field(importing, '导入为草稿').isChecked(), true);
     if (ffmpeg) {
       await clipRow.getByText('含 1 段视频').waitFor();
       assert.equal(await clipRow.locator('details').getAttribute('open'), null);
@@ -655,12 +645,12 @@ export function articles(browser: Browser) {
     for (const title of ['小径', '远山']) await field(importing, title).uncheck();
     await importing.getByRole('checkbox', { name: '散步手记', exact: true }).check();
     const importedCount = ffmpeg ? 2 : 1;
-    await button(importing, `导入 ${importedCount} 篇`).click();
+    await button(importing.locator('.modal-footer'), `导入 ${importedCount} 篇`).click();
     await page.getByText(`已导入 ${importedCount} 篇`, { exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: '本次导入' }).count(), 0);
     if (ffmpeg) assert.match(store.list('articles').find(item => item.data.title.zh === '篝火片段')!.body!.zh!, /\.\.\/\.\.\/assets\/[^ )]+\.mp4/);
     await page.locator('.content-row').filter({ hasText: '散步手记' }).click();
-    await field(page, '正文').locator('.milkdown-table-block table.children').waitFor();
+    await field(page, '正文').getByRole('table').waitFor();
     await field(page, '正文').locator('img[src^="/api/assets/media-"][alt=""]').waitFor();
     assert.equal(await field(page, '摘要').inputValue(), '');
     assert.equal(await field(page, '正文').locator('h1').count(), 0);
@@ -668,12 +658,23 @@ export function articles(browser: Browser) {
     await missing.scrollIntoViewIfNeeded();
     await capture(page, '1440-article-missing-image');
     const chooseReplacement = observe(page.waitForEvent('filechooser'));
+    const replacementUpload = observe(page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/api/media/import')));
     await button(field(page, '正文'), '选择图片').click();
-    await (await chooseReplacement).setFiles({ name: '补图.jpg', mimeType: 'image/jpeg', buffer: picture });
+    await (await chooseReplacement).setFiles({ name: '补图.jpg', mimeType: 'image/jpeg', buffer: await readFile(join(examples, 'assets', 'alley.jpg')) });
+    const replacementResponse = await replacementUpload;
+    assert(replacementResponse.ok(), await replacementResponse.text());
+    const replacement: MediaImportResult = await replacementResponse.json();
+    assert.deepEqual(replacement.failed, []);
+    const replacementFile = replacement.imported[0].entry.data.file;
     await missing.waitFor({ state: 'hidden' });
+    await field(page, '正文').locator(`img[src="/api/assets/${encodeURIComponent(replacementFile)}?poster=1"]`).waitFor();
     assert.equal(await field(page, '正文').locator('img[src^="/api/assets/media-"]').count(), 2);
     await button(page, '文章').click();
     const importedRow = page.locator('.row-with-delete').filter({ hasText: '散步手记' });
+    await importedRow.waitFor();
+    const replacedBody = store.list('articles').find(item => item.data.title.zh === '散步手记')!.body!.zh!;
+    assert(replacedBody.includes(bundleMediaPath(replacementFile)));
+    assert.doesNotMatch(replacedBody, /cairn-missing:|blob:/);
     const deleteImported = button(importedRow, '删除散步手记');
     const deleteDialog = page.getByRole('dialog', { name: '删除「散步手记」？' });
     await importedRow.hover();
@@ -688,6 +689,17 @@ export function articles(browser: Browser) {
     await page.mouse.move(0, 0);
     await button(deleteDialog, '删除').click();
     await importedRow.waitFor({ state: 'hidden' });
+    await view(page, 'settings');
+    await button(page.locator('section').filter({ has: page.getByRole('heading', { name: '回收站', exact: true }) }), '查看').click();
+    const trash = page.getByRole('dialog', { name: '回收站' });
+    const trashedArticle = trash.getByRole('listitem').filter({ hasText: '散步手记' });
+    await trashedArticle.waitFor();
+    await capture(page, '1440-trash-restore');
+    await button(trashedArticle, '恢复').click();
+    await trashedArticle.waitFor({ state: 'hidden' });
+    await button(trash, '关闭').click();
+    await view(page, 'articles');
+    await importedRow.waitFor();
     await page.context().close();
 
     for (const colorScheme of ['light', 'dark'] as const) {
@@ -725,11 +737,11 @@ export function articles(browser: Browser) {
     await mobileBody.focus();
     await checkLayout(mobile, '390-article-blank');
     await button(mobile, '属性').click();
-    assert.equal(await field(mobile.getByRole('dialog', { name: '文章属性' }), '草稿').isChecked(), false);
+    assert.equal(await field(mobile.getByRole('dialog', { name: '文章属性' }), '草稿').isChecked(), true);
     await mobile.keyboard.press('Escape');
     await mobileBody.focus();
     await mobile.keyboard.type('/');
-    await mobile.locator('.milkdown-slash-menu[data-show="true"]').waitFor();
+    await mobile.getByRole('group', { name: '插入格式' }).waitFor();
     await checkLayout(mobile, '390-editor-slash-menu');
     await mobile.keyboard.press('Escape');
     await mobile.keyboard.press('Backspace');
@@ -737,12 +749,27 @@ export function articles(browser: Browser) {
 
     const closed = await open({ viewport: { width: 1440, height: 900 } });
     await view(closed, 'articles');
+    const beforeClose = (await folders()).sort();
     await button(closed, '写新文章').click();
-    await closed.route('**/api/entities/articles/article-*', route => route.request().method() === 'PUT' ? undefined : route.continue());
-    await field(closed, '文章标题').fill('关闭时尚未落盘的草稿');
-    const unsavedKey = new URL(closed.url()).hash.split('/').at(-1)!;
-    assert(!(await folders()).includes(unsavedKey));
+    const recoveryTitle = '关闭时尚未落盘的草稿';
+    const articlePath = /\/api\/entities\/articles\/article-[^/?]+(?:\?.*)?$/;
     const context = closed.context();
+    await closed.evaluate(({ source, flags }) => {
+      const articlePath = new RegExp(source, flags);
+      const fetchRequest = window.fetch;
+      window.fetch = (url, init) => {
+        if (init?.method === 'PUT' && articlePath.test(String(url))) {
+          localStorage.setItem(init.keepalive ? 'test:close-save' : 'test:open-save', String(init.body));
+          return Promise.reject(new TypeError('模拟保存连接中断'));
+        }
+        return fetchRequest(url, init);
+      };
+    }, { source: articlePath.source, flags: articlePath.flags });
+    const closingTitle = field(closed, '文章标题');
+    await closingTitle.fill(recoveryTitle);
+    await closingTitle.press('Control+s');
+    await closed.locator('.save-state').getByRole('button', { name: '重试' }).waitFor();
+    assert.equal(await closed.evaluate(() => JSON.parse(localStorage.getItem('test:open-save')!).data.title.zh), recoveryTitle);
     const closeWarning = observe(closed.waitForEvent('dialog'));
     const closedPage = observe(closed.waitForEvent('close'));
     await closed.close({ runBeforeUnload: true });
@@ -753,8 +780,16 @@ export function articles(browser: Browser) {
     const reopened = await context.newPage();
     await view(reopened, 'articles');
     await button(reopened, '写新文章').waitFor();
-    assert.equal(await reopened.locator('.content-row').filter({ hasText: '关闭时尚未落盘的草稿' }).count(), 0);
-    assert(!(await folders()).includes(unsavedKey));
+    assert.equal(await reopened.evaluate(() => JSON.parse(localStorage.getItem('test:close-save')!).data.title.zh), recoveryTitle);
+    assert.deepEqual((await folders()).sort(), beforeClose);
+    await button(reopened, '写新文章').click();
+    const recovery = reopened.getByRole('dialog', { name: '发现尚未落盘的本机草稿' });
+    const restoredDraftSave = observe(reopened.waitForResponse(response => articlePath.test(response.url()) &&
+      response.request().method() === 'PUT' && response.request().postDataJSON().data.title.zh === recoveryTitle && response.ok()));
+    await button(recovery, '恢复草稿').click();
+    await reopened.waitForFunction(title => document.querySelector<HTMLInputElement>('[aria-label="文章标题"]')?.value === title, recoveryTitle);
+    const recovered = await (await restoredDraftSave).json();
+    assert.equal(store.get('articles', recovered.key)?.data.title.zh, recoveryTitle);
     await context.close();
 
     const summaryView = await open({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });

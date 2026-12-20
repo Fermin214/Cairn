@@ -59,7 +59,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   const authorization = new CloudflareAuthorization(accounts, options.authorize);
   const app = Fastify({ bodyLimit: 8 * 1024 * 1024 });
   const ffmpeg = options.ffmpeg ?? await hasFfmpeg();
-  const eventClients = new Set<ServerResponse>();
+  const eventClients = new Map<ServerResponse, string | undefined>();
   const windows = new Set<string>();
   const makeCore = (directory: string, configuredDirectory = options.configuredDirectory) => new CairnCore(directory, {
     ...options, ffmpeg, configuredDirectory,
@@ -72,7 +72,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
 
   function broadcast(change: Omit<WorkspaceEvent, 'workspaceId' | 'at' | 'version'>) {
     const event: WorkspaceEvent = { ...change, workspaceId: core.workspaceId, at: Date.now(), version: core.store.version };
-    for (const client of eventClients) client.write(`data: ${JSON.stringify(event)}\n\n`);
+    for (const client of eventClients.keys()) client.write(`data: ${JSON.stringify(event)}\n\n`);
   }
 
   function mountWorkspace() {
@@ -83,18 +83,20 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
     const changes = new Set<WorkspaceEvent['kind']>();
     let timer: ReturnType<typeof setTimeout>;
     const watcher = watch(target.root, { recursive: true }, (_event, filename) => {
-      const kind = target.invalidate(filename?.replaceAll('\\', '/'));
+      const file = filename?.replaceAll('\\', '/');
+      if (target.ownWrite(file)) return;
+      const kind = target.invalidate(file);
       if (!kind) return;
       changes.add(kind);
       clearTimeout(timer);
       timer = setTimeout(() => {
         for (const kind of changes) broadcast({ kind, source: 'external' });
-        if ([...changes].some(kind => kind !== 'preferences')) preview.notifyContentChanged();
+        if ([...changes].some(kind => kind !== 'preferences')) preview.notifyContentChanged(
+          [...changes].every(kind => kind === 'theme' || kind === 'preferences') ? 'theme' : 'reload');
         changes.clear();
       }, 100);
     });
     watcher.on('error', error => { target.invalidate(); app.log.error(error); });
-    try { core.overview(); } catch (error) { app.log.error(error); }
     return () => { clearTimeout(timer); watcher.close(); };
   }
 
@@ -113,7 +115,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
 
   function releaseWorkspace() {
     stopWatching?.();
-    for (const client of eventClients) client.end();
+    for (const client of eventClients.keys()) client.end();
     unbind();
   }
 
@@ -157,18 +159,23 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   const assistant = { config: { assistant: true } };
 
   app.get('/api/events', (request, reply) => {
-    const { workspace } = z.object({ workspace: z.string() }).parse(request.query);
+    const { workspace, window } = z.object({ workspace: z.string(), window: z.string().optional() }).parse(request.query);
     if (workspace !== core.workspaceId) throw new StudioError(412, '内容目录已切换，请刷新工作台。');
     reply.hijack();
     reply.raw.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
     reply.raw.write(': cairn\n\n');
-    eventClients.add(reply.raw);
-    reply.raw.on('close', () => eventClients.delete(reply.raw));
+    if (window) windows.add(window);
+    eventClients.set(reply.raw, window);
+    reply.raw.on('close', () => {
+      eventClients.delete(reply.raw);
+      if (window && ![...eventClients.values()].includes(window)) windows.delete(window);
+    });
   });
   app.get<{ Querystring: { window?: string } }>('/api/overview', request => {
     if (typeof request.query.window === 'string') windows.add(request.query.window);
     return core.overview();
   });
+  app.get('/api/studio/windows', () => [...windows]);
   app.delete<{ Querystring: { id?: string } }>('/api/studio/window', request => {
     if (typeof request.query.id === 'string') windows.delete(request.query.id);
     return { closed: true };
@@ -191,14 +198,19 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.get('/api/overview/pulse', () => core.pulse());
   app.get<{ Params: { kind: string } }>('/api/entities/:kind', assistant, request => core.list(request.params.kind));
   app.get<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key', assistant, request => core.get(request.params.kind, request.params.key));
-  app.put<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key', assistant, request => core.save(request.params.kind, request.params.key, request.body));
+  app.put<{ Params: { kind: string; key: string }; Querystring: { window?: string } }>('/api/entities/:kind/:key', assistant, request =>
+    core.save(request.params.kind, request.params.key, request.body, windows.has(request.query.window ?? '') ? request.query.window : undefined));
   app.post<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key/rename', assistant, request => core.rename(request.params.kind, request.params.key, request.body));
   app.patch('/api/home', assistant, request => core.saveHome(request.body));
   app.post('/api/site/update', assistant, request => core.updateSite(request.body));
   app.post('/api/now/add', assistant, request => core.addNow(request.body));
   app.post('/api/games/add', assistant, request => core.writeGames('add', request.body));
   app.post('/api/games/update', assistant, request => core.writeGames('update', request.body));
-  app.delete<{ Params: { kind: string; key: string } }>('/api/entities/:kind/:key', assistant, request => core.delete(request.params.kind, request.params.key));
+  app.delete<{ Params: { kind: string; key: string }; Querystring: { window?: string } }>('/api/entities/:kind/:key', assistant, request =>
+    core.delete(request.params.kind, request.params.key, windows.has(request.query.window ?? '') ? request.query.window : undefined));
+  app.get('/api/trash', () => core.trash());
+  app.post<{ Params: { id: string } }>('/api/trash/:id/restore', request => core.restoreTrash(request.params.id));
+  app.delete('/api/trash', () => core.clearTrash());
   app.put<{ Params: { kind: string } }>('/api/order/:kind', assistant, request => core.reorder(request.params.kind, request.body));
   app.get('/api/media/referenced', assistant, () => core.referencedMedia());
   app.get<{ Params: { id: string } }>('/api/media/:id/locations', assistant, request => core.mediaLocations(request.params.id));
@@ -251,13 +263,13 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.get('/api/publish/status', () => core.publishProgress ?? null);
   app.get<{ Params: { id: string } }>('/api/publish/log/:id', request => core.publishLog(request.params.id));
   app.post('/api/publish', request => core.publish(request.body, error => app.log.error(error)));
-  app.get<{ Params: { id: string }; Querystring: { poster?: string } }>('/api/media/:id/file', assistant, (request, reply) => {
-    const result = core.mediaFile(request.params.id, !!request.query.poster);
+  app.get<{ Params: { id: string }; Querystring: { poster?: string; thumb?: string } }>('/api/media/:id/file', assistant, async (request, reply) => {
+    const result = await core.mediaFile(request.params.id, !!request.query.poster, request.query.thumb === '1');
     if (result.url) return reply.redirect(result.url);
     return reply.type(lookup(result.file!) ?? 'application/octet-stream').send(createReadStream(result.file!));
   });
-  app.get<{ Params: { file: string }; Querystring: { poster?: string } }>('/api/assets/:file', (request, reply) => {
-    const result = core.assetFile(request.params.file, !!request.query.poster);
+  app.get<{ Params: { file: string }; Querystring: { poster?: string; thumb?: string } }>('/api/assets/:file', async (request, reply) => {
+    const result = await core.assetFile(request.params.file, !!request.query.poster, request.query.thumb === '1');
     if (result.url) return reply.redirect(result.url);
     return reply.type(lookup(result.file!) ?? 'application/octet-stream').send(createReadStream(result.file!));
   });
@@ -303,7 +315,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
     const directory = initializeWorkspace(switchInput.parse(request.body));
     if (options.envFile) saveWorkspaceDirectory(options.envFile, directory);
     unbind();
-    for (const client of eventClients) client.end();
+    for (const client of eventClients.keys()) client.end();
     eventClients.clear();
     stopWatching?.();
     const previous = core;

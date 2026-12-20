@@ -5,10 +5,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { articleSchema, nowSchema, resolveTranslation, signalParts, siteSchema, socialIcons, writeBundleFile } from '@cairn/shared';
 import { contentDirectory, loadContent } from '@cairn/shared/node';
 import { draftEntryFor, matchRoute, publicRedirects, publicRoutes } from '../src/lib/routes.ts';
-import { readTime } from '../src/lib/content.ts';
+import { gameArticleUrl, readTime } from '../src/lib/content.ts';
 import { editableText } from '../src/lib/editable.ts';
 import { renderMarkdown, renderNoteMarkdown } from '../src/lib/markdown.ts';
-import { siteRequest } from '../src/lib/request.ts';
+import { currentRequest, siteRequest } from '../src/lib/request.ts';
 
 const demo = contentDirectory(join('examples', 'content'));
 let fixture: string | undefined;
@@ -43,6 +43,17 @@ afterEach(() => {
 });
 
 describe('public content', () => {
+  it('adds one route per notes page in each enabled language', () => {
+    const directory = blankSite();
+    for (let index = 0; index < 61; index++) write(['notes', `${index}.json`], {
+      id: `${index}`, date: '2026-12-10', text: { zh: '动态' }, status: 'published',
+    });
+    const content = loadContent(directory);
+    expect(publicRoutes(content).pages.filter(page => page.locale === 'zh' && page.view === 'notes').map(page => page.path))
+      .toEqual(['/notes/', '/notes/page/2/', '/notes/page/3/']);
+    expect(matchRoute('/notes/page/3/', content)).toMatchObject({ kind: 'page', page: { notesPage: 3 } });
+    expect(matchRoute('/notes/page/4/', content)).toMatchObject({ kind: 'missing' });
+  });
   it('labels article titles and summaries independently using the language of each field', () => {
     const content = loadContent(demo);
     const target = { kind: 'articles', id: 'pine' } as const;
@@ -58,11 +69,25 @@ describe('public content', () => {
   it('renders Markdown headings, code and local images with the request content', async () => {
     const content = loadContent(demo);
     const result = await siteRequest.run({ content, siteUrl: content.site.url, previewMode: false, studioCanvas: false }, () =>
-      renderMarkdown('## 松间\n\n```js\nconst pine = true;\n```\n\n![石阶](../../assets/alley.jpg)', 'zh'));
+      renderMarkdown('## 松间\n\n```ts title="pine.ts"\nconst pine = true;\n```\n\n```unknown\n<script>&\n```\n\n![石阶](../../assets/alley.jpg)', 'zh'));
     expect(result.metadata.headings).toMatchObject([{ depth: 2, text: '松间' }]);
-    expect(result.code).toContain('expressive-code');
-    expect(result.code).toContain('copy');
+    expect(result.code).toContain('<figure class="code-block"><figcaption><span>pine.ts</span><button type="button" class="code-copy-btn"');
+    expect(result.code).toContain('--shiki-light:#2F5E4E;--shiki-dark:#7EB09B');
+    expect(result.code).toMatch(/<pre><code class="language-unknown">&#x3C;script>&#x26;\n<\/code><\/pre>/);
     expect(result.code).toContain('/assets/alley.jpg');
+  });
+
+  it('shows EXIF only in lightbox data and reflects setting changes in rendered Markdown', async () => {
+    const content = loadContent(demo);
+    const render = (showPhotoExif: boolean) => siteRequest.run({ content: { ...content, site: { ...content.site, showPhotoExif } },
+      siteUrl: content.site.url, previewMode: true, studioCanvas: false }, () => renderMarkdown('![石阶](../../assets/alley.jpg)', 'zh'));
+    const enabled = await render(true);
+    expect(enabled.code).toContain('data-meta=');
+    expect(enabled.code).toContain('<figcaption>石阶</figcaption>');
+    expect(enabled.code).not.toContain('frame-meta');
+    const disabled = await render(false);
+    expect(disabled.code).not.toContain('data-meta');
+    expect(disabled.code).toContain('<figcaption>石阶</figcaption>');
   });
 
   it('renders note Markdown with soft breaks, literal HTML and independent article rendering', async () => {
@@ -98,6 +123,24 @@ describe('public content', () => {
     expect(result.trailingMedia.indexOf('https://example.com/last.jpg')).toBeGreaterThan(result.trailingMedia.indexOf('/assets/alley.jpg'));
   });
 
+  it('collects only standalone game references for each page even on a Markdown cache hit', async () => {
+    const content = loadContent(demo);
+    const game = content.games.find(item => item.id === 'g-elden-ring')!;
+    const body = `[引文][game]\n\n[重复](/games#game-${game.id})\n\n[English](/en/games#game-${game.id})\n\n行内 [游戏](/games#game-${game.id})\n\n\`\`\`md\n[代码](/games#game-${game.id})\n\`\`\`\n\n[game]: /games#game-${game.id} "自定义短评"`;
+    const options = { content, siteUrl: content.site.url, previewMode: false, studioCanvas: false };
+    const first = await siteRequest.run({ ...options }, () => renderMarkdown(body, 'zh'));
+    await siteRequest.run({ ...options }, async () => {
+      expect(currentRequest().gameNotes).toBeUndefined();
+      expect(await renderMarkdown(body, 'zh')).toBe(first);
+      expect([...currentRequest().gameNotes!.keys()]).toEqual([`${game.id}:zh`, `${game.id}:en`]);
+      expect(first.code.match(/class="game-embed-card"/g)).toHaveLength(3);
+      expect(first.code).toContain('自定义短评');
+      expect(first.code).not.toContain('elden-ring-reflection');
+      expect(gameArticleUrl(game.postId, 'zh', 'games')).toBe('/writing/elden-ring-reflection/?from=games');
+      expect(gameArticleUrl(game.postId, 'zh', 'writing/elden-ring-reflection')).toBeUndefined();
+    });
+  });
+
   it('renders note Markdown with safe links and editor empty paragraphs', async () => {
     const content = loadContent(demo);
     const body = '第一段\n\n<br />\n\n第二段\n\n[外链](https://example.com) [站内](../about/) [锚点](#here) [来信](mailto:mail@example.com)\n\n[脚本](javascript:alert(1)) [引用][unsafe] [编码](javascript&#58;alert(1))\n\n[unsafe]: javascript:alert(1)';
@@ -120,7 +163,7 @@ describe('public content', () => {
     write(['media', 'clip.json'], { id: 'clip', file: 'clip.mp4', kind: 'video', width: 32, height: 20, posterMediaId: 'photo', duration: 2, url: 'https://example.com/clip.mp4' });
     write(['media', 'inline.json'], { id: 'inline', file: 'inline.jpg', kind: 'image', width: 32, height: 20, url: 'https://example.com/inline.jpg' });
     const common = { date: '2026-12-10', text: {} };
-    write(['notes', 'a.json'], { ...common, id: 'a', createdAt: '2026-12-10T10:00:00Z', images: [image], image: { mediaId: 'missing', title: {} } });
+    write(['notes', 'a.json'], { ...common, id: 'a', createdAt: '2026-12-10T10:00:00Z', images: [image] });
     write(['notes', 'b.json'], { ...common, id: 'b', createdAt: '2026-12-10T11:00:00Z', images: [video] });
     write(['notes', 'c.json'], { ...common, id: 'c', text: { zh: '---\n今天想看一会书。\n---\n\n![图片](../assets/inline.jpg)' } });
     const content = loadContent(directory);
@@ -148,9 +191,18 @@ describe('public content', () => {
 
   it('loads the bilingual demo and rejects malformed article metadata', () => {
     const content = loadContent(demo);
+    expect(content.density).toBe('comfortable');
     expect(content.sections).toEqual({ writing: true, games: true, gallery: true, notes: true, projects: true, about: true });
     expect(content.articles.every(article => article.body.zh && article.body.en)).toBe(true);
     expect(articleSchema.safeParse({ ...content.articles[0], date: '2026-02-31' }).success).toBe(false);
+  });
+
+  it('loads compact density separately from theme colors', () => {
+    const directory = blankSite();
+    write(['theme.json'], { version: 1, density: 'compact' });
+    const content = loadContent(directory);
+    expect(content.density).toBe('compact');
+    expect(content.appearance).not.toContain('.home-hero');
   });
 
   it('reads single-sentence now items and highlights marked passages without rewriting the sentence', () => {
@@ -173,7 +225,7 @@ describe('public content', () => {
 
   it('reports missing nested media references', () => {
     const directory = blankSite();
-    write(['notes', 'note.json'], { id: 'note', date: '2026-12-10', text: { zh: '雨' }, image: { mediaId: 'missing', title: { zh: '雨' } } });
+    write(['notes', 'note.json'], { id: 'note', date: '2026-12-10', text: { zh: '雨' }, images: [{ mediaId: 'missing', title: { zh: '雨' } }] });
     expect(() => loadContent(directory)).toThrow('media/missing: 找不到媒体或视频封面');
   });
 
@@ -348,8 +400,8 @@ describe('public content', () => {
     const original = loadContent(directory).site;
     const site = { ...original, articleCategories: [{ id: 'field-notes', label: { en: 'Field Notes' } }],
       albumCategories: [{ id: 'night', label: { en: 'Night' } }],
-      sections: { writing: { nav: false }, games: { nav: false }, gallery: { nav: false },
-        notes: { public: false }, projects: { public: false }, about: { public: false } },
+      sections: { writing: { enabled: false }, games: { enabled: false }, gallery: { enabled: false },
+        notes: { enabled: false }, projects: { enabled: false }, about: { enabled: false } },
     };
     write(['site.json'], site);
     const article = { id: 'example', slug: 'example', date: '2026-12-10', status: 'published', title: { en: 'Title' }, description: { en: 'Text' } };
@@ -373,7 +425,7 @@ describe('public content', () => {
     expect(publicRoutes(loaded).pages.map(page => page.route)).toEqual(['', '']);
     expect(resolveTranslation(loaded.projects, 'zh')).toEqual({ body: '## Project\n\n[Read more](https://example.com)', locale: 'en', fallback: true });
 
-    write(['site.json'], { ...site, sections: { ...site.sections, writing: { nav: true, public: true }, gallery: { nav: true, public: true } } });
+    write(['site.json'], { ...site, sections: { ...site.sections, writing: { enabled: true }, gallery: { enabled: true } } });
     const restored = loadContent(directory);
     expect(restored.articles[0].category).toBe('field-notes');
     expect(restored.gallery[0].category).toBe('night');

@@ -1,0 +1,105 @@
+@layer base {
+  :root {
+    --stage-width: 840px;
+    --reading-width: 700px;
+    --serif-hero: 460;
+    --serif-sub: 480;
+    --serif-body: 520;
+    --serif-title: 560;
+    --serif-display: 600;
+
+    --text-hero: clamp(2.5rem, 2.2rem + 0.55vw, 2.75rem);
+    --text-page: 32px;
+    --text-section: 22px;
+    --text-body: 18px;
+    --text-ui: 14.5px;
+    --text-article-title: 30px;
+    --text-reading: 17.5px;
+    --text-note: 16px;
+    --text-technical: 11.5px;
+    --hero-tracking: 0.02em;
+    --article-title-tracking: 0.01em;
+    --reading-line-height: 1.9;
+  }
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  scroll-behavior: smooth;
+  scrollbar-gutter: stable;
+  -webkit-tap-highlight-color: var(--accent-soft);
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  text-autospace: ideograph-alpha ideograph-numeric;
+  text-spacing-trim: auto;
+  hanging-punctuation: first force-end;
+  transition: background-color 0.28s var(--ease-out), color 0.28s var(--ease-out);
+}
+
+body {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.75;
+  font-size: var(--text-ui);
+  overflow-x: hidden;
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+:is(.game-cover, .home-game-card, .album-cover-card, .stream-card, .stream-wall-item, .hero-portrait-hit, a[data-lightbox]:has(> img)) {
+  -webkit-tap-highlight-color: transparent;
+}
+
+body:not(:has(dialog[open], .pswp--open)) a[data-lightbox]:not(.stream-card, .stream-wall-item):has(> img):active {
+  opacity: 0.92;
+}
+
+input, textarea {
+  font: inherit;
+  color: inherit;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+[hidden] { display: none !important; }
+a { color: inherit; text-decoration: none; }
+:focus-visible { outline: 1px solid var(--accent); outline-offset: 4px; }
+
+@layer base {
+  @media (max-width: 640px) {
+    :root {
+      --text-hero: 1.875rem;
+      --text-page: 26px;
+      --text-section: 20px;
+      --text-body: 16.5px;
+      --text-ui: 14px;
+      --text-article-title: 25px;
+      --text-reading: 17px;
+      --text-note: 15.5px;
+    }
+  }
+}

@@ -72,7 +72,7 @@ export function gallery(browser: Browser) {
     await button(page, '新增影集').click();
     const albumTitle = field(page, '影集标题');
     await albumTitle.waitFor();
-    assert.equal(await field(page, '草稿').isChecked(), false);
+    assert.equal(await field(page, '草稿').isChecked(), true);
     await assertBook(page, false);
     await checkLayout(page, '1440-album-blank');
     await button(page, '相册').click();
@@ -117,16 +117,17 @@ export function gallery(browser: Browser) {
     const picker = page.getByRole('dialog', { name: '从媒体库选择' });
     await albumBody.locator('img[src^="/api/assets/"][alt=""]').nth(11).waitFor();
     await button(page.getByRole('toolbar', { name: '正文格式' }), '从媒体库选择').click();
-    await button(picker, '视频').filter({ has: page.locator('img[src="/api/media/outer-wilds/file"]') }).click();
+    await button(picker, '视频').filter({ has: page.locator('img[src="/api/media/campfire/file?thumb=1"]') }).click();
     await button(picker, '图片').first().click();
     await checkLayout(page, '1440-album-picker');
     await button(picker, '插入 2 项').click();
-    await albumBody.locator('img[src*="campfire"]').waitFor();
+    const campfireClip = albumBody.locator('video[src*="campfire"]');
+    await campfireClip.waitFor();
     const videoCover = page.getByRole('button', { name: /^设为封面：视频/ });
     await videoCover.click();
     assert.equal(await videoCover.getAttribute('aria-pressed'), 'true');
     await page.locator('.paper-media-link').filter({ hasText: /^视频/ }).click();
-    await albumBody.locator('img[src*="campfire"]').waitFor({ state: 'visible' });
+    await campfireClip.waitFor({ state: 'visible' });
     await checkLayout(page, '1440-album-media-position');
     await page.evaluate(() => window.scrollTo(0, 0));
     await button(page, '对照').click();
@@ -152,7 +153,7 @@ export function gallery(browser: Browser) {
     await capture(albumPreview, '1440-darkroom-uncaptioned');
     await albumPreview.close();
     const album = parseMarkdownFile(await readFile(join(albumDirectory, 'pine-road', 'index.md'), 'utf8'));
-    assert.equal(album.fields.status, 'published');
+    assert.equal(album.fields.status, 'draft');
     assert.equal(album.fields.cover, '../../assets/campfire.mp4');
     assert(!Object.hasOwn(album.fields, 'items'));
     assert.match(album.body, /campfire\.mp4/);
@@ -167,11 +168,11 @@ export function gallery(browser: Browser) {
     const albumRow = page.locator('.sortable-album').filter({ hasText: '松间旅途' });
     await button(page, '相册').click();
     await albumRow.hover();
-    await button(albumRow, '标为草稿').click();
-    await albumRow.getByText('草稿', { exact: true }).waitFor();
     await button(albumRow, '取消草稿').click();
     await button(albumRow, '标为草稿').waitFor();
     await albumRow.getByText('草稿', { exact: true }).waitFor({ state: 'hidden' });
+    await button(albumRow, '标为草稿').click();
+    await albumRow.getByText('草稿', { exact: true }).waitFor();
 
     const { data: spare } = store.get('media', 'spare-photo')!;
     const objectKey = `media/${spare.file}`;
@@ -189,6 +190,75 @@ export function gallery(browser: Browser) {
     assert.deepEqual(removedObjects, [objectKey]);
     assert.equal(store.get('media', 'spare-photo')?.data.objectKey, undefined);
     assert.equal((await readFile(join(directory, 'assets', spare.file))).length > 0, true);
+
+    const orderedAlbum = join(albumDirectory, 'photo-order');
+    const blocks = Array.from({ length: 4 }, (_, group) => [
+      `## 第 ${group + 1} 节`,
+      ...Array.from({ length: 6 }, (_, index) => `![看片台照片 ${group * 6 + index + 1}](../../assets/alley.jpg)`),
+    ]).flat();
+    await atomicWriteBundle(orderedAlbum, {
+      'index.md': writeBundleFile({ title: { zh: '看片台长影集' }, category: 'photo', status: 'draft' }, 'zh', blocks.join('\n\n')),
+    });
+    await view(page, 'gallery/photo-order');
+    await button(page, '整理顺序').click();
+    const order = page.getByRole('dialog', { name: '整理顺序' });
+    const orderBody = order.locator('.modal-body');
+    const head = order.locator('.modal-head');
+    const footer = order.locator('.modal-footer');
+    await order.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
+    assert.equal(await order.locator('.album-order-photo').count(), 24);
+    const [headY, footerY] = await Promise.all([head, footer].map(async part => (await part.boundingBox())!.y));
+    assert(await orderBody.evaluate(node => { node.scrollTop = node.scrollHeight; return node.scrollTop > 0; }));
+    assert.equal((await head.boundingBox())!.y, headY);
+    assert.equal((await footer.boundingBox())!.y, footerY);
+    assert(await button(head, '关闭').isVisible() && await button(footer, '取消').isVisible() && await button(footer, '确认').isVisible());
+    await orderBody.evaluate(node => { node.scrollTop = 0; });
+
+    const first = order.locator('.album-order-grid > .sortable-row').filter({ has: page.locator('.album-order-caption[title="看片台照片 1"]') });
+    const row = (await first.boundingBox())!;
+    const handle = (await button(first, '拖动排序').boundingBox())!;
+    const headingRow = order.locator('.sortable-row').filter({ hasText: '第 2 节' });
+    const heading = (await headingRow.boundingBox())!;
+    const startX = handle.x + handle.width / 2;
+    const startY = handle.y + handle.height / 2;
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(startX + 10, startY, { steps: 3 });
+    const insertX = heading.x + 24;
+    await page.mouse.move(insertX, heading.y + heading.height / 2, { steps: 12 });
+    const overlay = order.locator('.sortable-overlay');
+    await overlay.waitFor();
+    const floated = (await overlay.locator('.sortable-overlay-content').boundingBox())!;
+    assert(Math.abs(floated.width - row.width) < 1 && Math.abs(floated.height - row.height) < 1);
+    await order.locator('.sortable-row[data-insert="after"]').filter({ hasText: '第 2 节' }).waitFor();
+    assert.deepEqual(await headingRow.boundingBox(), heading);
+    assert.equal(await order.locator('[data-dragging]').evaluate(node => getComputedStyle(node).opacity), '0.3');
+    const lineY = await headingRow.evaluate(node => {
+      const line = getComputedStyle(node, '::after');
+      return node.getBoundingClientRect().bottom - parseFloat(getComputedStyle(node).borderBottomWidth)
+        - parseFloat(line.bottom) - (parseFloat(line.borderTopWidth) + parseFloat(line.borderBottomWidth)) / 2;
+    });
+    assert(lineY > heading.y + heading.height);
+    await page.mouse.move(insertX, lineY, { steps: 4 });
+    assert.equal(await headingRow.getAttribute('data-insert'), 'after');
+    await page.mouse.up();
+    await page.waitForFunction(() => {
+      const animation = document.querySelector('.sortable-overlay')?.getAnimations()[0];
+      const endTime = animation?.effect?.getComputedTiming().endTime;
+      if (!animation || endTime === undefined) return false;
+      animation.pause();
+      animation.currentTime = endTime;
+      return true;
+    });
+    const landed = (await overlay.locator('.sortable-overlay-content').boundingBox())!;
+    const destination = (await first.boundingBox())!;
+    assert(Math.abs(landed.x - destination.x) < 1 && Math.abs(landed.y - destination.y) < 1);
+    await overlay.evaluate(node => node.getAnimations()[0].finish());
+    await overlay.waitFor({ state: 'detached' });
+    const orderSave = put(page);
+    await button(footer, '确认').click();
+    await orderSave;
+    assert.match(await readFile(join(orderedAlbum, 'index.md'), 'utf8'), /## 第 2 节\s+!\[看片台照片 1\]/);
     await page.context().close();
 
     for (const colorScheme of ['light', 'dark'] as const) {

@@ -1,0 +1,65 @@
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.18s;
+  animation-timing-function: var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  @media (prefers-reduced-motion: no-preference) {
+    body:not(:has(dialog[open], .pswp--open)) .brand-btn:hover .brand-avatar {
+      transform: scale(1.04);
+    }
+    :is(.game-cover, .album-cover-card, .stream-card, .stream-wall-item) > img {
+      transition: transform 320ms var(--ease-out);
+    }
+    body:not(:has(dialog[open], .pswp--open)) :is(.game-item.clickable, .goty-showcase.clickable, .home-game-card):hover > .game-cover > img,
+    body:not(:has(dialog[open], .pswp--open)) :is(.album-cover-card, .stream-card, .stream-wall-item):hover > img {
+      transform: scale(1.02);
+    }
+    body:not(:has(dialog[open], .pswp--open)) :is(.game-item.clickable, .goty-showcase.clickable, .home-game-card):active > .game-cover > img,
+    body:not(:has(dialog[open], .pswp--open)) :is(.album-cover-card, .stream-card, .stream-wall-item):active > img {
+      transform: scale(.99);
+    }
+    body:not(:has(dialog[open], .pswp--open)) :is(.game-item.clickable, .goty-showcase.clickable, .home-game-card):hover :is(.game-title, .goty-title, .home-game-title) {
+      color: var(--accent);
+    }
+    body:not(:has(dialog[open], .pswp--open)) .album-cover-card:hover .album-card-title {
+      color: var(--accent-on-dark);
+    }
+  }
+}
+
+body:has(dialog[open], .pswp--open) .main-wrap :is(.game-item, .goty-showcase, .home-game-card, .album-cover-card, .stream-card, .stream-wall-item, .game-cover, img):not(dialog *, .pswp *) {
+  transform: none;
+  transition: none;
+  opacity: 1;
+}
+body:has(dialog[open], .pswp--open) .main-wrap :is(.game-title, .goty-title, .home-game-title, .album-card-title) {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 0s;
+  }
+
+  html .reading-page:not([data-studio-canvas]) .site-header {
+    transition: none;
+  }
+
+  html .photostream-strip { scroll-behavior: auto; }
+  html :is(.now-signal-row, .tool-btn svg, .clip-controls, .game-title, .goty-title, .home-game-title) { transition: none; }
+
+  html .signal-dot {
+    animation: none;
+  }
+
+  html :is(.nav-link, .filter-pill, .year-jump-btn, .section-label-link, .back-btn)::after {
+    transition: none;
+  }
+}

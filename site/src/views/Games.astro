@@ -2,12 +2,14 @@
 import type { Locale } from '@cairn/shared';
 import GameCard from '../components/GameCard.astro';
 import EmptyState from '../components/EmptyState.astro';
-import { gamePageTitle } from '../lib/content.ts';
+import { gamePageTitle, imageFor } from '../lib/content.ts';
 import { copy, translated } from '../lib/i18n.ts';
 import { currentRequest } from '../lib/request.ts';
 const { content } = currentRequest();
 const { locale } = Astro.props as { locale: Locale };
 const years = Map.groupBy(content.games, game => game.year);
+let covers = 0;
+const eagerCover = (game: (typeof content.games)[number]) => !!imageFor(game.coverMediaId) && covers++ < 8;
 ---
 <div class="page-heading"><h1>{gamePageTitle(locale)}</h1></div>
 {years.size ? <>
@@ -21,68 +23,15 @@ const years = Map.groupBy(content.games, game => game.year);
       <div class="game-year-head">
         <h2 class="game-year-num tabular">{year}</h2>
       </div>
-      {featured && <GameCard game={featured} locale={locale} featured />}
-      {shelf.length > 0 && <div class="game-grid">{shelf.map(game => <GameCard game={game} locale={locale} />)}</div>}
+      {featured && <GameCard game={featured} locale={locale} featured eagerCover={eagerCover(featured)} />}
+      {shelf.length > 0 && <div class="game-grid">{shelf.map(game => <GameCard game={game} locale={locale} eagerCover={eagerCover(game)} />)}</div>}
     </section>;
   })}
 </> : <EmptyState message={copy(locale).emptyListMsg} />}
 <script>
-  import { fitGameNote } from '../lib/game-note.ts';
   import { rememberGameReturnPosition, restoreReturnPosition } from '../lib/return-position.ts';
 
   document.addEventListener('click', rememberGameReturnPosition);
   void restoreReturnPosition();
 
-  class GameNoteCard extends HTMLElement {
-    private observer?: ResizeObserver;
-    private fullText?: string;
-
-    connectedCallback() {
-      const note = this.querySelector<HTMLElement>('.game-note')!;
-      const preview = note.querySelector<HTMLAnchorElement>('a')!;
-      const dialog = this.querySelector('dialog')!;
-      const cardTrigger = this.querySelector<HTMLAnchorElement>(':is(.game-title, .goty-title)[data-open-game-note][href]');
-      const articleUrl = !cardTrigger ? this.querySelector<HTMLAnchorElement>(':is(.game-title, .goty-title)')?.getAttribute('href') : null;
-      const fullText = this.fullText ??= preview.textContent ?? '';
-      const maxLines = this.classList.contains('goty-showcase') ? 6 : 2;
-      for (const link of this.querySelectorAll<HTMLAnchorElement>('[data-open-game-note][href]:not(.game-note a)')) {
-        link.setAttribute('aria-haspopup', 'dialog');
-      }
-      const fit = () => {
-        const maxH = Math.ceil(parseFloat(getComputedStyle(note).lineHeight) * maxLines + 1);
-        const excerpt = fitGameNote(fullText, candidate => {
-          preview.textContent = candidate;
-          return note.scrollHeight <= maxH;
-        });
-        preview.textContent = excerpt;
-        const truncated = excerpt !== fullText;
-        if (truncated) preview.setAttribute('href', `#${note.id}`);
-        else if (articleUrl) preview.setAttribute('href', articleUrl);
-        else preview.removeAttribute('href');
-        if (truncated) preview.setAttribute('aria-haspopup', 'dialog');
-        else preview.removeAttribute('aria-haspopup');
-        this.dataset.noteReady = '';
-      };
-      fit();
-      this.observer = new ResizeObserver(fit);
-      this.observer.observe(note);
-      this.onclick = event => {
-        if (!(event.target instanceof Element) || dialog.contains(event.target)
-          || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-        if (event.target.closest('.game-note a:not([aria-haspopup])')) return;
-        const trigger = event.target.closest<HTMLAnchorElement>('[data-open-game-note][aria-haspopup]') ?? cardTrigger;
-        if (!trigger) return;
-        event.preventDefault();
-        trigger.focus({ preventScroll: true });
-        dialog.showModal();
-      };
-      dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
-    }
-
-    disconnectedCallback() {
-      this.observer?.disconnect();
-    }
-  }
-
-  customElements.define('game-note-card', GameNoteCard);
 </script>

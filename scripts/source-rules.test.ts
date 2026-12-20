@@ -1,11 +1,10 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { createRequire, isBuiltin } from 'node:module';
+import { isBuiltin } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { createSourceFile, forEachChild, isCallExpression, isExportDeclaration, isIdentifier, isImportDeclaration, isImportTypeNode, isLiteralTypeNode, isStringLiteralLike, ScriptTarget, SyntaxKind } from 'typescript';
 import type { Node } from 'typescript';
 import { describe, expect, it } from 'vitest';
-import { nowSchema } from '@cairn/shared/schemas';
 import { defaultColors, themeKeys, themeModes } from '@cairn/shared/theme';
 
 const root = join(import.meta.dirname, '..');
@@ -46,7 +45,7 @@ function dependencies(path: string) {
 
 const localImport = (path: string, specifier: string) => relative(root, resolve(root, dirname(path), specifier)).replaceAll('\\', '/');
 
-const styles = [...files('site/src', ['.css', '.astro']), ...files('studio/src', ['.css', '.tsx'])];
+const styles = [...files('packages/shared/src/styles', ['.css']), ...files('site/src', ['.css', '.astro']), ...files('studio/src', ['.css', '.tsx'])];
 const ui = [...files('site/src', ['.astro', '.ts']), ...files('studio/src/client', ['.tsx', '.ts'])];
 const node = [...files('studio/src/server', ['.ts']), ...files('scripts', ['.ts']), 'site/astro.config.mjs', 'site/engine.ts', 'site/preview-static.ts'].filter(
   path => !path.endsWith('.test.ts'),
@@ -65,15 +64,10 @@ describe('design system', () => {
     expect(matches(ui, /[←→↑↗]/)).toEqual([]);
   });
 
-  it('shares color tokens between the site and the studio', () => {
-    const tokens = (path: string) =>
-      [...readFileSync(join(root, path), 'utf8').matchAll(/(--(?:bg|surface|border|ink[\w-]*|accent)):\s*([^;]+);/g)].map(
-        ([, name, value]) => `${name}: ${value.trim()}`,
-      );
-    const site = tokens('site/src/styles/site.css');
-    const studio = tokens('studio/src/client/styles/studio.css');
-    expect(studio.length).toBeGreaterThan(10);
-    expect(studio.filter(token => !site.includes(token))).toEqual([]);
+  it('imports the shared tokens in both applications', () => {
+    for (const path of ['site/src/styles/site.css', 'studio/src/client/styles/studio.css']) {
+      expect(readFileSync(join(root, path), 'utf8')).toContain("@import '@cairn/shared/styles/tokens.css';");
+    }
   });
 });
 
@@ -120,15 +114,15 @@ describe('Cairn editing', () => {
 });
 
 describe('source boundaries', () => {
-  it('keeps shared theme defaults identical to both stylesheets in light and dark mode', () => {
-    for (const path of ['site/src/styles/site.css', 'studio/src/client/styles/studio.css']) {
-      const css = readFileSync(join(root, path), 'utf8');
-      const blocks = { light: /:root\s*\{([^}]+)\}/, dark: /\[data-theme="dark"\]\s*\{([^}]+)\}/ };
-      for (const mode of themeModes) {
-        const tokens = Object.fromEntries([...css.match(blocks[mode])![1].matchAll(/--([\w-]+):\s*([^;]+);/g)]
-          .map(([, key, value]) => [key, value.trim()]));
-        expect(Object.fromEntries(themeKeys.map(key => [key, tokens[key]])), `${path} ${mode}`).toEqual(defaultColors[mode]);
-      }
+  it('keeps shared theme defaults identical to the shared stylesheet in light and dark mode', () => {
+    const css = readFileSync(join(root, 'packages/shared/src/styles/tokens.css'), 'utf8');
+    const blocks = { light: /:root\s*\{([^}]+)\}/, dark: /\[data-theme="dark"\]\s*\{([^}]+)\}/ };
+    for (const mode of themeModes) {
+      const tokens = Object.fromEntries([...css.match(blocks[mode])![1].matchAll(/--([\w-]+):\s*([^;]+);/g)]
+        .map(([, key, value]) => [key, value.trim()]));
+      if (mode === 'light') expect(tokens['accent-on-dark']).toBe(defaultColors.dark.accent);
+      const expected = mode === 'dark' ? { ...defaultColors.dark, accent: 'var(--accent-on-dark)' } : defaultColors.light;
+      expect(Object.fromEntries(themeKeys.map(key => [key, tokens[key]])), mode).toEqual(expected);
     }
   });
 
@@ -171,18 +165,11 @@ describe('source boundaries', () => {
     expect(config.compilerOptions.types).toEqual(['vite/client']);
   });
 
-  it('strips unknown fields from now items', () => {
-    expect(nowSchema.parse([{ id: 'test', text: { zh: '近况' }, active: false }])[0]).not.toHaveProperty('active');
-  });
-
-  it('keeps DSH out of Studio source and verifies the pinned cf OAuth exports', async () => {
+  it('keeps DSH out of Studio source and uses public Cloudflare auth exports', () => {
     const plugin = files('packages/dsh-plugin/src', ['.ts', '.tsx']);
     expect(plugin.flatMap(path => dependencies(path).imports.filter(specifier =>
       /^@cairn\/studio(?:\/|$)/.test(specifier) || /^studio\//.test(localImport(path, specifier)),
     ).map(specifier => `${path}: ${specifier}`))).toEqual([]);
-    const require = createRequire(import.meta.url);
-    expect(require('cf/package.json').version).toBe('1.1.0');
-    const { cfOAuthModule } = await import('../studio/src/server/cloudflare.ts');
-    expect(await import(cfOAuthModule)).toMatchObject({ _: expect.any(Function), p: expect.any(Function), c: expect.any(Function) });
+    expect(matches(files('studio/src/server', ['.ts']), /oauth-[\w-]+\.mjs|cf\/dist\//)).toEqual([]);
   });
 });

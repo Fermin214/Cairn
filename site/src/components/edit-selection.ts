@@ -28,7 +28,9 @@ export async function syncPreview(events: EventSource) {
       location.reload();
     };
     events.addEventListener('content-changed', reloadKeepingScroll);
-  } else events.addEventListener('content-changed', () => window.dispatchEvent(new Event('cairn:content-changed')));
+  } else events.addEventListener('content-changed', event => {
+    if (JSON.parse(event.data).canvas === 'reload') window.dispatchEvent(new Event('cairn:content-changed'));
+  });
 }
 
 export function initEditSelection(bar: HTMLElement, events: EventSource, key: string) {

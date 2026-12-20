@@ -1,15 +1,4 @@
-import { locales, localize, type Site } from './schemas.ts';
-
 export const artalkBaseUrl = (server: string) => server.replace(/\/(?:api\/?)?$/, '');
-
-export function introDescription({ signature, description }: Pick<Site, 'signature' | 'description'>): Site['description'] {
-  if (!signature?.zh && !signature?.en) return description;
-  const merged: Site['description'] = {};
-  for (const locale of locales) {
-    merged[locale] = [`**${localize(signature, locale)}**`, localize(description, locale)].filter(Boolean).join('\n');
-  }
-  return merged;
-}
 
 const introToken = /(?<!\*)\*\*([^*]+)\*\*(?!\*)|(?<!~)~~([^~]+)~~(?!~)|\[([^\[\]]+)\]\(([^()\s]+(?:\([^()\s]*\)[^()\s]*)*)\)/g;
 const escapeHtml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')

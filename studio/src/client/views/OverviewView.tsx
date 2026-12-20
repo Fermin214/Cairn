@@ -1,16 +1,17 @@
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
-import type { Kind, PendingChange, PublishProgress, Pulse } from '../../contracts.ts';
-import { api, mediaUrl, switchWorkspace } from '../api.ts';
+import type { Kind, PublishProgress, Pulse } from '../../contracts.ts';
+import { api, switchWorkspace } from '../api.ts';
 import { useStudio } from '../context.ts';
 import { Publication } from '../components/EntryControls.tsx';
 import { Button, Header } from '../components/ui.tsx';
 import { PublishDialog } from '../components/PublishDialog.tsx';
 import { PublishFailureDetails, PublishProgressBar } from '../components/PublishLog.tsx';
 import { WorkspaceDialog } from '../components/WorkspaceDialog.tsx';
+import { PendingChanges } from '../components/PendingChanges.tsx';
 
-const kinds: Record<PendingChange['kind'], string> = {
-  articles: '文章', gallery: '影集', games: '游戏', notes: '动态', projects: '项目', media: '媒体', now: '近况', about: '关于', site: '站点', file: '文件',
+const kinds: Record<Kind, string> = {
+  articles: '文章', gallery: '影集', games: '游戏', notes: '动态', projects: '项目', media: '媒体', now: '近况', about: '关于', site: '站点',
 };
 const counts = ['articles', 'games', 'gallery', 'notes'] as const;
 const destinations = { now: 'home?panel=card&focus=now', site: 'settings', about: 'about', projects: 'projects' } as const;
@@ -48,8 +49,6 @@ export function OverviewView() {
     return () => { active = false; clearInterval(timer); };
   }, [publishRunning, refresh, notify]);
   const pending = overview?.pending ?? [];
-  const works = pending.filter(item => item.kind !== 'media');
-  const media = pending.filter(item => item.kind === 'media');
   const live = overview?.publication?.last;
   const services = overview?.services;
   const issues = overview?.issues ?? [];
@@ -79,16 +78,6 @@ export function OverviewView() {
     return () => { active = false; };
   }, [artalkUrl, umamiUrl, pulseKey, workspaceId, revision]);
 
-  function pendingRow(item: PendingChange) {
-    const key = `${item.kind}/${item.key}`;
-    return <li key={key} className="split">
-      <div className="pending-entry">
-        {item.kind === 'media' && !item.deleted && <img className="pending-media-thumb" src={`${mediaUrl(item.key)}?poster=1`} loading="lazy" alt="" />}
-        <span>{item.label}</span>
-      </div>
-      <span className="meta">{kinds[item.kind]}{item.deleted && ' · 撤下'}</span>
-    </li>;
-  }
 
   if (overview?.siteMissing) {
     return <>
@@ -100,7 +89,7 @@ export function OverviewView() {
           <Button primary disabled={initBusy} onClick={async () => {
             setInitBusy(true);
             try {
-              const result = await switchWorkspace({ directory: overview.contentDirectory, site: { name: '我的站点', bilingual: true } });
+              const result = await switchWorkspace({ directory: overview.contentDirectory, site: { name: '我的站点', bilingual: false } });
               await reloadWorkspace(result.workspaceId);
             } catch (error) {
               notify((error as Error).message, true);
@@ -171,16 +160,14 @@ export function OverviewView() {
 
       {!publishRunning && pending.length > 0 && <section className="paper-section">
         <div className="section-head"><h2>待发布变更</h2></div>
-        {works.length > 0 && <ul className="rows pending-list">{works.map(pendingRow)}</ul>}
-        {media.length > 0 && <details className="pending-media"><summary>媒体库 <span className="meta">{media.length} 项变更</span></summary>
-          <ul className="rows pending-list">{media.map(pendingRow)}</ul></details>}
+        <PendingChanges changes={pending} />
       </section>}
 
       {overview && (overview.recent.length > 0 || live) && <section className="paper-section">
         <h2>最近编辑</h2>
         {overview.recent.length ? <ul className="rows">{overview.recent.map(({ kind, key, label, status, updatedAt }) =>
           <li key={`${kind}/${key}`}><a className="split overview-row recent-link" href={editHref(kind, key)}>
-            <span>{label}<Publication status={status} /></span><span className="row-meta"><span>{kinds[kind]}</span>
+            <span className="recent-entry"><span className="recent-title" title={label}>{label}</span><Publication status={status} /></span><span className="row-meta"><span>{kinds[kind]}</span>
               <time dateTime={new Date(updatedAt).toISOString()}>{shortDate.format(updatedAt)}</time></span>
           </a></li>)}</ul> : <p className="meta">暂无编辑记录</p>}
       </section>}

@@ -1,4 +1,4 @@
-import { mediaReferenceFile, parseMediaAlt } from '@cairn/shared/markdown';
+import { mediaReferenceFile, parseGameEmbedLink, parseMediaAlt } from '@cairn/shared/markdown';
 import { localize, publicMediaUrl, resolveMedia } from '@cairn/shared';
 import type { Game, Locale, Media } from '@cairn/shared';
 import type { Element, ElementContent, Root } from 'hast';
@@ -10,13 +10,12 @@ const element = (tagName: string, properties: Element['properties'], children: E
 
 const text = (value: string) => ({ type: 'text' as const, value });
 
-const gameLink = /^(?:\/(en\/)?|\.\/)?games\/?#game-([\w-]+)$/;
-
-export function mediaFigures({ media, assetPaths, games = [], locale = 'zh', allowMissing = false, mediaUrl = publicMediaUrl, docDir }: {
+export function mediaFigures({ media, assetPaths, games = [], locale = 'zh', allowMissing = false, mediaUrl = publicMediaUrl, docDir, showPhotoExif = true }: {
   media: Media[]; assetPaths: ReadonlyMap<string, string>; allowMissing?: boolean;
   games?: Game[]; locale?: Locale;
   mediaUrl?: (item: Pick<Media, 'file' | 'url'>) => string;
   docDir?: string;
+  showPhotoExif?: boolean;
 }) {
   const items = new Map(media.map(item => [item.id, item]));
   const byFile = new Map(media.map(item => [item.file, item]));
@@ -34,27 +33,32 @@ export function mediaFigures({ media, assetPaths, games = [], locale = 'zh', all
         }
       }
       const img = node.tagName === 'p' && node.children.length === 1 ? node.children[0] : node;
-      if (node !== img && img.type === 'element' && img.tagName === 'a') {
-        const match = gameLink.exec(String(img.properties.href ?? ''));
-        const game = match && games.find(item => item.id === match[2]);
-        if (game) {
-          const language = match[1] ? 'en' : locale;
+      if (node.properties['data-game-embed']) {
+        const link = node.children.find(child => child.type === 'element' && child.tagName === 'a');
+        const embed = link?.type === 'element' && parseGameEmbedLink(String(link.properties.href ?? ''), String(link.properties.title ?? ''));
+        const game = embed && games.find(item => item.id === embed.gameId);
+        if (embed && game) {
+          const language = embed.locale ?? locale;
           const title = localize(game.title, language);
           const media = game.coverMediaId ? resolveMedia(game.coverMediaId, items) : undefined;
           const cover = media?.poster ?? media?.item;
-          const note = localize(game.note, language);
-          parent.children[index] = element('a', { className: ['game-embed-card'], href: `${href(language, 'games')}#game-${game.id}` }, [
+          const note = (embed.customNote.trim() || localize(game.note, language)).replace(/\s+/g, ' ').trim();
+          const hasNote = !!localize(game.note, language).trim();
+          parent.children[index] = element('a', { className: ['game-embed-card'], href: `${href(language, 'games')}#game-${game.id}`,
+            'data-game-id': game.id, 'data-game-locale': language, ...(hasNote ? { ariaHasPopup: 'dialog' } : {}) }, [
             element('span', { className: ['game-embed-cover'] }, [
               cover ? element('img', { src: mediaUrl(cover), alt: '', loading: 'lazy' }, [])
                 : element('span', { className: ['game-cover-typo'] }, [text(game.typoChar ?? title[0] ?? '')]),
             ]),
             element('span', { className: ['game-embed-copy'] }, [
               element('span', { className: ['game-embed-title'] }, [text(title)]),
-              element('span', { className: ['game-embed-meta'] }, [text(String(game.playedAt ?? game.year)), ...(note ? [text(` · ${note}`)] : [])]),
+              ...(note ? [element('span', { className: ['game-embed-meta'] }, [text(note)])] : []),
             ]),
           ]);
           continue;
         }
+        node.tagName = 'p';
+        delete node.properties['data-game-embed'];
       }
       if (img.type !== 'element' || img.tagName !== 'img') {
         visit(node, inParagraph || node.tagName === 'p', linked || node.tagName === 'a');
@@ -92,13 +96,9 @@ export function mediaFigures({ media, assetPaths, games = [], locale = 'zh', all
       const src = mediaUrl(item);
       const { width, height } = item;
       const displaySizing = size ? { ...sizing, style: `${sizing.style}; width: ${Math.min(width, sizedWidth ?? width * (ratio ?? 1))}px` } : sizing;
-      const exif = item.exif?.trim();
+      const exif = showPhotoExif && item.exif?.trim();
       const lightbox = { href: src, 'data-lightbox': true, 'data-width': width, 'data-height': height,
         ...(caption ? { 'data-title': caption } : {}), ...(exif ? { 'data-meta': exif } : {}) };
-      const credit = [
-        ...(caption ? [text(caption)] : []),
-        ...(exif ? [element('span', { className: ['frame-meta', 'tabular'] }, [text(exif)])] : []),
-      ];
       img.properties = { ...img.properties, src: poster ? mediaUrl(poster) : src, width, height, loading: 'lazy' };
       if (node === img) {
         if (size) Object.assign(img.properties, displaySizing);
@@ -113,14 +113,14 @@ export function mediaFigures({ media, assetPaths, games = [], locale = 'zh', all
           delete img.properties.title;
           if (size) { delete img.properties.style; delete img.properties['data-sized-media']; }
           parent.children[index] = element('span', { className: ['inline-media'], ...displaySizing }, [link,
-            ...(credit.length ? [element('span', { className: ['inline-media-caption'] }, credit)] : []),
+            ...(caption ? [element('span', { className: ['inline-media-caption'] }, [text(caption)])] : []),
           ]);
         } else parent.children[index] = link;
         continue;
       }
       img.properties.alt = alt;
       delete img.properties.title;
-      const figcaption = credit.length ? [element('figcaption', {}, credit)] : [];
+      const figcaption = caption ? [element('figcaption', {}, [text(caption)])] : [];
       parent.children[index] = item.kind === 'video' && poster ? element('figure', { className: ['media-figure', 'clip-card'] }, [
         element('div', { className: ['clip-stage'], 'data-clip': true }, [
           element('video', { className: ['clip-video'], src, poster: mediaUrl(poster), width, height, style: `aspect-ratio: ${width} / ${height}`,

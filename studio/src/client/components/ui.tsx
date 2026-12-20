@@ -4,7 +4,7 @@ import { Languages, X } from 'lucide-react';
 import type { Locale } from '@cairn/shared';
 import type { Bilingual } from '../../contracts.ts';
 import { api } from '../api.ts';
-import { manualSaveEvent, type SaveStatus } from './useAutosave.ts';
+import type { SaveStatus } from './useAutosave.ts';
 import { useStudio } from '../context.ts';
 
 export const showText = (value?: Bilingual) => value?.zh || value?.en || '';
@@ -56,8 +56,8 @@ export function useLanguageChoice(enabled: boolean, preferred?: Locale) {
     onChange={value => { if (value !== 'split') setChoice(value); }} />] as const;
 }
 
-export function Modal({ title, close, children, wide = false, className = '', tools, showClose = true, closeDisabled = false }: {
-  title: string; close(): void; children: ReactNode; wide?: boolean; className?: string; tools?: ReactNode; showClose?: boolean; closeDisabled?: boolean;
+export function Modal({ title, close, children, wide = false, className = '', tools, footer, showClose = true, closeDisabled = false }: {
+  title: string; close(): void; children: ReactNode; wide?: boolean; className?: string; tools?: ReactNode; footer?: ReactNode; showClose?: boolean; closeDisabled?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
@@ -77,7 +77,8 @@ export function Modal({ title, close, children, wide = false, className = '', to
       {tools}
       {showClose && <Button className="icon-button" aria-label="关闭" disabled={closeDisabled} onClick={close}><X size={19} /></Button>}
     </div></div>
-    {children}
+    <div className="modal-body">{children}</div>
+    {footer && <footer className="actions modal-footer">{footer}</footer>}
   </dialog>;
 }
 
@@ -153,38 +154,8 @@ export function Files({ label, accept, multiple = true, onFiles, disabled }: {
 }
 
 export function SaveState({ status, retry }: { status: SaveStatus; retry(): void }) {
-  const [message, setMessage] = useState<'saving' | 'saved'>();
-  const confirmSave = useRef(false);
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    function showSaved() {
-      confirmSave.current = false;
-      clearTimeout(timer);
-      setMessage('saved');
-      timer = setTimeout(() => setMessage(undefined), 1500);
-    }
-    if (status === 'saved' && confirmSave.current) showSaved();
-    else {
-      setMessage(undefined);
-      if (status === 'error') confirmSave.current = false;
-      if (status === 'saving') timer = setTimeout(() => {
-        confirmSave.current = true;
-        setMessage('saving');
-      }, 1000);
-    }
-    const manualSave = () => {
-      if (status === 'saved') showSaved();
-      else confirmSave.current = true;
-    };
-    window.addEventListener(manualSaveEvent, manualSave);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener(manualSaveEvent, manualSave);
-    };
-  }, [status]);
   if (status === 'error') return <span className="save-state" role="alert">保存失败 <Button className="text-button" onClick={retry}>重试</Button></span>;
-  if (status !== message) return null;
-  return <span role="status" className="save-state" data-saving={status === 'saving' || undefined}>{status === 'saving' ? '保存中…' : '已保存'}</span>;
+  return <span role="status" className="save-state" data-saving={status === 'saving' || undefined}>{status === 'saving' ? '保存中…' : status === 'pending' ? '待保存' : '已保存'}</span>;
 }
 
 export function SaveConflict({ conflict, reload, overwrite }: { conflict: boolean; reload(): Promise<void>; overwrite(): Promise<boolean> }) {

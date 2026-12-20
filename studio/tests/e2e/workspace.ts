@@ -18,6 +18,35 @@ export function workspace(browser: Browser) {
       await button(intro, '取消').click();
       await button(intro, '关闭开站提示').click();
       await create.waitFor({ state: 'hidden' });
+      if (colorScheme === 'light') {
+        const title = intro.locator('.workspace .page-head h1:visible');
+        const left = (await title.boundingBox())!.x;
+        for (const [route, name] of [['overview', '概览'], ['articles', '文章'], ['games', '修改游戏页标题'], ['gallery', '相册'], ['notes', '动态'], ['settings', '设置']]) {
+          await view(intro, route);
+          if (route === 'settings') await field(intro, '站点名称').waitFor();
+          const heading = title.and(intro.getByRole('heading', { name, exact: true }));
+          const { x, fontSize, fontFamily } = await heading.evaluate(node => {
+            const { fontSize, fontFamily } = getComputedStyle(node);
+            return { x: node.getBoundingClientRect().x, fontSize, fontFamily };
+          });
+          assert(Math.abs(x - left) < 1, route);
+          assert.equal(fontSize, '34px', route);
+          assert(fontFamily.includes('Noto Serif SC Variable'), route);
+        }
+        await intro.setViewportSize({ width: 1440, height: 900 });
+        const sidebar = intro.locator('.sidebar');
+        const sidebarWidth = (await sidebar.boundingBox())!.width;
+        for (const [route, selector, name] of [['home', '.design-topbar', '网站设计'], ['projects', '.writing-toolbar', '项目'], ['about', '.writing-toolbar', '关于']]) {
+          await view(intro, route);
+          const bar = intro.locator(selector);
+          const label = bar.locator('.design-title, .writing-label').and(intro.getByText(name, { exact: true }));
+          await label.waitFor();
+          assert.equal((await sidebar.boundingBox())!.width, sidebarWidth);
+          assert.equal((await bar.boundingBox())!.height, 56);
+          assert.equal((await label.boundingBox())!.x, sidebarWidth + 24);
+          assert.equal(await label.evaluate(node => getComputedStyle(node).fontWeight), '500');
+        }
+      }
       await intro.context().close();
     }
 
@@ -30,10 +59,16 @@ export function workspace(browser: Browser) {
     await view(previewOwner, 'overview');
     await button(previewOwner, '打开导航').click();
     const oldPreviewOpened = observe(previewOwner.waitForEvent('popup'));
-    await button(previewOwner, '本地预览').click();
+    await previewOwner.getByRole('dialog', { name: '工作台导航' }).getByRole('button', { name: /^(本地预览|打开预览)$/ }).click();
     const oldPreview = await oldPreviewOpened;
     await oldPreview.getByRole('heading', { name: /欢迎来到 Cairn/ }).waitFor({ timeout: 40_000 });
     const oldPreviewUrl = oldPreview.url();
+    const stylesheet = await oldPreview.locator('link[rel="stylesheet"][href^="/_astro/"]').first().getAttribute('href');
+    assert(stylesheet);
+    const cachedAsset = await fetch(new URL(stylesheet, oldPreviewUrl));
+    assert(cachedAsset.ok);
+    assert.match(cachedAsset.headers.get('cache-control') ?? '', /max-age=31536000.*immutable/);
+    await cachedAsset.arrayBuffer();
     await previewOwner.context().close();
     const setup = await open(mobile);
     await view(setup, 'overview');
@@ -70,15 +105,28 @@ export function workspace(browser: Browser) {
     await oldWrite;
     await stale.getByRole('alert').getByText('内容目录已切换，请刷新工作台。').waitFor();
     await capture(stale, '1920-dark-review-stale-workspace');
-    assert.equal(await field(stale, '动态内容').innerText(), '旧标签页的动态');
+    assert.equal(await field(stale, '动态内容').inputValue(), '旧标签页的动态');
     assert.deepEqual(await readdir(join(newDirectory, 'notes')), []);
     await stale.context().close();
     await atomicWriteFile(join(newDirectory, 'notes', 'first-note.json'), JSON.stringify({
       id: 'first-note', date: new Date().toISOString().slice(0, 10), text: { zh: '新站第一条动态' }, status: 'published',
     }));
+    const longNote = '草稿动态有很长的内容，窄屏只显示一行。'.repeat(7);
+    await atomicWriteFile(join(newDirectory, 'notes', 'draft-note.json'), JSON.stringify({
+      id: 'draft-note', date: new Date().toISOString().slice(0, 10), text: { zh: longNote }, status: 'draft',
+    }));
     await view(setup, 'overview');
     await setup.locator('.creation-rhythm > span').first().waitFor();
     assert.equal(await setup.locator('.creation-rhythm > span').count(), 1);
+    assert.equal(await setup.locator('.overview-counts strong').first().evaluate(node => getComputedStyle(node).fontWeight), '400');
+    assert(await setup.locator('.overview .paper-section').evaluateAll(nodes => nodes.every(node => getComputedStyle(node).borderTopWidth === '0px')));
+    const recentDraft = setup.locator('.recent-link').filter({ hasText: longNote });
+    assert(await recentDraft.locator('.recent-title').evaluate(node => {
+      const { whiteSpace, textOverflow } = getComputedStyle(node);
+      return whiteSpace === 'nowrap' && textOverflow === 'ellipsis' && node.scrollWidth > node.clientWidth;
+    }));
+    assert.equal(await recentDraft.locator('.recent-title').getAttribute('title'), longNote);
+    assert(await recentDraft.getByText('草稿', { exact: true }).isVisible());
     await checkLayout(setup, '390-overview-single-month');
     await view(setup, 'settings');
     await setup.getByText('自己的 内容站', { exact: true }).waitFor();

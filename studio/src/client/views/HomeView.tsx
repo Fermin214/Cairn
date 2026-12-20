@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Monitor, PanelRightClose, PanelRightOpen, Smartphone, X } from 'lucide-react';
 import { HOME_COPY_FIELDS } from '@cairn/shared/sections';
 import { resolveHomeConfig } from '@cairn/shared/schemas';
-import { introDescription } from '@cairn/shared/text';
 import { mapPreviewToStudioHash, parsePublicRoute } from '@cairn/shared/routes';
 import type { EditTarget } from '@cairn/shared/operations';
 import type { Locale, Site } from '@cairn/shared';
@@ -77,13 +76,13 @@ function isHomePathname(pathname: string) {
 }
 
 async function saveHome(entry: Entry<'site'>, previous: Entry<'site'>, baseRevision?: string) {
-  const stored = { ...previous.data, description: introDescription(previous.data) };
+  const stored = previous.data;
   const changes = homeFields.flatMap(field => {
     const before = homeFieldValue(stored, field);
     const value = homeFieldValue(entry.data, field);
     return canonicalJson(before) === canonicalJson(value) ? [] : [{ field, value }];
   });
-  if (!changes.length && baseRevision && !previous.data.signature) return previous;
+  if (!changes.length && baseRevision) return previous;
   return api<Entry<'site'>>('/home', 'PATCH', { changes, baseRevision });
 }
 
@@ -132,14 +131,14 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     }
   }, [workspaceId]);
   const [canvasRoute, setCanvasRoute] = useState<string>(initialRoute);
+  const [canvasReady, setCanvasReady] = useState(0);
   const [appearanceStatus, setAppearanceStatus] = useState<SaveStatus>('saved');
-  const [workbenchWidth, setWorkbenchWidth] = useState(1440);
 
   const [previewBase, setPreviewBase] = useState<string>();
   const [previewSrc, setPreviewSrc] = useState<string>();
+  const [localeNavigation, setLocaleNavigation] = useState(0);
   const [previewError, setPreviewError] = useState('');
   const frame = useRef<HTMLIFrameElement>(null);
-  const workbenchRef = useRef<HTMLDivElement>(null);
   const inspectorRef = useRef<HTMLElement>(null);
   const pendingFocusField = useRef<string | undefined>(boot.focusField);
   const [pendingAnchor, scrollInspectorTo] = useState(boot.anchor);
@@ -218,17 +217,6 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   }, [workspaceId, desktopPref]);
 
   useEffect(() => {
-    const el = workbenchRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(entries => {
-      const width = entries[0]?.contentRect.width;
-      if (width) setWorkbenchWidth(width);
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
     const onHash = () => {
       const next = parseHashQuery();
       if (!next.panel && !next.focus) return;
@@ -267,6 +255,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const savedNowIds = useMemo(() => new Set((initialNow.data ?? []).map(item => item.id)), [initialNow]);
   const site = useAutosave({
     initial,
+    locale,
     prepare: rows.prepare,
     enqueue,
     save: saveHome,
@@ -277,6 +266,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   });
   const now = useAutosave({
     initial: initialNow,
+    locale,
     prepare: prepareNow,
     enqueue,
     incomplete: entry => entry.data.some(item => isNowRowIncomplete(item, savedNowIds)),
@@ -291,7 +281,6 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const update = (value: Partial<Site>) => site.setEntry(previous => ({ ...previous, data: { ...previous.data, ...value } }));
   const resolvedHome = resolveHomeConfig(data);
   const updateHomeConfig = (blocks: typeof resolvedHome.blocks) => {
-    postToCanvas({ type: 'cairn:home-layout', order: blocks.map(item => item.key) });
     update({ home: { blocks } });
   };
   const uploads = useWritingUploads();
@@ -343,6 +332,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     setLocale(nextLocale);
     if (previewBase) {
       setPreviewSrc(buildIframeUrl(previewBase, canvasRoute, nextLocale, showEmptyCard));
+      setLocaleNavigation(value => value + 1);
     }
   };
 
@@ -352,22 +342,26 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   };
 
   const syncInlineCopyToCanvas = (lang: Locale) => {
+    const other = lang === 'zh' ? 'en' : 'zh';
     postToCanvas({
       type: 'cairn:sync-copy',
       values: {
-        greeting: data.greeting[lang] ?? '',
-        description: introDescription(data)[lang] ?? '',
-        author: data.author[lang] ?? '',
-        ...Object.fromEntries(HOME_COPY_FIELDS.map(key => [key, data.copy?.[key]?.[lang] ?? ''])),
+        greeting: { value: data.greeting[lang] ?? '', fallback: data.greeting[other]?.trim() || data.name },
+        description: { value: data.description[lang] ?? '', fallback: data.description[other] ?? '' },
+        author: { value: data.author[lang] ?? '', fallback: data.author[other]?.trim() || data.name },
+        ...Object.fromEntries(HOME_COPY_FIELDS.map(key => [key, { value: data.copy?.[key]?.[lang] ?? '' }])),
       },
     });
   };
+
+  useEffect(() => { syncInlineCopyToCanvas(locale); }, [data.name, data.greeting, data.description, data.author, data.copy, locale]);
 
   packet.current = event => {
     if (!previewBase || event.origin !== new URL(previewBase).origin || event.source !== frame.current?.contentWindow) return;
     const message = event.data;
     if (!message || (message.locale !== 'zh' && message.locale !== 'en')) return;
     if (message.type === 'cairn:ready') {
+      setCanvasReady(value => value + 1);
       const lang = message.locale;
       setLocale(lang);
       if (typeof message.route === 'string') {
@@ -403,8 +397,8 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
       const language = message.locale;
       const field = message.field;
       if (field === 'description') {
-        site.setEntry(previous => ({ ...previous, data: { ...previous.data, signature: undefined,
-          description: { ...introDescription(previous.data), [language]: message.value } } }));
+        site.setEntry(previous => ({ ...previous, data: { ...previous.data,
+          description: { ...previous.data.description, [language]: message.value } } }));
       } else if (field === 'author' || field === 'greeting') {
         site.setEntry(previous => ({ ...previous, data: { ...previous.data, [field]: { ...previous.data[field], [language]: message.value } } }));
       } else {
@@ -418,8 +412,6 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
       }
     }
   };
-
-  const overlayInspector = !isNarrow && device === 'desktop' && inspectorOpen && workbenchWidth < 1190;
 
   return <Language.Provider value={locale}>
     <div className="design-shell">
@@ -456,16 +448,13 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
         </div>
       </header>
 
-      <div ref={workbenchRef} className="home-workbench"
-        data-inspector={inspectorOpen ? 'open' : undefined}
-        data-overlay={overlayInspector || undefined}
-        data-device={device}>
+      <div className="home-workbench">
         <div className="home-canvas">
           <SaveConflict {...site} />
           <SaveConflict {...now} />
           {previewSrc ? (
             <div className="canvas-viewport" data-device={device}>
-              <iframe ref={frame} title="网站编辑预览" src={previewSrc} />
+              <iframe key={localeNavigation} ref={frame} title="网站编辑预览" src={previewSrc} />
             </div>
           ) : (
             <div className="canvas-message">
@@ -491,14 +480,14 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
               nowEntry={now.entry} setNowEntry={now.setEntry} savedNowIds={savedNowIds} />
 
             <HomeStructurePanel hidden={panel !== 'structure'} data={data} update={update} setSiteEntry={site.setEntry}
-              isHomePage={isHomePage} locale={locale} resolvedHome={resolvedHome} updateHomeConfig={updateHomeConfig} postToCanvas={postToCanvas} />
+              isHomePage={isHomePage} locale={locale} resolvedHome={resolvedHome} updateHomeConfig={updateHomeConfig} />
 
             <HomeAppearancePanel hidden={panel !== 'appearance'} mode={canvasTheme} onModeChange={switchCanvasTheme}
               hasHero={Boolean(data.hero?.light?.mediaId || data.hero?.dark?.mediaId)} onJumpToHero={() => {
                 userChoosePanel('card');
                 scrollInspectorTo('hero');
               }}
-              ensureHeroSaved={() => save(false)} postToCanvas={postToCanvas} onStatusChange={setAppearanceStatus} />
+              ensureHeroSaved={() => save(false)} postToCanvas={postToCanvas} onStatusChange={setAppearanceStatus} canvasReady={canvasReady} />
           </div>
         </aside>
       </div>

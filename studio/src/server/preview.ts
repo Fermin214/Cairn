@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { z } from 'zod';
-import { loadContent } from '@cairn/shared/node';
 import { sessionSchema, targetSchema } from '@cairn/shared/operations';
 import { assertSiteEngineCurrent, draftEntryFor, engineClientDirectory, ensureSiteEngine } from '@cairn/site/engine';
 import type { ContentStore } from './store.ts';
@@ -90,7 +89,7 @@ export class Preview {
     for (const client of this.eventClients) client.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   }
 
-  notifyContentChanged() { this.sendEvent('content-changed'); }
+  notifyContentChanged(canvas: 'reload' | 'copy' | 'theme' = 'reload') { this.sendEvent('content-changed', { canvas }); }
   private changing: Promise<unknown> = Promise.resolve();
   url?: string;
 
@@ -138,20 +137,21 @@ export class Preview {
       }
       return reply.code(204).send();
     });
-    server.register(fastifyStatic, { root: join(engineClientDirectory, '_astro'), prefix: '/_astro/', decorateReply: false });
+    server.register(fastifyStatic, { root: join(engineClientDirectory, '_astro'), prefix: '/_astro/', decorateReply: false, maxAge: '1y', immutable: true });
     server.setNotFoundHandler(async (request, reply) => {
       if (request.method !== 'GET' && request.method !== 'HEAD') return reply.code(404).send();
       const url = new URL(request.url, `http://${request.headers.host}`);
       const requestedDraft = url.searchParams.get('cairn-draft');
       const path = url.pathname.endsWith('/') ? url.pathname : `${url.pathname}/`;
       const draft = requestedDraft && (requestedDraft === path || path.startsWith('/assets/')) ? draftEntryFor(requestedDraft) : undefined;
-      const content = draft ? loadContent(store.root, { draft, preview: true }) : store.previewContent();
+      const content = draft ? store.draftContent(draft) : store.previewContent();
       const allowDraftRoute = draft && requestedDraft && (!requestedDraft.startsWith('/en/') || content.site.bilingual)
         ? requestedDraft : undefined;
       const studioCanvas = /^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/.test(url.searchParams.get('cairn-studio') ?? '');
       const session = url.searchParams.get('cairn-session');
       const editSelection = !studioCanvas && (this.assistantPreview || !!session && session !== 'local');
-      const response = await engine.render(new Request(url), { content, siteUrl: content.site.url || url.origin,
+      const etag = request.headers['if-none-match'];
+      const response = await engine.render(new Request(url, { method: request.method, headers: etag ? { 'If-None-Match': etag } : undefined }), { content, siteUrl: content.site.url || url.origin,
         previewMode: true, studioCanvas, editSelection, allowDraftRoute });
       return reply.send(response);
     });

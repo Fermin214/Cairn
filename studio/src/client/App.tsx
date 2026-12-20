@@ -5,13 +5,11 @@ import { SECTIONS } from '@cairn/shared/sections';
 import { mapPreviewToStudioHash, studioHashForTarget } from '@cairn/shared/routes';
 import type { DshToStudioMessage, StudioToDshMessage } from '@cairn/shared/frame-messages';
 import { targetSchema } from '@cairn/shared/operations';
-import type { Theme } from '@cairn/shared';
 import type { Overview } from '../contracts.ts';
-import { api, bindWorkspace, mediaUrl, subscribeWorkspace } from './api.ts';
-import { invalidateData, runNavigationGuards, Studio, useData } from './context.ts';
+import { api, bindWorkspace, mediaUrl, subscribeWorkspace, windowId } from './api.ts';
+import { hasEntityRevision, invalidateData, runNavigationGuards, Studio } from './context.ts';
 import type { SwitchHint } from './context.ts';
 import { Button, Modal } from './components/ui.tsx';
-import { preloadMarkdownEditor } from './components/editor-loader.ts';
 import { OverviewView } from './views/OverviewView.tsx';
 const GamesView = lazy(() => import('./views/GamesView.tsx').then(module => ({ default: module.GamesView })));
 const NotesView = lazy(() => import('./views/NotesView.tsx').then(module => ({ default: module.NotesView })));
@@ -73,18 +71,8 @@ function parseInitialSwitch() {
   return { route: mapped, hint };
 }
 
-function StudioTypography() {
-  const appearance = useData<{ theme: Theme }>('/appearance');
-  useEffect(() => {
-    document.documentElement.dataset.typography = appearance?.theme.typography ?? 'paper';
-    return () => { delete document.documentElement.dataset.typography; };
-  }, [appearance?.theme.typography]);
-  return null;
-}
-
 export function App() {
   const initialSwitch = useMemo(() => parseInitialSwitch(), []);
-  const windowId = useMemo(() => Math.random().toString(36).slice(2) + Date.now().toString(36), []);
   const [route, setRoute] = useState(initialSwitch.route);
   const [, startTransition] = useTransition();
   const [switchHint, setSwitchHint] = useState<SwitchHint | undefined>(initialSwitch.hint);
@@ -110,6 +98,12 @@ export function App() {
   const pendingUndo = useRef<UndoNotice>(undefined);
   const [paused, setPaused] = useState(false);
   const [previewBusy, setPreviewBusy] = useState(false);
+  const [decision, setDecision] = useState<{ title: string; accept: string; cancel: string; resolve(value: boolean): void }>();
+  const decisions = useRef(Promise.resolve(false));
+  function confirm(title: string, accept: string, cancel = '取消') {
+    return decisions.current = decisions.current.then(() => new Promise<boolean>(resolve => setDecision({ title, accept, cancel, resolve })));
+  }
+  function decide(value: boolean) { setDecision(undefined); decision?.resolve(value); }
   function finishUndo(restore = false) {
     const group = pendingUndo.current;
     if (!group) return;
@@ -126,8 +120,8 @@ export function App() {
     pendingUndo.current = next;
     setUndoNotice(next);
   }
-  const refresh = useCallback(() => {
-    if (overview?.workspaceId) invalidateData(overview.workspaceId, 'workspace', notify);
+  const refresh = useCallback((kind: Parameters<typeof invalidateData>[1] = 'workspace') => {
+    if (overview?.workspaceId) invalidateData(overview.workspaceId, kind, notify);
     setRevision(value => value + 1);
   }, [overview?.workspaceId]);
 
@@ -145,22 +139,13 @@ export function App() {
   useEffect(() => {
     if (!overview?.workspaceId) return;
     return subscribeWorkspace(event => {
-      if (event.source !== 'studio') {
-        invalidateData(event.workspaceId, event.kind, notify);
-        setRevision(value => value + 1);
-      }
+      const local = event.originWindow === windowId;
+      if (!local && hasEntityRevision(event)) return;
+      invalidateData(event.workspaceId, event.kind, notify, local);
+      if (!local) setRevision(value => value + 1);
     });
   }, [overview?.workspaceId]);
 
-  useEffect(() => {
-    const load = () => { void preloadMarkdownEditor().catch(() => {}); };
-    if ('requestIdleCallback' in globalThis) {
-      const id = requestIdleCallback(load);
-      return () => cancelIdleCallback(id);
-    }
-    const timer = setTimeout(load, 150);
-    return () => clearTimeout(timer);
-  }, []);
 
   useEffect(() => {
     let active = true;
@@ -286,7 +271,7 @@ export function App() {
           const { id, name, icon: Icon } = item;
           const options = 'section' in item ? (sectionDraft ?? overview?.sections)?.[item.section] : undefined;
           return <li key={id}><a href={`#${id}`} className="nav-item" aria-current={view === id ? 'page' : undefined}
-            data-disabled={options?.nav === false || options?.public === false || undefined} onClick={() => navigate(id)}><Icon size={18} aria-hidden="true" />{options?.label?.zh?.trim() || name}</a></li>; })}</ul>)}
+            data-disabled={options?.enabled === false || undefined} onClick={() => navigate(id)}><Icon size={18} aria-hidden="true" />{options?.label?.zh?.trim() || name}</a></li>; })}</ul>)}
       </nav>
       <div className="sidebar-footer">
         <div className="sidebar-controls">
@@ -301,12 +286,15 @@ export function App() {
   }
 
   return <Studio.Provider value={{ overview, bilingual, entryKey, revision, switchHint, clearSwitchHint, guardNavigation, flushEdits, setSectionDraft, setSavedBilingual,
-    refresh, reloadWorkspace, navigate, notify, notifyUndo }}>
-    {overview && !overview.siteMissing && <StudioTypography />}
+    refresh, confirm, reloadWorkspace, navigate, notify, notifyUndo }}>
     <aside className="sidebar">{navigation()}</aside>
     <header className="mobile-bar"><Button className="icon-button" aria-label="打开导航" aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={22} /></Button>
       <strong>{overview?.siteName ?? 'Cairn'}</strong></header>
     {drawer && <Modal title="工作台导航" className="drawer" close={() => setDrawer(false)}>{navigation()}</Modal>}
+    {decision && <Modal title={decision.title} showClose={false} close={() => decide(false)}>
+      <div className="actions modal-actions"><Button onClick={() => decide(false)}>{decision.cancel}</Button>
+        <Button primary autoFocus onClick={() => decide(true)}>{decision.accept}</Button></div>
+    </Modal>}
     <main className="workspace" id="workspace">
       <Suspense fallback={<p className="meta">正在读取</p>}>{overview ? <ActiveView key={`${overview.workspaceId}:${section === 'articles' || section === 'gallery' || section === 'home' ? section : routePath}`} /> : <p className="meta">正在读取</p>}</Suspense>
     </main>

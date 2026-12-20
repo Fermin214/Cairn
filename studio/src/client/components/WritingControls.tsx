@@ -38,8 +38,8 @@ export function useWritingProperties(title: string) {
     : <Modal title={title} className="sheet property-sheet" close={toggle}><div className="form-stack">{children}</div></Modal>) }) };
 }
 
-export function useWritingEntry<K extends 'articles' | 'gallery' | 'projects' | 'about'>(initial: Entry<K>, prepare?: (entry: Entry<K>, previous: Entry<K>) => Entry<K> | undefined, onFirstSave?: (entry: Entry<K>) => void) {
-  const state = useAutosave<K>({ initial, prepare });
+export function useWritingEntry<K extends 'articles' | 'gallery' | 'projects' | 'about'>(initial: Entry<K>, locale: Locale, prepare?: (entry: Entry<K>, previous: Entry<K>) => Entry<K> | undefined, onFirstSave?: (entry: Entry<K>) => void) {
+  const state = useAutosave<K>({ initial, prepare, locale });
   const uploads = useWritingUploads();
   const { navigate, refresh, notify } = useStudio();
   const persisted = state.lastSaved();

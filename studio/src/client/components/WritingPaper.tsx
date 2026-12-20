@@ -1,21 +1,19 @@
 import { lazy, Suspense, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
 import { ChevronLeft, PanelRight } from 'lucide-react';
-import type { Locale, Theme } from '@cairn/shared';
+import type { Locale } from '@cairn/shared';
 import { splitMarkdown } from '@cairn/shared/markdown';
 import type { Bilingual } from '../../contracts.ts';
 import type { SaveStatus } from './useAutosave.ts';
 import type { useWritingUploads } from './useWritingUploads.ts';
 import { api } from '../api.ts';
-import { useData, useStudio } from '../context.ts';
+import { useStudio } from '../context.ts';
 import { MediaPickerModal } from './MediaPickerModal.tsx';
 import type { EditorHandle, MediaInsert } from './MarkdownEditor.tsx';
 import { AutoTextarea, Button, LanguageSwitch, SaveConflict, SaveState, TranslateButton } from './ui.tsx';
 import '../styles/writing.css';
 
-import { editor, preloadMarkdownEditor } from './editor-loader.ts';
-
-const LazyEditor = lazy(preloadMarkdownEditor);
+const MarkdownEditor = lazy(() => import('./MarkdownEditor.tsx'));
 
 export type PaperHandle = { addMedia(): void; locateMedia(id: string, locale: Locale): void };
 
@@ -37,8 +35,6 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
   ref?: Ref<PaperHandle>;
 }) {
   const { bilingual, notify, refresh, switchHint } = useStudio();
-  const appearance = useData<{ theme: Theme }>('/appearance');
-  const [MarkdownEditor] = useState(() => editor?.MarkdownEditor ?? LazyEditor);
   const chinese = splitMarkdown(body.zh ?? '');
   const english = splitMarkdown(body.en ?? '');
   const selection = switchHint?.selection;
@@ -89,11 +85,11 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
     finally { setPreviewing(false); }
   }
 
-  return <section className="writing" data-typography={appearance?.theme.typography} onCompositionStart={composition.onCompositionStart} onCompositionEnd={composition.onCompositionEnd} data-properties={properties?.open || undefined}>
+  return <section className="writing" onCompositionStart={composition.onCompositionStart} onCompositionEnd={composition.onCompositionEnd} data-properties={properties?.open || undefined}>
     <header className="writing-top">
       <div className="writing-toolbar">
         <div className="writing-left">
-          {back ? <Button className="text-button" onClick={back}><ChevronLeft size={16} aria-hidden="true" />{label}</Button> : <span className="writing-label">{label}</span>}
+          {back ? <Button className="text-button" onClick={back}><ChevronLeft size={16} aria-hidden="true" /><span className="writing-label">{label}</span></Button> : <span className="writing-label">{label}</span>}
           {!conflict && <SaveState status={uploads.busy ? 'saving' : status} retry={() => void save()} />}
         </div>
         <div className="writing-right">
@@ -120,9 +116,9 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
           {locale === 'en' && <TranslateButton text={chinese.markdownText} translation={body.en}
             onResult={text => updateBody('en', (english.frontmatter || chinese.frontmatter) + text)} />}
           </div>
-          {<Suspense fallback={<div className="markdown-paper" />}><MarkdownEditor ref={editor => { if (editor) editors.current[locale] = editor; }} value={body[locale] ?? ''} english={locale === 'en'} video={video}
+          <Suspense fallback={<div className="markdown-paper" />}><MarkdownEditor ref={editor => { if (editor) editors.current[locale] = editor; }} value={body[locale] ?? ''} english={locale === 'en'} video={video}
             pickMedia={insert => setPicker(() => insert)}
-            onChange={text => updateBody(locale, text)} trackUpload={uploads.track} /></Suspense>}
+            onChange={text => updateBody(locale, text)} uploading={uploads.busy} trackUpload={uploads.track} /></Suspense>
         </div>)}
         </div>
       </div>

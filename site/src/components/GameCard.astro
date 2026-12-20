@@ -1,79 +1,57 @@
 ---
 import { localize } from '@cairn/shared';
 import type { Game, Locale } from '@cairn/shared';
-import { articleFor, imageFor, mediaUrl } from '../lib/content.ts';
+import { gameArticleUrl, imageFor, mediaUrl } from '../lib/content.ts';
 import { editable } from '../lib/editable.ts';
-import { copy, href, translated } from '../lib/i18n.ts';
-import Icon from './Icon.astro';
-interface Props { game: Game; locale: Locale; home?: boolean; featured?: boolean; }
-const { game, locale, home, featured } = Astro.props;
+import { copy, href } from '../lib/i18n.ts';
+import { collectGameNote, currentRequest } from '../lib/request.ts';
+interface Props { game: Game; locale: Locale; home?: boolean; featured?: boolean; eagerCover?: boolean; }
+const { game, locale, home, featured, eagerCover } = Astro.props;
 const t = copy(locale);
 const title = localize(game.title, locale);
-const note = localize(game.note, locale);
+const note = localize(game.note, locale).trim();
 const notePreview = note.replace(/\s*\r?\n\s*/g, ' ').trim();
 const quote = game.gotyQuote && localize(game.gotyQuote, locale);
 const cover = imageFor(game.coverMediaId);
-const post = articleFor(game.postId);
-const articleUrl = post && `${href(locale, `writing/${post.slug}`)}?from=games`;
+const articleUrl = gameArticleUrl(game.postId, locale, currentRequest().page?.route ?? '');
 const cardId = `game-${game.id}`;
 const noteId = `${cardId}-note`;
-const dialogId = `${cardId}-dialog`;
-const cardUrl = articleUrl || (note && `#${noteId}`) || undefined;
-const Card = note ? 'game-note-card' : 'article';
+const cardUrl = note ? (home ? `${href(locale, 'games')}#${cardId}` : `#${noteId}`) : articleUrl || (home ? `${href(locale, 'games')}#${cardId}` : undefined);
+const trigger = { 'data-game-id': game.id, 'data-game-locale': locale, 'aria-haspopup': note ? 'dialog' as const : undefined };
+if (note) collectGameNote(game.id, locale);
 const CoverLink = cardUrl ? 'a' : 'div';
 const selection = editable({ kind: 'games', id: game.id });
 ---
 {home ? (
-  <a class="home-game-card" href={`${href(locale, 'games')}#${cardId}`} {...selection}>
+  <a class="home-game-card" href={cardUrl} {...trigger} {...selection}>
     <div class="home-game-cover game-cover">
-      {cover ? <img src={mediaUrl(cover)} alt="" loading="lazy" />
+      {cover ? <img src={mediaUrl(cover)} alt="" loading="lazy" decoding="async" />
         : <span class="game-cover-typo">{game.typoChar ?? title[0]}</span>}
     </div>
     <div class="home-game-title">{title}</div>
   </a>
 ) : (
-  <Card id={cardId} class:list={[featured ? 'goty-showcase' : 'game-item', { clickable: !!cardUrl }]} {...selection}>
+  <article id={cardId} class:list={[featured ? 'goty-showcase' : 'game-item', { clickable: !!cardUrl }]} {...selection}>
     <CoverLink class:list={['game-cover', featured ? 'goty-cover-box' : 'game-cover-box']} href={cardUrl}
       aria-label={cardUrl ? title : undefined} tabindex={cardUrl ? '-1' : undefined}
-      data-open-game-note={note && !articleUrl ? '' : undefined}>
-      {cover ? <img src={mediaUrl(cover)} alt="" loading="lazy" />
+      {...trigger}>
+      {cover ? <img src={mediaUrl(cover)} alt="" loading={eagerCover ? undefined : 'lazy'} decoding="async" />
         : <span class="game-cover-typo">{game.typoChar ?? title[0]}</span>}
     </CoverLink>
     <div class="game-detail">
       {featured ? <>
         <div class="goty-head">
           <div class="goty-kicker">{t.gotyBadge}</div>
-          <CoverLink class="goty-title" href={cardUrl} data-open-game-note={note && !articleUrl ? '' : undefined}>{title}</CoverLink>
+          <CoverLink class="goty-title" href={cardUrl} {...trigger}>{title}</CoverLink>
         </div>
         {(quote || note) && <div class="goty-body">
           {quote && <p class="goty-quote">{quote}</p>}
-          {note && <p class="game-note" id={noteId}><a href={articleUrl} data-open-game-note>{notePreview}</a></p>}
+          {note && <p class="game-note" id={noteId} data-game-excerpt={featured ? 6 : 2}><a href={cardUrl} {...trigger}>{notePreview}</a></p>}
         </div>}
       </> : <>
-        <CoverLink class="game-title" href={cardUrl} data-open-game-note={note && !articleUrl ? '' : undefined}>{title}</CoverLink>
-        {note && <p class="game-note" id={noteId}><a href={articleUrl} data-open-game-note>{notePreview}</a></p>}
+        <CoverLink class="game-title" href={cardUrl} {...trigger}>{title}</CoverLink>
+        {note && <p class="game-note" id={noteId} data-game-excerpt="2"><a href={cardUrl} {...trigger}>{notePreview}</a></p>}
       </>}
     </div>
-    {note && <dialog class="paper-dialog game-note-dialog" id={dialogId} aria-labelledby={`${dialogId}-title`}>
-      <div class="paper-dialog-content game-note-paper">
-        <form method="dialog"><button class="paper-dialog-close game-note-close" aria-label={translated(locale, '关闭', 'Close')} autofocus>
-          <Icon name="close" />
-        </button></form>
-        <div class="game-note-head">
-          <div class="game-cover">
-            {cover ? <img src={mediaUrl(cover)} alt="" loading="lazy" />
-              : <span class="game-cover-typo">{game.typoChar ?? title[0]}</span>}
-          </div>
-          <div>
-            <h2 id={`${dialogId}-title`}>{title}</h2>
-            {game.playedAt ? <time class="tabular" datetime={game.playedAt}>{game.playedAt}</time> : <span class="tabular">{game.year}</span>}
-          </div>
-        </div>
-        <div class="paper-dialog-scroll">
-          <p class="game-note-body">{note}</p>
-          {articleUrl && <a class="section-label-link game-note-article" href={articleUrl}>{translated(locale, '阅读关联文章', 'Read the related article')}</a>}
-        </div>
-      </div>
-    </dialog>}
-  </Card>
+  </article>
 )}

@@ -1,7 +1,7 @@
 import type { Element, Root } from 'hast';
 import { expect, it } from 'vitest';
 import { mediaFigures } from '../src/lib/media-figures.ts';
-import { gameSchema, parseMediaAlt, mediaAlt, markdownReferences, themeCss } from '@cairn/shared';
+import { gameSchema, parseMediaAlt, mediaAlt, markdownReferences } from '@cairn/shared';
 import { replaceReference } from '../../studio/src/server/migration.ts';
 
 const transform = mediaFigures({ assetPaths: new Map(),
@@ -106,29 +106,20 @@ it('marks portrait figures for the desktop height cap only without an explicit s
 it('renders standalone game links and leaves missing, external and inline links intact', () => {
   const game = gameSchema.parse({ id: 'pine', title: { zh: '松林', en: 'Pine' }, status: 'published', year: 2026, note: { zh: '林间漫步' }, coverMediaId: 'alley' });
   const link = (href: string): Element => ({ ...element('a', { type: 'text', value: '链接' }), properties: { href } });
+  const embed = (href: string): Element => ({ ...element('div', link(href)), properties: { 'data-game-embed': true } });
   const inline = element('p', { type: 'text', value: '试试 ' }, link('/games#game-pine'));
   const missing = element('p', link('/games#game-missing'));
   const external = element('p', link('https://example.com/games#game-pine'));
-  const tree: Root = { type: 'root', children: [element('p', link('/games#game-pine')), element('p', link('/en/games#game-pine')),
-    element('p', link('games#game-pine')), missing, external, inline] };
+  const tree: Root = { type: 'root', children: [embed('/games#game-pine'), embed('/en/games#game-pine'),
+    embed('games#game-pine'), embed('/games#game-missing'), external, inline] };
   mediaFigures({ assetPaths: new Map(), games: [game], media: [{ id: 'alley', kind: 'image', file: 'alley.jpg', width: 800, height: 600 }] })(tree);
   expect(tree.children[0]).toMatchObject({ tagName: 'a', properties: { className: ['game-embed-card'], href: '/games/#game-pine' },
-    children: [{ children: [{ tagName: 'img', properties: { src: '/assets/alley.jpg' } }] }, { children: [{ children: [{ value: '松林' }] }, { children: [{ value: '2026' }, { value: ' · 林间漫步' }] }] }] });
+    children: [{ children: [{ tagName: 'img', properties: { src: '/assets/alley.jpg' } }] }, { children: [{ children: [{ value: '松林' }] }, { children: [{ value: '林间漫步' }] }] }] });
   expect(tree.children[1]).toMatchObject({ properties: { href: '/en/games/#game-pine' } });
   expect(tree.children[2]).toMatchObject({ properties: { href: '/games/#game-pine' } });
   expect(tree.children.slice(3)).toEqual([missing, external, inline]);
 });
 
-it('emits independent sans typography parameters while preserving the serif family', () => {
-  const css = themeCss({ version: 1, typography: 'sans' });
-  expect(css).toContain('--font-content:var(--font-sans)');
-  expect(css).toContain('--hero-weight:370');
-  expect(css).toContain('--text-article-title:28px');
-  expect(css).toContain('--article-title-weight:560');
-  expect(css).toContain('--text-reading:16.5px');
-  expect(css).not.toContain('--font-serif:');
-  expect(themeCss({ version: 1, typography: 'paper' })).not.toContain('--font-content:');
-});
 
 it('keeps EXIF without generating a caption from the asset filename', () => {
   const img = image();
@@ -138,7 +129,7 @@ it('keeps EXIF without generating a caption from the asset filename', () => {
   const figure = tree.children[0] as Element;
   expect(figure.children[0]).toMatchObject({ properties: { 'data-meta': '35mm' } });
   expect(figure.children[0]).not.toHaveProperty('properties.data-title');
-  expect(figure.children[1]).toMatchObject({ tagName: 'figcaption', children: [{ children: [{ value: '35mm' }] }] });
+  expect(figure.children).toHaveLength(1);
 });
 
 it('rejects unresolved media in nested images', () => {

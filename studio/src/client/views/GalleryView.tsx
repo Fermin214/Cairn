@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ImagePlus, Star, Trash2 } from 'lucide-react';
+import { ImagePlus, ListOrdered, Star, Trash2 } from 'lucide-react';
 import type { Album, Locale } from '@cairn/shared';
-import { albumFramesFromMarkdown, bundleMediaPath, markdownBodies, markdownMedia, mediaReferenceFile } from '@cairn/shared/markdown';
+import { albumFramesFromMarkdown, bundleMediaPath, markdownBodies, markdownMedia, mediaReferenceFile, parseMarkdownBlocks, reorderMarkdownBlocks } from '@cairn/shared/markdown';
 import type { Entry, MediaListEntry, MediaReference, RemoteMedia } from '../../contracts.ts';
 import { entryPath, api, importSingleMedia, mediaUrl } from '../api.ts';
 import { useData, useEntries, useEntryOrder, useStudio } from '../context.ts';
@@ -19,26 +19,72 @@ import type { PaperHandle } from '../components/WritingPaper.tsx';
 const mediaFilters = [['all', '全部'], ['image', '图片'], ['video', '视频']] as const;
 
 function newAlbum(category: string, order: number, key = newKey('album')): Entry<'gallery'> {
-  return { kind: 'gallery', key, saved: false, body: {}, data: { id: key, slug: '', status: 'published', category, title: {}, description: {}, order, featured: false } };
+  return { kind: 'gallery', key, saved: false, body: {}, data: { id: key, slug: '', status: 'draft', category, title: {}, description: {}, order, featured: false } };
 }
 
 function prepareAlbum(entry: Entry<'gallery'>, previous: Entry<'gallery'>): Entry<'gallery'> | undefined {
   const { data, body } = entry;
-  if (!entry.saved && data.status === 'published' && !optionalText(data.title) && !optionalText(data.subtitle) && !hasBody(body) && !data.cover && !data.slug.trim()) return;
+  if (!entry.saved && !optionalText(data.title) && !optionalText(data.subtitle) && !optionalText(data.description) && !hasBody(body) && !data.cover && !data.slug.trim()) return;
   return { ...entry, data: { ...data, ...draftWritingFields(entry), slug: previous.saved ? previous.key : savedSlug(data.slug, '', entry.key, 'all') } };
+}
+
+function AlbumOrder({ source, cover, mediaByFile, close, confirm }: {
+  source: string; cover?: string; mediaByFile: ReadonlyMap<string, MediaListEntry['data']>;
+  close(): void; confirm(body?: string, cover?: string): void;
+}) {
+  const originalBlocks = useMemo(() => parseMarkdownBlocks(source), [source]);
+  const [blocks, setBlocks] = useState(originalBlocks);
+  const [selectedCover, setSelectedCover] = useState<string>();
+  const [orderError, setOrderError] = useState(false);
+  return <Modal title="整理顺序" close={close} wide footer={<>
+    {orderError && <p role="alert">此顺序会改变 Markdown 块结构，请调整顺序或先在源码中分隔相关内容。</p>}
+    <Button onClick={close}>取消</Button>
+    <Button primary onClick={() => {
+      if (blocks.length === originalBlocks.length && blocks.every((block, index) => block === originalBlocks[index])) return confirm(undefined, selectedCover);
+      const text = reorderMarkdownBlocks(source, blocks.map(block => block.index));
+      if (text === undefined) setOrderError(true);
+      else confirm(text === source ? undefined : text, selectedCover);
+    }}>确认</Button></>}>
+    <div className="album-order-grid">
+      <SortableList items={blocks} identify={block => String(block.index)} onChange={next => { setBlocks(next); setOrderError(false); }} grid="mixed" render={(block, index, handle) => {
+        if (block.kind === 'text') return <div className="album-order-text" data-heading={block.type === 'heading' || undefined}>
+          {handle}<span title={block.preview}>{block.preview}</span>
+        </div>;
+        const { file, preview, src } = block;
+        const selected = !!file && file === (selectedCover ?? cover);
+        return <div className="album-order-photo">
+          {!file && /^https?:\/\//i.test(src) ? <span className="media-thumb"><img src={src} alt="" loading="lazy" /></span>
+            : <MediaThumb media={file ? mediaByFile.get(file) : undefined} file={file} />}
+          <div className="album-order-caption" title={preview}>{preview}</div>
+          <div className="actions">
+            {handle}
+            {file && <Button className="text-button icon-button" title={selected ? '当前封面' : '设为封面'} aria-label={`设为封面：${preview}`}
+              aria-pressed={selected} onClick={() => setSelectedCover(file)}><Star size={17} fill={selected ? 'currentColor' : 'none'} aria-hidden="true" /></Button>}
+            <Button className="text-button icon-button" title="移出影集" aria-label={`移出影集：${preview}`} onClick={() => {
+              const remaining = blocks.filter((_, position) => position !== index);
+              setBlocks(remaining);
+              setOrderError(false);
+              if (file && file === selectedCover && !remaining.some(item => item.kind === 'media' && item.file === file)) setSelectedCover(undefined);
+            }}><Trash2 size={17} aria-hidden="true" /></Button>
+          </div>
+        </div>;
+      }} />
+    </div>
+  </Modal>;
 }
 
 function AlbumWriting({ initial, site, albums, media, onFirstSave }: {
   initial: Entry<'gallery'>; site: Entry<'site'>; albums: Entry<'gallery'>[]; media?: MediaListEntry[]; onFirstSave(entry: Entry<'gallery'>): void;
 }) {
-  const { navigate, overview, bilingual, switchHint, clearSwitchHint } = useStudio();
+  const { navigate, overview, bilingual, switchHint, clearSwitchHint, notify } = useStudio();
   const paper = useRef<PaperHandle>(null);
   const action = useEntryAction();
-  const { entry, setEntry, updateBody, save, rename, uploads, status, reload, saved, lastSaved, composition, conflict, overwrite } = useWritingEntry<'gallery'>(initial, prepareAlbum, onFirstSave);
   const [initialLanguage] = useState<Locale>(() => switchHint?.locale ?? 'zh');
   const [locale, setLocale] = useState<Locale>(initialLanguage);
+  const { entry, setEntry, updateBody, save, rename, uploads, status, reload, saved, lastSaved, composition, conflict, overwrite, discard } = useWritingEntry<'gallery'>(initial, locale, prepareAlbum, onFirstSave);
   useEffect(() => { if (switchHint) clearSwitchHint(); }, [switchHint, clearSwitchHint]);
   const [manage, setManage] = useState(false);
+  const [orderEditor, setOrderEditor] = useState<{ locale: Locale; source: string }>();
   const properties = useWritingProperties('影集属性');
   const categories = site.data.albumCategories;
   const data = entry.data;
@@ -62,9 +108,14 @@ function AlbumWriting({ initial, site, albums, media, onFirstSave }: {
       onChange={file => update({ cover: file ? bundleMediaPath(file) : undefined })} trackUpload={uploads.track} />
     <section className="paper-section">
       <div className="split section-head paper-media-head"><h2>本页照片</h2>
-        <Button className="text-button icon-button" title="批量添加照片" aria-label="批量添加照片" onClick={() => {
-          properties.closeDrawer(); paper.current?.addMedia();
-        }}><ImagePlus size={18} aria-hidden="true" /></Button></div>
+        <div className="actions">
+          <Button className="text-button icon-button" title="批量添加照片" aria-label="批量添加照片" onClick={() => {
+            properties.closeDrawer(); paper.current?.addMedia();
+          }}><ImagePlus size={18} aria-hidden="true" /></Button>
+          <Button className="text-button icon-button" title="整理顺序" aria-label="整理顺序" disabled={uploads.busy || !markdown[locale].trim()} onClick={() => {
+            properties.closeDrawer(); setOrderEditor({ locale, source: body[locale] ?? '' });
+          }}><ListOrdered size={18} aria-hidden="true" /></Button>
+        </div></div>
       <ul className="paper-media-list">{items.map((item, index) => {
         const asset = media?.find(({ data }) => data.id === item.mediaId)?.data;
         const file = asset?.file ?? item.mediaId;
@@ -80,7 +131,7 @@ function AlbumWriting({ initial, site, albums, media, onFirstSave }: {
       })}</ul>
     </section>
     {saved && <div className="inspector-footer"><DeleteButton title={showText(data.title) || '未命名影集'} published={data.status === 'published'} disabled={action.busy}
-      remove={async () => { if (await save()) void action.remove(entry, back); }} /></div>}
+      remove={() => { void action.remove(lastSaved()!, () => { discard(); back(); }); }} /></div>}
   </>;
   return <>
     <WritingPaper composition={composition} ref={paper} album summary label={label} back={back} uploads={uploads} save={save} reload={reload} conflict={conflict} overwrite={overwrite}
@@ -90,6 +141,22 @@ function AlbumWriting({ initial, site, albums, media, onFirstSave }: {
       updateBody={updateBody} status={status} onLanguage={setLocale} properties={properties.panel(actions)}
       meta={language => <WritingCategories locale={language} categories={categories} value={data.category} onChange={category => update({ category })}
         manage={async () => { if (await save()) setManage(true); }} />} />
+    {orderEditor && <AlbumOrder source={orderEditor.source} cover={cover} mediaByFile={mediaByFile} close={() => setOrderEditor(undefined)}
+      confirm={(text, file) => {
+        let stale = false;
+        if (text !== undefined || file) setEntry(previous => {
+          if (text !== undefined && (previous.body?.[orderEditor.locale] ?? '') !== orderEditor.source) {
+            stale = true;
+            return previous;
+          }
+          return { ...previous,
+            ...(text !== undefined && { body: { ...previous.body, [orderEditor.locale]: text } }),
+            ...(file && { data: { ...previous.data, cover: bundleMediaPath(file) } }),
+          };
+        });
+        setOrderEditor(undefined);
+        if (stale) notify('正文已更新，请重新打开「整理顺序」。', true);
+      }} />}
     {manage && <CategoryDialog initial={site} field="albumCategories" entries={albums} close={() => setManage(false)}
       onSaved={(next, moves) => {
         const target = moves[data.category];
@@ -102,7 +169,8 @@ function AlbumWriting({ initial, site, albums, media, onFirstSave }: {
 function MediaDetails({ initial, close, remove }: { initial: Entry<'media'>; close(): void; remove(id: string): void }) {
   const { data } = initial;
   const references = useData<MediaReference[]>(`/media/${encodeURIComponent(data.id)}/locations`);
-  return <Modal title="媒体详情" close={close} wide>
+  return <Modal title="媒体详情" close={close} wide footer={<Button disabled={!references || !!references.length}
+    onClick={() => { close(); remove(initial.key); }}>从本机移除</Button>}>
     {data.kind === 'video' ? <video className="media-detail-image" src={mediaUrl(data.id)} poster={data.posterMediaId && mediaUrl(data.posterMediaId)} controls preload="metadata" />
       : <img className="media-detail-image" src={mediaUrl(data.id)} alt="" />}
     <p className="meta media-detail-meta"><span>{data.width} × {data.height}</span>{data.exif && <code>{data.exif}</code>}
@@ -111,7 +179,6 @@ function MediaDetails({ initial, close, remove }: { initial: Entry<'media'>; clo
       {references?.length ? <ul className="rows reference-list">{references.map(({ label, route }) => <li key={route ?? label}>{route ? <a href={`#${route}`} onClick={close}>{label}</a> : label}</li>)}</ul>
         : references && <p className="meta">暂无引用</p>}
     </section>
-    <div className="actions modal-actions"><Button disabled={!references || !!references.length} onClick={() => { close(); remove(initial.key); }}>从本机移除</Button></div>
   </Modal>;
 }
 
@@ -200,7 +267,10 @@ function MediaView({ media }: { media?: MediaListEntry[] }) {
       const files = [...event.dataTransfer.files];
       if (!progress && files.length) void importFiles(files);
     }}>
-      <ImagePlus size={24} /><div><strong>{progress || '拖入照片、截图或视频'}</strong>{overview && !overview.ffmpeg && <p className="meta">视频需要 FFmpeg</p>}</div>
+      <ImagePlus size={24} /><div><strong>{progress || '拖入照片、截图或视频'}</strong>{overview && !overview.ffmpeg && <p className="meta">视频需要 FFmpeg。<a href={
+        /Windows/i.test(navigator.userAgent) ? 'https://www.gyan.dev/ffmpeg/builds/' : /Macintosh/i.test(navigator.userAgent)
+          ? 'https://formulae.brew.sh/formula/ffmpeg' : 'https://ffmpeg.org/download.html#build-linux'
+      } target="_blank" rel="noreferrer">安装指引</a></p>}</div>
       <Files label="选择本地文件" accept={mediaFiles} onFiles={importFiles} disabled={!!progress} />
     </div>
     <MediaMonthGrid entries={filtered ?? []} render={entry => <div className="media-quick" data-selected={selection.includes(entry.key) || undefined} key={entry.key}>

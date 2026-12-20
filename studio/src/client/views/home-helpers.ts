@@ -1,7 +1,6 @@
 import { useRef } from 'react';
 import { HOME_COPY_FIELDS } from '@cairn/shared/sections';
 import { siteSchema } from '@cairn/shared/schemas';
-import { introDescription } from '@cairn/shared/text';
 import type { NowItem, Site } from '@cairn/shared';
 import type { HomeCopyKey } from '@cairn/shared/frame-messages';
 import type { Entry } from '../../contracts.ts';
@@ -150,8 +149,7 @@ function prepareHome(entry: Entry<'site'>, previous: Entry<'site'>, { social: so
       sections,
       author: optionalText(data.author) ?? {},
       greeting: optionalText(data.greeting) ?? {},
-      signature: undefined,
-      description: optionalText(introDescription(data)) ?? {},
+      description: optionalText(data.description) ?? {},
       email: emailValid ? rawEmail : previous.data.email,
       whispers,
       social,

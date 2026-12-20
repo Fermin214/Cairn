@@ -1,6 +1,6 @@
 import { SLUG_PATTERN } from '@cairn/shared/sections';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { DragEvent } from 'react';
+import type { DragEvent, ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { imageFilePath, localImageReferencePath, markdownReferences, obsidianAttachmentReference, obsidianCoverTarget,
   parseMarkdownFile, splitMarkdown, videoFilePath } from '@cairn/shared/markdown';
@@ -188,15 +188,7 @@ export function useObsidianImport(categories: AlbumCategory[], imported: (ids: s
       const incoming = localFiles(event.currentTarget.files); event.currentTarget.value = ''; if (incoming.length) void start(incoming);
     }} />
       <Button disabled={busy} onClick={() => { setChoosing(true); if (settings?.obsidianDirectory) void vault(); }}>导入</Button></>,
-    dialogs: (choosing || scan) && <Modal title={scan ? "导入清单" : "导入文章"} wide close={() => close()} closeDisabled={busy} className="obsidian-dialog">
-      {!scan ? <div className="form-stack">
-        {sources}
-        {busy && <p role="status" className="meta">正在读取稿件…</p>}
-        {error && <p role="alert" className="field-error">{error}</p>}
-        {files ? <NoteChoice key="folder" paths={files.map(item => item.path).filter(notePath)} busy={busy} submit={selected => {
-          void scanFiles(selectedFiles(files, selected).then(upload));
-        }} /> : paths && <NoteChoice key="vault" paths={paths} busy={busy} submit={selected => void scanFiles({ paths: selected })} />}
-      </div> : <ScanDialog scan={scan} categories={categories} bilingual={bilingual} results={results} busy={busy} error={error} close={close}
+    dialogs: scan ? <ScanDialog scan={scan} categories={categories} bilingual={bilingual} results={results} busy={busy} error={error} close={close}
       attach={(attachFiles, choice) => void task(async () => {
         const query = new URLSearchParams({ id: scan.id, ...(choice ? { path: choice.path, reference: String(choice.reference) } : {}) });
         setScan(await api<ObsidianScan>(`/obsidian/attachments?${query}`, 'POST', upload(attachFiles)));
@@ -212,17 +204,25 @@ export function useObsidianImport(categories: AlbumCategory[], imported: (ids: s
           return;
         }
         setResults(merged);
-      })} />}
-    </Modal>,
+      })} /> : choosing && <NoteChoice key={files ? 'folder' : 'vault'} paths={files ? files.map(item => item.path).filter(notePath) : paths}
+      busy={busy} close={close} submit={selected => {
+        void scanFiles(files ? selectedFiles(files, selected).then(upload) : { paths: selected });
+      }}>
+      {sources}
+      {busy && <p role="status" className="meta">正在读取稿件…</p>}
+      {error && <p role="alert" className="field-error">{error}</p>}
+    </NoteChoice>,
   };
 }
 
-function NoteChoice({ paths, busy, submit }: { paths: string[]; busy: boolean; submit(paths: string[]): void }) {
+function NoteChoice({ paths, busy, submit, close, children }: {
+  paths?: string[]; busy: boolean; submit(paths: string[]): void; close(): void; children: ReactNode;
+}) {
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const trimmed = query.trim().toLowerCase();
-  const filtered = useMemo(() => (trimmed ? paths.filter(path => path.toLowerCase().includes(trimmed)) : paths), [paths, trimmed]);
+  const filtered = useMemo(() => (trimmed ? paths?.filter(path => path.toLowerCase().includes(trimmed)) : paths) ?? [], [paths, trimmed]);
   const tree = useMemo(() => buildTree(filtered), [filtered]);
   const selectable = useMemo(() => (trimmed ? filtered : filtered.filter(path => !isDiaryPath(path))), [filtered, trimmed]);
   const all = !!selectable.length && selectable.every(path => selected.has(path));
@@ -272,18 +272,21 @@ function NoteChoice({ paths, busy, submit }: { paths: string[]; busy: boolean; s
     </>;
   }
 
-  return <>
-    <TextField label="文件名或子目录" value={query} onChange={setQuery} />
-    <div className="split">
-      <Check disabled={busy || !selectable.length} label={`全选这 ${selectable.length} 篇`} value={all}
-        onChange={checked => setPaths(selectable, checked)} />
-      {selected.size > 0 && <span className="meta">已选 {selected.size} 篇</span>}
+  return <Modal title="导入文章" wide close={close} closeDisabled={busy} className="obsidian-dialog"
+    footer={paths && <Button primary disabled={busy || !selected.size} onClick={() => submit([...selected])}>下一步</Button>}>
+    <div className="form-stack">
+      {children}
+      {paths && <>
+        <TextField label="文件名或子目录" value={query} onChange={setQuery} />
+        <div className="split">
+          <Check disabled={busy || !selectable.length} label={`全选这 ${selectable.length} 篇`} value={all}
+            onChange={checked => setPaths(selectable, checked)} />
+          {selected.size > 0 && <span className="meta">已选 {selected.size} 篇</span>}
+        </div>
+        <ul className="import-tree import-rows">{renderNode(tree)}</ul>
+      </>}
     </div>
-    <ul className="import-tree import-rows">{renderNode(tree)}</ul>
-    <div className="actions modal-actions">
-      <Button primary disabled={busy || !selected.size} onClick={() => submit([...selected])}>下一步</Button>
-    </div>
-  </>;
+  </Modal>;
 }
 
 const imageStatus: Record<ObsidianImageMatch['state'], string> = {
@@ -303,7 +306,7 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
     Object.fromEntries(scan.rows.map(row => [row.id, row.slug])));
   const [manualSlugIds, setManualSlugIds] = useState<Set<string>>(() => new Set());
   const [acceptSuggestions, setAcceptSuggestions] = useState(false);
-  const [draft, setDraft] = useState(false);
+  const [draft, setDraft] = useState(true);
   const [previewThumb, setPreviewThumb] = useState<{ src: string; name: string; path: string; reference: number; editable: boolean }>();
   const attachmentDirectory = useRef<HTMLInputElement>(null);
   const attachmentFile = useRef<HTMLInputElement>(null);
@@ -426,6 +429,13 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
   }
 
   return <>
+    <Modal title="导入清单" wide close={() => close()} closeDisabled={busy} className="obsidian-dialog" footer={<>
+      <Check label="导入为草稿" disabled={busy} value={draft} onChange={setDraft} />
+      <Button onClick={() => close()} disabled={busy}>{loaded ? '关闭' : '取消'}</Button>
+      <Button primary disabled={busy || !ready.length} onClick={() => apply(ready.map(candidate), acceptSuggestions, draft)}>
+        {busy ? '正在导入…' : `导入 ${ready.length} 篇`}
+      </Button>
+    </>}>
       <div className="form-stack">
         <input ref={attachmentDirectory} type="file" webkitdirectory="" multiple aria-label="附件目录" hidden onChange={event => onAttachment(event)} />
         <input ref={attachmentFile} type="file" accept={`image/*,${mediaFiles}`} aria-label="匹配附件文件" hidden onChange={event => onAttachment(event, true)} />
@@ -438,14 +448,8 @@ function ScanDialog({ scan, categories, bilingual, results, busy, error, close, 
         <ul className="rows import-rows">{scan.rows.map(row)}</ul>
         {error && <p role="alert" className="field-error">{error}</p>}
         {unmatched.length >= 2 && <Select label="为未分类稿件指定分类" options={options} value={batch} onChange={setBatch} />}
-        <div className="actions modal-actions">
-          <Check label="导入为草稿" disabled={busy} value={draft} onChange={setDraft} />
-          <Button onClick={() => close()} disabled={busy}>{loaded ? '关闭' : '取消'}</Button>
-          <Button primary disabled={busy || !ready.length} onClick={() => apply(ready.map(candidate), acceptSuggestions, draft)}>
-            {busy ? '正在导入…' : `导入 ${ready.length} 篇`}
-          </Button>
-        </div>
       </div>
+    </Modal>
     {previewThumb && <Modal title={previewThumb.name} close={() => setPreviewThumb(undefined)} className="import-thumb-preview">
       <div className="form-stack">
         <img src={previewThumb.src} alt={previewThumb.name} />

@@ -7,7 +7,7 @@ import { settingsSchema } from '../../contracts.ts';
 import type { CloudflareAccount, Entry, LocalSettings } from '../../contracts.ts';
 import { canonicalJson } from '../../home-fields.ts';
 import { entryPath, api } from '../api.ts';
-import { useData, useNavigationGuard, useStudio } from '../context.ts';
+import { useData, useDataState, useNavigationGuard, useStudio } from '../context.ts';
 import { Button, Check, Header, Modal, Select, TextField } from '../components/ui.tsx';
 import { DirectoryField, directoryName } from '../components/DirectoryField.tsx';
 import { useAutosaveTask } from '../components/useAutosave.ts';
@@ -17,7 +17,7 @@ const umamiModes = [['cloud', 'Umami Cloud'], ['self-hosted', '自建 Umami']] a
 const emptyR2 = { enabled: false, accountId: '', bucket: '', accessKeyId: '', secretAccessKey: '', publicBaseUrl: '' };
 const emptyMoerise = { enabled: false, baseUrl: '', token: '', tag: '公开' };
 const emptyTranslation = { enabled: false, baseUrl: '', apiKey: '', model: '' };
-const autoFields = ['name', 'url', 'bilingual', 'showReadTime'] as const;
+const autoFields = ['name', 'url', 'bilingual', 'showReadTime', 'showPhotoExif'] as const;
 const serviceNames = ['artalk', 'umami', 'r2', 'moerise', 'translation'] as const;
 type Service = typeof serviceNames[number];
 type DashboardService = 'artalk' | 'umami';
@@ -73,7 +73,9 @@ function WorkspacePaths({ open, obsidian, onObsidian }: { open(): void; obsidian
   </section>;
 }
 
-function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Entry<'site'>; initialLocal: LocalSettings; openWorkspace(): void }) {
+function SettingsEditor({ initial, initialLocal, updateSite, openWorkspace }: {
+  initial: Entry<'site'>; initialLocal: LocalSettings; updateSite(site: Entry<'site'>): void; openWorkspace(): void;
+}) {
   const last = useStudio().overview?.publication?.last;
   const workersDevUrl = last?.defaultUrl ? last.url : undefined;
   const [base, setBase] = useState({ site: initial, local: initialLocal });
@@ -100,7 +102,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
   const artalk = data.artalk ?? {};
   const artalkOn = artalk.enabled ?? !!artalk.server;
   const umami = data.umami;
-  const umamiMode = umami.mode === 'disabled' ? umami.lastMode ?? 'cloud' : umami.mode;
+  const umamiMode = umami.mode;
   const umamiDraft = { websiteId: umami.websiteId ?? '', scriptUrl: umami.scriptUrl ?? '' };
   const serviceDirty = (service: Service) =>
     canonicalJson(servicePatch(service, data, config)) !== canonicalJson(servicePatch(service, base.site.data, base.local));
@@ -118,15 +120,15 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
   const setDashboard = (service: DashboardService, url: string) =>
     editService(service, undefined, { dashboards: { ...dashboards, [service]: url.trim() ? url : undefined } });
   const updateUmami = (enabled: boolean, mode = umamiMode, values = umamiDraft) =>
-    editService('umami', { umami: enabled ? { mode, ...values } : { mode: 'disabled', lastMode: mode, ...values } });
+    editService('umami', { umami: { enabled, mode, ...values } });
 
   function toggleService(service: Service, enabled: boolean) {
     const site = service === 'artalk' ? { artalk: { ...artalk, enabled } } : service === 'umami'
-      ? { umami: enabled ? { mode: umamiMode, ...umamiDraft } : { mode: 'disabled' as const, lastMode: umamiMode, ...umamiDraft } } : undefined;
+      ? { umami: { enabled, mode: umamiMode, ...umamiDraft } } : undefined;
     const local = service === 'r2' ? { r2: { ...r2, enabled } } : service === 'moerise'
       ? { moerise: { ...moerise, enabled } } : service === 'translation' ? { translation: { ...translation, enabled } } : undefined;
     const ready = service === 'artalk' ? siteSchema.shape.artalk.safeParse({ ...artalk, enabled: true }).success
-      : service === 'umami' ? siteSchema.shape.umami.safeParse({ mode: umamiMode, ...umamiDraft }).success
+      : service === 'umami' ? siteSchema.shape.umami.safeParse({ enabled: true, mode: umamiMode, ...umamiDraft }).success
       : settingsSchema.safeParse({ [service]: { ...{ r2, moerise, translation }[service], enabled: true } }).success;
     const autoApply = ready && !serviceDirty(service);
     editService(service, site, local);
@@ -162,6 +164,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
           written.current = { ...written.current, [key]: site.data[key] };
           setData(current => ({ ...current, [key]: current[key] === snapshot[key] ? site.data[key] : current[key] }));
           setBase(previous => ({ ...previous, site: { ...site, data: { ...previous.site.data, [key]: site.data[key] } } }));
+          updateSite(site);
           refresh();
         } catch (error) { failures[key] = (error as Error).message; }
       }
@@ -192,6 +195,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
     try {
       const saved = await api<typeof base>('/settings/service', 'PATCH', patch);
       setBase(saved);
+      updateSite(saved.site);
       if (unchanged(service, snapshot)) {
         if (service === 'artalk' || service === 'umami') setData(current => ({ ...current, [service]: saved.site.data[service] }));
         setConfig(current => ({
@@ -218,7 +222,7 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
     let message: Message;
     try {
       const result = await api<{ message: string }>('/integrations/test', 'POST', {
-        service, config: input, umami: service === 'umami' ? { mode: 'disabled', lastMode: umamiMode, ...umamiDraft } : undefined,
+        service, config: input, umami: service === 'umami' ? { enabled: false, mode: umamiMode, ...umamiDraft } : undefined,
       });
       message = { text: result.message };
     } catch (error) { message = { text: (error as Error).message, error: true }; }
@@ -241,12 +245,15 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
       <div className="form-stack">
         <div className="columns"><div><TextField label="站点名称" value={data.name} onChange={name => update({ name })} required aria-invalid={!!errors.name} />
           {errors.name && <p role="alert" className="field-error">{errors.name}</p>}</div>
-          <div><TextField label="站点公开网址（选填）" type="url" value={data.url} onChange={url => update({ url })} aria-invalid={!!errors.url}
-            placeholder={`留空则使用 ${workersDevUrl ?? 'Cloudflare 默认地址'}`} aria-describedby="site-url-hint" />
-          <p id="site-url-hint" className="meta">使用自己的域名时，需先在 Cloudflare 为站点绑定该域名。</p>
+          <div><div className="site-url-field">
+            <TextField label="站点公开网址" type="url" value={data.url} onChange={url => update({ url })} aria-invalid={!!errors.url}
+              placeholder={`选填，留空则使用 ${workersDevUrl ?? 'Cloudflare 默认地址'}`} aria-describedby="site-url-hint" />
+            <p id="site-url-hint" className="meta">使用自己的域名时，需先在 Cloudflare 为站点绑定该域名。</p>
+          </div>
           {errors.url && <p role="alert" className="field-error">{errors.url}</p>}</div></div>
         <div className="actions setting-checks"><Check label="启用英文版（双语站）" value={data.bilingual} onChange={bilingual => update({ bilingual })} />
-          <Check label="文章显示预计阅读时间" value={data.showReadTime} onChange={showReadTime => update({ showReadTime })} /></div>
+          <Check label="文章显示预计阅读时间" value={data.showReadTime} onChange={showReadTime => update({ showReadTime })} />
+          <Check label="灯箱显示拍摄参数" value={data.showPhotoExif} onChange={showPhotoExif => update({ showPhotoExif })} /></div>
       </div>
       <section className="paper-section">
         <h2>外部服务</h2>
@@ -322,12 +329,12 @@ function SettingsEditor({ initial, initialLocal, openWorkspace }: { initial: Ent
 }
 
 function PreferencesSettings() {
-  const { overview, notify, refresh } = useStudio();
+  const { overview, notify, refresh, confirm } = useStudio();
   const state = useData<ReturnType<typeof parsePreferences>>('/preferences');
   const [draft, setDraft] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
-  useNavigationGuard(async leaving => draft === undefined || leaving && window.confirm('偏好尚未保存。放弃并离开？'));
+  useNavigationGuard(async leaving => draft === undefined || leaving && await confirm('偏好尚未保存', '放弃并离开'));
   if (!state) return null;
   return <section className="paper-section form-stack" data-preferences-section>
     <div className="split"><div className="actions"><h2>个人偏好</h2>{state.rules.length > 0 && <span className="meta">已记录 {state.rules.length} 条</span>}</div>
@@ -343,15 +350,41 @@ function PreferencesSettings() {
 }
 
 export function SettingsView() {
-  const site = useData<Entry<'site'>>(entryPath('site'));
+  const [site, setSite] = useDataState<Entry<'site'>>(entryPath('site'));
   const settings = useData<LocalSettings>('/settings');
   const [workspace, setWorkspace] = useState(false);
   const open = () => setWorkspace(true);
   return <>
-    {site && settings ? <SettingsEditor initial={site} initialLocal={settings} openWorkspace={open} /> : <section className="settings-stack">
+    {site && settings ? <SettingsEditor initial={site} initialLocal={settings} updateSite={setSite} openWorkspace={open} /> : <section className="settings-stack">
       <Header title="设置" />
       <WorkspacePaths open={open} />
     </section>}
     {workspace && <WorkspaceDialog title="切换内容文件夹" close={() => setWorkspace(false)} />}
+    {site && <TrashSection />}
   </>;
+}
+
+function TrashSection() {
+  const [open, setOpen] = useState(false);
+  return <section className="paper-section split"><h2>回收站</h2><Button className="text-button" onClick={() => setOpen(true)}>查看</Button>
+    {open && <TrashDialog close={() => setOpen(false)} />}</section>;
+}
+
+function TrashDialog({ close }: { close(): void }) {
+  const { notify, refresh, overview, confirm } = useStudio();
+  const entries = useData<{ id: string; label: string; deletedAt: string }[]>('/trash');
+  async function restore(id: string) {
+    try { await api(`/trash/${encodeURIComponent(id)}/restore`, 'POST'); refresh('workspace'); notify('已恢复'); }
+    catch (error) { notify((error as Error).message, true); }
+  }
+  async function clear() {
+    if (!await confirm('永久删除回收站中的内容？', '清空回收站')) return;
+    try { await api('/trash', 'DELETE'); refresh('workspace'); notify('已清空回收站'); }
+    catch (error) { notify((error as Error).message, true); }
+  }
+  return <Modal title="回收站" close={close} tools={!!entries?.length && <Button disabled={overview?.usingExampleContent} onClick={() => void clear()}>清空</Button>}>
+    {entries?.length === 0 && <p className="empty">回收站为空</p>}
+    <ul className="rows">{entries?.map(entry => <li className="split" key={entry.id}><span>{entry.label}</span>
+      <Button onClick={() => void restore(entry.id)}>恢复</Button></li>)}</ul>
+  </Modal>;
 }
