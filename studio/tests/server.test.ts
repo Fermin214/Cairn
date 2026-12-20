@@ -85,6 +85,8 @@ describe('本机 API 与内容文件', () => {
   it('发布变更、最近编辑与回收站共用规范化的动态摘要', () => {
     const text = `**松林**\t  散步\n\n${'路'.repeat(153)}🌲尾字`;
     store.writeJson('notes/long-note.json', { id: 'long-note', date: '2026-12-10', status: 'draft', text: { zh: text } });
+    const newest = new Date('2035-01-01T00:00:00Z');
+    utimesSync(store.path('notes/long-note.json'), newest, newest);
     const entry = store.get('notes', 'long-note')!;
     const label = '松林 散步';
     expect(describeChange(entry, store).label).toBe(label);
