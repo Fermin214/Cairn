@@ -26,9 +26,9 @@
 .import-thumb-item img { inline-size: 100%; block-size: 100%; object-fit: cover; }
 .import-thumb-item:hover { border-color: var(--accent); }
 .import-thumb-preview img { max-block-size: 62dvh; margin-inline: auto; border-radius: var(--radius-sm); }
-.import-image-issues { margin: 6px 0 0 24px; padding: 0; list-style: none; display: grid; gap: 6px; }
+.import-image-issues { margin: 6px 0 0 24px; padding: 0; list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .import-image-issues li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: var(--text-ui); color: var(--ink-secondary); }
-.copyright-controls { display: grid; gap: 10px; }
-.publish-progress { display: grid; gap: 6px; }
+.copyright-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.publish-progress { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .publish-progress-bar { height: 2.5px; border-radius: 999px; background: var(--ink-ghost); overflow: hidden; }
 .publish-progress-fill { height: 100%; background: var(--accent); transition: width 260ms ease; }

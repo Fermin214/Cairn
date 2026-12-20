@@ -1,4 +1,4 @@
-.overview { display: grid; gap: 32px; }
+.overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; }
 .workspace-intro { flex-wrap: wrap; padding: 14px 18px; background: var(--paper); border: 1px solid var(--ink-ghost); border-radius: var(--radius-md); }
 .workspace-intro h2 { font-size: var(--text-body); }
 .workspace-form > h2 { margin-block-end: 10px; }
@@ -70,9 +70,9 @@
 .notes-page .row-meta > .row-publication { margin-inline-start: 0; }
 .notes-page .row-actions { margin-block-start: 12px; }
 
-.form-stack, .settings-stack { display: grid; gap: var(--form-field-gap); }
+.form-stack, .settings-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--form-field-gap); }
 .settings-stack { gap: var(--form-section-gap); }
-.field { display: grid; gap: var(--form-label-gap); align-content: start; min-width: 0; color: var(--ink-muted); }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--form-label-gap); align-content: start; min-width: 0; color: var(--ink-muted); }
 .field > :is(label, span:first-child) { font-size: var(--text-meta); }
 :is(.field > :is(input, select), .prefixed-input, .article-search input, .inline-copy-edit > input) {
   width: 100%;
@@ -197,7 +197,8 @@ dialog .toast { position: sticky; margin-top: 12px; inset: auto 0 0; max-width: 
 .save-state { color: var(--ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .save-state[data-saving] { color: var(--accent); }
 .publish-list li { padding-block: 8px; }
-.publish-list li > :first-child, .publish-list + p { overflow-wrap: anywhere; }
+.publish-list { max-block-size: min(44dvh, 360px); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
+.publish-list + p { overflow-wrap: anywhere; }
 .publish-list li > .meta { flex: none; }
 
 .quick-composer { margin-block-end: 24px; }
@@ -241,11 +242,11 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .link-edit-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.4fr) auto; align-items: end; gap: 8px; }
 .link-edit-row + .link-edit-row, .whisper-row + .whisper-row { border-block-start: 1px solid var(--ink-ghost); padding-block-start: 7px; }
 .social-edit-row { grid-template-columns: auto minmax(110px, .8fr) minmax(0, 2.4fr) auto; }
-.hero-fields { display: grid; min-inline-size: 0; gap: 8px; }
+.hero-fields { display: grid; grid-template-columns: minmax(0, 1fr); min-inline-size: 0; gap: 8px; }
 .home-copy { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .settings-stack > .page-head { margin-block-end: 0; }
 .home-copy input::placeholder { color: var(--ink-faint); }
-.overview-intro { display: grid; gap: 12px; }
+.overview-intro { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .creation-rhythm { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 28px); gap: 5px; max-width: 400px; }
 .creation-rhythm > span { position: relative; height: 9px; border-radius: var(--radius-xs); background: transparent; border-bottom: 1px solid var(--ink-ghost); }
 .creation-rhythm [data-level="1"] { background: color-mix(in srgb, var(--accent) 23%, var(--bg)); border-bottom-color: transparent; }
@@ -359,7 +360,7 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .date-days > button[aria-current="date"][aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--bg); }
 .date-today { justify-self: end; }
 .whisper-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
-.link-group { display: grid; gap: var(--form-field-gap); }
+.link-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--form-field-gap); }
 .link-group + .link-group { margin-block-start: 5px; }
 .social-edit-row[data-custom] { grid-template-columns: auto minmax(110px, .8fr) minmax(0, 1fr) minmax(0, 2fr) auto; }
 .platform-icon { align-self: center; color: var(--ink-muted); }
@@ -456,5 +457,5 @@ h1 .inline-copy-edit > input { max-inline-size: min(100%, 350px); }
 .media-quick-actions > * { pointer-events: auto; }
 .media-select { display: grid; place-items: center; inline-size: 36px; block-size: 36px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); cursor: pointer; }
 @media (hover: hover) { .media-quick:not(:hover, :focus-within, [data-selected]) .media-quick-actions { opacity: 0; } }
-.remote-media-row { display: grid; gap: 8px; padding-block: 10px; }
+.remote-media-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-block: 10px; }
 .remote-media-row > .button { justify-self: start; }

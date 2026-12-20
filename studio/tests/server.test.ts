@@ -71,7 +71,7 @@ describe('本机 API 与内容文件', () => {
     const text = `**松林**\t  散步\n\n${'路'.repeat(153)}🌲尾字`;
     store.writeJson('notes/long-note.json', { id: 'long-note', date: '2026-12-10', status: 'draft', text: { zh: text } });
     const entry = store.get('notes', 'long-note')!;
-    const label = `松林 散步 ${'路'.repeat(153)}🌲`;
+    const label = '松林 散步';
     expect(describeChange(entry, store).label).toBe(label);
     expect(overview(store, 'fixture', false, false).recent).toContainEqual(expect.objectContaining({ key: entry.key, label, status: 'draft' }));
     store.moveToTrash('notes', entry.key);

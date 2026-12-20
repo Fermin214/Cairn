@@ -272,6 +272,13 @@ export function markdownPlainText(body: Markdown) {
   return blocks.join(' ').replace(/\s+/g, ' ').trim();
 }
 
+export function markdownSummary(body: Markdown, limit = 120) {
+  const source = typeof body === 'string' ? body : markdownPlainText(body);
+  const firstLine = source.split(/\r?\n/).find(line => line.trim())?.trim() ?? '';
+  const summary = markdownPlainText(firstLine ? parseMarkdown(firstLine) : body);
+  return [...summary].slice(0, limit).join('').trimEnd();
+}
+
 export function articleDescriptions(description: Partial<Record<Locale, string>>, body?: Partial<Record<Locale, Markdown>>) {
   const result = { ...description };
   for (const locale of locales) {

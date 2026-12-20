@@ -156,6 +156,10 @@ export function PublishDialog({ close }: { close(): void }) {
     const group = change.key.split('/')[0];
     const kind = group === 'assets' ? 'media' : change.key.includes('/') ? group as PendingChange['kind'] : 'file';
     return { ...change, kind, deleted: change.action === 'remove', actionLabel: labels[change.action] };
+  }).sort((left, right) => {
+    const priority = (change: PendingChange & { action: string }) => change.action === 'remove' ? 0
+      : change.kind === 'media' ? 3 : change.kind === 'site' || change.kind === 'file' ? 2 : 1;
+    return priority(left) - priority(right);
   })} /></div>
     : !plan?.issues.length && <p className="meta">没有待发布的变更</p>;
   let footer: ReactNode;

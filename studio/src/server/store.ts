@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { z } from 'zod';
-import { albumSchema, articleSchema, bundleFiles, ContentValidationError, gameSchema, locales, localize, markdownPlainText, mediaReferences, mediaSchema, noteSchema, nowSchema, parseBundle, parseContent, parseMarkdown, siteSchema, splitMarkdown, writeBundleFile } from '@cairn/shared';
+import { albumSchema, articleSchema, bundleFiles, ContentValidationError, gameSchema, locales, localize, markdownSummary, mediaReferences, mediaSchema, noteSchema, nowSchema, parseBundle, parseContent, parseMarkdown, siteSchema, splitMarkdown, writeBundleFile } from '@cairn/shared';
 import { loadContent } from '@cairn/shared/node';
 import type { DraftEntry, Game, Note, Site } from '@cairn/shared';
 import { collections, isWritingCollection, isWritingPage, writingPages } from '@cairn/shared';
@@ -382,8 +382,13 @@ export class ContentStore {
     const folder = this.path(`.cairn/trash/${id}`);
     const mediaIds = [...new Set([...this.references()].filter(([path]) => path === original || path.startsWith(`${original}/`))
       .flatMap(([, ids]) => [...ids]))];
-    const text = 'title' in entry.data ? localize(entry.data.title, 'zh') : markdownPlainText(localize(entry.data.text, 'zh'));
-    const label = [...text.replace(/\s+/g, ' ').trim()].slice(0, 160).join('').trimEnd() || key;
+    const text = 'title' in entry.data ? localize(entry.data.title, 'zh') : markdownSummary(localize(entry.data.text, 'zh'));
+    const fallback = entry.kind === 'notes'
+      ? entry.data.images.length
+        ? this.get('media', entry.data.images[0].mediaId)?.data.kind === 'video' ? '视频动态' : '配图动态'
+        : '无内容动态'
+      : key;
+    const label = [...text.replace(/\s+/g, ' ').trim()].slice(0, 120).join('').trimEnd() || fallback;
     mkdirSync(folder, { recursive: true });
     writeJson(join(folder, 'entry.json'), { kind, key, label, mediaIds, deletedAt: new Date().toISOString() });
     renameSync(this.path(original), join(folder, 'content'));

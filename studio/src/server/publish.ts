@@ -5,7 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
-import { localize, markdownPlainText } from '@cairn/shared';
+import { localize, markdownSummary } from '@cairn/shared';
 import type { Media } from '@cairn/shared';
 import { exportSite } from '@cairn/site/engine';
 import { lookup } from 'mrmime';
@@ -40,7 +40,7 @@ export function describeChange(entry: Entry, store?: ContentStore): PendingChang
   const { kind, key, data } = entry;
   if (kind === 'now' || kind === 'site' || kind === 'about' || kind === 'projects') return { kind, key, label: pageLabels[kind] };
   const label = 'title' in data ? localize(data.title, 'zh') : 'text' in data
-    ? [...markdownPlainText(localize(data.text, 'zh'))].slice(0, 160).join('').trimEnd() || (data.images.length
+    ? markdownSummary(localize(data.text, 'zh')) || (data.images.length
       ? store?.get('media', data.images[0].mediaId)?.data.kind === 'video' ? '视频动态' : '配图动态' : '') : data.file;
   const names = { articles: '未命名文章', gallery: '未命名影集', games: '未命名游戏', notes: '无内容动态', media: key };
   return { kind, key, label: label || names[kind] };

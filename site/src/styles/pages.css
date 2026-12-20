@@ -1017,7 +1017,7 @@ html:has(.paper-dialog:modal) {
 .note-entry {
   position: relative;
   display: grid;
-  grid-template-columns: 120px minmax(0, 640px);
+  grid-template-columns: 120px minmax(0, 1fr);
   align-items: first baseline;
   gap: 28px;
   padding-block: 26px;
@@ -1063,6 +1063,12 @@ html:has(.paper-dialog:modal) {
 .note-text:not([hidden]) { display: block; }
 .note-body.prose .note-text:last-child, .note-body.prose .note-markdown > :last-child { margin-bottom: 0; }
 .note-markdown { display: flow-root; }
+@media (scripting: enabled) {
+  .note-text:not([data-ready]) .note-markdown {
+    max-height: 11lh;
+    overflow: hidden;
+  }
+}
 .note-markdown.note-text-clamped {
   max-height: 11lh;
   overflow: hidden;

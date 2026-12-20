@@ -12,8 +12,8 @@
 .brand { display: flex; align-items: center; gap: 12px; margin: 0 6px 35px; text-decoration: none; }
 .brand img { width: 36px; height: 36px; object-fit: cover; border-radius: var(--radius-sm); flex: none; }
 .brand strong, .mobile-bar strong { display: block; font: 550 var(--text-section)/1.1 var(--font-content); }
-.sidebar nav, .drawer nav { display: grid; gap: 13px; }
-.nav-list { display: grid; gap: 3px; list-style: none; padding: 0; }
+.sidebar nav, .drawer nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 13px; }
+.nav-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; list-style: none; padding: 0; }
 .nav-list + .nav-list { border-top: 1px solid var(--ink-ghost); padding-top: 13px; }
 .nav-item {
   display: flex;
