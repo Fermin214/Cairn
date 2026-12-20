@@ -113,6 +113,20 @@ export function useDataState<T>(path: string) {
   return [data, setData] as const;
 }
 
+export function seedOverviewData(workspaceId: string, overview: Overview) {
+  const cache = resources.get(workspaceId) ?? new Map<string, Resource>();
+  resources.set(workspaceId, cache);
+  for (const [kind, entry] of Object.entries(overview.initialPages ?? {})) {
+    if (!entry) continue;
+    const path = `/entities/${kind}/index`;
+    const resource = cache.get(path) ?? { listeners: new Set<() => void>() };
+    resource.data = entry;
+    resource.request = undefined;
+    cache.set(path, resource);
+    for (const listener of resource.listeners) listener();
+  }
+}
+
 export function useData<T>(path: string) {
   return useDataState<T>(path)[0];
 }
@@ -132,11 +146,11 @@ export function useEntrySelection<K extends Collection>(entries?: Entry<K>[]) {
   return [selected, (entry?: Entry<K>) => setSelection(entry ?? null)] as const;
 }
 
-export function useNavigationGuard(guard: (leaving: boolean) => Promise<boolean>) {
+export function useNavigationGuard(guard: (leaving: boolean) => Promise<boolean>, enabled = true) {
   const { guardNavigation } = useStudio();
   const latest = useRef(guard);
   useLayoutEffect(() => { latest.current = guard; });
-  useLayoutEffect(() => guardNavigation(leaving => latest.current(leaving)), [guardNavigation]);
+  useLayoutEffect(() => enabled ? guardNavigation(leaving => latest.current(leaving)) : undefined, [guardNavigation, enabled]);
 }
 
 export async function runNavigationGuards(guards: Set<(leaving: boolean) => Promise<boolean>>, leaving: boolean) {

@@ -51,7 +51,7 @@ body {
   flex-direction: column;
   line-height: 1.75;
   font-size: var(--text-ui);
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 img {

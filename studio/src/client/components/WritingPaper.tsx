@@ -1,4 +1,4 @@
-import { lazy, Suspense, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
 import { ChevronLeft, PanelRight } from 'lucide-react';
 import type { Locale } from '@cairn/shared';
@@ -9,11 +9,11 @@ import type { useWritingUploads } from './useWritingUploads.ts';
 import { api } from '../api.ts';
 import { useStudio } from '../context.ts';
 import { MediaPickerModal } from './MediaPickerModal.tsx';
+import MarkdownEditor from './MarkdownEditor.tsx';
 import type { EditorHandle, MediaInsert } from './MarkdownEditor.tsx';
 import { AutoTextarea, Button, LanguageSwitch, SaveConflict, SaveState, TranslateButton } from './ui.tsx';
 import '../styles/writing.css';
 
-const MarkdownEditor = lazy(() => import('./MarkdownEditor.tsx'));
 
 export type PaperHandle = { addMedia(): void; locateMedia(id: string, locale: Locale): void };
 
@@ -116,9 +116,9 @@ export function WritingPaper({ label, back, save, previewPath, reload, status, b
           {locale === 'en' && <TranslateButton text={chinese.markdownText} translation={body.en}
             onResult={text => updateBody('en', (english.frontmatter || chinese.frontmatter) + text)} />}
           </div>
-          <Suspense fallback={<div className="markdown-paper" />}><MarkdownEditor ref={editor => { if (editor) editors.current[locale] = editor; }} value={body[locale] ?? ''} english={locale === 'en'} video={video}
+          <MarkdownEditor ref={editor => { if (editor) editors.current[locale] = editor; }} value={body[locale] ?? ''} english={locale === 'en'} video={video}
             pickMedia={insert => setPicker(() => insert)}
-            onChange={text => updateBody(locale, text)} uploading={uploads.busy} trackUpload={uploads.track} /></Suspense>
+            onChange={text => updateBody(locale, text)} uploading={uploads.busy} trackUpload={uploads.track} />
         </div>)}
         </div>
       </div>

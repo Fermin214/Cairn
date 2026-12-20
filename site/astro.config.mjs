@@ -5,6 +5,7 @@ export default defineConfig({
   output: 'server',
   outDir: './dist-ssr',
   trailingSlash: 'ignore',
+  prefetch: true,
   devToolbar: { enabled: false },
   adapter: {
     name: 'cairn-engine',

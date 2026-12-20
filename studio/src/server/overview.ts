@@ -103,6 +103,7 @@ export function overview(store: ContentStore, id: string, example: boolean, ffmp
       mediaSummary: { total: 0, r2Published: 0, r2Pending: 0, local: 0 },
       services: {},
       ffmpeg, r2: false, moerise: false, translation: false,
+      initialPages: {},
     };
   }
   return store.remember('overview', overviewContent);
@@ -197,6 +198,7 @@ export function overview(store: ContentStore, id: string, example: boolean, ffmp
       bilingual: site?.bilingual ?? true, mediaSummary, recent: recent.slice(0, 8), services,
       counts, ...overviewStats(entries, albumDates), issues, sections: site?.sections, pending,
       publication: plan,
-      ffmpeg, r2: !!r2, moerise: moeriseConfigured(config.moerise), translation: translationConfigured(config.translation) };
+      ffmpeg, r2: !!r2, moerise: moeriseConfigured(config.moerise), translation: translationConfigured(config.translation),
+      initialPages: { projects: projectsEntry, about: aboutEntry } };
   }
 }

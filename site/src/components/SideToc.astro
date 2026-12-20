@@ -79,7 +79,7 @@ const visible = headings.filter(heading => heading.depth === 2 || heading.depth 
       if (!heading || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       dialog.close();
-      if (location.hash !== link.hash) history.pushState(null, '', link.hash);
+      if (location.hash !== link.hash) history.pushState(history.state, '', link.hash);
       heading.focus({ preventScroll: true });
       heading.scrollIntoView();
     }));

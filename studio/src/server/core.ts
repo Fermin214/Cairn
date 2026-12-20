@@ -29,9 +29,12 @@ import { appearanceInput, batchItems, gameAddInput, gameUpdateInput, importSelec
 import { publishLog } from './publish-log.ts';
 import { ContentStore, kinds } from './store.ts';
 import { isExampleWorkspace } from './workspace-paths.ts';
+import type { FfmpegState } from './ffmpeg.ts';
 
 export type CoreOptions = {
   ffmpeg: boolean;
+  ffmpegState?: FfmpegState;
+  ffmpegReady?: Promise<boolean>;
   configuredDirectory?: boolean;
   localOwner?: Connection['owner'];
   fetcher?: typeof fetch;
@@ -56,16 +59,20 @@ export class CairnCore {
   private moeriseSyncing?: Promise<{ count: number; missing: string[] }>;
   private readonly options: CoreOptions;
   private readonly fetcher: typeof fetch;
+  private ffmpegState: FfmpegState;
 
   constructor(directory: string, options: CoreOptions = { ffmpeg: false }) {
     this.store = new ContentStore(directory);
     this.workspaceId = hash(this.store.root);
     this.library = new MediaLibrary(this.store, options.ffmpeg, undefined, options.makeR2);
+    this.library.ffmpegReady = options.ffmpegReady;
     this.preview = new Preview(options.localOwner === 'plugin' || options.localOwner === 'cli');
     this.usingExampleContent = !options.configuredDirectory && isExampleWorkspace(this.store.root);
     this.options = options;
     this.fetcher = options.fetcher ?? fetch;
+    this.ffmpegState = options.ffmpegState ?? (options.ffmpeg ? 'available' : 'unavailable');
     this.cloudflare = options.cloudflare ?? new CloudflareClient(this.fetcher);
+    this.cloudflare.enableCache();
   }
 
   async close() { await this.preview.stop(); }
@@ -84,7 +91,14 @@ export class CairnCore {
 
   overview(): Overview {
     const { store, workspaceId, usingExampleContent } = this;
-    return { ...overview(store, workspaceId, usingExampleContent, this.options.ffmpeg), previewUrl: this.preview.url, activePublish: this.publishProgress };
+    return { ...overview(store, workspaceId, usingExampleContent, this.options.ffmpeg), ffmpegState: this.ffmpegState,
+      previewUrl: this.preview.url, activePublish: this.publishProgress };
+  }
+
+  setFfmpegState(state: FfmpegState) {
+    this.ffmpegState = state;
+    this.options.ffmpeg = state === 'available';
+    this.library.ffmpeg = state === 'available';
   }
 
   pulse() {
@@ -650,7 +664,8 @@ export class CairnCore {
   }
 
   preparePublish(body: unknown) {
-    return preparePublish(this.store, publishTarget.parse(body), this.cloudflare);
+    const target = publishTarget.parse(body);
+    return preparePublish(this.store, target, this.cloudflare);
   }
 
   publishLog(id: string) {

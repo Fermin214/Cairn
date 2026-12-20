@@ -100,8 +100,8 @@ export class Preview {
   }
 
   private async open(store: ContentStore) {
-    const engine = await ensureSiteEngine();
     if (this.url) return this.url;
+    const engine = await ensureSiteEngine();
     await this.close();
     const server = Fastify({ bodyLimit: 4096, logger: false });
     this.server = server;

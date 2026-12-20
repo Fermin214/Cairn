@@ -116,6 +116,7 @@ type ApiResult<T> = { success: boolean; result: T; errors?: { code: number; mess
 const apiRoot = 'https://api.cloudflare.com/client/v4';
 const scriptPath = (accountId: string, worker: string) => `/accounts/${accountId}/workers/scripts/${worker}`;
 const versionId = (value: string) => value.replaceAll('-', '').toLowerCase();
+type WorkerInspection = { createdOn?: string; version?: string; deploymentId?: string };
 
 function singleAssetUploads(jwt: string) {
   try { return JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString()).wrangler_single_asset_uploads === true; }
@@ -125,8 +126,13 @@ function singleAssetUploads(jwt: string) {
 export class CloudflareClient {
   private readonly fetcher: typeof fetch;
   private readonly token: () => Promise<string>;
+  private cacheEnabled = false;
+  private authEpoch = 0;
+  private accountsCache?: { epoch: number; expires: number; value?: Promise<CloudflareAccount[]> };
+  private workerCache = new Map<string, { epoch: number; expires: number; value: Promise<WorkerInspection | undefined> }>();
 
   constructor(fetcher = fetch, token = oauthToken) { this.fetcher = fetcher; this.token = token; }
+  enableCache() { this.cacheEnabled = true; }
 
   private async request<T>(path: string, { init, jwt, optional, retry = true, timeout = 15_000 }: {
     init?: RequestInit; jwt?: string; optional?: boolean; retry?: boolean; timeout?: number;
@@ -147,7 +153,21 @@ export class CloudflareClient {
     return body.result;
   }
 
-  listAccounts() { return this.request<CloudflareAccount[]>('/accounts?per_page=50'); }
+  invalidateAuth() {
+    this.authEpoch++;
+    this.accountsCache = undefined;
+    this.workerCache.clear();
+  }
+
+  listAccounts(force = false) {
+    const now = Date.now();
+    if (this.cacheEnabled && !force && this.accountsCache && this.accountsCache.epoch === this.authEpoch && this.accountsCache.expires > now) {
+      return this.accountsCache.value!;
+    }
+    const value = this.request<CloudflareAccount[]>('/accounts?per_page=50');
+    if (this.cacheEnabled) this.accountsCache = { epoch: this.authEpoch, expires: now + 5 * 60_000, value };
+    return value;
+  }
 
   async getSubdomain(accountId: string) {
     const result = await this.request<{ subdomain?: string } | undefined>(`/accounts/${accountId}/workers/subdomain`, { optional: true });
@@ -155,21 +175,47 @@ export class CloudflareClient {
     return result.subdomain;
   }
 
-  async inspectWorker(accountId: string, worker: string) {
+  async inspectWorker(accountId: string, worker: string, force = false): Promise<WorkerInspection | undefined> {
+    const key = `${accountId}:${worker}`;
+    const now = Date.now();
+    const cached = this.workerCache.get(key);
+    if (this.cacheEnabled && !force && cached && cached.epoch === this.authEpoch && cached.expires > now) return cached.value;
+    const value = this.inspectWorkerFresh(accountId, worker);
+    if (this.cacheEnabled) this.workerCache.set(key, { epoch: this.authEpoch, expires: now + 2 * 60_000, value });
+    return value;
+  }
+
+  private async inspectWorkerFresh(accountId: string, worker: string): Promise<WorkerInspection | undefined> {
     const scripts = await this.request<{ id: string; created_on?: string }[]>(`/accounts/${accountId}/workers/scripts`, { retry: false });
     const script = scripts.find(item => item.id === worker);
     if (!script) return;
-    return { createdOn: script.created_on, ...await this.getLatestDeployment(accountId, worker) };
+    try {
+      const result = await this.request<{ deployments?: unknown[] } | unknown[]>(`${scriptPath(accountId, worker)}/deployments`, { retry: false });
+      const deployments = Array.isArray(result) ? result : result?.deployments;
+      if (!Array.isArray(deployments) || !deployments.length) return await this.getWorkerMetadata(accountId, worker) ?? { createdOn: script.created_on, version: undefined };
+      const deployment = deployments[0] as { id?: string; versions?: { version_id?: string; percentage?: number }[] };
+      if (!Array.isArray(deployment.versions) || !deployment.versions.length) return await this.getWorkerMetadata(accountId, worker) ?? { createdOn: script.created_on, version: undefined };
+      const versions = deployment.versions;
+      return {
+        createdOn: script.created_on,
+        version: versions.length === 1 && versions[0].percentage === 100 ? versionId(versions[0].version_id ?? '') : 'split',
+        ...(versions.length > 1 && { deploymentId: deployment.id }),
+      };
+    } catch (error) {
+      if ((error as { httpStatus?: number }).httpStatus === 404) return await this.getWorkerMetadata(accountId, worker) ?? { createdOn: script.created_on, version: undefined };
+      throw error;
+    }
   }
 
-  private async getLatestDeployment(accountId: string, worker: string) {
-    type Deployment = { id: string; versions: { version_id: string; percentage: number }[] };
-    const result = await this.request<{ deployments: Deployment[] } | Deployment[]>(`${scriptPath(accountId, worker)}/deployments`, { retry: false });
-    const [deployment] = Array.isArray(result) ? result : result.deployments;
-    if (!deployment || !deployment.versions.length) return { version: undefined };
-    const versions = deployment.versions;
-    return versions.length === 1 && versions[0].percentage === 100 ? { version: versionId(versions[0].version_id) }
-      : { version: 'split', deploymentId: deployment.id };
+  private async getWorkerMetadata(accountId: string, worker: string) {
+    try {
+      const metadata = await this.request<{ id?: string; created_on?: string }>(scriptPath(accountId, worker), { retry: false });
+      if (metadata.id !== worker) return undefined;
+      return { createdOn: metadata.created_on, version: undefined };
+    } catch (error) {
+      if ((error as { httpStatus?: number }).httpStatus === 404) return undefined;
+      return undefined;
+    }
   }
 
   async deployStaticAssets(accountId: string, worker: string, files: ReadonlyMap<string, string>, beforeDeploy: () => Promise<void>) {

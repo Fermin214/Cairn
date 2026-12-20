@@ -23,7 +23,7 @@ const notes = await Promise.all(content.notes.slice(start, start + notesPageSize
     data-cairn-raw={currentRequest().studioCanvas ? (content.site.sections?.notes?.title?.[locale] ?? '') : undefined}
     data-cairn-fallback={currentRequest().studioCanvas ? sectionLabel('notes', locale) : undefined}>{sectionTitle('notes', locale)}</h1></div>
   <div class="notes-timeline">
-    {notes.map(({ note, frames, html, trailingMedia }) => {
+    {notes.map(({ note, frames, html, trailingMedia }, noteIndex) => {
       const video = frames.length === 1 && frames[0].duration ? frames[0] : undefined;
       return <article id={`note-${note.id}`} class="note-entry" {...editable({ kind: 'notes', id: note.id })}>
         <time class="note-date tabular" datetime={note.date}>{note.date.replaceAll('-', '.')}</time>
@@ -43,7 +43,7 @@ const notes = await Promise.all(content.notes.slice(start, start + notesPageSize
             {video.title && <figcaption>{video.title}</figcaption>}
           </figure> : frames.length > 0 && <div class="note-media-grid" data-count={frames.length}>
             {frames.map(frame => <LightboxLink frame={frame}>
-              <img class="note-img" src={frame.preview} alt={frame.title} width={frame.width} height={frame.height} loading="lazy" />
+              <img class="note-img" src={frame.preview} alt={frame.title} width={frame.width} height={frame.height} loading={noteIndex < 2 ? undefined : 'lazy'} />
             </LightboxLink>)}
           </div>}
         </div>
@@ -114,15 +114,16 @@ const notes = await Promise.all(content.notes.slice(start, start + notesPageSize
       this.resize = update;
       window.addEventListener('resize', update);
       text.addEventListener('load', update, true);
-      void document.fonts.ready.then(update);
+      document.addEventListener('cairn:after-swap', update);
     }
 
     disconnectedCallback() {
       if (this.resize) {
         window.removeEventListener('resize', this.resize);
         this.querySelector('.note-markdown')?.removeEventListener('load', this.resize, true);
+        document.removeEventListener('cairn:after-swap', this.resize);
       }
     }
   }
-  customElements.define('note-text', NoteText);
+  if (!customElements.get('note-text')) customElements.define('note-text', NoteText);
 </script>

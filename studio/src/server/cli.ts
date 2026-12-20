@@ -1,17 +1,18 @@
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, openAsBlob, openSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, openAsBlob, openSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isatty, ReadStream } from 'node:tty';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { inspect, parseArgs } from 'node:util';
 import { describeMetadata, operationTopics } from '@cairn/shared/operation-metadata';
 import type { Connection } from './connection.ts';
 import type { CairnCore } from './core.ts';
 import type { ContentStore } from './store.ts';
 import { exampleWorkspaceHint, isExampleWorkspace } from './workspace-paths.ts';
+import { latestMtime } from '@cairn/site/engine';
 
 const repositoryRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const help = ['Cairn Studio', '  serve', `  ${describeMetadata.signature}`, ...Object.values(operationTopics)
@@ -108,6 +109,12 @@ export async function runCli(args: string[]) {
       const { ensureStudioClient } = await import('./build-studio.ts');
       await ensureSiteEngine();
       ensureStudioClient(repositoryRoot);
+      const compiled = join(repositoryRoot, 'studio', 'dist', 'server', 'index.js');
+      const sourceAt = latestMtime(join(repositoryRoot, 'studio', 'src', 'server'));
+      if ((statSync(compiled, { throwIfNoEntry: false })?.mtimeMs ?? 0) >= (sourceAt ?? Infinity)) {
+        await import(pathToFileURL(compiled).href);
+        return;
+      }
       await import('./index.ts');
       return;
     }

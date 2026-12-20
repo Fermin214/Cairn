@@ -31,7 +31,7 @@ const markup = translation && await renderMarkdown(translation.body, translation
   <div class="gal-section-head">
     <h2 class="gal-section-label">{t.photostreamTitle}</h2>
     {frames.length > 0 && <div class="stream-nav">
-      <a class="view-all-btn" href={href(locale, 'gallery/all')}>{t.viewAllPhotos}</a>
+      <a class="view-all-btn" href={href(locale, 'gallery/all')} data-astro-reload>{t.viewAllPhotos}</a>
       <button type="button" class="stream-arrow" data-scroll="-270" aria-label={translated(locale, '向左滚动', 'Scroll left')}>‹</button>
       <button type="button" class="stream-arrow" data-scroll="270" aria-label={translated(locale, '向右滚动', 'Scroll right')}>›</button>
     </div>}

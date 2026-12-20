@@ -93,4 +93,4 @@ export const siteUpdateInput = z.union([
 
 export const accountIdSchema = z.string().regex(/^[a-f\d]{32}$/i);
 export const workerSchema = z.string().regex(SLUG_PATTERN).max(63);
-export const publishTarget = z.object({ accountId: accountIdSchema.toLowerCase(), worker: workerSchema });
+export const publishTarget = z.object({ accountId: accountIdSchema.toLowerCase(), worker: workerSchema, force: z.boolean().optional() });

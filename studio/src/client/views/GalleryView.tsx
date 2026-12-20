@@ -267,7 +267,7 @@ function MediaView({ media }: { media?: MediaListEntry[] }) {
       const files = [...event.dataTransfer.files];
       if (!progress && files.length) void importFiles(files);
     }}>
-      <ImagePlus size={24} /><div><strong>{progress || '拖入照片、截图或视频'}</strong>{overview && !overview.ffmpeg && <p className="meta">视频需要 FFmpeg。<a href={
+      <ImagePlus size={24} /><div><strong>{progress || '拖入照片、截图或视频'}</strong>{overview?.ffmpegState === 'unavailable' && <p className="meta">视频需要 FFmpeg。<a href={
         /Windows/i.test(navigator.userAgent) ? 'https://www.gyan.dev/ffmpeg/builds/' : /Macintosh/i.test(navigator.userAgent)
           ? 'https://formulae.brew.sh/formula/ffmpeg' : 'https://ffmpeg.org/download.html#build-linux'
       } target="_blank" rel="noreferrer">安装指引</a></p>}</div>

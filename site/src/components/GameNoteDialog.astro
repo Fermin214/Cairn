@@ -31,12 +31,13 @@ const notes = [...gameNotes!].flatMap(([key, { id, locale }]) => {
     </div>
     <div class="paper-dialog-scroll">
       <p class="game-note-body"></p>
-      <a class="section-label-link game-note-article" hidden>{translated(locale, '阅读关联文章', 'Read the related article')}</a>
+      <a class="section-label-link game-note-article" data-astro-reload hidden>{translated(locale, '阅读关联文章', 'Read the related article')}</a>
     </div>
   </div>
 </dialog>}
 <script>
   import { fitGameNote } from '../lib/game-note.ts';
+  import { registerLifecycle } from '../lib/lifecycle.ts';
 
   const data = document.getElementById('cairn-game-notes');
   if (data) {
@@ -57,15 +58,36 @@ const notes = [...gameNotes!].flatMap(([key, { id, locale }]) => {
       target.textContent = fitGameNote(text, candidate => { target.textContent = candidate; return node.scrollHeight <= maxHeight; });
       node.closest('article')?.setAttribute('data-note-ready', '');
     };
-    const observer = new ResizeObserver(entries => entries.forEach(({ target }) => fit(target as HTMLElement)));
+    const visible = new Set<HTMLElement>();
+    const pending = new Set<HTMLElement>();
+    let frame = 0;
+    const flush = () => {
+      frame = 0;
+      const nodes = [...pending];
+      pending.clear();
+      for (const node of nodes) if (visible.has(node)) fit(node);
+    };
+    const schedule = (node: HTMLElement) => {
+      pending.add(node);
+      if (!frame) frame = requestAnimationFrame(flush);
+    };
+    const observer = new ResizeObserver(entries => entries.forEach(({ target }) => schedule(target as HTMLElement)));
+    const viewport = new IntersectionObserver(entries => entries.forEach(entry => {
+      const node = entry.target as HTMLElement;
+      if (entry.isIntersecting) {
+        visible.add(node);
+        schedule(node);
+      } else visible.delete(node);
+    }), { rootMargin: '200px' });
     for (const node of document.querySelectorAll<HTMLElement>('[data-game-excerpt], .game-embed-meta')) {
-      excerpts.set(node, { text: node.textContent ?? '', lines: Number(node.dataset.gameExcerpt ?? 2) });
-      fit(node);
+      const text = node.dataset.fullNote ?? node.textContent ?? '';
+      node.dataset.fullNote = text;
+      excerpts.set(node, { text, lines: Number(node.dataset.gameExcerpt ?? 2) });
       observer.observe(node);
+      viewport.observe(node);
     }
-    void document.fonts.ready.then(() => excerpts.forEach((_, node) => fit(node)));
-    dialog?.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
-    document.addEventListener('click', event => {
+    const closeOnBackdrop = (event: MouseEvent) => { if (dialog && event.target === dialog) dialog.close(); };
+    const openNote = (event: MouseEvent) => {
       if (!dialog || !(event.target instanceof Element) || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       const link = event.target.closest<HTMLAnchorElement>('a[data-game-id]');
       const entry = link && notes[key(link)];
@@ -92,6 +114,15 @@ const notes = [...gameNotes!].flatMap(([key, { id, locale }]) => {
       link.focus({ preventScroll: true });
       dialog.showModal();
       dialog.querySelector('.paper-dialog-scroll')!.scrollTop = 0;
+    };
+    dialog?.addEventListener('click', closeOnBackdrop);
+    document.body.addEventListener('click', openNote);
+    registerLifecycle(() => () => {
+      dialog?.removeEventListener('click', closeOnBackdrop);
+      document.body.removeEventListener('click', openNote);
+      observer.disconnect();
+      viewport.disconnect();
+      if (frame) cancelAnimationFrame(frame);
     });
   }
 </script>

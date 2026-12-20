@@ -7,17 +7,17 @@ import type { DshToStudioMessage, StudioToDshMessage } from '@cairn/shared/frame
 import { targetSchema } from '@cairn/shared/operations';
 import type { Overview } from '../contracts.ts';
 import { api, bindWorkspace, mediaUrl, subscribeWorkspace, windowId } from './api.ts';
-import { hasEntityRevision, invalidateData, runNavigationGuards, Studio } from './context.ts';
+import { hasEntityRevision, invalidateData, runNavigationGuards, seedOverviewData, Studio } from './context.ts';
 import type { SwitchHint } from './context.ts';
 import { Button, Modal } from './components/ui.tsx';
 import { OverviewView } from './views/OverviewView.tsx';
+import { HomeView } from './views/HomeView.tsx';
+import { WritingPageView } from './views/WritingPageView.tsx';
 const GamesView = lazy(() => import('./views/GamesView.tsx').then(module => ({ default: module.GamesView })));
 const NotesView = lazy(() => import('./views/NotesView.tsx').then(module => ({ default: module.NotesView })));
-const HomeView = lazy(() => import('./views/HomeView.tsx').then(module => ({ default: module.HomeView })));
 const SettingsView = lazy(() => import('./views/SettingsView.tsx').then(module => ({ default: module.SettingsView })));
 const ArticlesView = lazy(() => import('./views/ArticlesView.tsx').then(module => ({ default: module.ArticlesView })));
 const GalleryView = lazy(() => import('./views/GalleryView.tsx').then(module => ({ default: module.GalleryView })));
-const WritingPageView = lazy(() => import('./views/WritingPageView.tsx').then(module => ({ default: module.WritingPageView })));
 
 const groups = [
   [{ id: 'overview', name: '概览', icon: LayoutDashboard, component: OverviewView }],
@@ -150,7 +150,10 @@ export function App() {
   useEffect(() => {
     let active = true;
     api<Overview>(`/overview?window=${encodeURIComponent(windowId)}`).then(data => {
-      if (active && bindWorkspace(data.workspaceId)) setOverview(data);
+      if (active && bindWorkspace(data.workspaceId)) {
+        seedOverviewData(data.workspaceId, data);
+        setOverview(data);
+      }
     })
       .catch(error => { if (active) notify(error.message, true); });
     return () => { active = false; };
@@ -296,7 +299,10 @@ export function App() {
         <Button primary autoFocus onClick={() => decide(true)}>{decision.accept}</Button></div>
     </Modal>}
     <main className="workspace" id="workspace">
-      <Suspense fallback={<p className="meta">正在读取</p>}>{overview ? <ActiveView key={`${overview.workspaceId}:${section === 'articles' || section === 'gallery' || section === 'home' ? section : routePath}`} /> : <p className="meta">正在读取</p>}</Suspense>
+      <Suspense fallback={<p className="meta">正在读取</p>}>{overview ? <>
+        <HomeView active={view === 'home'} />
+        {view !== 'home' && <ActiveView key={`${overview.workspaceId}:${section === 'articles' || section === 'gallery' ? section : routePath}`} />}
+      </> : <p className="meta">正在读取</p>}</Suspense>
     </main>
     {(undoNotice || toast) && <div className="toast-stack" role="region" aria-label="提示">
       {toast}

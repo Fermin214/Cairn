@@ -20,6 +20,32 @@ export class LocalStudio {
   private readonly options: Options;
   constructor(options: Options) { this.options = options; }
 
+  async warm() {
+    clearTimeout(this.idleTimer);
+    this.idleTimer = undefined;
+    const binding = this.binding ??= this.connect();
+    await binding;
+    if (!this.sessions.size) this.scheduleIdle(binding);
+  }
+
+  private scheduleIdle(binding: Promise<Binding>) {
+    clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = undefined;
+      if (this.sessions.size || this.binding !== binding) return;
+      const draining = this.cleanupBinding(binding);
+      this.draining = draining;
+      void draining.then(() => { if (this.draining === draining) this.draining = undefined; });
+    }, this.options.idleShutdownMs ?? 10 * 60 * 1000).unref();
+  }
+
+  private async cleanupBinding(binding: Promise<Binding>) {
+    const active = await binding.catch(() => undefined);
+    if (!active) return;
+    const result = await this.cleanup(active.connection, { method: 'POST', path: '/shutdown' });
+    if ((result as { shutdown?: boolean } | undefined)?.shutdown && this.binding === binding) this.binding = undefined;
+  }
+
   private async connect(): Promise<Binding> {
     const connection = await this.options.find();
     return connection ? { connection, owned: false } : { connection: await this.options.start(), owned: true };
@@ -102,17 +128,9 @@ export class LocalStudio {
       ? await this.options.call(active.connection, { method: 'DELETE', path: '/preview', body: { session } }) as { stopped: boolean; message?: string }
       : await this.options.call(active.connection, { method: 'POST', path: '/end-session', body: { session } }).then(() => ({ ended: true }));
     this.sessions.delete(session);
-    if (active.owned && !this.sessions.size && this.binding === binding) {
+    if (active.owned && !this.sessions.size && binding && this.binding === binding) {
       clearTimeout(this.idleTimer);
-      this.idleTimer = setTimeout(() => {
-        this.idleTimer = undefined;
-        if (this.sessions.size || this.binding !== binding) return;
-        const draining = this.cleanup(active.connection, { method: 'POST', path: '/shutdown' }).then(result => {
-          if ((result as { shutdown?: boolean } | undefined)?.shutdown && this.binding === binding) this.binding = undefined;
-        }).catch(() => {});
-        this.draining = draining;
-        void draining.then(() => { if (this.draining === draining) this.draining = undefined; });
-      }, this.options.idleShutdownMs ?? 10 * 60 * 1000).unref();
+      this.scheduleIdle(binding);
     }
     return result;
   }

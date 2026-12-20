@@ -192,10 +192,10 @@ export function summarizePublishPlan(plan: PublicationPlan) {
   return { ...plan, summary, omitted, changes: omitted ? [...changes.slice(0, 8), ...changes.slice(-4)] : changes };
 }
 
-async function verifyTarget(cloud: CloudflareClient, target: PublishTarget, contentDigest: string, previousVersion?: string): Promise<PublishVerification> {
+async function verifyTarget(cloud: CloudflareClient, target: PublishTarget, contentDigest: string, previousVersion?: string, force = false): Promise<PublishVerification> {
   const { accountId, worker } = target;
   try {
-    const live = await cloud.inspectWorker(accountId, worker);
+    const live = await cloud.inspectWorker(accountId, worker, force);
     const version = live?.version;
     const state = !live ? 'new' : version && version !== 'split' && version === previousVersion ? 'update' : 'replace';
     return { state, version, confirmation: hash(canonicalJson({ accountId, worker, contentDigest, state, live })) };
@@ -206,8 +206,10 @@ async function verifyTarget(cloud: CloudflareClient, target: PublishTarget, cont
 }
 
 export async function preparePublish(store: ContentStore, target: PublishTarget, cloud: CloudflareClient): Promise<PublicationPlan> {
-  const plan = planPublish(new ContentStore(store.root), target);
-  return { ...plan, verification: await verifyTarget(cloud, target, plan.contentDigest, plan.last?.versionId) };
+  store.invalidate('site.json');
+  const plan = planPublish(store, target);
+  return { ...plan, verification: await verifyTarget(cloud, target, plan.contentDigest, plan.last?.versionId,
+    (target as PublishTarget & { force?: boolean }).force) };
 }
 
 export function checkAssetSizes(dist: string) {
@@ -273,7 +275,8 @@ async function deployPublication(library: MediaLibrary, input: z.infer<typeof pu
         const objectKey = mediaKey(item, digest);
         const path = join(source, 'assets', item.file);
         await client.send(new PutObjectCommand({ Bucket: r2.bucket, Key: objectKey, Body: createReadStream(path),
-          ContentLength: statSync(path).size, ContentType: lookup(item.file) ?? 'application/octet-stream' }));
+          ContentLength: statSync(path).size, ContentType: lookup(item.file) ?? 'application/octet-stream',
+          CacheControl: 'public, max-age=31536000, immutable' }));
         const url = `${r2.publicBaseUrl.replace(/\/+$/, '')}/${objectKey.split('/').map(encodeURIComponent).join('/')}`;
         metadata = { ...item, hash: digest, url, objectKey };
         backfill.push({ item: metadata, previous: item, revision });
@@ -300,7 +303,7 @@ async function deployPublication(library: MediaLibrary, input: z.infer<typeof pu
     progress('deploying', '正在上传站点');
     let created = false;
     const versionId = await cloud.deployStaticAssets(accountId, worker, files, async () => {
-      const verification = await verifyTarget(cloud, target, batch.contentDigest, receipts.targets[key]?.versionId);
+      const verification = await verifyTarget(cloud, target, batch.contentDigest, receipts.targets[key]?.versionId, true);
       if (verification.state === 'unavailable') throw new PublishCheckError(verification.message, { ...planPublish(disk, target), verification });
       const changed = verification.confirmation !== expectedConfirmation;
       if (changed || verification.state === 'replace' && !confirmOverwrite) {

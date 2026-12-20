@@ -91,7 +91,7 @@ async function saveHome(entry: Entry<'site'>, previous: Entry<'site'>, baseRevis
   return api<Entry<'site'>>('/home', 'PATCH', { changes, baseRevision });
 }
 
-function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNow: Entry<'now'> }) {
+function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; initialNow: Entry<'now'>; active: boolean }) {
   const { overview, bilingual, refresh, switchHint, clearSwitchHint, navigate, setSectionDraft } = useStudio();
   const workspaceId = overview!.workspaceId;
   const isEmptySite = !overview?.profileReady && !overview?.hasContent && !overview?.publication?.last;
@@ -140,7 +140,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   const [appearanceStatus, setAppearanceStatus] = useState<SaveStatus>('saved');
   const [savePulse, setSavePulse] = useState(0);
 
-  const [previewBase, setPreviewBase] = useState<string>();
+  const [previewBase, setPreviewBase] = useState<string | undefined>(overview?.previewUrl);
   const [previewSrc, setPreviewSrc] = useState<string>();
   const [localeNavigation, setLocaleNavigation] = useState(0);
   const [previewError, setPreviewError] = useState('');
@@ -177,6 +177,13 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
 
   function startPreview() {
     setPreviewError('');
+    if (overview?.previewUrl) {
+      setPreviewBase(overview.previewUrl);
+      setPreviewSrc(buildIframeUrl(overview.previewUrl, initialRoute, locale, showEmptyCard, initialHint?.scrollY));
+      return Promise.resolve();
+    }
+    setPreviewBase(undefined);
+    setPreviewSrc(undefined);
     return api<{ url: string }>('/preview', 'POST').then(({ url }) => {
       setPreviewBase(url);
       setPreviewSrc(buildIframeUrl(url, initialRoute, locale, showEmptyCard, initialHint?.scrollY));
@@ -184,12 +191,14 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     }, error => setPreviewError(error.message));
   }
 
+  useEffect(() => { if (active) void startPreview(); }, [active, overview?.previewUrl]);
   useEffect(() => {
-    void startPreview();
-  }, []);
+    if (active) return;
+    for (const video of frame.current?.contentDocument?.querySelectorAll('video') ?? []) video.pause();
+  }, [active]);
 
   useEffect(() => {
-    if (!switchHint) return;
+    if (!active || !switchHint) return;
     if (switchHint !== initialHint) {
       if (!previewBase) return;
       const selection = selectionPanel(switchHint.selection);
@@ -205,7 +214,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
       setPreviewSrc(buildIframeUrl(previewBase, switchHint.route ?? canvasRoute, lang, showEmpty, switchHint.scrollY));
     }
     clearSwitchHint();
-  }, [switchHint, previewBase]);
+  }, [active, switchHint, previewBase]);
 
   useEffect(() => {
     const mq = matchMedia('(max-width: 840px)');
@@ -224,6 +233,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
 
   useEffect(() => {
     const onHash = () => {
+      if (!active) return;
       const next = parseHashQuery();
       if (!next.panel && !next.focus) return;
       if (next.panel) setPanel(next.panel);
@@ -245,7 +255,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
     };
     addEventListener('hashchange', onHash);
     return () => removeEventListener('hashchange', onHash);
-  }, [canvasRoute, previewBase, locale]);
+  }, [active, canvasRoute, previewBase, locale]);
 
   useEffect(() => {
     const listener = (event: MessageEvent<CanvasToStudioMessage>) => packet.current(event);
@@ -291,8 +301,8 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   };
   const uploads = useWritingUploads();
   const save = async (leaving = false) => await uploads.finish() && (await Promise.all([site.flush(leaving), now.flush(leaving)])).every(Boolean);
-  useNavigationGuard(leaving => save(leaving));
-  const saveNow = useSaveShortcut(() => void save(false), () => setSavePulse(value => value + 1));
+  useNavigationGuard(leaving => save(leaving), active);
+  const saveNow = useSaveShortcut(() => void save(false), () => setSavePulse(value => value + 1), active);
 
   const states = [site.status, now.status, appearanceStatus];
   const invalid = rows.invalid(site.entry);
@@ -447,7 +457,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
   };
 
   return <Language.Provider value={locale}>
-    <div className="design-shell">
+    <div className="design-shell" hidden={!active} aria-hidden={!active} inert={!active}>
       <header className="design-topbar">
         <div className="design-topbar-left">
           <h1 className="design-title">网站设计</h1>
@@ -496,7 +506,7 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
           )}
         </div>
 
-        <aside ref={inspectorRef} className="home-inspector" aria-label="网站设计面板" hidden={!inspectorOpen}>
+        {active && <aside ref={inspectorRef} className="home-inspector" aria-label="网站设计面板" hidden={!inspectorOpen}>
           <div className="home-inspector-head">
             <strong>{panel === 'card' ? '个人名片' : panel === 'structure' ? '结构与导航' : '外观'}</strong>
             <Button className="icon-button" aria-label="收起编辑栏" onClick={userToggleInspector}><X size={18} /></Button>
@@ -522,16 +532,16 @@ function HomeEditor({ initial, initialNow }: { initial: Entry<'site'>; initialNo
               }}
               ensureHeroSaved={() => save(false)} postToCanvas={postToCanvas} onStatusChange={setAppearanceStatus} canvasReady={canvasReady} />
           </div>
-        </aside>
+        </aside>}
       </div>
 
     </div>
   </Language.Provider>;
 }
 
-export function HomeView() {
+export function HomeView({ active = true }: { active?: boolean }) {
   const { overview } = useStudio();
   const site = useData<Entry<'site'>>(entryPath('site'));
   const now = useData<Entry<'now'>>(entryPath('now'));
-  return overview && site && now ? <HomeEditor initial={site} initialNow={now} /> : <Header title="网站设计" />;
+  return overview && site && now ? <HomeEditor initial={site} initialNow={now} active={active} /> : <Header title="网站设计" />;
 }

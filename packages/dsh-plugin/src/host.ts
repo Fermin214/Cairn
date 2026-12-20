@@ -54,6 +54,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
   let disposed = false;
   let config: Configuration = { ...initialConfig };
   let generation = 0;
+  let setupKey = '';
   let setupError: string | undefined;
   const fields = ['programDirectory', 'contentDirectory', 'node'] as const;
   const resolveSetup = (saved = readPluginOverride(), host = config) => {
@@ -109,6 +110,19 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
     if (!existsSync(path)) return;
     const connection = JSON.parse(readFileSync(path, 'utf8'));
     if (Number.isInteger(connection.port) && connection.port > 0 && connection.port <= 65535 && /^[a-f\d]{64}$/.test(connection.token)) return connection;
+  }
+
+  async function readConnectionEventually(contentDirectory: string) {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      try { return readConnection(contentDirectory); }
+      catch (error) {
+        if (!(error instanceof Error)) throw error;
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code && !['ENOENT', 'EACCES'].includes(code) && !(error instanceof SyntaxError)) throw error;
+        await delay(20);
+      }
+    }
+    return undefined;
   }
 
   const call = async (connection: Connection, { method, path, body }: ApiRequest) => {
@@ -169,12 +183,12 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
       child.on('error', error => { failure = error; });
       child.unref();
       for (let i = 0; i < 600 && !disposed && !failure && child.exitCode === null; i++) {
-        const connection = readConnection(contentDirectory);
+        const connection = await readConnectionEventually(contentDirectory);
         if (connection && connection.pid === child.pid) {
           try { await checkSite(connection, target); return connection; }
           catch (error) { child.kill(); throw error; }
         }
-        await delay(100);
+        await delay(20);
       }
       if (child.pid && child.exitCode === null) child.kill();
       throw failure ?? new Error('Cairn 未能启动，请先运行仓库的 doctor。');
@@ -325,7 +339,16 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
           }
 
           if (action === 'status' || action === 'discover' || action === 'sidebar-status') {
-            const setup = action === 'discover' ? resolved = resolveSetup() : currentSetup();
+            const setup = action === 'discover' ? resolveSetup() : currentSetup();
+            if (action === 'discover') {
+              const nextKey = `${setup.programDirectory}\0${setup.contentDirectory}\0${setup.node}`;
+              if (setupKey && setupKey !== nextKey) {
+                generation++;
+                await studio.reset();
+              }
+              setupKey = nextKey;
+              resolved = setup;
+            }
             const revision = generation;
             const { discovery, ...effective } = setup;
             const base = { ...effective, discovered: discovery, generation: revision };
@@ -333,7 +356,7 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
             try { target = location(setup); }
             catch (error) { return Response.json({ ...base, ready: false, message: (error as Error).message }); }
             const site = { id: target.expectedSite, name: target.name };
-            const conn = readConnection(target.contentDirectory);
+            const conn = await readConnectionEventually(target.contentDirectory);
             let live;
             if (conn) {
               try {
@@ -352,6 +375,17 @@ export function apply(ctx: Context, initialConfig: Configuration = {}) {
             const { route, entry, scrollY, refresh } = payload;
             const result = await callStudio(session, { method: 'POST', path: '/preview', body: { session, route, entry, scrollY, refresh } });
             return Response.json({ ...(result as object), generation });
+          }
+
+          if (action === 'warm') {
+            await studio.warm();
+            return Response.json({ warmed: true, generation });
+          }
+
+          if (action === 'open-sidebar') {
+            const connection = await studio.call(session, { method: 'GET', path: `/selection?session=${session}` });
+            const status = await callStudio(session, { method: 'GET', path: '/status' });
+            return Response.json({ ...status as object, selection: (connection as { selection?: unknown }).selection, generation });
           }
 
           if (action === 'selection') {

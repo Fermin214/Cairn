@@ -276,20 +276,20 @@ export function useAutosave<K extends Kind>({
   };
 }
 
-export function useSaveShortcut(save: () => void, onTrigger?: () => void) {
+export function useSaveShortcut(save: () => void, onTrigger?: () => void, enabled = true) {
   const current = useRef(save);
   useLayoutEffect(() => { current.current = save; });
   const saveNow = () => { onTrigger?.(); current.current(); };
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      if (enabled && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
         saveNow();
       }
     };
     addEventListener('keydown', shortcut);
     return () => removeEventListener('keydown', shortcut);
-  }, []);
+  }, [enabled]);
   return saveNow;
 }
 

@@ -57,14 +57,14 @@ describe('public content', () => {
     });
   });
 
-  it('导出页面保留 prerender 规则、Umami 激活门控和 notes 首帧同步脚本', () => {
+  it('公开站启用 ClientRouter、首屏预取和 notes 首帧同步脚本', () => {
     const layout = readFileSync(join(import.meta.dirname, '../src/layouts/BaseLayout.astro'), 'utf8');
     const notes = readFileSync(join(import.meta.dirname, '../src/views/Notes.astro'), 'utf8');
-    expect(layout).toContain("prerender: [{");
-    expect(layout).toContain("eagerness: 'moderate'");
-    expect(layout).toContain('document.prerendering');
-    expect(layout).toContain("prerenderingchange', load, { once: true }");
-    expect(layout).not.toContain("prefetch: [{");
+    expect(layout).toContain('<ClientRouter fallback="swap" />');
+    expect(layout).toContain('data-client-router={!previewMode && !studioCanvas ? \'1\' : undefined}');
+    expect(layout).toContain('data-astro-prefetch={!previewMode && !studioCanvas ? \'load\' : undefined}');
+    expect(layout).not.toContain('speculationrules');
+    expect(layout).not.toContain('document.prerendering');
     expect(notes).toContain('<script is:inline>');
     expect(notes).toContain('text.scrollHeight > (clampLines + 4) * lineHeight');
     expect(notes).toContain('note.dataset.ready');

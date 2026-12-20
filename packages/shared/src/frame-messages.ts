@@ -10,7 +10,7 @@ export type CanvasCopyField = 'author' | 'greeting' | 'description' | HomeCopyKe
 export type CanvasCopy = { value: string; fallback?: string };
 
 export type CanvasToStudioMessage = { locale: Locale } & (
-  | { type: 'cairn:ready'; route: string; theme?: string }
+  | { type: 'cairn:ready'; route: string; theme?: string; navId?: number }
   | { type: 'cairn:panel' | 'cairn:focus-panel'; panel: DesignPanel; anchor: string }
   | { type: 'cairn:copy'; field: CanvasCopyField; value: string }
   | { type: 'cairn:save' }

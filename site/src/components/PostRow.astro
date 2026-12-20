@@ -20,6 +20,6 @@ const target = { kind: 'articles', id: post.slug } as const;
     <div class="post-title-line"><span class="post-title" {...editableText({ ...target, field: 'title' }, post.title, locale)}>{localize(post.title, locale)}</span></div>
     <p class="post-excerpt" {...editableText({ ...target, field: 'description' }, post.description, locale)}>{localize(post.description, locale)}</p>
   </div>
-  {thumbnail && <img class="post-thumb" src={mediaUrl(thumbnail)} alt="" loading={eagerThumb ? undefined : 'lazy'} decoding="async"
+  {thumbnail && <img class="post-thumb" src={mediaUrl(thumbnail)} alt="" loading={eagerThumb ? undefined : 'lazy'} {...(eagerThumb ? {} : { decoding: 'async' })}
     width={dimensions?.width} height={dimensions?.height} data-portrait={dimensions && dimensions.width < dimensions.height ? '' : undefined} />}
 </a>

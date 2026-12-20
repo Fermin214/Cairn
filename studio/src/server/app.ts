@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { createReadStream, existsSync, rmSync, watch, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, rmSync, watch, writeFileSync, renameSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import Fastify from 'fastify';
 import type { FastifyRequest } from 'fastify';
@@ -18,7 +18,7 @@ import { CloudflareAuthorization } from './cloudflare.ts';
 import type { CloudflareAccount } from '../contracts.ts';
 import { hasActivePublishLock, StudioError } from './fs-utils.ts';
 import { privateDirectory } from './local-settings.ts';
-import { hasFfmpeg } from './ffmpeg.ts';
+import { detectFfmpeg } from './ffmpeg.ts';
 import type { ImportFile } from './migration.ts';
 import { PublishCheckError, summarizePublishPlan } from './publish.ts';
 import { validationMessage } from './validation.ts';
@@ -58,11 +58,12 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   const accounts = options.accounts ?? (() => core.cloudflare.listAccounts());
   const authorization = new CloudflareAuthorization(accounts, options.authorize);
   const app = Fastify({ bodyLimit: 8 * 1024 * 1024 });
-  const ffmpeg = options.ffmpeg ?? await hasFfmpeg();
+  const ffmpeg = options.ffmpeg ?? false;
+  const ffmpegReady = options.ffmpeg === undefined ? detectFfmpeg() : Promise.resolve(ffmpeg);
   const eventClients = new Map<ServerResponse, string | undefined>();
   const windows = new Set<string>();
   const makeCore = (directory: string, configuredDirectory = options.configuredDirectory) => new CairnCore(directory, {
-    ...options, ffmpeg, configuredDirectory,
+    ...options, ffmpeg, ffmpegReady, ffmpegState: options.ffmpeg === undefined ? 'unknown' : options.ffmpeg ? 'available' : 'unavailable', configuredDirectory,
     changed: (store, change) => { if (store === core.store) broadcast(change); },
   });
   let core = makeCore(options.directory);
@@ -105,7 +106,10 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
     if (!options.localOwner || core.usingExampleContent || !address || typeof address === 'string') return;
     connection = { port: address.port, owner: options.localOwner, token: randomBytes(32).toString('hex'), pid: process.pid };
     privateDirectory(core.store.root);
-    writeFileSync(connectionFile(core.store), JSON.stringify(connection), { mode: 0o600 });
+    const target = connectionFile(core.store);
+    const temporary = `${target}.${process.pid}.tmp`;
+    writeFileSync(temporary, JSON.stringify(connection), { mode: 0o600 });
+    renameSync(temporary, target);
   }
 
   function unbind() {
@@ -145,7 +149,19 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
       throw new StudioError(412, '内容目录已切换，请刷新工作台。');
     }
   });
-  app.addHook('onListen', async () => { stopWatching = mountWorkspace(); bind(); });
+  app.addHook('onListen', async () => {
+    stopWatching = mountWorkspace();
+    bind();
+    if (options.localOwner === 'plugin' && existsSync(core.store.path('site.json'))) {
+      void core.openPreview().catch(() => {});
+    }
+    if (options.ffmpeg === undefined) {
+      void detectFfmpeg().then(value => {
+        core.setFfmpegState(value ? 'available' : 'unavailable');
+        broadcast({ kind: 'capabilities', source: 'studio' });
+      });
+    }
+  });
   app.addHook('preClose', async () => { if (!shutdownCleanup) releaseWorkspace(); });
   app.addHook('onClose', async () => { await (shutdownCleanup ?? closeWorkspace()); });
   app.setErrorHandler((error, _request, reply) => {
@@ -277,7 +293,10 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
     const image = core.noteImage(request.query);
     return reply.type(lookup(image.name) ?? 'application/octet-stream').send(image.bytes);
   });
-  app.get('/api/cloudflare/accounts', () => accounts());
+  app.get<{ Querystring: { force?: string } }>('/api/cloudflare/accounts', request => {
+    if (request.query.force === '1') core.cloudflare.invalidateAuth();
+    return accounts();
+  });
   app.post('/api/cloudflare/login', request => {
     const { mode } = z.object({ mode: z.enum(['browser', 'device']).default('browser') }).parse(request.body ?? {});
     return authorization.start(mode);

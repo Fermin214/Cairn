@@ -10,7 +10,7 @@ export function initStudioCanvas() {
   const root = document.documentElement;
   root.classList.add('cairn-canvas');
   if (params.get('cairn-empty') === '1') root.classList.add('cairn-show-empty');
-  const locale: Locale = root.lang === 'en' ? 'en' : 'zh';
+  let locale: Locale = root.lang === 'en' ? 'en' : 'zh';
   const send = (message: CanvasToStudioMessage) => parent.postMessage(message, origin);
   const initialTheme = params.get('cairn-theme');
   if (initialTheme && !sessionStorage.getItem('cairn-canvas-open')) {
@@ -48,7 +48,7 @@ export function initStudioCanvas() {
   };
 
   const translate = (zh: string, en: string) => locale === 'zh' ? zh : en;
-  const ariaLabels: Record<CanvasCopyField, string> = {
+  const ariaLabels = (): Record<CanvasCopyField, string> => ({
     greeting: translate('开场', 'Greeting'),
     description: translate('介绍', 'Introduction'),
     author: translate('作者署名', 'Author name'),
@@ -61,18 +61,22 @@ export function initStudioCanvas() {
     'sectionTitle:notes': translate('动态页面标题', 'Notes page title'),
     'sectionTitle:projects': translate('项目页面标题', 'Projects page title'),
     'sectionTitle:about': translate('关于页面标题', 'About page title'),
-  };
-  const placeholders: Partial<Record<CanvasCopyField, string>> & { description: string } = {
+  });
+  const placeholders = (): Partial<Record<CanvasCopyField, string>> & { description: string } => ({
     greeting: translate('写一句开场', 'Write a greeting'),
     description: translate('写几句自我介绍', 'Write a short introduction'),
     author: translate('作者署名', 'Author name'),
-  };
+  });
   const inputs = new Map<string, HTMLTextAreaElement>();
   const fieldState = new Map<string, (copy: CanvasCopy) => void>();
   let reloadPending = false;
   let navigating = false;
+  let navId = 0;
+  let activeAbort: AbortController | undefined;
 
   const setupInlineFields = () => {
+    const labels = ariaLabels();
+    const fieldPlaceholders = placeholders();
     for (const field of document.querySelectorAll<HTMLElement>('[data-cairn-inline]')) {
       const key = field.dataset.cairnInline as CanvasCopyField;
       const isSectionHeading = HOME_COPY_FIELDS.some(field => field === key) || key.startsWith('sectionTitle:');
@@ -80,7 +84,7 @@ export function initStudioCanvas() {
       const input = document.createElement('textarea');
       input.className = 'cairn-canvas-copy';
       input.rows = 1;
-      input.setAttribute('aria-label', ariaLabels[key] ?? key);
+      input.setAttribute('aria-label', labels[key] ?? key);
       input.value = field.dataset.cairnRaw ?? '';
       const intro = key === 'description' ? document.createElement('div') : undefined;
       if (intro) {
@@ -91,7 +95,7 @@ export function initStudioCanvas() {
       let previous = input.value;
       const syncDisplay = () => {
         const fallback = field.dataset.cairnFallback ?? '';
-        input.placeholder = (intro ? placeholders.description : fallback || placeholders[key]) ?? '';
+        input.placeholder = (intro ? fieldPlaceholders.description : fallback || fieldPlaceholders[key]) ?? '';
         const text = input.value.trim() || fallback;
         if (text) delete field.dataset.cairnEmpty;
         else field.dataset.cairnEmpty = '1';
@@ -178,7 +182,92 @@ export function initStudioCanvas() {
     }
   };
 
-  const appearance = document.querySelector<HTMLStyleElement>('#cairn-appearance')!;
+  const setupNotes = () => {
+    if (customElements.get('note-text')) return;
+    for (const note of document.querySelectorAll<HTMLElement>('note-text')) {
+      const text = note.querySelector<HTMLElement>('.note-markdown');
+      const button = note.querySelector<HTMLButtonElement>('.note-expand-btn');
+      if (!text || !button) continue;
+      const update = () => {
+        const styles = getComputedStyle(text);
+        const clampLines = Number.parseFloat(styles.getPropertyValue('--note-clamp-lines')) || 16;
+        const lineHeight = Number.parseFloat(styles.lineHeight) || text.scrollHeight / clampLines;
+        const long = text.scrollHeight > (clampLines + 4) * lineHeight;
+        button.hidden = !long;
+        text.classList.toggle('note-text-clamped', long && button.getAttribute('aria-expanded') !== 'true');
+      };
+      button.onclick = () => {
+        const expanded = button.getAttribute('aria-expanded') !== 'true';
+        button.setAttribute('aria-expanded', String(expanded));
+        button.textContent = expanded ? button.dataset.collapse ?? '收起' : button.dataset.expand ?? '展开';
+        update();
+        text.scrollTop = 0;
+      };
+      update();
+    }
+  };
+
+  let appearance = document.querySelector<HTMLStyleElement>('#cairn-appearance')!;
+
+  const loadDocument = async (href: string) => {
+    const id = ++navId;
+    activeAbort?.abort();
+    const controller = activeAbort = new AbortController();
+    const response = await fetch(href, { signal: controller.signal });
+    if (!response.ok) throw new Error(`页面加载失败：${response.status}`);
+    const html = await response.text();
+    const parsed = new DOMParser().parseFromString(html, 'text/html');
+    const styles = [...parsed.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].map(link => {
+      const existing = document.head.querySelector<HTMLLinkElement>(`link[rel="stylesheet"][href="${CSS.escape(link.href)}"]`);
+      if (existing) return Promise.resolve();
+      const next = document.createElement('link');
+      next.rel = 'stylesheet';
+      next.href = link.href;
+      document.head.append(next);
+      return new Promise<void>(resolve => {
+        const finish = () => {
+          clearTimeout(timeout);
+          resolve();
+        };
+        const timeout = setTimeout(finish, 800);
+        next.addEventListener('load', finish, { once: true });
+        next.addEventListener('error', finish, { once: true });
+      });
+    });
+    await Promise.all(styles);
+    const images = [...parsed.body.querySelectorAll<HTMLImageElement>('img')].slice(0, 12);
+    await Promise.all(images.map(async image => {
+      if (!image.src) return;
+      const preload = new Image();
+      preload.src = image.src;
+      try { await Promise.race([preload.decode(), new Promise(resolve => setTimeout(resolve, 800))]); } catch {}
+    }));
+    if (id !== navId || controller.signal.aborted) return;
+    const showEmpty = root.classList.contains('cairn-show-empty');
+    document.documentElement.lang = parsed.documentElement.lang;
+    document.documentElement.dataset.theme = root.dataset.theme ?? parsed.documentElement.dataset.theme ?? 'light';
+    document.documentElement.className = parsed.documentElement.className;
+    for (const style of [...parsed.head.querySelectorAll<HTMLStyleElement>('style[id]')]) {
+      const current = document.head.querySelector<HTMLStyleElement>(`style#${CSS.escape(style.id)}`);
+      if (current) current.textContent = style.textContent;
+      else document.head.append(style.cloneNode(true));
+    }
+    root.classList.add('cairn-canvas');
+    if (showEmpty) root.classList.add('cairn-show-empty');
+    document.title = parsed.title;
+    document.body.replaceWith(parsed.body);
+    appearance = document.querySelector<HTMLStyleElement>('#cairn-appearance')!;
+    locale = document.documentElement.lang === 'en' ? 'en' : 'zh';
+    inputs.clear();
+    fieldState.clear();
+    refreshLinks();
+    setupInlineFields();
+    setupPencils();
+    setupNotes();
+    document.dispatchEvent(new CustomEvent('cairn:after-swap'));
+    navigating = false;
+    send({ type: 'cairn:ready', locale, route: location.pathname, theme: root.dataset.theme, navId });
+  };
 
   function reload() {
     if (navigating) return;
@@ -187,8 +276,8 @@ export function initStudioCanvas() {
       return;
     }
     navigating = true;
-    sessionStorage.setItem(scrollKey, JSON.stringify({ path: location.pathname, y: scrollY }));
-    location.reload();
+    const y = scrollY;
+    void loadDocument(location.href).then(() => scrollTo({ top: y, behavior: 'instant' })).catch(() => { navigating = false; });
   }
 
   document.addEventListener('click', event => {
@@ -198,10 +287,13 @@ export function initStudioCanvas() {
       event.preventDefault();
       return;
     }
-    if (link.target || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (link.target || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+      link.hasAttribute('download') || link.hasAttribute('data-lightbox')) return;
     const target = new URL(link.href);
     if (target.origin === location.origin && (target.pathname !== location.pathname || target.search !== location.search)) {
-      navigating = true;
+      event.preventDefault();
+      history.pushState(history.state, '', target.href);
+      void loadDocument(target.href).catch(() => { location.href = target.href; });
     }
   });
 
@@ -248,6 +340,7 @@ export function initStudioCanvas() {
       }
     }
   });
+  addEventListener('popstate', () => void loadDocument(location.href));
   addEventListener('cairn:content-changed', reload);
-  send({ type: 'cairn:ready', locale, route: location.pathname, theme: root.dataset.theme });
+  send({ type: 'cairn:ready', locale, route: location.pathname, theme: root.dataset.theme, navId });
 }

@@ -93,15 +93,28 @@ export function apply(ctx: ClientContext) {
   const openCairnPreview = () => {
     const right = ctx.get('sidebarRight') as ClientContext['sidebarRight'];
     if (!right) return;
+    void callCairnApi('open-sidebar', { sessionId: currentSession() }).catch(() => {});
     if (right.mounted.getSnapshot() !== undefined) {
       right.openTab(CAIRN_TAB_KIND);
       return;
     }
     (ctx.get('layout') as ClientContext['layout'])?.selectPanel(null);
-    requestAnimationFrame(() => {
+    const started = Date.now();
+    const wait = () => {
       if (right.mounted.getSnapshot() !== undefined) right.openTab(CAIRN_TAB_KIND);
-    });
+      else if (Date.now() - started < 2000) requestAnimationFrame(wait);
+    };
+    wait();
   };
+
+  ctx.effect(() => {
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      void callCairnApi('warm', { sessionId: currentSession() }).catch(() => {});
+    });
+    return () => { active = false; };
+  }, 'cairn: warm Studio');
 
   ctx.effect(() => {
     const seen = new Map<string, number>();
