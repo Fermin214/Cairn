@@ -63,8 +63,13 @@ const tocLabel = translated(locale, '目录', 'Contents');
 </BaseLayout>
 <script>
   import { requestReturnPosition } from '../lib/return-position.ts';
+  import { registerLifecycle } from '../lib/lifecycle.ts';
 
-  const back = document.querySelector<HTMLAnchorElement>('.reading-col .back-btn')!;
+  registerLifecycle(() => {
+  const back = document.querySelector<HTMLAnchorElement>('.reading-col .back-btn');
+  if (!back) return;
+  const scope = new AbortController();
+  const signal = scope.signal;
   if (back.dataset.gameHref && new URLSearchParams(location.search).get('from') === 'games') {
     back.href = back.dataset.gameHref;
     back.textContent = back.dataset.gameLabel!;
@@ -81,7 +86,7 @@ const tocLabel = translated(locale, '目录', 'Contents');
       language.href = target.href;
     }
   }
-  back.addEventListener('click', event => requestReturnPosition(event, back));
+  back.addEventListener('click', event => requestReturnPosition(event, back), { signal });
   const progress = document.querySelector<HTMLElement>('.reading-progress');
   if (progress) {
     const body = document.body;
@@ -100,10 +105,12 @@ const tocLabel = translated(locale, '目录', 'Contents');
       if (position < 48 || Math.abs(distance) > 5) previous = position;
     }
     syncReading();
-    addEventListener('scroll', syncReading, { passive: true });
-    addEventListener('resize', syncReading);
+    addEventListener('scroll', syncReading, { passive: true, signal });
+    addEventListener('resize', syncReading, { signal });
     header.addEventListener('focusin', () => {
       if (header.querySelector(':focus-visible')) body.removeAttribute('data-header-hidden');
-    });
+    }, { signal });
   }
+  return () => scope.abort();
+  });
 </script>

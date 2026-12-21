@@ -2,7 +2,7 @@
 import type { Locale } from '@cairn/shared';
 import GameCard from '../components/GameCard.astro';
 import EmptyState from '../components/EmptyState.astro';
-import { gamePageTitle, imageFor } from '../lib/content.ts';
+import { sectionLabel, sectionTitle, imageFor } from '../lib/content.ts';
 import { copy, translated } from '../lib/i18n.ts';
 import { currentRequest } from '../lib/request.ts';
 const { content } = currentRequest();
@@ -11,7 +11,9 @@ const years = Map.groupBy(content.games, game => game.year);
 let covers = 0;
 const eagerCover = (game: (typeof content.games)[number]) => !!imageFor(game.coverMediaId) && covers++ < 8;
 ---
-<div class="page-heading"><h1>{gamePageTitle(locale)}</h1></div>
+<div class="page-heading"><h1 data-cairn-inline={currentRequest().studioCanvas ? 'sectionTitle:games' : undefined}
+  data-cairn-raw={currentRequest().studioCanvas ? (content.site.sections?.games?.title?.[locale] ?? '') : undefined}
+  data-cairn-fallback={currentRequest().studioCanvas ? sectionLabel('games', locale) : undefined}>{sectionTitle('games', locale)}</h1></div>
 {years.size ? <>
   <nav class="year-jump-bar" aria-label={translated(locale, '按年份跳转', 'Jump to a year')}>
     {[...years.keys()].map(year => <a class="year-jump-btn tabular" href={`#games-year-${year}`}>{year}</a>)}
@@ -29,9 +31,12 @@ const eagerCover = (game: (typeof content.games)[number]) => !!imageFor(game.cov
   })}
 </> : <EmptyState message={copy(locale).emptyListMsg} />}
 <script>
-  import { rememberGameReturnPosition, restoreReturnPosition } from '../lib/return-position.ts';
+  import { rememberGameReturnPosition } from '../lib/return-position.ts';
+  import { registerLifecycle } from '../lib/lifecycle.ts';
 
-  document.addEventListener('click', rememberGameReturnPosition);
-  void restoreReturnPosition();
-
+  registerLifecycle(() => {
+    const body = document.body;
+    body.addEventListener('click', rememberGameReturnPosition);
+    return () => body.removeEventListener('click', rememberGameReturnPosition);
+  });
 </script>

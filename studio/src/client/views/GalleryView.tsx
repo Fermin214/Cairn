@@ -81,7 +81,7 @@ function AlbumWriting({ initial, site, albums, media, onFirstSave }: {
   const action = useEntryAction();
   const [initialLanguage] = useState<Locale>(() => switchHint?.locale ?? 'zh');
   const [locale, setLocale] = useState<Locale>(initialLanguage);
-  const { entry, setEntry, updateBody, save, rename, uploads, status, reload, saved, lastSaved, composition, conflict, overwrite, discard } = useWritingEntry<'gallery'>(initial, locale, prepareAlbum, onFirstSave);
+  const { entry, setEntry, updateBody, save, rename, uploads, status, reload, saved, lastSaved, composition, conflict, overwrite, discard, pulse } = useWritingEntry<'gallery'>(initial, locale, prepareAlbum, onFirstSave);
   useEffect(() => { if (switchHint) clearSwitchHint(); }, [switchHint, clearSwitchHint]);
   const [manage, setManage] = useState(false);
   const [orderEditor, setOrderEditor] = useState<{ locale: Locale; source: string }>();
@@ -131,14 +131,14 @@ function AlbumWriting({ initial, site, albums, media, onFirstSave }: {
       })}</ul>
     </section>
     {saved && <div className="inspector-footer"><DeleteButton title={showText(data.title) || '未命名影集'} published={data.status === 'published'} disabled={action.busy}
-      remove={() => { void action.remove(lastSaved()!, () => { discard(); back(); }); }} /></div>}
+      remove={onReferenced => action.remove(lastSaved()!, () => { discard(); back(); }, onReferenced)} /></div>}
   </>;
   return <>
     <WritingPaper composition={composition} ref={paper} album summary label={label} back={back} uploads={uploads} save={save} reload={reload} conflict={conflict} overwrite={overwrite}
       initialLanguage={initialLanguage} previewPath={() => { const saved = lastSaved(); return saved && { path: `gallery/${saved.data.slug}/`, draft: saved.data.status === 'draft' }; }} title={data.title} subtitle={data.subtitle} body={body}
       updateTitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, title: { ...previous.data.title, [locale]: text } } }))}
       updateSubtitle={(locale, text) => setEntry(previous => ({ ...previous, data: { ...previous.data, subtitle: { ...previous.data.subtitle, [locale]: text } } }))}
-      updateBody={updateBody} status={status} onLanguage={setLocale} properties={properties.panel(actions)}
+      updateBody={updateBody} status={status} pulse={pulse} onLanguage={setLocale} properties={properties.panel(actions)}
       meta={language => <WritingCategories locale={language} categories={categories} value={data.category} onChange={category => update({ category })}
         manage={async () => { if (await save()) setManage(true); }} />} />
     {orderEditor && <AlbumOrder source={orderEditor.source} cover={cover} mediaByFile={mediaByFile} close={() => setOrderEditor(undefined)}
@@ -267,7 +267,7 @@ function MediaView({ media }: { media?: MediaListEntry[] }) {
       const files = [...event.dataTransfer.files];
       if (!progress && files.length) void importFiles(files);
     }}>
-      <ImagePlus size={24} /><div><strong>{progress || '拖入照片、截图或视频'}</strong>{overview && !overview.ffmpeg && <p className="meta">视频需要 FFmpeg。<a href={
+      <ImagePlus size={24} /><div><strong>{progress || '拖入照片、截图或视频'}</strong>{overview?.ffmpegState === 'unavailable' && <p className="meta">视频需要 FFmpeg。<a href={
         /Windows/i.test(navigator.userAgent) ? 'https://www.gyan.dev/ffmpeg/builds/' : /Macintosh/i.test(navigator.userAgent)
           ? 'https://formulae.brew.sh/formula/ffmpeg' : 'https://ffmpeg.org/download.html#build-linux'
       } target="_blank" rel="noreferrer">安装指引</a></p>}</div>

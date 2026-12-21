@@ -33,7 +33,6 @@
       --text-btn: 13px;
     }
   }
-}
 
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: var(--text-ui)/1.65 var(--font-sans); font-variant-numeric: tabular-nums; }
@@ -65,4 +64,4 @@ details > summary:hover::before { background-color: var(--accent); }
 code { overflow-wrap: anywhere; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 input[type="checkbox"] { inline-size: 16px; block-size: 16px; flex: none; accent-color: var(--accent); margin: 0; }
-
+}

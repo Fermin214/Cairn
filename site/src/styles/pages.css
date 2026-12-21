@@ -754,12 +754,18 @@ button .hero-portrait-wrap { display: block; }
 
 .game-title {
   font-family: var(--font-content);
-  font-size: var(--text-body);
+  font-size: var(--text-ui);
   font-weight: var(--serif-title);
   letter-spacing: 0.015em;
   color: var(--ink);
   line-height: 1.4;
   transition: color 0.18s ease;
+}
+
+.game-title[data-game-excerpt="1"] {
+  display: block;
+  max-block-size: 1lh;
+  overflow: hidden;
 }
 
 .game-note {
@@ -1062,17 +1068,20 @@ html:has(.paper-dialog:modal) {
 .note-body.prose .note-text { margin-bottom: .85em; }
 .note-text:not([hidden]) { display: block; }
 .note-body.prose .note-text:last-child, .note-body.prose .note-markdown > :last-child { margin-bottom: 0; }
-.note-markdown { display: flow-root; }
+.note-markdown { display: flow-root; --note-clamp-lines: 16; }
 @media (scripting: enabled) {
   .note-text:not([data-ready]) .note-markdown {
-    max-height: 11lh;
+    max-height: calc(var(--note-clamp-lines) * 1lh);
     overflow: hidden;
   }
 }
 .note-markdown.note-text-clamped {
-  max-height: 11lh;
+  max-height: calc(var(--note-clamp-lines) * 1lh);
   overflow: hidden;
   mask-image: linear-gradient(to bottom, white calc(100% - 2.6lh), transparent 100%);
+}
+@media (max-width: 640px) {
+  .note-markdown { --note-clamp-lines: 12; }
 }
 .note-pagination { display: flex; gap: var(--space-4); }
 .note-expand-btn { margin-top: 8px; padding: 2px 0; border: 0; background: transparent; color: var(--accent); font: 400 var(--text-ui)/1.5 var(--font-sans); cursor: pointer; }
@@ -1106,7 +1115,7 @@ html:has(.paper-dialog:modal) {
   transition: transform 0.25s var(--ease-out), opacity 0.4s var(--ease-out);
 }
 .note-media-grid[data-count="2"] .note-img { aspect-ratio: 4 / 3; }
-.note-media-grid[data-count="1"] .note-img { aspect-ratio: auto; width: auto; max-width: 100%; max-height: 440px; object-fit: contain; }
+.note-media-grid[data-count="1"] .note-img { width: min(100%, var(--note-width, 440px)); max-height: 440px; object-fit: contain; }
 
 .gal-section-head {
   display: flex;

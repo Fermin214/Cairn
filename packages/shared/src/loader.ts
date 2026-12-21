@@ -11,7 +11,7 @@ import {
   albumSchema, articleSchema, gameSchema, locales, localize, mediaSchema,
   noteSchema, nowSchema, siteSchema,
 } from './schemas.ts';
-import type { Locale, Media } from './schemas.ts';
+import type { Locale, Media, Note } from './schemas.ts';
 import { albumFramesFromMarkdown, articleDescriptions, articleImageIssue, bundleFiles, mediaReferenceFile, mediaReferences, missingMarkdownImages, parseBundle, parseMarkdown, parseMarkdownFile, readingMinutes } from './markdown.ts';
 
 export const repositoryRoot = resolve(import.meta.dirname, '..', '..', '..');
@@ -110,6 +110,10 @@ export function loadAllContent(directory = contentDirectory()) {
   return { directory, site, now, articles, games, gallery, notes, projects, media, about, pages };
 }
 
+export function compareNotes(a: Note, b: Note) {
+  return b.date.localeCompare(a.date) || (b.createdAt ?? '').localeCompare(a.createdAt ?? '') || b.id.localeCompare(a.id);
+}
+
 export function loadContent(directory = contentDirectory(), { draft, preview = false, base, draftMedia }: {
   draft?: DraftEntry; preview?: boolean; base?: SiteContent; draftMedia?: Media[];
 } = {}): SiteContent {
@@ -158,8 +162,7 @@ export function loadContent(directory = contentDirectory(), { draft, preview = f
   const visibleAlbums = visibleSection('gallery') ? visible(gallery) : [];
   const visibleGames = visibleSection('games') ? visible(games) : [];
   const visibleNow = visible(now);
-  const publicNotes = visibleSection('notes') ? visible(notes).sort((a, b) =>
-    byDate(a, b) || (b.createdAt ?? '').localeCompare(a.createdAt ?? '') || b.id.localeCompare(a.id)) : [];
+  const publicNotes = visibleSection('notes') ? visible(notes).sort(compareNotes) : [];
   const draftArticle = draft?.kind === 'articles' ? articles.find(entry => entry.slug === draft.slug && entry.status === 'draft') : undefined;
   const draftAlbum = draft?.kind === 'gallery' ? gallery.find(entry => entry.slug === draft.slug && entry.status === 'draft') : undefined;
   for (const [kind, entries] of [['games', visibleGames], ['now', visibleNow]] as const) {

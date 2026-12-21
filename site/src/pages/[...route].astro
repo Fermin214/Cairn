@@ -9,16 +9,16 @@ import Gallery from '../views/Gallery.astro';
 import Notes from '../views/Notes.astro';
 import Projects from '../views/Projects.astro';
 import About from '../views/About.astro';
-import { gamePageTitle, sectionLabel } from '../lib/content.ts';
+import { sectionTitle } from '../lib/content.ts';
 import { currentRequest } from '../lib/request.ts';
 import { copy } from '../lib/i18n.ts';
 
 const { content, page } = currentRequest();
 const { locale, route, view, post, album } = page!;
 const labels: Record<string, string> = {
-  writing: sectionLabel('writing', locale), games: gamePageTitle(locale), gallery: sectionLabel('gallery', locale),
-  stream: copy(locale).allPhotosTitle, notes: sectionLabel('notes', locale),
-  projects: sectionLabel('projects', locale), about: sectionLabel('about', locale),
+  writing: sectionTitle('writing', locale), games: sectionTitle('games', locale), gallery: sectionTitle('gallery', locale),
+  stream: copy(locale).allPhotosTitle, notes: sectionTitle('notes', locale),
+  projects: sectionTitle('projects', locale), about: sectionTitle('about', locale),
 };
 ---
 {view === 'reading' && post ? <Reading locale={locale} post={post} /> : (

@@ -5,19 +5,31 @@ import type { SelectionFrameMessage } from '@cairn/shared/frame-messages';
 export async function syncPreview(events: EventSource) {
   const scrollKey = 'cairn-preview-scroll';
   const stored = sessionStorage.getItem(scrollKey);
+  let position: { x: number; y: number } | undefined;
   if (stored) {
     sessionStorage.removeItem(scrollKey);
     const { url, x, y } = JSON.parse(stored);
-    if (url === location.href) {
-      await document.fonts.ready;
-      requestAnimationFrame(() => scrollTo(x, y));
+    if (url === location.href) position = { x, y };
+  }
+  const pendingRaw = sessionStorage.getItem('cairn-pending-scroll');
+  if (pendingRaw) {
+    let pending: { path: string; y: number } | undefined;
+    try { pending = JSON.parse(pendingRaw); } catch { pending = undefined; }
+    if (pending?.path === location.pathname && Number.isFinite(pending.y) && pending.y > 0) {
+      sessionStorage.removeItem('cairn-pending-scroll');
+      position = { x: 0, y: pending.y };
     }
   }
-  const scrollTarget = Number(sessionStorage.getItem('cairn-pending-scroll') ?? new URLSearchParams(location.hash.slice(1)).get('cairn-scroll'));
-  if (Number.isFinite(scrollTarget) && scrollTarget > 0) {
-    sessionStorage.removeItem('cairn-pending-scroll');
-    await document.fonts.ready;
-    requestAnimationFrame(() => scrollTo(0, scrollTarget));
+  if (position && scrollY === 0) {
+    const { x, y } = position;
+    const scope = new AbortController();
+    const cancel = () => scope.abort();
+    for (const type of ['wheel', 'touchstart', 'keydown'] as const) window.addEventListener(type, cancel, { passive: true, signal: scope.signal });
+    window.addEventListener('scroll', () => { if (scrollY !== 0) cancel(); }, { passive: true, signal: scope.signal });
+    void document.fonts.ready.then(() => requestAnimationFrame(() => {
+      if (!scope.signal.aborted && scrollY === 0) scrollTo({ left: x, top: y, behavior: 'instant' });
+      cancel();
+    }));
   }
   if (!document.documentElement.classList.contains('cairn-canvas')) {
     let reloading = false;

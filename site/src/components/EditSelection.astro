@@ -142,7 +142,7 @@ const label = (zh: string, en: string) => translated(locale, zh, en);
   const key = session || sessionStorage.getItem('cairn-session') || 'local';
   if (session) sessionStorage.setItem('cairn-session', session);
   const pendingScroll = hash.get('cairn-scroll');
-  if (pendingScroll) sessionStorage.setItem('cairn-pending-scroll', pendingScroll);
+  if (pendingScroll) sessionStorage.setItem('cairn-pending-scroll', JSON.stringify({ path: location.pathname, y: Number(pendingScroll) }));
   if (hashSession || pendingScroll) history.replaceState(null, '', location.pathname + location.search);
   if (preview.dataset.studioCanvas === '1') initStudioCanvas();
   else if (preview instanceof HTMLTemplateElement && key !== 'local') preview.replaceWith(preview.content);

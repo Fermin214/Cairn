@@ -39,7 +39,7 @@ type ClientContext = {
     register(command: Record<string, unknown>): () => void;
   };
   sidebarRight?: DshSidebarRight & {
-    mounted: { getSnapshot(): string | undefined };
+    mounted: { getSnapshot(): string | undefined; subscribe(listener: () => void): () => void };
   };
   layout?: {
     selectPanel(panelId: null): void;
@@ -61,9 +61,9 @@ type ClientContext = {
   };
 };
 
-function CairnHeaderButton({ open }: { open: () => void }) {
+function CairnHeaderButton({ open, warm }: { open: () => void; warm: () => void }) {
   return <Tooltip label="打开 Cairn 工作台" side="bottom" delayMs={500}>
-    <Button size="sm" variant="ghost" data-cairn-header aria-label="打开 Cairn 工作台" onClick={open}
+    <Button size="sm" variant="ghost" data-cairn-header aria-label="打开 Cairn 工作台" onClick={open} onPointerEnter={warm} onFocus={warm}
       style={{ flexShrink: 0, width: 28, minWidth: 28, height: 28, padding: 0 }}>
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25"
         strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -90,18 +90,36 @@ export function apply(ctx: ClientContext) {
     sessionId: currentSession(),
   });
 
+  let cancelMount: (() => void) | undefined;
   const openCairnPreview = () => {
     const right = ctx.get('sidebarRight') as ClientContext['sidebarRight'];
     if (!right) return;
+    cancelMount?.();
     if (right.mounted.getSnapshot() !== undefined) {
       right.openTab(CAIRN_TAB_KIND);
       return;
     }
+    const wait = () => {
+      if (right.mounted.getSnapshot() === undefined) return;
+      cancelMount?.();
+      cancelMount = undefined;
+      right.openTab(CAIRN_TAB_KIND);
+    };
+    cancelMount = right.mounted.subscribe(wait);
     (ctx.get('layout') as ClientContext['layout'])?.selectPanel(null);
-    requestAnimationFrame(() => {
-      if (right.mounted.getSnapshot() !== undefined) right.openTab(CAIRN_TAB_KIND);
-    });
+    wait();
   };
+
+  let warmedAt = 0;
+  const warm = () => {
+    if (Date.now() - warmedAt < 5000) return;
+    warmedAt = Date.now();
+    void callCairnApi('warm').catch(() => { warmedAt = 0; });
+  };
+  ctx.effect(() => {
+    const timer = setTimeout(warm, 0);
+    return () => { clearTimeout(timer); cancelMount?.(); };
+  }, 'cairn: warm Studio');
 
   ctx.effect(() => {
     const seen = new Map<string, number>();
@@ -167,7 +185,7 @@ export function apply(ctx: ClientContext) {
     scope.effect(() => scope.slots!.inject('conversation.session.header.utilities', () => scope.slots!.register({
       name: 'conversation.session.header.utilities',
       id: CAIRN_PACKAGE_ID,
-      inject: () => ({ open: openCairnPreview }),
+      inject: () => ({ open: openCairnPreview, warm }),
     }, CairnHeaderButton)), 'cairn: conversation header');
 
     scope.effect(() => scope.slots!.inject('sidebar.right.pane.tab', () => scope.slots!.register({

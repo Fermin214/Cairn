@@ -153,9 +153,28 @@ export function Files({ label, accept, multiple = true, onFiles, disabled }: {
       onChange={event => { const files = [...(event.target.files ?? [])]; event.target.value = ''; if (files.length) onFiles(files); }} /></>;
 }
 
-export function SaveState({ status, retry }: { status: SaveStatus; retry(): void }) {
-  if (status === 'error') return <span className="save-state" role="alert">保存失败 <Button className="text-button" onClick={retry}>重试</Button></span>;
-  return <span role="status" className="save-state" data-saving={status === 'saving' || undefined}>{status === 'saving' ? '保存中…' : status === 'pending' ? '待保存' : '已保存'}</span>;
+export function SaveState({ status, retry, pulse }: { status: SaveStatus; retry(): void; pulse?: number }) {
+  const [savingVisible, setSavingVisible] = useState(false);
+  const [pulseVisible, setPulseVisible] = useState(false);
+  useEffect(() => {
+    if (status !== 'saving') { setSavingVisible(false); return; }
+    const timer = setTimeout(() => setSavingVisible(true), 250);
+    return () => clearTimeout(timer);
+  }, [status]);
+  useEffect(() => {
+    if (!pulse || status === 'error' || status !== 'saved') {
+      if (status === 'error') setPulseVisible(false);
+      return;
+    }
+    setPulseVisible(true);
+    const timer = setTimeout(() => setPulseVisible(false), 1500);
+    return () => clearTimeout(timer);
+  }, [pulse, status]);
+  if (status === 'error') return <span className="save-state" role="alert" data-status={status} data-visible>保存失败 <Button className="text-button" onClick={retry}>重试</Button></span>;
+  const visible = status === 'saving' ? savingVisible : pulseVisible;
+  return <span role="status" className="save-state" data-status={status} data-saving={status === 'saving' || undefined} data-visible={visible || undefined}>
+    {status === 'saving' && savingVisible ? '保存中…' : status === 'saved' && pulseVisible ? '已保存' : null}
+  </span>;
 }
 
 export function SaveConflict({ conflict, reload, overwrite }: { conflict: boolean; reload(): Promise<void>; overwrite(): Promise<boolean> }) {

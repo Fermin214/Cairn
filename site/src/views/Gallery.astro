@@ -9,7 +9,7 @@ import EmptyState from '../components/EmptyState.astro';
 import Filters from '../components/Filters.astro';
 import Lightbox from '../components/Lightbox.astro';
 import LightboxLink from '../components/LightboxLink.astro';
-import { albumFrames, sectionLabel } from '../lib/content.ts';
+import { albumFrames, sectionLabel, sectionTitle } from '../lib/content.ts';
 import type { PublicAlbum } from '../lib/content.ts';
 import { clipTime, copy, href, translated } from '../lib/i18n.ts';
 interface Props { locale: Locale; mode: 'index' | 'all' | 'album'; album?: PublicAlbum; }
@@ -25,7 +25,9 @@ const translation = album && resolveTranslation(album.body, locale);
 const markup = translation && await renderMarkdown(translation.body, translation.locale);
 ---
 {mode === 'index' && <div data-filters>
-  <div class="page-heading"><h1>{sectionLabel('gallery', locale)}</h1></div>
+  <div class="page-heading"><h1 data-cairn-inline={currentRequest().studioCanvas ? 'sectionTitle:gallery' : undefined}
+    data-cairn-raw={currentRequest().studioCanvas ? (site.sections?.gallery?.title?.[locale] ?? '') : undefined}
+    data-cairn-fallback={currentRequest().studioCanvas ? sectionLabel('gallery', locale) : undefined}>{sectionTitle('gallery', locale)}</h1></div>
   <div class="gal-section-head">
     <h2 class="gal-section-label">{t.photostreamTitle}</h2>
     {frames.length > 0 && <div class="stream-nav">
@@ -57,7 +59,7 @@ const markup = translation && await renderMarkdown(translation.body, translation
   <div class="page-heading"><h1>{t.allPhotosTitle}</h1></div>
   {frames.length ? <div class="stream-wall-grid" data-lightbox-group>
     {frames.map(frame => <LightboxLink frame={frame} class="stream-wall-item">
-      <img src={frame.preview} alt={frame.title} loading="lazy" />
+      <img src={frame.preview} alt={frame.title} width={frame.width} height={frame.height} loading="lazy" />
       {frame.duration && <span class="clip-badge">▶ {clipTime(frame.duration)}</span>}
     </LightboxLink>)}
   </div> : <EmptyState message={t.emptyListMsg} />}
@@ -72,8 +74,15 @@ const markup = translation && await renderMarkdown(translation.body, translation
 </article>}
 {(mode === 'album' || frames.length > 0) && <Lightbox locale={locale} />}
 <script>
+  import { registerLifecycle } from '../lib/lifecycle.ts';
+
+  registerLifecycle(() => {
   const stream = document.querySelector('.photostream-strip');
+  if (!stream) return;
+  const scope = new AbortController();
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-scroll]')) {
-    button.addEventListener('click', () => stream?.scrollBy({ left: Number(button.dataset.scroll) }));
+    button.addEventListener('click', () => stream.scrollBy({ left: Number(button.dataset.scroll) }), { signal: scope.signal });
   }
+  return () => scope.abort();
+  });
 </script>

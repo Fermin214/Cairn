@@ -5,7 +5,7 @@ const escapeHtml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<
   .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 const introParagraphs = (text: string) => text.split(/\r\n?|\n/).map(line => line.trim()).filter(Boolean);
 
-export function parseIntroMarkdown(text: string) {
+export function parseIntroMarkdown(text: string, onLink?: (url: string) => void) {
   const paragraphs = introParagraphs(text);
   let rich = paragraphs.length > 1;
   const html = paragraphs.map(line => {
@@ -22,6 +22,7 @@ export function parseIntroMarkdown(text: string) {
       else {
         const safe = /^\/(?![/\\])[^\\\u0000-\u001f\u007f]*$/.test(url)
           || (/^(?:https?:\/\/|mailto:)/i.test(url) && URL.canParse(url));
+        if (safe) onLink?.(url);
         content += safe ? `<a href="${escapeHtml(url)}">${escapeHtml(label)}</a>` : escapeHtml(raw);
       }
     }

@@ -22,7 +22,7 @@ const albumCategory = z.object({ id: categoryId, label: localized });
 const uniqueCategories = (values: { id: string }[]) => new Set(values.map(category => category.id)).size === values.length;
 const navPositions = ['header', 'footer'] as const;
 export type NavPosition = typeof navPositions[number];
-const sectionOptions = z.object({ enabled: z.boolean().default(true), label: localized.optional(), order: z.number().int().optional() });
+const sectionOptions = z.object({ enabled: z.boolean().default(true), label: localized.optional(), title: localized.optional(), order: z.number().int().optional() });
 const movableSectionOptions = sectionOptions.extend({ navPosition: z.enum(navPositions).optional() });
 const sectionShape = Object.fromEntries(Object.values(SECTIONS).map(({ key, movable }) => [
   key, (movable ? movableSectionOptions : sectionOptions).optional(),
@@ -84,7 +84,6 @@ export const siteSchema = z.object({
   sections: z.object(sectionShape).optional(),
   copy: z.object({
     ...Object.fromEntries(HOME_COPY_FIELDS.map(key => [key, localized.optional()])) as Record<typeof HOME_COPY_FIELDS[number], z.ZodOptional<typeof localized>>,
-    gamesTitle: localized.optional(),
   }).optional(),
   social: z.array(z.object({
     icon: z.enum(socialIcons.map(([icon]) => icon)),

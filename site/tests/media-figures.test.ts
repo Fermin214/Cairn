@@ -45,6 +45,39 @@ it('renders standalone and inline captions and lightbox links without breaking a
   ]);
 });
 
+it('promotes next-line emphasis to a portrait figure caption and lightbox title', () => {
+  const first = image();
+  const tree: Root = { type: 'root', children: [element('p', first, { type: 'text', value: '\n' }, element('em', { type: 'text', value: '图注' }))] };
+  mediaFigures({ assetPaths: new Map(), media: [{ id: 'alley', kind: 'image', file: 'alley.jpg', width: 600, height: 800 }] })(tree);
+  expect(tree.children).toHaveLength(1);
+  expect(tree.children[0]).toMatchObject({ tagName: 'figure', properties: { className: ['media-figure'], 'data-portrait-media': true }, children: [
+    { tagName: 'a', properties: { 'data-title': '图注' } }, { tagName: 'figcaption', children: [{ value: '图注' }] },
+  ] });
+});
+
+it('keeps same-line, titled and rich emphasis text separate from image captions', () => {
+  const sameLine = image();
+  const titled = image();
+  titled.properties.title = '已有标题';
+  const rich = image();
+  const tree: Root = { type: 'root', children: [
+    element('p', sameLine, { type: 'text', value: ' ' }, element('em', { type: 'text', value: '同行' })),
+    element('p', titled, { type: 'text', value: '\n' }, element('em', { type: 'text', value: '另外的文字' })),
+    element('p', rich, { type: 'text', value: '\n' }, element('em', element('strong', { type: 'text', value: '加粗' }))),
+    element('p', image()), element('p', element('em', { type: 'text', value: '独立段落' })),
+  ] };
+  transform(tree);
+  expect(tree.children.map(node => (node as Element).tagName)).toEqual(['p', 'p', 'p', 'figure', 'p']);
+  expect(tree.children[1]).toMatchObject({ children: [
+    { tagName: 'span', children: [{ tagName: 'a', properties: { 'data-title': '已有标题' } }, { tagName: 'span', children: [{ value: '已有标题' }] }] },
+    { type: 'text' }, { tagName: 'em', children: [{ value: '另外的文字' }] },
+  ] });
+  expect(tree.children[2]).toMatchObject({ children: [
+    { tagName: 'span', children: [{ tagName: 'a', properties: { 'data-title': '石阶' } }, { tagName: 'span', children: [{ value: '石阶' }] }] },
+    { type: 'text' }, { tagName: 'em', children: [{ tagName: 'strong' }] },
+  ] });
+});
+
 it.each([
   ['1.00', '松枝说明', '', '松枝说明'],
   ['松枝.jpg|0.75', '松枝说明', '松枝.jpg', '松枝说明'],

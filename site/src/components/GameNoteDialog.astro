@@ -8,7 +8,7 @@ import Icon from './Icon.astro';
 
 const { locale, route } = Astro.props as { locale: Locale; route: string };
 const { content, gameNotes } = currentRequest();
-const notes = [...gameNotes!].flatMap(([key, { id, locale }]) => {
+const notes = [...(gameNotes ?? [])].flatMap(([key, { id, locale }]) => {
   const game = content.games.find(item => item.id === id);
   if (!game) return [];
   const title = localize(game.title, locale);
@@ -36,10 +36,12 @@ const notes = [...gameNotes!].flatMap(([key, { id, locale }]) => {
   </div>
 </dialog>}
 <script>
-  import { fitGameNote } from '../lib/game-note.ts';
+  import { registerLifecycle } from '../lib/lifecycle.ts';
 
-  const data = document.getElementById('cairn-game-notes');
-  if (data) {
+  registerLifecycle(() => {
+    const data = document.getElementById('cairn-game-notes');
+    if (!data) return;
+    const body = document.body;
     const notes = JSON.parse(data.textContent!) as Record<string, {
       title: string; note: string; article?: string; cover?: string; typo?: string; date?: string; year: number;
     }>;
@@ -50,22 +52,59 @@ const notes = [...gameNotes!].flatMap(([key, { id, locale }]) => {
       if (note && !note.note && note.article) link.href = note.article;
     }
     const excerpts = new Map<HTMLElement, { text: string; lines: number }>();
-    const fit = (node: HTMLElement) => {
-      const { text, lines } = excerpts.get(node)!;
-      const target = node.querySelector('a') ?? node;
-      const maxHeight = Math.ceil(parseFloat(getComputedStyle(node).lineHeight) * lines + 1);
-      target.textContent = fitGameNote(text, candidate => { target.textContent = candidate; return node.scrollHeight <= maxHeight; });
-      node.closest('article')?.setAttribute('data-note-ready', '');
+    const visible = new Set<HTMLElement>();
+    const pending = new Set<HTMLElement>();
+    let frame = 0;
+    const flush = () => {
+      frame = 0;
+      const measurements = [...pending].filter(node => visible.has(node)).map(node => {
+        const { text, lines } = excerpts.get(node)!;
+        const chars = Array.from(text);
+        return { node, target: node.querySelector('a') ?? node, text, chars,
+          maxHeight: Math.ceil(parseFloat(getComputedStyle(node).lineHeight) * lines + 1), start: 0, end: chars.length, middle: chars.length };
+      });
+      pending.clear();
+      for (const entry of measurements) entry.target.textContent = entry.text;
+      let remaining = measurements;
+      while (remaining.length) {
+        for (const entry of remaining) {
+          if (entry.node.scrollHeight <= entry.maxHeight) entry.start = entry.middle;
+          else entry.end = Math.max(0, entry.middle - 1);
+        }
+        remaining = remaining.filter(entry => entry.start < entry.end);
+        for (const entry of remaining) {
+          entry.middle = Math.ceil((entry.start + entry.end) / 2);
+          entry.target.textContent = entry.chars.slice(0, entry.middle).join('');
+        }
+      }
+      for (const entry of measurements) {
+        entry.target.textContent = entry.start === entry.chars.length ? entry.text : entry.chars.slice(0, entry.start).join('').trimEnd();
+        entry.node.closest('article')?.setAttribute('data-note-ready', '');
+      }
     };
-    const observer = new ResizeObserver(entries => entries.forEach(({ target }) => fit(target as HTMLElement)));
+    const schedule = (node: HTMLElement) => {
+      pending.add(node);
+      if (!frame) frame = requestAnimationFrame(flush);
+    };
+    const measureWithLoadedFonts = () => visible.forEach(schedule);
+    document.fonts.addEventListener('loadingdone', measureWithLoadedFonts);
+    const observer = new ResizeObserver(entries => entries.forEach(({ target }) => schedule(target as HTMLElement)));
+    const viewport = new IntersectionObserver(entries => entries.forEach(entry => {
+      const node = entry.target as HTMLElement;
+      if (entry.isIntersecting) {
+        visible.add(node);
+        schedule(node);
+      } else visible.delete(node);
+    }), { rootMargin: '200px' });
     for (const node of document.querySelectorAll<HTMLElement>('[data-game-excerpt], .game-embed-meta')) {
-      excerpts.set(node, { text: node.textContent ?? '', lines: Number(node.dataset.gameExcerpt ?? 2) });
-      fit(node);
+      const text = node.dataset.fullNote ?? node.textContent ?? '';
+      node.dataset.fullNote = text;
+      excerpts.set(node, { text, lines: Number(node.dataset.gameExcerpt ?? 2) });
       observer.observe(node);
+      viewport.observe(node);
     }
-    void document.fonts.ready.then(() => excerpts.forEach((_, node) => fit(node)));
-    dialog?.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
-    document.addEventListener('click', event => {
+    const closeOnBackdrop = (event: MouseEvent) => { if (dialog && event.target === dialog) dialog.close(); };
+    const openNote = (event: MouseEvent) => {
       if (!dialog || !(event.target instanceof Element) || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       const link = event.target.closest<HTMLAnchorElement>('a[data-game-id]');
       const entry = link && notes[key(link)];
@@ -92,6 +131,16 @@ const notes = [...gameNotes!].flatMap(([key, { id, locale }]) => {
       link.focus({ preventScroll: true });
       dialog.showModal();
       dialog.querySelector('.paper-dialog-scroll')!.scrollTop = 0;
-    });
-  }
+    };
+    dialog?.addEventListener('click', closeOnBackdrop);
+    body.addEventListener('click', openNote);
+    return () => {
+      dialog?.removeEventListener('click', closeOnBackdrop);
+      body.removeEventListener('click', openNote);
+      document.fonts.removeEventListener('loadingdone', measureWithLoadedFonts);
+      observer.disconnect();
+      viewport.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+    };
+  });
 </script>

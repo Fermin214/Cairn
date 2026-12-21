@@ -7,7 +7,7 @@ import { localMediaPath } from '@cairn/shared/node';
 import { sessionSchema } from '@cairn/shared/operations';
 import type { Entry, MediaImportResult, Overview, PublishProgress, WorkspaceEvent } from '../contracts.ts';
 import { canonicalJson, homeFields, setHomeField } from '../home-fields.ts';
-import { assertInsideRoot, hash, StudioError, withEditLock } from './fs-utils.ts';
+import { assertInsideRoot, hash, readText, StudioError, withEditLock } from './fs-utils.ts';
 import { dismissedMoeriseIds, prepareMoerise, moeriseNotes, translate } from './external.ts';
 import { integrations, sitePulse, testIntegration } from './insights.ts';
 import { settingsSchema } from '../contracts.ts';
@@ -19,7 +19,7 @@ import { readPreferences, savePreferences } from './preferences.ts';
 import { CloudflareClient } from './cloudflare.ts';
 import type { Connection } from './connection.ts';
 import { appearance, colorsFromHero, saveAppearance, validateThemeFile } from './appearance.ts';
-import { linkedWorks, overview, siteStatus } from './overview.ts';
+import { linkedWorkDetails, linkedWorks, overview, siteStatus } from './overview.ts';
 import { readTarget, studioKeyForRoute } from './selection.ts';
 import { validationMessage } from './validation.ts';
 import { Preview } from './preview.ts';
@@ -27,11 +27,14 @@ import { executePublish, planPublish, preparePublish, publishInput, validate } f
 import { appearanceInput, batchItems, gameAddInput, gameUpdateInput, importSelection, mediaBatchItem, mediaFileInput, notePaths, nowAddInput,
   preferencesInput, publishTarget, renameInput, reorderInput, revisionSchema, saveSchema, siteUpdateInput } from './operation-inputs.ts';
 import { publishLog } from './publish-log.ts';
-import { ContentStore, kinds } from './store.ts';
+import { ContentStore, contentPath, kinds } from './store.ts';
 import { isExampleWorkspace } from './workspace-paths.ts';
+import type { FfmpegState } from './ffmpeg.ts';
 
 export type CoreOptions = {
   ffmpeg: boolean;
+  ffmpegState?: FfmpegState;
+  ffmpegReady?: Promise<boolean>;
   configuredDirectory?: boolean;
   localOwner?: Connection['owner'];
   fetcher?: typeof fetch;
@@ -56,16 +59,21 @@ export class CairnCore {
   private moeriseSyncing?: Promise<{ count: number; missing: string[] }>;
   private readonly options: CoreOptions;
   private readonly fetcher: typeof fetch;
+  private ffmpegState: FfmpegState;
 
   constructor(directory: string, options: CoreOptions = { ffmpeg: false }) {
     this.store = new ContentStore(directory);
     this.workspaceId = hash(this.store.root);
     this.library = new MediaLibrary(this.store, options.ffmpeg, undefined, options.makeR2);
+    this.library.ffmpegReady = options.ffmpegReady;
     this.preview = new Preview(options.localOwner === 'plugin' || options.localOwner === 'cli');
     this.usingExampleContent = !options.configuredDirectory && isExampleWorkspace(this.store.root);
     this.options = options;
     this.fetcher = options.fetcher ?? fetch;
+    this.ffmpegState = options.ffmpegState ?? (options.ffmpeg ? 'available' : 'unavailable');
+    this.library.ffmpegState = this.ffmpegState;
     this.cloudflare = options.cloudflare ?? new CloudflareClient(this.fetcher);
+    this.cloudflare.enableCache();
   }
 
   async close() { await this.preview.stop(); }
@@ -84,7 +92,15 @@ export class CairnCore {
 
   overview(): Overview {
     const { store, workspaceId, usingExampleContent } = this;
-    return { ...overview(store, workspaceId, usingExampleContent, this.options.ffmpeg), previewUrl: this.preview.url, activePublish: this.publishProgress };
+    return { ...overview(store, workspaceId, usingExampleContent, this.options.ffmpeg), ffmpegState: this.ffmpegState,
+      previewUrl: this.preview.url, previewInstanceId: this.preview.instanceId, activePublish: this.publishProgress };
+  }
+
+  setFfmpegState(state: FfmpegState) {
+    this.ffmpegState = state;
+    this.options.ffmpeg = state === 'available';
+    this.library.ffmpeg = state === 'available';
+    this.library.ffmpegState = state;
   }
 
   pulse() {
@@ -145,9 +161,9 @@ export class CairnCore {
     const { store } = this;
     const input = siteUpdateInput.parse(body);
     const { changes, baseRevision } = 'changes' in input ? input : { changes: input };
-    const { author, copy, greeting, description, ...fields } = changes;
+    const { author, copy, greeting, description, sections, ...fields } = changes;
     const saved = await withEditLock(store.root, () => this.patchSite(current => {
-      const merge = (before: typeof current.description, patch: typeof description) => patch === null ? {}
+      const merge = (before?: typeof current.description, patch?: typeof description) => patch === null ? {}
         : Object.fromEntries(Object.entries({ ...before, ...patch }).filter(([, value]) => value !== null));
       const nextCopy = { ...current.copy };
       for (const key of Object.keys(copy ?? {}) as (keyof typeof nextCopy)[]) {
@@ -155,16 +171,39 @@ export class CairnCore {
         if (text.zh || text.en) nextCopy[key] = text;
         else delete nextCopy[key];
       }
+      const nextSections = { ...current.sections };
+      for (const [key, patch] of Object.entries(sections ?? {})) {
+        if (patch === null) {
+          delete nextSections[key as keyof typeof nextSections];
+          continue;
+        }
+        if (!patch) continue;
+        const previous = current.sections?.[key as keyof typeof current.sections];
+        const next = { enabled: previous?.enabled ?? true, ...previous, ...patch };
+        if ('label' in patch) {
+          const label = merge(previous?.label, patch.label);
+          if (label.zh || label.en) next.label = label;
+          else delete next.label;
+        }
+        if ('title' in patch) {
+          const title = merge(previous?.title, patch.title);
+          if (title.zh || title.en) next.title = title;
+          else delete next.title;
+        }
+        nextSections[key as keyof typeof nextSections] = next as never;
+      }
       return {
         ...current,
         ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, value ?? undefined])),
         author: merge(current.author, author),
         greeting: merge(current.greeting, greeting),
+        ...(sections === null ? { sections: undefined } : sections !== undefined && { sections: Object.keys(nextSections).length ? nextSections : undefined }),
         ...(copy !== undefined && { copy: copy === null ? undefined : nextCopy }),
         ...(description !== undefined && { description: merge(current.description, description) }),
       };
     }, baseRevision));
-    const copyOnly = Object.keys(fields).length === 0 && !Object.hasOwn(copy ?? {}, 'gamesTitle') && copy !== null;
+    const copyOnly = Object.keys(fields).length === 0 && sections !== null && Object.entries(sections ?? {}).every(([, patch]) =>
+      patch && Object.keys(patch).every(field => field === 'title')) && copy !== null;
     await this.notifyChange('site', 'index', saved.revision, undefined, copyOnly ? 'copy' : 'reload');
     return saved;
   }
@@ -178,7 +217,7 @@ export class CairnCore {
       for (const { field, value } of changes) setHomeField(site, field, value);
       return site;
     }, baseRevision));
-    const copyOnly = changes.every(({ field }) => /^(?:author|greeting|description|copy)\./.test(field));
+    const copyOnly = changes.every(({ field }) => /^(?:author|greeting|description|copy|sections\.[^.]+\.title\.)/.test(field));
     await this.notifyChange('site', 'index', saved.revision, undefined, copyOnly ? 'copy' : 'reload');
     return saved;
   }
@@ -198,7 +237,6 @@ export class CairnCore {
       const idToReport = match?.id ?? key;
       if (!match) {
         if (fields.gameId && !current.get('games', fields.gameId)) throw new StudioError(404, '关联游戏不存在');
-        if (fields.postId && !current.get('articles', fields.postId)) throw new StudioError(404, '关联文章不存在');
         store.save('now', 'index', { data: [...existing, { ...fields, id: key }] });
       }
       const visible = fields.status === 'published';
@@ -242,7 +280,6 @@ export class CairnCore {
           const cover = store.get('media', data.coverMediaId)?.data;
           if (!cover || cover.kind === 'video') throw new StudioError(404, '关联封面图片不存在');
         }
-        if (data.postId && data.postId !== entry?.data.postId && !store.get('articles', data.postId)) throw new StudioError(404, '关联文章不存在');
         const saved = store.save('games', id, { data, baseRevision });
         changed = true;
         return { index, id, status: 'saved', revision: saved.revision };
@@ -255,23 +292,53 @@ export class CairnCore {
     return { results };
   }
 
-  async delete(kindValue: string, key: string, originWindow?: string) {
+  async delete(kindValue: string, key: string, originWindow?: string, unlink = false) {
     const { store } = this;
     const kind = z.enum(['articles', 'gallery', 'games', 'notes']).parse(kindValue);
+    const changedKinds = new Set<WorkspaceEvent['kind']>([kind]);
     await withEditLock(store.root, () => {
       const entry = store.get(kind, key);
       if (!entry) throw new StudioError(404, '找不到内容');
-      const references = linkedWorks(store, entry);
-      if (references.length) throw new StudioError(409, `仍被这些位置引用，请先处理引用：${references.join('、')}`);
+      const details = linkedWorkDetails(store, entry);
+      if (details.blocking.length || (details.unlinkable.length && !(unlink && kind === 'articles'))) {
+        const references = linkedWorks(store, entry);
+        throw new StudioError(409, `仍被这些位置引用，请先处理引用：${references.join('、')}`, 'referenced', details);
+      }
       if (entry.kind === 'notes' && entry.data.sourceId) {
         const sourceIds = new Set(dismissedMoeriseIds(store));
         sourceIds.add(entry.data.sourceId);
         store.writeJson('.cairn/moerise-dismissed.json', { sourceIds: [...sourceIds] });
       }
-      store.moveToTrash(kind, key);
+      const changedFiles = new Map<string, string>();
+      try {
+        if (details.unlinkable.length) {
+          const now = store.get('now', 'index');
+          if (now?.data.some(item => item.postId === entry.data.id)) {
+            const data = now.data.map(item => item.postId === entry.data.id ? { ...item, postId: undefined } : item);
+            const file = contentPath('now', 'index');
+            const previous = readText(store.path(file))!;
+            store.save('now', 'index', { data, baseRevision: now.revision });
+            changedFiles.set(file, previous);
+            changedKinds.add('now');
+          }
+          for (const game of store.list('games')) if (game.data.postId === entry.data.id) {
+            const file = contentPath('games', game.key);
+            const previous = readText(store.path(file))!;
+            store.save('games', game.key, { data: { ...game.data, postId: undefined }, baseRevision: game.revision });
+            changedFiles.set(file, previous);
+            changedKinds.add('games');
+          }
+        }
+        store.moveToTrash(kind, key);
+      } catch (error) {
+        for (const [file, previous] of changedFiles) store.writeText(file, previous);
+        throw error;
+      }
     });
-    await this.notifyChange(kind, key, undefined, originWindow);
-    return { removed: true };
+    for (const changedKind of changedKinds) await this.notifyChange(changedKind, changedKind === kind ? key : undefined, undefined,
+      changedKind === kind ? originWindow : undefined);
+    const unlinked = [...changedKinds].filter(changedKind => changedKind !== kind);
+    return unlinked.length ? { removed: true, unlinked } : { removed: true };
   }
 
   async reorder(kindValue: string, body: unknown) {
@@ -346,10 +413,12 @@ export class CairnCore {
     return this.library.remoteItems();
   }
 
-  deleteRemoteMedia(body: unknown) {
+  async deleteRemoteMedia(body: unknown) {
     const { library } = this;
     const { objectKey } = z.object({ objectKey: z.string(), confirmed: z.literal(true) }).parse(body);
-    return library.removeRemote(objectKey, this.settings().r2);
+    const result = await library.removeRemote(objectKey, this.settings().r2);
+    await this.notifyChange('media');
+    return result;
   }
 
   importMediaFile(body: unknown) {
@@ -531,10 +600,13 @@ export class CairnCore {
     return result;
   }
 
-  saveObsidianSetting(body: unknown) {
+  async saveObsidianSetting(body: unknown) {
     const { store } = this;
     const { obsidianDirectory } = z.object({ obsidianDirectory: z.string().trim().optional() }).parse(body);
-    return saveSettings(store.root, { ...this.settings(), obsidianDirectory: obsidianDirectory || undefined }, { verifyObsidian: true });
+    const result = await withEditLock(store.root, () =>
+      saveSettings(store.root, { ...this.settings(), obsidianDirectory: obsidianDirectory || undefined }, { verifyObsidian: true }));
+    await this.notifyChange();
+    return result;
   }
 
   async saveSiteSettings(body: unknown) {
@@ -622,7 +694,8 @@ export class CairnCore {
   }
 
   preparePublish(body: unknown) {
-    return preparePublish(this.store, publishTarget.parse(body), this.cloudflare);
+    const target = publishTarget.parse(body);
+    return preparePublish(this.store, target, this.cloudflare);
   }
 
   publishLog(id: string) {
@@ -644,16 +717,20 @@ export class CairnCore {
         if (error instanceof StudioError && (error.code === 'publish_subdomain' || error.code === 'publish_backfill')) void this.notifyChange().catch(onError);
         throw error;
       })
-      .finally(() => { this.publishing = undefined; });
+      .finally(() => { this.publishing = undefined; this.cloudflare.invalidateAuth(); });
     return this.publishing;
   }
 
-  async openPreview(body?: unknown) {
+  async openPreview(body?: unknown, signal?: AbortSignal) {
     const input = z.strictObject({ session: sessionSchema.optional(), route: z.string().max(400).optional(), refresh: z.boolean().optional(),
       allowDraftRoute: z.string().max(400).optional(),
       scrollY: z.number().optional(), entry: z.object({ kind: z.enum(['articles', 'gallery']), id: z.string() }).optional() }).parse(body ?? {});
     if (input.refresh) this.store.invalidateDerived();
+    const previous = this.preview.instanceId;
     const base = await this.preview.start(this.store);
+    if (previous !== this.preview.instanceId) this.previewChanged();
+    signal?.throwIfAborted();
+    const previewInstanceId = this.preview.instanceId;
     const url = new URL(input.route ? `./${input.route.replace(/^\/+/, '')}` : '', base);
     if (input.entry) {
       const entry = this.store.getValid(input.entry.kind, input.entry.id);
@@ -661,25 +738,44 @@ export class CairnCore {
     }
     if (input.allowDraftRoute === url.pathname) url.searchParams.set('cairn-draft', url.pathname);
     if (input.refresh) this.preview.notifyContentChanged();
-    if (!input.session) return { url: url.href };
+    if (!input.session) return { url: url.href, previewInstanceId };
     const { session } = input;
     this.sessions.add(session);
     const params = new URLSearchParams({ 'cairn-session': session });
     if (input.scrollY) params.set('cairn-scroll', String(Math.round(input.scrollY)));
     url.hash = params.toString();
-    return { url: url.href, studioKey: studioKeyForRoute(this.store, url.pathname), siteId: this.workspaceId,
+    return { url: url.href, previewInstanceId, studioKey: studioKeyForRoute(this.store, url.pathname), siteId: this.workspaceId,
       session, viewState: this.preview.viewState(session) ?? null };
+  }
+
+  async warmPreview() {
+    const previous = this.preview.instanceId;
+    await this.preview.warm(this.store);
+    if (previous !== this.preview.instanceId) this.previewChanged();
+  }
+
+  private previewChanged() {
+    this.options.changed?.(this.store, { kind: 'preview', source: 'studio', previewUrl: this.preview.url, previewInstanceId: this.preview.instanceId });
   }
 
   async stopPreview(session?: string) {
     if (session && [...this.sessions].some(id => id !== session)) throw new StudioError(409, '其他会话仍在使用预览');
     await this.preview.stop();
+    this.previewChanged();
     return { stopped: true };
   }
 
   selection(session: string) {
     const viewState = this.preview.viewState(session) ?? null;
     return { ...this.preview.selection(session), viewState, studioKey: studioKeyForRoute(this.store, viewState?.route) };
+  }
+
+  async openSidebar(session: string, skipSelection: boolean, signal: AbortSignal) {
+    const { selection, consumed, viewState } = this.selection(session);
+    const route = viewState?.route ?? selection?.route;
+    const result = await this.openPreview({ session,
+      route: viewState?.locale === 'en' ? `en/${route?.replace(/^\/+/, '') ?? ''}` : route, scrollY: viewState?.scrollY }, signal);
+    return { ...result, selection: skipSelection ? undefined : selection, consumed, viewState };
   }
 
   endSession(session: string) {

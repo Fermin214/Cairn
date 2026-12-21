@@ -47,6 +47,21 @@ export const gameUpdateInput = z.strictObject({
 });
 
 const siteFields = siteSchema.shape;
+const sectionPatch = z.strictObject({
+  enabled: z.boolean().optional(),
+  label: localizedPatch.nullable().optional(),
+  title: localizedPatch.nullable().optional(),
+  order: z.number().int().optional(),
+});
+const movableSectionPatch = sectionPatch.extend({ navPosition: z.enum(['header', 'footer']).optional() });
+const sectionsPatch = z.object({
+  writing: sectionPatch.nullable().optional(),
+  games: sectionPatch.nullable().optional(),
+  gallery: sectionPatch.nullable().optional(),
+  notes: sectionPatch.nullable().optional(),
+  projects: movableSectionPatch.nullable().optional(),
+  about: movableSectionPatch.nullable().optional(),
+}).strict();
 const siteChanges = z.strictObject({
   ...siteFields,
   bilingual: siteFields.bilingual.unwrap(),
@@ -61,7 +76,7 @@ const siteChanges = z.strictObject({
   hero: siteFields.hero.nullable(),
   copyright: siteFields.copyright.nullable(),
   home: siteFields.home.nullable(),
-  sections: siteFields.sections.nullable(),
+  sections: sectionsPatch.nullable(),
   copy: z.partialRecord(siteFields.copy.unwrap().keyof(), localizedPatch.nullable()).nullable(),
   artalk: siteFields.artalk.nullable(),
   whispers: siteFields.whispers.unwrap(),
@@ -78,4 +93,4 @@ export const siteUpdateInput = z.union([
 
 export const accountIdSchema = z.string().regex(/^[a-f\d]{32}$/i);
 export const workerSchema = z.string().regex(SLUG_PATTERN).max(63);
-export const publishTarget = z.object({ accountId: accountIdSchema.toLowerCase(), worker: workerSchema });
+export const publishTarget = z.object({ accountId: accountIdSchema.toLowerCase(), worker: workerSchema, force: z.boolean().optional() });

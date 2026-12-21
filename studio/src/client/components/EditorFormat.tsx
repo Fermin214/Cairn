@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Bold, CodeXml, FileCode, Heading2, Heading3, ImagePlus, Images, Italic, Link, List, ListOrdered, Quote, Table2, Type } from 'lucide-react';
+import { Bold, CodeXml, FileCode, Heading2, Heading3, ImagePlus, Images, Italic, Link, List, ListOrdered, Minus, Quote, Table2, Type } from 'lucide-react';
 import type { ChainedCommands, Editor } from '@tiptap/react';
 import { Button } from './ui.tsx';
 
@@ -15,6 +15,7 @@ const formats = [
   ['有序列表', ListOrdered, (chain: ChainedCommands) => chain.toggleOrderedList(), 'orderedList'],
   ['代码块', CodeXml, (chain: ChainedCommands) => chain.toggleCodeBlock(), 'codeBlock'],
   ['插入表格', Table2, (chain: ChainedCommands) => chain.insertTable({ rows: 3, cols: 3 }), 'table'],
+  ['分割线', Minus, (chain: ChainedCommands) => chain.setHorizontalRule(), 'horizontalRule'],
 ] as const;
 
 export function EditorToolbar({ editor, label, mediaLabel, pick, chooseFromLibrary, sourceMode, toggleSource, sourceDisabled, gamePicker, slash, inTable }: {
@@ -37,7 +38,7 @@ export function EditorToolbar({ editor, label, mediaLabel, pick, chooseFromLibra
     title={name} aria-pressed={type === 'h2' || type === 'h3' ? editor.isActive('heading', { level: Number(type[1]) }) : editor.isActive(type)}
     onMouseDown={mouseDown} onClick={() => run(chain()).run()}>{slash ? name : <Icon size={17} />}</Button>;
   if (slash) return <div className="writing-slash" role="group" aria-label={label}>
-    {[1, 2, 5, 6, 8, 9].map(index => button(formats[index]))}<Button onMouseDown={mouseDown} onClick={upload}>{mediaLabel}</Button>
+    {[1, 2, 5, 6, 8, 9, 10].map(index => button(formats[index]))}<Button onMouseDown={mouseDown} onClick={upload}>{mediaLabel}</Button>
   </div>;
   return <div className="editor-toolbar" role="toolbar" aria-label={label}>
     {!sourceMode && <>

@@ -5,6 +5,7 @@ import type { Site } from '@cairn/shared';
 const sections = Object.values(SECTIONS);
 const sectionPaths = sections.map(({ key }) => `sections.${key}` as const);
 const sectionLabels = sectionPaths.map(path => `${path}.label` as const);
+const sectionTitles = sectionPaths.map(path => `${path}.title` as const);
 const copyPaths = HOME_COPY_FIELDS.map(key => `copy.${key}` as const);
 
 export const homeFields = [
@@ -19,6 +20,7 @@ export const homeFields = [
   ...sectionPaths.map(path => `${path}.enabled` as const),
   ...sections.filter(({ movable }) => movable).map(({ key }) => `sections.${key}.navPosition` as const),
   ...sectionLabels.flatMap(path => locales.map(locale => `${path}.${locale}` as const)),
+  ...sectionTitles.flatMap(path => locales.map(locale => `${path}.${locale}` as const)),
   'avatarMediaId',
   'hero',
   'copyright',
@@ -38,6 +40,7 @@ const pruneWhenEmpty = new Set([
   'sections',
   ...sectionPaths,
   ...sectionLabels,
+  ...sectionTitles,
 ]);
 
 export function canonicalJson(value: unknown): string {

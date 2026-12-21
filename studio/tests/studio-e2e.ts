@@ -4,12 +4,13 @@ import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { articles } from './e2e/articles.ts';
 import { gallery } from './e2e/gallery.ts';
-import { homePreview } from './e2e/home-preview.ts';
+import { canvasNavigation, homePreview } from './e2e/home-preview.ts';
 import { notesGames } from './e2e/notes-games.ts';
-import { settingsPublish } from './e2e/settings-publish.ts';
-import { workspace } from './e2e/workspace.ts';
+import { publishRetry, settingsPublish } from './e2e/settings-publish.ts';
+import { workspace, workspaceStartup } from './e2e/workspace.ts';
 
-const suites = { articles, gallery, 'notes-games': notesGames, 'home-preview': homePreview, 'settings-publish': settingsPublish, workspace };
+const suites = { articles, gallery, 'notes-games': notesGames, 'home-preview': homePreview, 'canvas-navigation': canvasNavigation,
+  'settings-publish': settingsPublish, 'publish-retry': publishRetry, workspace, 'workspace-startup': workspaceStartup };
 const filter = process.argv.slice(2);
 for (const name of filter) {
   if (!Object.hasOwn(suites, name)) throw new Error(`未知套件：${name}。可选：${Object.keys(suites).join('、')}`);

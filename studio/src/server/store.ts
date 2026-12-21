@@ -3,7 +3,7 @@ import { dirname, join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import { albumSchema, articleSchema, bundleFiles, ContentValidationError, gameSchema, locales, localize, markdownSummary, mediaReferences, mediaSchema, noteSchema, nowSchema, parseBundle, parseContent, parseMarkdown, siteSchema, splitMarkdown, writeBundleFile } from '@cairn/shared';
 import { loadContent } from '@cairn/shared/node';
-import type { DraftEntry, Game, Note, Site } from '@cairn/shared';
+import type { DraftEntry, Game, Note, NowItem, Site } from '@cairn/shared';
 import { collections, isWritingCollection, isWritingPage, writingPages } from '@cairn/shared';
 import type { Bilingual, Entry, Kind, MediaReference, WorkspaceEvent } from '../contracts.ts';
 import type { Collection } from '@cairn/shared';
@@ -37,7 +37,7 @@ export class ContentStore {
   private entries = new Map<string, Entry | undefined>();
   private keys = new Map<Collection, string[]>();
   private derived = new Map<string, { value: unknown } | { error: unknown }>();
-  private written = new Map<string, { mtime: number | undefined }>();
+  private watchedFiles?: Map<string, string>;
   private mediaHashes?: Record<string, { mtimeMs: number; size: number; sha256: string }>;
 
   constructor(root: string, cached = false) { this.root = root; this.cached = cached; }
@@ -69,18 +69,15 @@ export class ContentStore {
   }
 
   recordWrite(file: string) {
-    if (!this.cached) return;
-    for (const path of [file, dirname(file).replaceAll('\\', '/')]) {
-      if (path === '.') continue;
-      const revision = { mtime: statSync(this.path(path), { throwIfNoEntry: false })?.mtimeMs };
-      this.written.set(path, revision);
-      setTimeout(() => { if (this.written.get(path) === revision) this.written.delete(path); }, 500).unref();
-    }
+    if (this.watchedFiles) this.updateWatchedFiles(file);
   }
 
-  ownWrite(file?: string) {
-    const revision = file && this.written.get(file);
-    return !!revision && revision.mtime === statSync(this.path(file!), { throwIfNoEntry: false })?.mtimeMs;
+  recheckSite() {
+    if (!this.cached) return;
+    const previous = this.entries.get('site/index');
+    const latest = this.read('site', 'index');
+    if (previous?.revision !== latest?.revision) this.invalidate('site.json');
+    this.entries.set('site/index', latest);
   }
 
   remember<T>(key: string, read: () => T): T {
@@ -103,7 +100,7 @@ export class ContentStore {
   }
 
   invalidate(file?: string, draft?: string): WorkspaceEvent['kind'] | undefined {
-    if (!this.cached || file?.endsWith('.tmp')) return;
+    if (!this.cached || file !== undefined && !this.managedPath(file)) return;
     const [top, name] = file?.split('/') ?? [];
     if (file === '.cairn/preferences.md') return 'preferences';
     if (file === '.cairn/publication.json') {
@@ -132,6 +129,60 @@ export class ContentStore {
     else if (top === 'assets') kind = 'media';
     this.invalidateDerived(draft);
     return kind;
+  }
+
+  private managedPath(file: string): 'file' | 'directory' | undefined {
+    if (file.endsWith('.tmp') || /(?:^|\/)(?:desktop\.ini|thumbs\.db)(?:\/|$)/i.test(file)) return;
+    if (/^(?:site|now|theme|redirects)\.json$|^theme\.css$|^\.cairn\/(?:preferences\.md|publication\.json)$/.test(file)) return 'file';
+    if (/^(?:articles|gallery|games|notes|media|assets|pages|\.cairn)$|^(?:(?:articles|gallery)\/[^/]+|pages\/(?:about|projects))$/.test(file)) return 'directory';
+    if (/^(?:(?:articles|gallery)\/[^/]+|pages\/(?:about|projects))\/index(?:\.en)?\.md$/.test(file)
+      || /^(?:games|notes|media)\/[^/]+\.json$|^assets\/[^/]+$/.test(file)) return 'file';
+  }
+
+  startWatching() {
+    this.watchedFiles = new Map();
+    this.updateWatchedFiles('');
+  }
+
+  externalChanges(file: string) {
+    if (!this.watchedFiles || !this.managedPath(file)) return [];
+    return this.updateWatchedFiles(file).flatMap(path => {
+      const kind = this.invalidate(path);
+      return kind ? [kind] : [];
+    });
+  }
+
+  private updateWatchedFiles(file: string) {
+    const snapshots = this.watchedFiles!;
+    const current = new Map<string, string>();
+    const scan = (path: string) => {
+      const type = path ? this.managedPath(path) : 'directory';
+      if (!type) return;
+      const target = this.path(path);
+      try {
+        const stat = statSync(target, { throwIfNoEntry: false });
+        if (type === 'directory' && stat?.isDirectory()) {
+          for (const entry of readdirSync(target)) scan(path ? `${path}/${entry}` : entry);
+        } else if (type === 'file' && stat?.isFile()) {
+          const fingerprint = path.startsWith('assets/') ? `${stat.ino}:${stat.mtimeMs}:${stat.size}` : hash(readFileSync(target));
+          current.set(path, fingerprint);
+        }
+      } catch (error) {
+        if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      }
+    };
+    scan(file);
+    const changed = [];
+    const previous = this.managedPath(file) === 'file' ? [file] : [...snapshots.keys()].filter(path => !file || path.startsWith(`${file}/`));
+    for (const path of previous) if (snapshots.has(path) && !current.has(path)) {
+      snapshots.delete(path);
+      changed.push(path);
+    }
+    for (const [path, value] of current) if (snapshots.get(path) !== value) {
+      snapshots.set(path, value);
+      changed.push(path);
+    }
+    return changed;
   }
 
   writeJson(file: string, value: unknown) {
@@ -169,7 +220,10 @@ export class ContentStore {
   get<K extends Kind>(kind: K, key: string): Entry<K> | undefined {
     const id = `${kind}/${kind === 'site' || kind === 'now' ? 'index' : key}`;
     if (!this.cached) return this.read(kind, key);
-    if (!this.entries.has(id)) this.entries.set(id, this.read(kind, key));
+    if (!this.entries.has(id)) {
+      const entry = this.read(kind, key);
+      this.entries.set(id, entry);
+    }
     return this.entries.get(id) as Entry<K> | undefined;
   }
 
@@ -235,6 +289,17 @@ export class ContentStore {
       const frames = note.images;
       if (frames.length > 9 || frames.length > 1 && frames.some(frame => this.get('media', frame.mediaId)?.data.kind === 'video')) {
         throw new StudioError(400, '动态仅支持 1–9 张图片，或 1 段视频');
+      }
+    }
+    if (kind === 'games' || kind === 'now') {
+      const disk = new ContentStore(this.root);
+      const validatePostId = (postId?: string, previous?: string) => {
+        if (postId && postId !== previous && !disk.get('articles', postId)) throw new StudioError(404, '关联文章不存在');
+      };
+      if (kind === 'games') validatePostId((data as Game).postId, disk.get('games', key)?.data.postId);
+      else {
+        const previous = new Map(disk.get('now', key)?.data.map(item => [item.id, item.postId]));
+        for (const item of data as NowItem[]) validatePostId(item.postId, previous.get(item.id));
       }
     }
     if (kind === 'games' && (data as Game).goty) {
@@ -389,9 +454,15 @@ export class ContentStore {
         : '无内容动态'
       : key;
     const label = [...text.replace(/\s+/g, ' ').trim()].slice(0, 160).join('').trimEnd() || fallback;
-    mkdirSync(folder, { recursive: true });
-    writeJson(join(folder, 'entry.json'), { kind, key, label, mediaIds, deletedAt: new Date().toISOString() });
-    renameSync(this.path(original), join(folder, 'content'));
+    mkdirSync(dirname(folder), { recursive: true });
+    mkdirSync(folder);
+    try {
+      writeJson(join(folder, 'entry.json'), { kind, key, label, mediaIds, deletedAt: new Date().toISOString() });
+      renameSync(this.path(original), join(folder, 'content'));
+    } catch (error) {
+      try { rmSync(folder, { recursive: true, force: true }); }
+      finally { throw error; }
+    }
     this.invalidate(original);
     this.recordWrite(original);
     for (const file of this.files(kind, key)) this.recordWrite(file);

@@ -8,7 +8,7 @@ import { button, checkLayout, drag, examples, field, mockFetch, observe, put, up
 
 export function notesGames(browser: Browser) {
   return withSuite(browser, 'notes-games', { settings: { moerise: { enabled: true, baseUrl: 'https://moerise.test', token: 'fixture-token', tag: '公开' },
-    translation: { enabled: true, baseUrl: 'http://127.0.0.1:3000/v1', apiKey: '', model: 'fixture-model' } }, fetcher: mockFetch }, async ({ atomicWriteFile, capture, directory, open, picture, store }) => {
+    translation: { enabled: true, baseUrl: 'http://127.0.0.1:3000/v1', apiKey: '', model: 'fixture-model' } }, fetcher: mockFetch }, async ({ app, atomicWriteFile, capture, directory, open, picture, sameOrigin, store }) => {
     const frontmatter = '---\ntags: [观测]\n---\n';
     const aboutPath = join(directory, 'pages/about');
     const aboutChinese = await readFile(join(aboutPath, 'index.md'), 'utf8');
@@ -56,7 +56,8 @@ export function notesGames(browser: Browser) {
       ['加粗', '删除线', '链接', '引用', '无序列表']);
     assert.equal(await button(composer, '从媒体库选择').locator('.lucide-images').count(), 1);
     const noteBody = field(composer, '动态内容');
-    await noteBody.focus();
+    await noteBody.click();
+    assert.equal(await noteBody.evaluate(element => getComputedStyle(element).outlineStyle), 'none');
     await button(composer, '插入游戏卡片').click();
     const gamePicker = composer.getByRole('dialog', { name: '插入游戏卡片' });
     await gamePicker.waitFor();
@@ -91,16 +92,35 @@ export function notesGames(browser: Browser) {
     assert(Math.abs(notesRows.x - (await notesTitle.boundingBox())!.x) < 1);
 
     await view(page, 'games');
-    await button(page, '修改游戏页标题').click();
-    await field(page, '修改游戏页标题').fill('游戏档案');
-    await field(page, '修改游戏页标题').press('Enter');
-    await page.getByRole('heading', { name: '修改游戏页标题' }).getByText('游戏档案').waitFor();
+    await page.getByRole('heading', { name: '游戏', exact: true }).waitFor();
     await button(page, '新增游戏').click();
     const game = page.getByRole('dialog', { name: '新增游戏' });
     await field(game, '年份').fill('2026');
     await field(game, '名称').fill('星际拓荒测试');
     await button(game, 'EN').click();
     await field(game, '名称').fill('Outer Wilds');
+    const related = button(game, '关联玩后感');
+    await related.click();
+    const picker = page.getByRole('dialog', { name: '关联玩后感' });
+    const search = field(picker, '搜索关联玩后感');
+    await search.fill('quiet web');
+    await search.press('Enter');
+    await picker.waitFor({ state: 'hidden' });
+    assert.equal(await related.innerText(), '在安静的网页里慢慢阅读');
+    await related.click();
+    await picker.getByRole('button', { name: '在安静的网页里慢慢阅读', exact: true, pressed: true }).waitFor();
+    assert.match(await related.evaluate(element => getComputedStyle(element).justifyContent), /^(?:(?:flex|flow)-)?start$/);
+    assert(await picker.locator('.entity-picker-item').evaluateAll(items => items.every(item =>
+      /^(?:(?:flex|flow)-)?start$/.test(getComputedStyle(item).justifyContent) && getComputedStyle(item).textAlign === 'start')));
+    await capture(page, '1440-light-games-picker');
+    await search.fill('无匹配的文章标题');
+    await search.press('Enter');
+    assert(await picker.isVisible());
+    assert.equal(await related.innerText(), '在安静的网页里慢慢阅读');
+    await search.press('ArrowDown');
+    await search.press('Enter');
+    await picker.waitFor({ state: 'hidden' });
+    assert.equal(await related.innerText(), '无');
     await game.locator('.cover-frame').dispatchEvent('drop', { dataTransfer: await uploadEvent(page, picture, '松枝.jpg') });
     await game.locator('.cover-frame img').waitFor();
     await game.locator('.cover-frame').hover();
@@ -259,8 +279,9 @@ export function notesGames(browser: Browser) {
     }
     await page.getByText('已移除 2 项', { exact: true }).waitFor();
     await field(page, '动态内容').focus();
+    const noteSaved = put(page);
     await field(page, '动态内容').press('Control+Enter');
-    await page.getByText('已保存', { exact: true }).waitFor();
+    await noteSaved;
     await button(page, '撤销').hover();
     await checkLayout(page, '1440-review-undo-with-notice');
     await button(page, '撤销').click();
@@ -312,7 +333,7 @@ export function notesGames(browser: Browser) {
     await save;
     assert.match(await readFile(join(projectsFile, 'index.en.md'), 'utf8'), /Notes on my tools/);
     assert.equal(await readFile(join(projectsFile, 'index.md'), 'utf8'), originalProject);
-    await page.locator('.save-state').filter({ hasText: /^已保存$/ }).waitFor();
+    await page.locator('.save-state[data-status="saved"]').filter({ hasText: /^已保存$/ }).waitFor({ state: 'visible' });
     await view(page, 'about');
     await button(page, '对照').click();
     const english = field(page, 'English body');
@@ -350,6 +371,7 @@ export function notesGames(browser: Browser) {
     await english.fill('English edited by hand.');
     await english.press('Control+s');
     await save;
+    await page.locator('.save-state[data-status="saved"]').filter({ hasText: /^已保存$/ }).waitFor({ state: 'visible' });
     assert.equal((await readFile(join(aboutPath, 'index.en.md'), 'utf8')).trimEnd(), englishHeader + 'English edited by hand.');
     await page.reload();
     await button(page, 'EN').click();
@@ -486,5 +508,42 @@ export function notesGames(browser: Browser) {
     await mobile.getByText(`${notesBeforeReload.length - 1} 条`, { exact: true }).waitFor();
     assert.equal((await readdir(join(directory, 'notes'))).length, notesBeforeReload.length - 1);
     await mobile.context().close();
+
+    const fullTitle = 'A Long Title To Measure With Two Different Fonts On The Games Page';
+    for (const game of store.list('games')) {
+      const fontFixture = game.key === 'g-outer-wilds';
+      await atomicWriteFile(store.path('games/' + game.key + '.json'), JSON.stringify({ ...game.data, note: {},
+        ...(fontFixture ? { title: { en: fullTitle }, goty: false } : {}) }));
+    }
+    const preview = await app.inject({ method: 'POST', url: '/api/preview', headers: sameOrigin, payload: { route: '/games/' } });
+    assert.equal(preview.statusCode, 200, preview.body);
+    const games = await open({ viewport: { width: 1440, height: 900 } });
+    const font = await readFile(new URL(import.meta.resolve('@fontsource/inter/files/inter-latin-400-normal.woff2')));
+    let releaseFont!: () => void;
+    const heldFont = new Promise<void>(resolve => { releaseFont = resolve; });
+    await games.route('**/title-fixture.woff2', async route => {
+      await heldFont;
+      await route.fulfill({ contentType: 'font/woff2', body: font });
+    });
+    await games.route('**/games/', async route => {
+      const response = await route.fetch();
+      const html = (await response.text()).replace('</head>', '<style>' +
+        '@font-face{font-family:TitleFixture;src:url(/title-fixture.woff2);font-display:swap;size-adjust:60%}' +
+        '#game-g-outer-wilds .game-title{font-family:TitleFixture,monospace}' + '</style></head>');
+      await route.fulfill({ response, body: html });
+    });
+    let fallbackLength: number;
+    try {
+      await games.goto(preview.json().url, { waitUntil: 'domcontentloaded' });
+      const title = games.locator('#game-g-outer-wilds[data-note-ready] .game-title');
+      const fallback = await title.innerText();
+      assert(fallback.length > 0 && fallback.length < fullTitle.length && fullTitle.startsWith(fallback));
+      fallbackLength = fallback.length;
+    } finally { releaseFont(); }
+    await games.waitForFunction(({ fullTitle, fallbackLength }) => {
+      const title = document.querySelector<HTMLElement>('#game-g-outer-wilds .game-title')!;
+      const text = title.textContent!;
+      return text.length > fallbackLength && fullTitle.startsWith(text) && title.scrollHeight <= title.clientHeight + 1;
+    }, { fullTitle, fallbackLength });
   });
 }

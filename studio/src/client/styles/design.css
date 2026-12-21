@@ -1,4 +1,6 @@
-.workspace:has(> .design-shell) { padding: 0; overflow: clip; }
+.workspace:has(> .design-shell:not([hidden])) { padding: 0; overflow: clip; }
+.design-shell[hidden] { display: none; }
+.design-shell[aria-hidden="true"] { display: none !important; }
 .workspace > .design-shell { max-width: none; height: 100dvh; display: flex; flex-direction: column; position: relative; }
 .design-topbar {
   flex: none;

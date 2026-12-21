@@ -1,8 +1,4 @@
-<style is:inline>
-  html.cairn-canvas { scrollbar-width: thin; scrollbar-color: var(--ink-faint) var(--bg); }
-  .cairn-canvas .cairn-selection { display: none; }
-  html:not(.cairn-canvas) .hero-description[data-cairn-inline]:empty { display: none; }
-  html.cairn-canvas:not(.cairn-show-empty) .hero-description[data-cairn-empty="1"] { display: none; }
+<style is:global>
   .cairn-canvas-copy { display: block; field-sizing: content; inline-size: 100%; min-inline-size: 2ch; resize: none;
     padding: 0; border: 0; background: transparent; color: inherit; font: inherit; line-height: inherit; text-align: inherit; overflow: hidden; }
   .hero-description { position: relative; }

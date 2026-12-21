@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
-import type { Kind, PublishProgress, Pulse } from '../../contracts.ts';
+import type { Kind, PublicationPlan, PublishProgress, Pulse } from '../../contracts.ts';
 import { api, switchWorkspace } from '../api.ts';
 import { useStudio } from '../context.ts';
 import { Publication } from '../components/EntryControls.tsx';
@@ -24,8 +24,12 @@ function editHref(kind: Kind, key: string) {
 }
 
 export function OverviewView() {
-  const { overview, revision, reloadWorkspace, refresh, notify } = useStudio();
+  const { overview, revision, reloadWorkspace, refresh, notify, flushEdits } = useStudio();
   const [publicationOpen, setPublicationOpen] = useState(false);
+  const [publicationOpening, setPublicationOpening] = useState(false);
+  const [publicationPlan, setPublicationPlan] = useState<PublicationPlan>();
+  const [publicationError, setPublicationError] = useState('');
+  const [publicationCheck, setPublicationCheck] = useState<Promise<PublicationPlan>>();
   const [setup, setSetup] = useState(false);
   const [initBusy, setInitBusy] = useState(false);
   const [showSetup, setShowSetup] = useState(() => sessionStorage.getItem('cairn-hide-example-setup') !== '1');
@@ -107,7 +111,33 @@ export function OverviewView() {
   return <>
     <Header title="概览" actions={<>
       {live?.url && <a className="button" href={live.url} target="_blank" rel="noreferrer">访问线上站</a>}
-      {!overview?.usingExampleContent && <Button primary={!live || pending.length > 0 || issues.length > 0} disabled={!overview} onClick={() => setPublicationOpen(true)}>发布</Button>}
+      {!overview?.usingExampleContent && <Button primary={!live || pending.length > 0 || issues.length > 0} disabled={!overview || publicationOpening}
+        onPointerEnter={() => { if (overview?.publication?.target || live) void api('/publish/warm').catch(() => {}); }}
+        onClick={() => {
+          const target = overview?.publication?.target ?? overview?.publication?.last;
+          if (!target || publishRunning) { setPublicationOpen(true); return; }
+          setPublicationOpening(true);
+          setPublicationPlan(undefined);
+          setPublicationError('');
+          const check = flushEdits().then(ok => {
+            if (!ok) throw new Error('请先解决保存冲突');
+            return api<PublicationPlan>('/publish/confirm', 'POST', { accountId: target.accountId, worker: target.worker });
+          });
+          setPublicationCheck(check);
+          void Promise.race([
+            check.then(value => ({ value })).catch(error => ({ error })),
+            new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 80)),
+          ]).then(result => {
+            if (result && 'value' in result) {
+              setPublicationPlan(result.value);
+              setPublicationCheck(undefined);
+            } else if (result && 'error' in result) {
+              setPublicationError((result.error as Error).message);
+              setPublicationCheck(undefined);
+            }
+            setPublicationOpen(true);
+          }).finally(() => setPublicationOpening(false));
+        }}>发布</Button>}
     </>} />
     <div className="overview">
       {overview?.usingExampleContent && showSetup && <section className="workspace-intro split">
@@ -195,7 +225,8 @@ export function OverviewView() {
         </ul>
       </section>}
     </div>
-    {publicationOpen && <PublishDialog close={() => setPublicationOpen(false)} />}
+    {publicationOpen && <PublishDialog initialPlan={publicationPlan} initialError={publicationError} initialCheck={publicationCheck}
+      close={() => { setPublicationOpen(false); setPublicationPlan(undefined); setPublicationError(''); setPublicationCheck(undefined); }} />}
     {setup && <WorkspaceDialog title="开始建你的个人站" close={() => setSetup(false)} />}
   </>;
 }

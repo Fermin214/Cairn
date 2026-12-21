@@ -28,7 +28,14 @@ export async function render(request: Request, options: RenderOptions, page?: Pa
   }
   if (route.kind === 'missing' && options.previewMode && !path.startsWith('/assets/')) {
     const target = publicRedirects(options.content).find(([from]) => from === url.pathname)?.[1];
-    if (target) return new Response(null, { status: 301, headers: { Location: target } });
+    if (target) {
+      const redirect = new URL(target, url);
+      for (const key of ['cairn-studio', 'cairn-theme', 'cairn-empty', 'cairn-session']) {
+        const value = url.searchParams.get(key);
+        if (value !== null) redirect.searchParams.set(key, value);
+      }
+      return new Response(null, { status: 301, headers: { Location: redirect.href } });
+    }
   }
   return siteRequest.run({ ...options, page: route.kind === 'page' ? route.page : undefined }, async () => {
     if (route.kind === 'feed') return feed(route.locale);

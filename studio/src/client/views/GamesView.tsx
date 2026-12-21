@@ -3,10 +3,8 @@ import type { ReactNode } from 'react';
 import { compareGames } from '@cairn/shared';
 import type { Game } from '@cairn/shared';
 import type { Entry } from '../../contracts.ts';
-import { entryPath } from '../api.ts';
-import { useData, useEntries, useEntryOrder, useEntrySelection, useStudio } from '../context.ts';
+import { useEntries, useEntryOrder, useEntrySelection, useStudio } from '../context.ts';
 import { DeleteButton, DraftCheck, Publication, RowDelete, RowDraft } from '../components/EntryControls.tsx';
-import { InlineCopy } from '../components/InlineCopy.tsx';
 import { MediaThumb } from '../components/MediaPickerModal.tsx';
 import { CoverFrame } from '../components/CoverFrame.tsx';
 import { useLeavePrompt } from '../components/useLeavePrompt.tsx';
@@ -15,6 +13,7 @@ import { SortableList } from '../components/SortableList.tsx';
 import { useEntryAction } from '../components/useEntryAction.ts';
 import { useAutosave } from '../components/useAutosave.ts';
 import { useWritingUploads } from '../components/useWritingUploads.ts';
+import { EntityPicker } from '../components/EntityPicker.tsx';
 
 function newGame(order: number): Entry<'games'> {
   const key = newKey('game');
@@ -64,15 +63,16 @@ function GameEditor({ initial, close }: { initial: Entry<'games'>; close(): void
         </div>
       </div><CoverFrame label="游戏封面" ratio="portrait" value={data.coverMediaId} media={media} onChange={coverMediaId => update({ coverMediaId })} trackUpload={track} /></div>
       <div className="game-editor-note"><Localized label="感想" value={data.note} onChange={note => update({ note })} lines={1} translate /></div>
-        <Select label="关联玩后感" value={data.postId ?? ''} onChange={postId => update({ postId: postId || undefined })}
-          options={[[ '', '无'], ...(articles ?? []).map(({ data }) => [data.id, showText(data.title)] as const)]} />
+      <EntityPicker label="关联玩后感" value={data.postId ?? ''} onChange={postId => update({ postId: postId || undefined })}
+        options={(articles ?? []).map(({ data: article }) => ({ value: article.id, label: showText(article.title) || '未命名文章', searchText: Object.values(article.title).join(' ') }))} />
       <Check label="标记年度游戏" value={data.goty} onChange={goty => update({ goty })} />
       {awardError && <p className="field-error" role="alert">这一年已有年度游戏。请先取消其中一款的年度标记。</p>}
       {data.goty && <Localized label="年度寄语" value={data.gotyQuote} lines={1} onChange={gotyQuote => update({ gotyQuote })} translate />}
       <Check label="首页精选" value={data.featured} onChange={featured => update({ featured })} />
       <DraftCheck value={data.status} onChange={status => update({ status })} />
       <div className="split modal-actions">
-        <span>{entry.saved && <DeleteButton title={showText(data.title)} published={data.status === 'published'} disabled={busy} remove={() => void action.remove(entry, close)} />}</span>
+        <span>{entry.saved && <DeleteButton title={showText(data.title)} published={data.status === 'published'} disabled={busy || action.busy}
+          remove={onReferenced => action.remove(entry, close, onReferenced)} />}</span>
         <div className="actions">{initial.saved ? <><SaveConflict {...pending} /><SaveState status={busy ? 'saving' : pending.status} retry={() => void save()} />
           <Button onClick={() => void leave()} disabled={busy}>完成</Button></> : <><Button disabled={busy} onClick={() => void leave()}>取消</Button>
           <Button type="submit" primary disabled={busy || !!dateError || !!awardError}>{uploading ? '上传中…' : '保存'}</Button></>}</div>
@@ -88,7 +88,6 @@ export function GamesView() {
   const media = useEntries('media');
   const [year, setYear] = useState('all');
   const [edit, setEdit] = useEntrySelection(entries);
-  const site = useData<Entry<'site'>>(entryPath('site'));
   const years = [...new Set(entries?.map(({ data }) => data.year) ?? [])].sort((a, b) => b - a);
   const games = (ordered ?? []).filter(({ data }) => year === 'all' || String(data.year) === year)
     .sort((a, b) => compareGames(a.data, b.data));
@@ -112,7 +111,7 @@ export function GamesView() {
     </button><div className="actions row-actions"><RowDraft entry={entry} /><RowDelete entry={entry} title={showText(data.title) || '未命名游戏'} /></div></div>;
   };
   return <>
-    <Header title={site ? <InlineCopy initial={site} field="gamesTitle" fallback="游戏记录" label="修改游戏页标题" /> : '游戏记录'} actions={<Button primary onClick={() => setEdit(newGame(Math.max(-1, ...(entries ?? []).map(item => item.data.order)) + 1))}>新增游戏</Button>} />
+    <Header title="游戏" actions={<Button primary onClick={() => setEdit(newGame(Math.max(-1, ...(entries ?? []).map(item => item.data.order)) + 1))}>新增游戏</Button>} />
     <div className="split list-bar"><Select label="按年份筛选" value={year} onChange={setYear}
       options={[[ 'all', '全部年份'], ...years.map(value => [String(value), String(value)] as const)]} />
       {entries && <span className="meta">{games.length} 部</span>}</div>

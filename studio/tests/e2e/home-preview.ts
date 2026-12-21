@@ -90,8 +90,10 @@ export function homePreview(browser: Browser) {
     await reopened.getByRole('heading', { name: /欢迎来到 Cairn/ }).waitFor();
     assert.equal(await reopened.locator('.cairn-selection').count(), 0);
     await reopened.close();
+    const stoppedPreview = observe(page.waitForResponse(response =>
+      response.url().endsWith('/api/preview') && response.request().method() === 'DELETE' && response.ok()));
     await button(page, '停止预览').click();
-    await page.getByText('已停止预览', { exact: true }).waitFor();
+    await stoppedPreview;
 
     const patchCopy = async (changes: { field: string; value: string | null }[]) => {
       const response = await app.inject({ method: 'PATCH', url: '/api/home', headers: sameOrigin, payload: { changes } });
@@ -112,7 +114,7 @@ export function homePreview(browser: Browser) {
     await canvas(page).getByRole('textbox', { name: '开场' }).waitFor();
     await homePanel(page, '首页近况');
     const frame = await (await page.locator('iframe[title="网站编辑预览"]').elementHandle())!.contentFrame();
-    const savedState = page.locator('.save-state').filter({ hasText: /^已保存$/ });
+    const savedPulse = page.locator('.save-state[data-status="saved"]').filter({ hasText: /^已保存$/ });
     const waitForCopy = (fieldName: string, text: string | null) => observe(page.waitForResponse(response =>
       response.url().endsWith('/api/home') && response.request().method() === 'PATCH' && response.ok() &&
       response.request().postDataJSON().changes.some((change: { field: string; value: unknown }) => change.field === fieldName && change.value === text)));
@@ -126,19 +128,21 @@ export function homePreview(browser: Browser) {
       const cardSaved = waitForCopy(`${key}.zh`, fromCard);
       await cardInput.fill(fromCard);
       await cardInput.press('Control+s');
-      await cardSaved;
+      await Promise.all([cardSaved, savedPulse.waitFor({ state: 'visible' })]);
       await frame!.waitForFunction(({ label, text }) => document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${label}"]`)?.value === text,
         { label, text: fromCard }, { polling: 100 });
       if (key === 'description') await canvas(page).locator('.hero-description strong').filter({ hasText: '介绍从名片写入画布。' }).waitFor();
 
-      if (key === 'description') await savedState.waitFor();
       const canvasSaved = waitForCopy(`${key}.zh`, fromCanvas);
       await inline.fill(fromCanvas);
-      if (key === 'description') await inline.press('Control+s');
-      await canvasSaved;
+      if (key === 'description') {
+        await inline.press('Control+s');
+        await Promise.all([canvasSaved, savedPulse.waitFor({ state: 'visible' })]);
+      } else {
+        await canvasSaved;
+      }
       assert.equal(await cardInput.inputValue(), fromCanvas);
       if (key === 'description') {
-        await savedState.waitFor();
         await inline.blur();
         await canvas(page).locator('.hero-description del').filter({ hasText: '介绍从画布写回名片。' }).waitFor();
         const nextParagraph = `${fromCanvas}\n续写。`;
@@ -148,7 +152,7 @@ export function homePreview(browser: Browser) {
         await cardInput.press('Enter');
         await returnSaved;
         await cardInput.press('Control+s');
-        await savedState.waitFor();
+        await savedPulse.waitFor({ state: 'visible' });
         assert.equal(await cardInput.inputValue(), `${nextParagraph}\n`);
         assert.equal(await cardInput.evaluate((input: HTMLTextAreaElement) => input.selectionStart), nextParagraph.length + 1);
       }
@@ -242,8 +246,7 @@ export function homePreview(browser: Browser) {
     const titleCleared = waitForCopy('copy.homeRecentWriting.zh', null);
     await title.fill('');
     await title.press('Control+s');
-    await titleCleared;
-    await savedState.waitFor();
+    await Promise.all([titleCleared, savedPulse.waitFor({ state: 'visible' })]);
     assert.equal(store.site().copy?.homeRecentWriting?.zh, undefined);
     await canvas(page).getByRole('textbox', { name: '最近文章标题' }).and(canvas(page).getByPlaceholder('最近文章', { exact: true })).waitFor();
 
@@ -340,7 +343,11 @@ export function homePreview(browser: Browser) {
     await checkLayout(mobile, '390-home-closed');
     await homePanel(mobile, '首页近况');
     await capture(mobile, '390-home');
-    await field(mobile, '链接到').first().click();
+    const target = button(mobile, '链接到').first();
+    await target.click();
+    const noTarget = button(mobile.getByRole('dialog', { name: '链接到' }), '无');
+    assert.match(await target.evaluate(element => getComputedStyle(element).justifyContent), /^(?:(?:flex|flow)-)?start$/);
+    assert.match(await noTarget.evaluate(element => getComputedStyle(element).justifyContent), /^(?:(?:flex|flow)-)?start$/);
     await checkLayout(mobile, '390-home-target-picker');
     await mobile.keyboard.press('Escape');
     await view(mobile, 'home');
@@ -390,8 +397,12 @@ export function homePreview(browser: Browser) {
           const row = shot.locator('.now-edit-row').last();
           const invalid = shot.getByText('请填写近况正文，或移除这条近况。');
           assert.equal(await invalid.count(), 0);
-          const link = field(row, '链接到');
-          await link.selectOption({ index: 1 });
+          const link = button(row, '链接到');
+          await link.click();
+          const picker = shot.getByRole('dialog', { name: '链接到' });
+          const search = field(picker, '搜索链接到');
+          await search.press('ArrowDown');
+          await search.press('Enter');
           await invalid.scrollIntoViewIfNeeded();
           await checkLayout(shot, `${tag}-unsaved-now`);
           await button(row, '移除近况').click();
@@ -575,5 +586,108 @@ export function homePreview(browser: Browser) {
     events.releaseLock();
     await Promise.all([closeApp(), stream.body!.pipeTo(new WritableStream())]);
 
+  });
+}
+
+export function canvasNavigation(browser: Browser) {
+  return withSuite(browser, 'canvas-navigation', {}, async ({ app, sameOrigin, open }) => {
+    const page = await open({ viewport: { width: 1440, height: 900 } });
+    await view(page, 'home');
+    const iframe = page.locator('iframe[title="网站编辑预览"]');
+    const greeting = canvas(page).getByRole('textbox', { name: '开场' });
+    await greeting.waitFor();
+    const element = (await iframe.elementHandle())!;
+    const frame = (await element.contentFrame())!;
+    const src = await iframe.getAttribute('src');
+    await frame.evaluate(() => { document.documentElement.dataset.testDocument = 'retained'; });
+    await greeting.focus();
+    await greeting.dispatchEvent('compositionstart');
+    const loaded = observe(page.waitForResponse(response => new URL(response.url()).pathname === '/en/' && response.request().resourceType() === 'fetch'));
+    await frame.locator('#langToggle').evaluate(link => (link as HTMLElement).click());
+    assert((await loaded).ok());
+    await frame.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert(await greeting.evaluate(input => input === input.ownerDocument.activeElement));
+    assert.equal(await frame.locator('html').getAttribute('lang'), 'zh-CN');
+    await greeting.dispatchEvent('compositionend');
+    await greeting.blur();
+    await canvas(page).getByRole('textbox', { name: 'Greeting' }).waitFor();
+    assert.equal(await iframe.getAttribute('src'), src);
+    assert.equal(await frame.locator('html.cairn-canvas').getAttribute('data-test-document'), 'retained');
+    let started!: () => void;
+    const preparing = new Promise<void>(resolve => { started = resolve; });
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route(url => url.pathname === '/en/writing/' && url.searchParams.has('cairn-studio'), async route => {
+      started();
+      await held;
+      await route.continue().catch(() => {});
+    });
+    await frame.locator('a.nav-link[href*="/en/writing/"]').click();
+    await preparing;
+    try {
+      assert.equal(new URL(frame.url()).pathname, '/en/');
+      await frame.locator('a.nav-link[href*="/en/games/"]').click();
+      await frame.waitForURL(url => url.pathname === '/en/games/');
+    } finally { release(); }
+    await page.unrouteAll({ behavior: 'wait' });
+    assert.equal(new URL(frame.url()).pathname, '/en/games/');
+    // Keep the refresh pending while the author scrolls the existing document.
+    let refreshing!: () => void;
+    const refreshStarted = new Promise<void>(resolve => { refreshing = resolve; });
+    let finishRefresh!: () => void;
+    const pendingRefresh = new Promise<void>(resolve => { finishRefresh = resolve; });
+    await page.route(url => url.pathname === '/en/games/' && url.searchParams.has('cairn-studio'), async route => {
+      refreshing();
+      await pendingRefresh;
+      await route.continue().catch(() => {});
+    });
+    const previousBody = (await frame.locator('body').elementHandle())!;
+    const oldScroll = await frame.evaluate(() => {
+      scrollTo({ top: 200, behavior: 'instant' });
+      window.dispatchEvent(new Event('cairn:content-changed'));
+      return scrollY;
+    });
+    try {
+      await refreshStarted;
+      assert(oldScroll > 0);
+      await frame.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+    } finally { finishRefresh(); }
+    await frame.waitForFunction(body => !body.isConnected, previousBody);
+    assert.equal(await frame.evaluate(() => scrollY), 0);
+    await page.unrouteAll({ behavior: 'wait' });
+    await frame.locator('a.brand-btn').click();
+    await canvas(page).getByRole('textbox', { name: 'Greeting' }).waitFor();
+    await page.locator('nav a[href="#notes"]').click();
+    await page.waitForURL('**/#notes');
+    await iframe.waitFor({ state: 'hidden' });
+    await page.locator('nav a[href="#home"]').click();
+    await canvas(page).getByRole('textbox', { name: 'Greeting' }).waitFor();
+    assert(await element.evaluate(node => node.isConnected));
+    assert.equal(await frame.locator('html').getAttribute('data-test-document'), 'retained');
+    await homePanel(page, '外观');
+    const mode = (await frame.locator('html').getAttribute('data-theme')) === 'dark' ? 'dark' : 'light';
+    await page.getByText('展开颜色明细', { exact: true }).click();
+    await field(page, '背景').fill('invalid');
+    const invalid = page.getByText(/颜色值格式无效/);
+    await invalid.waitFor();
+    await page.locator('nav a[href="#notes"]').click();
+    await page.waitForURL('**/#notes');
+    const updated = await app.inject({ method: 'PATCH', url: '/api/appearance', headers: sameOrigin,
+      payload: { colors: { [mode]: { bg: '#fafafa' } } } });
+    assert.equal(updated.statusCode, 200, updated.body);
+    await page.locator('nav a[href="#home"]').click();
+    await homePanel(page, '外观');
+    await page.getByText('展开颜色明细', { exact: true }).click();
+    await frame.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() === '#fafafa');
+    assert.equal(await field(page, '背景').inputValue(), '#fafafa');
+    assert.equal(await invalid.count(), 0);
+    await page.locator('nav a[href="#notes"]').click();
+    await page.waitForURL('**/#notes');
+    assert.equal((await app.inject({ method: 'DELETE', url: '/api/preview', headers: sameOrigin })).statusCode, 200);
+    assert.equal((await app.inject({ method: 'POST', url: '/api/preview', headers: sameOrigin })).statusCode, 200);
+    await page.locator('nav a[href="#home"]').click();
+    await canvas(page).getByRole('textbox', { name: 'Greeting' }).waitFor();
+    assert.notEqual(await iframe.getAttribute('src'), src);
+    assert.equal(await canvas(page).locator('html').getAttribute('data-test-document'), null);
   });
 }

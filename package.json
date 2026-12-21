@@ -20,7 +20,7 @@
     "check": "tsc --noEmit -p tsconfig.json && npm run validate-content && npm run check -w @cairn/site && npm run check -w @cairn/studio",
     "test": "vitest run --maxWorkers=1",
     "build": "node scripts/build-site.ts",
-    "test:browser": "node site/tests/public-site.ts",
+    "test:browser": "node site/tests/soft-navigation.ts && node site/tests/public-site.ts",
     "test:studio-e2e": "node studio/tests/studio-e2e.ts",
     "studio": "node studio/start.ts",
     "studio:dev": "npm run dev -w @cairn/studio",

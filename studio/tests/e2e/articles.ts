@@ -14,7 +14,8 @@ export function articles(browser: Browser) {
     const articleData = store.get('articles', 'quiet-web-reading')!.data;
     const articleFile = (body: string) => writeBundleFile(articleData, 'zh', body, frontmatter);
     const table = '| 景物 | 时间 |\n| --- | --- |\n| [松枝](https://cairn.example/) | **傍晚** |';
-    const sample = `## 夜读\n\n这里有 **粗体**、*斜体* 与 \`行内代码\`。\n\n> 纸上有一间安静的屋子。\n\n${table}\n\n\`\`\`ts\nconst light = "pine";\n\`\`\`\n\n![松枝|1200](../../assets/pine.jpg)\n\n继续正文。`;
+    const longCaption = '这是一段足够长的中文图注，用于验证工作台会把它完整地换行显示，也会在公开预览中居中显示整段内容。';
+    const sample = `## 夜读\n\n这里有 **粗体**、*斜体* 与 \`行内代码\`。\n\n> 纸上有一间安静的屋子。\n\n${table}\n\n\`\`\`ts\nconst light = "pine";\n\`\`\`\n\n![松枝|1200](../../assets/pine.jpg)\n![](../../assets/pine.jpg)\n![](../../assets/pine.jpg)\n*斜体图注*\n\n继续正文。`;
     await atomicWriteFile(article, articleFile(sample));
     const englishArticle = join(directory, 'articles/quiet-web-reading/index.en.md');
     const articleEnglishSource = await readFile(englishArticle, 'utf8');
@@ -50,12 +51,19 @@ export function articles(browser: Browser) {
       const prose = field(page, '正文');
       const grid = prose.getByRole('table');
       await grid.waitFor();
-      await prose.locator('img[src="/api/assets/pine.jpg?poster=1"]').waitFor();
+      const images = prose.locator('img[src="/api/assets/pine.jpg?poster=1"]');
+      await images.nth(2).waitFor();
+      assert.equal(await images.count(), 3);
+      assert.equal(await prose.locator('pre[data-raw-markdown]').count(), 0);
+      await prose.getByRole('button', { name: '图片说明' }).filter({ hasText: '斜体图注' }).waitFor();
+      assert.equal(await prose.evaluate(element => getComputedStyle(element).outlineStyle), 'none');
       assert.equal(await prose.locator('blockquote').evaluate(quote => getComputedStyle(quote).paddingInlineStart), '16px');
       assert.equal(await prose.locator('pre > code').count(), 1);
       assert.equal(await grid.getByRole('link', { name: '松枝' }).getAttribute('href'), 'https://cairn.example/');
       assert.equal(await grid.locator('td strong').innerText(), '傍晚');
-      await page.locator('.save-state').filter({ hasText: /^已保存$/ }).waitFor();
+      const initialSaveState = page.locator('.save-state[data-status="saved"]');
+      await initialSaveState.first().waitFor({ state: 'attached' });
+      assert.equal(await initialSaveState.first().textContent(), '');
       const toolbar = page.getByRole('toolbar', { name: '正文格式' });
       await button(toolbar, '设为正文').locator('svg').waitFor();
       for (const [label, icon] of [['二级标题', 'heading-2'], ['三级标题', 'heading-3']]) {
@@ -72,6 +80,7 @@ export function articles(browser: Browser) {
       await capture(page, `1920-${colorScheme}-article-open`);
       const cell = grid.getByRole('cell', { name: '傍晚' });
       await cell.click();
+      assert.equal(await prose.evaluate(element => getComputedStyle(element).outlineStyle), 'none');
       await page.waitForFunction(() => document.getSelection()?.anchorNode?.parentElement?.closest('td')?.textContent === '傍晚');
       const linkedText = grid.getByRole('link', { name: '松枝' });
       await linkedText.click();
@@ -99,10 +108,36 @@ export function articles(browser: Browser) {
       await field(page, 'English body').waitFor();
       await checkLayout(page, `1920-${colorScheme}-writing-compare`);
       if (colorScheme === 'dark') {
+        const figure = images.nth(1).locator('../..');
+        assert.equal(await figure.getByLabel('图片说明', { exact: true }).count(), 0);
+        assert.equal(await button(figure, '添加说明').isVisible(), false);
+        assert.equal(await button(figure, '调整图片宽度').isVisible(), false);
+        await images.nth(1).evaluate(image => (image as HTMLImageElement).decode());
+        await images.nth(1).click();
+        await button(figure, '调整图片宽度').waitFor();
+        const addCaption = button(figure, '添加说明');
+        await addCaption.scrollIntoViewIfNeeded();
+        await addCaption.click();
+        const caption = figure.locator('.editor-caption');
+        await caption.click();
+        assert.equal(await caption.evaluate(element => getComputedStyle(element).outlineStyle), 'none');
+        const savedCaption = put(page);
+        await caption.fill(longCaption);
+        assert(await caption.evaluate(element => element.scrollWidth <= element.clientWidth &&
+          element.clientHeight > parseFloat(getComputedStyle(element).lineHeight)));
+        await caption.scrollIntoViewIfNeeded();
+        await capture(page, '1920-dark-editor-long-caption');
+        await caption.press('Enter');
+        await caption.waitFor({ state: 'hidden' });
+        await savedCaption;
+        const captionSource = await readFile(article, 'utf8');
+        assert(captionSource.includes(`![](../../assets/pine.jpg "${longCaption}")`));
+        assert(captionSource.includes('![](../../assets/pine.jpg)\n*斜体图注*'));
         const image = prose.getByRole('img', { name: '松枝' });
-        const handle = button(prose, '调整图片宽度');
+        const handle = button(image.locator('../..'), '调整图片宽度');
         await image.evaluate(node => (node as HTMLImageElement).decode());
-        await handle.scrollIntoViewIfNeeded();
+        await image.click();
+        await handle.waitFor();
         const original = (await image.boundingBox())!;
         const resize = (await handle.boundingBox())!;
         assert(original.width < 1200 && original.width > 120);
@@ -116,6 +151,7 @@ export function articles(browser: Browser) {
         assert(Math.abs(width - original.width / 2) <= 1);
         assert((await readFile(article, 'utf8')).includes(`![松枝|${width}](../../assets/pine.jpg)`));
         await page.reload();
+        await button(page, '对照').click();
         await image.waitFor();
         await image.evaluate(node => (node as HTMLImageElement).decode());
         assert(Math.abs((await image.boundingBox())!.width - width) <= 1);
@@ -210,6 +246,12 @@ export function articles(browser: Browser) {
     const menu = page.getByRole('group', { name: '插入格式' });
     const chooseImage = menu.getByText('插入图片或视频', { exact: true });
     await chooseImage.waitFor();
+    await button(menu, '分割线').click();
+    await body.locator('hr').waitFor();
+    assert.equal(await body.locator('hr').evaluate(element => getComputedStyle(element).borderTopWidth), '1px');
+    await body.press('Control+End');
+    await page.keyboard.type('/');
+    await chooseImage.waitFor();
     await checkLayout(page, '1440-editor-slash-menu');
     const articleFiles = observe(page.waitForEvent('filechooser'));
     await chooseImage.click();
@@ -293,28 +335,35 @@ export function articles(browser: Browser) {
     assert.doesNotMatch(await readFile(join(draftPath, 'index.en.md'), 'utf8'), /中文/);
     await button(page, '中文').click();
     const saveState = page.locator('.save-state');
-    const savedState = saveState.filter({ hasText: /^已保存$/ });
+    const savedPulse = saveState.filter({ hasText: /^已保存$/ });
     const autosavedTitle = put(page);
     await title.fill('自动保存的标题');
-    await saveState.filter({ hasText: /^待保存$/ }).waitFor();
+    await page.locator('.save-state[data-status="pending"]').waitFor({ state: 'attached' });
     await autosavedTitle;
-    await savedState.waitFor();
     assert.equal(parseMarkdownFile(await readFile(join(directory, 'articles', draft, 'index.md'), 'utf8')).fields.title, '自动保存的标题');
     await title.press('Control+s');
-    await savedState.waitFor();
+    await savedPulse.waitFor({ state: 'visible' });
 
     const draftRequest = (url: URL) => url.pathname === `/api/entities/articles/${draft}`;
     let finishSlowSave!: () => void;
     const slowSave = new Promise<void>(resolve => { finishSlowSave = resolve; });
     await page.route(draftRequest, async route => {
-      if (route.request().method() === 'PUT') await slowSave;
-      await route.continue();
+      if (route.request().method() !== 'PUT') {
+        await route.continue();
+        return;
+      }
+      const response = await route.fetch();
+      await slowSave;
+      await route.fulfill({ response });
     });
+    const slowSaveResponse = put(page);
     try {
       await title.fill('慢速保存的标题');
       await saveState.filter({ hasText: /^保存中…$/ }).waitFor();
-    } finally { finishSlowSave(); }
-    await savedState.waitFor();
+    } finally {
+      finishSlowSave();
+      await slowSaveResponse;
+    }
     await page.unroute(draftRequest);
 
     await page.route(draftRequest, async route => {
@@ -436,6 +485,11 @@ export function articles(browser: Browser) {
     assert.equal((await publicView(missingPath)).status(), 404);
     assert.equal((await publicView(`/assets/${encodeURIComponent(pasted.file)}`)).status(), 404);
     assert.doesNotMatch(await (await publicView('/writing/')).text(), /松林小径|自动保存的标题/);
+    await draftPreview.goto(new URL('/writing/quiet-web-reading/', previewBase).href);
+    const figureCaption = draftPreview.locator('figure.media-figure figcaption').filter({ hasText: '斜体图注' });
+    await figureCaption.waitFor();
+    assert.equal(await figureCaption.evaluate(element => getComputedStyle(element).textAlign), 'center');
+    assert.equal(await figureCaption.locator('..').locator('a[data-lightbox]').getAttribute('data-title'), '斜体图注');
     const missingPreview = new URL(missingPath, previewBase);
     missingPreview.searchParams.set('cairn-draft', missingPath);
     await draftPreview.goto(missingPreview.href);
@@ -480,8 +534,10 @@ export function articles(browser: Browser) {
     await field(page, '草稿').uncheck();
     await publishedDraft;
     assert.equal(store.get('articles', englishSlug)?.data.status, 'published');
+    const stoppedPreview = observe(page.waitForResponse(response =>
+      response.url().endsWith('/api/preview') && response.request().method() === 'DELETE' && response.ok()));
     await button(page, '停止预览').click();
-    await page.getByText('已停止预览', { exact: true }).waitFor();
+    await stoppedPreview;
     await button(page, '文章').click();
     await button(page, '写新文章').waitFor();
 
@@ -672,9 +728,14 @@ export function articles(browser: Browser) {
     await button(page, '文章').click();
     const importedRow = page.locator('.row-with-delete').filter({ hasText: '散步手记' });
     await importedRow.waitFor();
-    const replacedBody = store.list('articles').find(item => item.data.title.zh === '散步手记')!.body!.zh!;
+    const importedArticle = store.list('articles').find(item => item.data.title.zh === '散步手记')!;
+    const replacedBody = importedArticle.body!.zh!;
     assert(replacedBody.includes(bundleMediaPath(replacementFile)));
     assert.doesNotMatch(replacedBody, /cairn-missing:|blob:/);
+    const game = store.get('games', 'g-outer-wilds')!;
+    await atomicWriteFile(join(directory, 'games/g-outer-wilds.json'), JSON.stringify({ ...game.data, postId: importedArticle.data.id }));
+    await atomicWriteFile(join(directory, 'now.json'), JSON.stringify([...store.get('now', 'index')!.data,
+      { id: 'linked-article', text: { zh: '正在读散步手记' }, postId: importedArticle.data.id, status: 'published' }]));
     const deleteImported = button(importedRow, '删除散步手记');
     const deleteDialog = page.getByRole('dialog', { name: '删除「散步手记」？' });
     await importedRow.hover();
@@ -688,6 +749,14 @@ export function articles(browser: Browser) {
     await deleteImported.click();
     await page.mouse.move(0, 0);
     await button(deleteDialog, '删除').click();
+    await deleteDialog.getByText('游戏「星际拓荒」', { exact: true }).waitFor();
+    await deleteDialog.getByText('首页近况「正在读散步手记」', { exact: true }).waitFor();
+    await capture(page, '1440-article-delete-unlink');
+    const unlinked = observe(page.waitForResponse(response => response.request().method() === 'DELETE' && response.url().includes('unlink=1')));
+    await button(deleteDialog, '解除关联并移入回收站').click();
+    assert.deepEqual(await (await unlinked).json(), { removed: true, unlinked: ['now', 'games'] });
+    assert.equal(store.get('games', game.key)!.data.postId, undefined);
+    assert.equal(store.get('now', 'index')!.data.find(item => item.id === 'linked-article')!.postId, undefined);
     await importedRow.waitFor({ state: 'hidden' });
     await view(page, 'settings');
     await button(page.locator('section').filter({ has: page.getByRole('heading', { name: '回收站', exact: true }) }), '查看').click();

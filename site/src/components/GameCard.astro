@@ -25,7 +25,7 @@ const selection = editable({ kind: 'games', id: game.id });
 {home ? (
   <a class="home-game-card" href={cardUrl} {...trigger} {...selection}>
     <div class="home-game-cover game-cover">
-      {cover ? <img src={mediaUrl(cover)} alt="" loading="lazy" decoding="async" />
+      {cover ? <img src={mediaUrl(cover)} alt="" loading={eagerCover || home ? undefined : 'lazy'} {...(eagerCover || home ? {} : { decoding: 'async' })} />
         : <span class="game-cover-typo">{game.typoChar ?? title[0]}</span>}
     </div>
     <div class="home-game-title">{title}</div>
@@ -35,7 +35,7 @@ const selection = editable({ kind: 'games', id: game.id });
     <CoverLink class:list={['game-cover', featured ? 'goty-cover-box' : 'game-cover-box']} href={cardUrl}
       aria-label={cardUrl ? title : undefined} tabindex={cardUrl ? '-1' : undefined}
       {...trigger}>
-      {cover ? <img src={mediaUrl(cover)} alt="" loading={eagerCover ? undefined : 'lazy'} decoding="async" />
+      {cover ? <img src={mediaUrl(cover)} alt="" loading={eagerCover ? undefined : 'lazy'} {...(eagerCover ? {} : { decoding: 'async' })} />
         : <span class="game-cover-typo">{game.typoChar ?? title[0]}</span>}
     </CoverLink>
     <div class="game-detail">
@@ -49,7 +49,7 @@ const selection = editable({ kind: 'games', id: game.id });
           {note && <p class="game-note" id={noteId} data-game-excerpt={featured ? 6 : 2}><a href={cardUrl} {...trigger}>{notePreview}</a></p>}
         </div>}
       </> : <>
-        <CoverLink class="game-title" href={cardUrl} {...trigger}>{title}</CoverLink>
+        <CoverLink class="game-title" href={cardUrl} title={title} data-game-excerpt="1" {...trigger}>{title}</CoverLink>
         {note && <p class="game-note" id={noteId} data-game-excerpt="2"><a href={cardUrl} {...trigger}>{notePreview}</a></p>}
       </>}
     </div>

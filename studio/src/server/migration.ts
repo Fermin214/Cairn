@@ -365,7 +365,7 @@ export class ObsidianMigration {
           image.preview = !image.video;
           if (image.state !== 'suggested') image.state = 'matched';
           if (image.video) {
-            const warnings = [match.cover && '封面须为图片', !match.cover && !this.library.ffmpeg && '需要安装 FFmpeg 才能导入视频',
+            const warnings = [match.cover && '封面须为图片', !match.cover && this.library.ffmpegState === 'unavailable' && '需要安装 FFmpeg 才能导入视频',
               !this.r2Enabled && found[0].size() > 25 * 1024 * 1024 && '原视频超过 25 MiB，发布前请留意转码后的大小或启用 R2'];
             image.warning = warnings.filter(Boolean).join('。') || undefined;
           }

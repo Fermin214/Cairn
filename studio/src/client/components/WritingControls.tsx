@@ -40,6 +40,7 @@ export function useWritingProperties(title: string) {
 
 export function useWritingEntry<K extends 'articles' | 'gallery' | 'projects' | 'about'>(initial: Entry<K>, locale: Locale, prepare?: (entry: Entry<K>, previous: Entry<K>) => Entry<K> | undefined, onFirstSave?: (entry: Entry<K>) => void) {
   const state = useAutosave<K>({ initial, prepare, locale });
+  const [pulse, setPulse] = useState(0);
   const uploads = useWritingUploads();
   const { navigate, refresh, notify } = useStudio();
   const persisted = state.lastSaved();
@@ -50,7 +51,7 @@ export function useWritingEntry<K extends 'articles' | 'gallery' | 'projects' | 
   }, [initial, persisted, onFirstSave, navigate]);
   const save = async () => await uploads.finish() && state.flush();
   useNavigationGuard(async leaving => await uploads.finish() && state.flush(leaving));
-  useSaveShortcut(() => void save());
+  useSaveShortcut(() => void save(), () => setPulse(value => value + 1));
   async function rename(slug: string) {
     if (!await save()) return;
     const previous = state.lastSaved();
@@ -61,7 +62,7 @@ export function useWritingEntry<K extends 'articles' | 'gallery' | 'projects' | 
       navigate(`${entry.kind}/${encodeURIComponent(entry.key)}`);
     } catch (error) { notify((error as Error).message, true); }
   }
-  return { ...state, uploads, save, rename, updateBody: (locale: Locale, text: string) => state.setEntry(previous => ({ ...previous, body: { ...previous.body, [locale]: text } })) };
+  return { ...state, uploads, save, rename, pulse, updateBody: (locale: Locale, text: string) => state.setEntry(previous => ({ ...previous, body: { ...previous.body, [locale]: text } })) };
 }
 
 const normalizeSlug = (text: string) => text.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/-{2,}/g, '-');

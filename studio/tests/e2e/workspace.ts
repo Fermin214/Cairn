@@ -1,8 +1,41 @@
 import assert from 'node:assert/strict';
-import type { Browser } from 'playwright';
+import type { Browser, Request } from 'playwright';
 import { mkdir, readdir, readFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { button, canvas, checkLayout, field, observe, view, withSuite } from './harness.ts';
+
+export function workspaceStartup(browser: Browser) {
+  return withSuite(browser, 'workspace-startup', {}, async ({ open }) => {
+    for (const [kind, delay] of [['projects', 0], ['about', 50], ['projects', -1], ['about', -1]] as const) {
+      const page = await open({ viewport: { width: 1440, height: 900 } });
+      const requests: string[] = [];
+      page.on('request', request => requests.push(new URL(request.url()).pathname));
+      await page.addInitScript(({ kind, delay }) => {
+        const observer = new MutationObserver(() => {
+          const link = document.querySelector<HTMLAnchorElement>(`nav a[href="#${kind}"]`);
+          if (!link) return;
+          observer.disconnect();
+          if (delay === 0) link.click();
+          if (delay > 0) setTimeout(() => link.click(), delay);
+          const sample = () => {
+            if (location.hash !== `#${kind}`) return requestAnimationFrame(sample);
+            const editor = document.querySelector<HTMLElement>('.ProseMirror[contenteditable="true"]');
+            document.body.dataset.testStartup = JSON.stringify({ editing: !!editor, text: editor?.textContent?.trim() ?? '' });
+          };
+          requestAnimationFrame(sample);
+        });
+        observer.observe(document, { childList: true, subtree: true });
+      }, { kind, delay });
+      await page.goto(delay < 0 ? `/#${kind}` : '/', { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => document.body.hasAttribute('data-test-startup'));
+      const frame = JSON.parse((await page.locator('body').getAttribute('data-test-startup'))!);
+      assert(frame.editing && frame.text, `#${kind}, ${delay}ms：首帧需要有可编辑正文`);
+      assert(!requests.includes(`/api/entities/${kind}/index`));
+      assert(!requests.includes('/api/settings'));
+      await page.context().close();
+    }
+  });
+}
 
 export function workspace(browser: Browser) {
   return withSuite(browser, 'workspace', { example: true }, async ({ atomicWriteFile, capture, envFile, open, temp }) => {
@@ -21,7 +54,7 @@ export function workspace(browser: Browser) {
       if (colorScheme === 'light') {
         const title = intro.locator('.workspace .page-head h1:visible');
         const left = (await title.boundingBox())!.x;
-        for (const [route, name] of [['overview', '概览'], ['articles', '文章'], ['games', '修改游戏页标题'], ['gallery', '相册'], ['notes', '动态'], ['settings', '设置']]) {
+        for (const [route, name] of [['overview', '概览'], ['articles', '文章'], ['games', '游戏'], ['gallery', '相册'], ['notes', '动态'], ['settings', '设置']]) {
           await view(intro, route);
           if (route === 'settings') await field(intro, '站点名称').waitFor();
           const heading = title.and(intro.getByRole('heading', { name, exact: true }));
@@ -134,8 +167,15 @@ export function workspace(browser: Browser) {
     await checkLayout(setup, '390-workspace-settings');
     const moved = join(temp, '搬走的 内容站');
     await rename(newDirectory, moved);
+    const missingHeading = setup.getByRole('heading', { name: '这个文件夹还没有站点配置' });
+    const missingRequests: string[] = [];
+    const trackMissingRequests = (request: Request) => {
+      const { pathname } = new URL(request.url());
+      if (pathname.startsWith('/api/entities/')) missingRequests.push(pathname);
+    };
+    setup.on('request', trackMissingRequests);
     await setup.reload();
-    await setup.getByRole('heading', { name: '这个文件夹还没有站点配置' }).waitFor();
+    await missingHeading.waitFor();
     await capture(setup, '390-review-workspace-missing');
     await button(setup, '选择其他文件夹').click();
     const switcher = setup.getByRole('dialog', { name: '选择内容文件夹' });
@@ -143,6 +183,8 @@ export function workspace(browser: Browser) {
     await field(switcher, '本地路径').fill(moved);
     await button(switcher, '下一步').click();
     assert.equal(await field(switcher, '站点名称').inputValue(), '松间手记');
+    assert.deepEqual(missingRequests, [], '缺站恢复页不应读取内容实体');
+    setup.off('request', trackMissingRequests);
     const [reopened] = await Promise.all([
       setup.waitForResponse(response => response.url().endsWith('/api/workspace/switch')),
       button(switcher, '保存并切换').click(),
@@ -157,12 +199,18 @@ export function workspace(browser: Browser) {
     const restored = join(temp, '已恢复的 内容站');
     await rename(moved, restored);
     await mkdir(join(moved, '.cairn'), { recursive: true });
-    await setup.reload();
-    await setup.getByRole('heading', { name: '这个文件夹还没有站点配置' }).waitFor();
+    missingRequests.length = 0;
+    setup.on('request', trackMissingRequests);
+    await setup.goto('/?missing#home');
+    await missingHeading.waitFor();
     const [initialized] = await Promise.all([
-      setup.waitForResponse(response => response.url().endsWith('/api/workspace/switch')),
+      setup.waitForResponse(response => response.url().endsWith('/api/workspace/switch')).then(response => {
+        setup.off('request', trackMissingRequests);
+        return response;
+      }),
       button(setup, '在此目录初始化站点').click(),
     ]);
+    assert.deepEqual(missingRequests, [], '从网站设计进入缺站恢复页也不应读取内容实体');
     assert(initialized.ok(), await initialized.text());
     await setup.locator('.mobile-bar').getByText('我的站点', { exact: true }).waitFor();
     await setup.getByRole('heading', { name: '概览', exact: true }).waitFor();

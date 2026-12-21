@@ -10,6 +10,7 @@ import sharp from 'sharp';
 import type { LocalSettings, RemoteMedia } from '../contracts.ts';
 import { hash, readJson, StudioError, withEditLock, withPublishLock, writeJson } from './fs-utils.ts';
 import { runFile } from './ffmpeg.ts';
+import type { FfmpegState } from './ffmpeg.ts';
 import { r2Configured, readSettings } from './local-settings.ts';
 import { publishedMediaUsage } from './receipt.ts';
 import type { ContentStore } from './store.ts';
@@ -58,11 +59,14 @@ export async function thumbnail(store: ContentStore, file: string, id: string) {
 
 export class MediaLibrary {
   readonly store: ContentStore;
-  readonly ffmpeg: boolean;
+  ffmpeg: boolean;
+  ffmpegReady?: Promise<boolean>;
+  ffmpegState: FfmpegState;
   private readonly run: typeof runFile;
   private readonly makeR2: typeof r2Client;
 
   constructor(store: ContentStore, ffmpeg: boolean, run = runFile, makeR2 = r2Client) {
+    this.ffmpegState = ffmpeg ? 'available' : 'unavailable';
     this.store = store;
     this.ffmpeg = ffmpeg;
     this.run = run;
@@ -107,6 +111,7 @@ export class MediaLibrary {
     if (/\.hei[cf]$/i.test(name)) throw new StudioError(400, '请先将 HEIC/HEIF 转换为 JPEG、PNG 或 AVIF，再重新导入。');
     const ext = videoExtension(name, bytes);
     if (!ext) return this.prepareImage(bytes);
+    if (!this.ffmpeg && this.ffmpegReady) this.ffmpeg = await this.ffmpegReady;
     if (!this.ffmpeg) throw new StudioError(400, `视频需要 FFmpeg。${process.platform === 'win32' ? '运行 winget install Gyan.FFmpeg' : process.platform === 'darwin' ? '运行 brew install ffmpeg' : '用系统包管理器安装 ffmpeg'}，安装后重启工作台。`);
     const directory = await mkdtemp(join(tmpdir(), 'cairn-media-'));
     try {

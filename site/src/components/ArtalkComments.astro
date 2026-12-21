@@ -45,9 +45,12 @@ const config = {
     import { commentAvatar, type CommentAvatar } from '../lib/comment-avatar.ts';
     import { anonymousCommentAuth, completeCommentOAuth, oauthIconPaths, openCommentOAuth } from '../lib/comment-auth.ts';
     import type ArtalkClient from 'artalk';
+    import { registerLifecycle } from '../lib/lifecycle.ts';
 
-    const section = document.querySelector<HTMLElement>('.artalk-section');
-    if (section) mountComments(section);
+    registerLifecycle(() => {
+      const section = document.querySelector<HTMLElement>('.artalk-section');
+      if (section) return mountComments(section);
+    });
 
     function mountComments(section: HTMLElement) {
     const config = JSON.parse(section.dataset.config!);
@@ -64,20 +67,28 @@ const config = {
     };
     let instance: ArtalkClient | undefined;
     let theme: MutationObserver | undefined;
+    const scope = new AbortController();
+    const getArtalk = () => (window as Window & { Artalk?: typeof ArtalkClient & { default?: typeof ArtalkClient } }).Artalk;
     const mountStatus = new MutationObserver(() => {
       if (mount.querySelector('.atk-error-layer')) fail();
     });
     const sheet = document.createElement('link');
     const script = document.createElement('script');
-    const fail = () => {
+    const cleanup = () => {
+      scope.abort();
       mountStatus.disconnect();
       theme?.disconnect();
       instance?.destroy();
+      instance = undefined;
+      sheet.remove();
+      script.remove();
+    };
+    const fail = () => {
+      if (scope.signal.aborted) return;
+      cleanup();
       mount.hidden = true;
       count.hidden = true;
       offline.hidden = false;
-      sheet.remove();
-      script.remove();
     };
     if (!navigator.onLine) fail();
     else {
@@ -87,11 +98,13 @@ const config = {
         document.head.append(element);
       });
       sheet.rel = 'stylesheet';
+      sheet.dataset.artalkCss = '';
       sheet.href = `${config.server}/dist/Artalk.css`;
       script.src = `${config.server}/dist/Artalk.js`;
       script.async = true;
-      Promise.all([ready(sheet), ready(script)]).then(() => {
-        const artalk = (window as Window & { Artalk?: typeof ArtalkClient & { default?: typeof ArtalkClient } }).Artalk!;
+      Promise.all([ready(sheet), getArtalk() ? undefined : ready(script)]).then(() => {
+        if (scope.signal.aborted || !section.isConnected) return;
+        const artalk = getArtalk()!;
         const Artalk = artalk.default ?? artalk;
         const root = document.documentElement;
         const isDark = () => root.dataset.theme === 'dark';
@@ -136,7 +149,7 @@ const config = {
 
           const quick = section.querySelector<HTMLElement>('.artalk-auth-quick')!;
           const notice = section.querySelector<HTMLElement>('.artalk-auth-notice')!;
-          fetch(`${config.server}/api/v2/conf/auth/providers`)
+          fetch(`${config.server}/api/v2/conf/auth/providers`, { signal: scope.signal })
             .then(response => response.ok ? response.json() : undefined)
             .then(data => {
               const auth = anonymousCommentAuth(data);
@@ -184,7 +197,8 @@ const config = {
                   closeLogin?.();
                   notice.hidden = true;
                   closeLogin = openCommentOAuth(config.server, provider, auth.callback_origin, async token => {
-                    notice.hidden = !await completeCommentOAuth(ctx, token);
+                    const completed = await completeCommentOAuth(ctx, token);
+                    if (!scope.signal.aborted) notice.hidden = !completed;
                   });
                 });
                 quick.append(button);
@@ -202,6 +216,7 @@ const config = {
         theme.observe(root, { attributeFilter: ['data-theme'] });
       }).catch(fail);
     }
+    return cleanup;
     }
   </script>
 </section>}

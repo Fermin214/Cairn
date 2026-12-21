@@ -17,6 +17,7 @@ import EditSelection from '../components/EditSelection.astro';
 import GameNoteDialog from '../components/GameNoteDialog.astro';
 import { editable } from '../lib/editable.ts';
 import { siteAuthor } from '@cairn/shared';
+import { ClientRouter } from 'astro:transitions';
 
 import { currentRequest } from '../lib/request.ts';
 
@@ -66,7 +67,9 @@ const draftLink = page?.post?.status === 'draft' || page?.album?.status === 'dra
 const main = await Astro.slots.render('default');
 ---
 <!doctype html>
-<html lang={lang} data-theme="light" data-density={content.density === 'compact' ? 'compact' : undefined}>
+<html lang={lang} data-theme="light" data-density={content.density === 'compact' ? 'compact' : undefined}
+  data-client-router={!previewMode && !studioCanvas ? '1' : undefined}
+  data-umami={!previewMode && analytics ? '' : undefined} class:list={{ 'cairn-canvas': studioCanvas }}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -74,10 +77,21 @@ const main = await Astro.slots.render('default');
     <script is:inline>
       let theme;
       try { theme = localStorage.getItem('cairn-theme'); } catch {}
+      if (document.documentElement.classList.contains('cairn-canvas')) {
+        const params = new URLSearchParams(location.search);
+        theme = params.get('cairn-theme') || theme;
+        document.documentElement.classList.toggle('cairn-show-empty', params.get('cairn-empty') === '1');
+      }
       document.documentElement.dataset.theme = theme === 'light' || theme === 'dark'
         ? theme : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     </script>
     <style id="cairn-appearance" is:inline set:html={content.appearance}></style>
+    {studioCanvas && <style id="cairn-canvas-style" is:inline>
+      html.cairn-canvas { scrollbar-width: thin; scrollbar-color: var(--ink-faint) var(--bg); }
+      .cairn-canvas .cairn-selection { display: none; }
+      html:not(.cairn-canvas) .hero-description[data-cairn-inline]:empty { display: none; }
+      html.cairn-canvas:not(.cairn-show-empty) .hero-description[data-cairn-empty="1"] { display: none; }
+    </style>}
     <title>{title || site.name}</title>
     <meta name="description" content={description || stripIntroMarkdown(localize(site.description, locale)) || site.name} />
     <meta name="author" content={author} />
@@ -89,28 +103,15 @@ const main = await Astro.slots.render('default');
       {site.bilingual && <link rel="alternate" hreflang={alternate === 'zh' ? 'zh-CN' : 'en'} href={new URL(href(alternate, route), siteUrl)} />}
     </>}
     <link rel="alternate" type="application/rss+xml" title={site.name} href={feedPath} />
-    {!previewMode && !studioCanvas && <script type="speculationrules" is:inline set:html={JSON.stringify({
-      prefetch: [{
-        source: 'document',
-        where: { and: [
-          { href_matches: '/*' },
-          { not: { href_matches: '/assets/*' } },
-          { not: { href_matches: '/*.xml' } },
-          { not: { selector_matches: '[download]' } },
-          { not: { selector_matches: '[target="_blank"]' } },
-          { not: { selector_matches: '[data-lightbox]' } },
-        ] },
-        eagerness: 'moderate',
-      }],
-    })}></script>}
+    {!previewMode && !studioCanvas && <ClientRouter fallback="swap" />}
     {!previewMode && analytics && <script is:inline async
       src={analytics.mode === 'cloud' ? 'https://cloud.umami.is/script.js' : analytics.scriptUrl}
-      data-website-id={analytics.websiteId}></script>}
+      data-website-id={analytics.websiteId} data-auto-track="false" transition:persist="cairn-umami"></script>}
   </head>
   <body class:list={{ 'home-page': route === '' && !errorPage, 'reading-page': reading }} data-studio-canvas={studioCanvas ? '' : undefined}>
     <header class="site-header">
       <div class="header-inner">
-        <a class="brand-btn" href={href(locale)} aria-label={translated(locale, '返回首页', 'Home')}>
+        <a class="brand-btn" href={href(locale)} data-astro-prefetch={!previewMode && !studioCanvas ? 'load' : undefined} aria-label={translated(locale, '返回首页', 'Home')}>
           {avatar && <img class="brand-avatar" src={mediaUrl(avatar)} alt="" width="34" height="34" />}
           <span class="brand-name">{site.name}</span>
         </a>
@@ -119,7 +120,7 @@ const main = await Astro.slots.render('default');
             {primaryNav.map(section => (
               <a class:list={['nav-link', { active: activeSection === section }]}
                 aria-current={route === section ? 'page' : route.startsWith(`${section}/`) ? 'location' : undefined}
-                href={href(locale, section)}>{sectionLabel(section, locale)}</a>
+                href={href(locale, section)} data-astro-prefetch={!previewMode && !studioCanvas ? 'load' : undefined}>{sectionLabel(section, locale)}</a>
             ))}
           </nav>}
           <div class="nav-tools">
@@ -159,60 +160,73 @@ const main = await Astro.slots.render('default');
       </div>
     </footer>
     {studioCanvas && <StudioCanvas />}
-    {!!currentRequest().gameNotes?.size && <GameNoteDialog locale={locale} route={route} />}
+    {(route === 'games' || !!currentRequest().gameNotes?.size) && <GameNoteDialog locale={locale} route={route} />}
     {previewMode && <EditSelection locale={locale} route={route} studioCanvas={studioCanvas} enabled={editSelection} />}
   </body>
 </html>
 <script>
   import { formatCopyrightYear } from '@cairn/shared';
   import { clearReturnRequest } from '../lib/return-position.ts';
+  import { installLifecycle, registerLifecycle } from '../lib/lifecycle.ts';
 
-  const root = document.documentElement;
-  for (const button of document.querySelectorAll<HTMLButtonElement>('.code-copy-btn')) {
-    const label = button.textContent;
-    let timer: ReturnType<typeof setTimeout>;
-    button.addEventListener('click', async () => {
-      const code = button.closest('.code-block')?.querySelector('pre > code');
-      if (!code || !navigator.clipboard) return;
-      try { await navigator.clipboard.writeText(code.textContent); }
-      catch { return; }
-      button.textContent = button.dataset.copied!;
-      clearTimeout(timer);
-      timer = setTimeout(() => { button.textContent = label; }, 1500);
-    });
-  }
-  document.querySelector('.site-header')?.addEventListener('click', event => {
-    if (event.target instanceof Element && event.target.closest('.nav-link, .brand-btn')) clearReturnRequest();
-  });
-  const toggle = document.querySelector<HTMLButtonElement>('#themeToggle')!;
-  const system = matchMedia('(prefers-color-scheme: dark)');
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const setTheme = (theme: string) => {
-    root.dataset.theme = theme;
-    toggle.setAttribute('aria-pressed', String(theme === 'dark'));
-  };
-  let chosen = false;
-  try { chosen = !!localStorage.getItem('cairn-theme'); } catch {}
-  setTheme(root.dataset.theme!);
-  system.addEventListener('change', () => {
-    if (!chosen) setTheme(system.matches ? 'dark' : 'light');
-  });
-  toggle.addEventListener('click', () => {
-    const theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
-    chosen = true;
-    toggle.classList.add('theme-spin');
-    setTimeout(() => toggle.classList.remove('theme-spin'), 350);
-    try { localStorage.setItem('cairn-theme', theme); } catch {}
-    if (document.startViewTransition && !reduced.matches) document.startViewTransition(() => setTheme(theme));
-    else setTheme(theme);
-  });
-  const yearNode = document.querySelector<HTMLElement>('.footer-brand-year[data-build-year]');
-  if (yearNode && !yearNode.hidden) {
-    const nowYear = new Date().getFullYear();
-    const buildYear = Number(yearNode.dataset.buildYear);
-    const startYear = Number(yearNode.dataset.startYear);
-    if (Number.isFinite(buildYear) && nowYear > buildYear) {
-      yearNode.textContent = formatCopyrightYear({ startYear }, nowYear);
+  installLifecycle();
+
+  registerLifecycle(() => {
+    const root = document.documentElement;
+    const listeners: Array<() => void> = [];
+    for (const button of document.querySelectorAll<HTMLButtonElement>('.code-copy-btn')) {
+      const label = button.textContent;
+      let timer: ReturnType<typeof setTimeout>;
+      const onClick = async () => {
+        const code = button.closest('.code-block')?.querySelector('pre > code');
+        if (!code || !navigator.clipboard) return;
+        try { await navigator.clipboard.writeText(code.textContent); } catch { return; }
+        button.textContent = button.dataset.copied!;
+        clearTimeout(timer);
+        timer = setTimeout(() => { button.textContent = label; }, 1500);
+      };
+      button.addEventListener('click', onClick);
+      listeners.push(() => { button.removeEventListener('click', onClick); clearTimeout(timer); });
     }
-  }
+    const header = document.querySelector('.site-header');
+    const onHeaderClick = (event: Event) => {
+      if (event.target instanceof Element && event.target.closest('.nav-link, .brand-btn')) clearReturnRequest();
+    };
+    header?.addEventListener('click', onHeaderClick);
+    if (header) listeners.push(() => header.removeEventListener('click', onHeaderClick));
+    const toggle = document.querySelector<HTMLButtonElement>('#themeToggle');
+    if (!toggle) return () => { for (const cleanup of listeners) cleanup(); };
+    const system = matchMedia('(prefers-color-scheme: dark)');
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    const setTheme = (theme: string) => {
+      root.dataset.theme = theme;
+      toggle.setAttribute('aria-pressed', String(theme === 'dark'));
+    };
+    let chosen = false;
+    try { chosen = !!localStorage.getItem('cairn-theme'); } catch {}
+    setTheme(root.dataset.theme!);
+    const onSystem = () => { if (!chosen) setTheme(system.matches ? 'dark' : 'light'); };
+    let spinTimer: ReturnType<typeof setTimeout>;
+    const onToggle = () => {
+      const theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+      chosen = true;
+      toggle.classList.add('theme-spin');
+      clearTimeout(spinTimer);
+      spinTimer = setTimeout(() => toggle.classList.remove('theme-spin'), 350);
+      try { localStorage.setItem('cairn-theme', theme); } catch {}
+      if (document.startViewTransition && !reduced.matches) document.startViewTransition(() => setTheme(theme));
+      else setTheme(theme);
+    };
+    system.addEventListener('change', onSystem);
+    toggle.addEventListener('click', onToggle);
+    listeners.push(() => { system.removeEventListener('change', onSystem); toggle.removeEventListener('click', onToggle); clearTimeout(spinTimer); });
+    const yearNode = document.querySelector<HTMLElement>('.footer-brand-year[data-build-year]');
+    if (yearNode && !yearNode.hidden) {
+      const nowYear = new Date().getFullYear();
+      const buildYear = Number(yearNode.dataset.buildYear);
+      const startYear = Number(yearNode.dataset.startYear);
+      if (Number.isFinite(buildYear) && nowYear > buildYear) yearNode.textContent = formatCopyrightYear({ startYear }, nowYear);
+    }
+    return () => { for (const cleanup of listeners) cleanup(); };
+  });
 </script>

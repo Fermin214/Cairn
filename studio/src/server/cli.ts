@@ -1,19 +1,17 @@
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, openAsBlob, openSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, openAsBlob, openSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isatty, ReadStream } from 'node:tty';
-import { fileURLToPath } from 'node:url';
+import { repositoryRoot } from '@cairn/shared/node';
 import { inspect, parseArgs } from 'node:util';
 import { describeMetadata, operationTopics } from '@cairn/shared/operation-metadata';
 import type { Connection } from './connection.ts';
 import type { CairnCore } from './core.ts';
 import type { ContentStore } from './store.ts';
 import { exampleWorkspaceHint, isExampleWorkspace } from './workspace-paths.ts';
-
-const repositoryRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const help = ['Cairn Studio', '  serve', `  ${describeMetadata.signature}`, ...Object.values(operationTopics)
   .flatMap(({ commands }) => commands.map(({ signature }) => `  ${signature}`)),
 `  ${describeMetadata.input}`, `  通用参数 ${describeMetadata.options.join('、')}`].join('\n');
@@ -104,11 +102,8 @@ export async function runCli(args: string[]) {
     }
     if (command === 'serve') {
       process.env.CAIRN_CONTENT_DIR = root;
-      const { ensureSiteEngine } = await import('@cairn/site/engine');
-      const { ensureStudioClient } = await import('./build-studio.ts');
-      await ensureSiteEngine();
-      ensureStudioClient(repositoryRoot);
-      await import('./index.ts');
+      const { startStudio } = await import('./build-studio.ts');
+      await startStudio(repositoryRoot);
       return;
     }
     const { CairnCore } = await import('./core.ts');

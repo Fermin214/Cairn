@@ -1,6 +1,9 @@
 import { isWritingCollection, SECTIONS } from './sections.ts';
 import type { EditTarget } from './operations.ts';
 
+export const notesPageSize = 30;
+export const notesRoute = (page: number) => page === 1 ? 'notes' : `notes/page/${page}`;
+
 export function parsePublicRoute(path: string) {
   const route = path.replace(/^\/+|\/+$/g, '').replace(/^en(?:\/|$)/, '');
   const [key, slug, ...rest] = route.split('/');

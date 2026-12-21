@@ -1,4 +1,5 @@
 import type { ServerResponse } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
@@ -91,17 +92,29 @@ export class Preview {
 
   notifyContentChanged(canvas: 'reload' | 'copy' | 'theme' = 'reload') { this.sendEvent('content-changed', { canvas }); }
   private changing: Promise<unknown> = Promise.resolve();
+  private starting?: Promise<string>;
+  private homepage?: { content: ReturnType<ContentStore['previewContent']>; html: Promise<string> };
   url?: string;
+  instanceId?: string;
 
   start(store: ContentStore) {
+    if (this.starting) return this.starting;
     const task = this.changing.catch(() => {}).then(() => this.open(store));
     this.changing = task;
+    this.starting = task;
+    const clear = () => { if (this.starting === task) this.starting = undefined; };
+    void task.then(clear, clear);
     return task;
   }
 
+  async warm(store: ContentStore) {
+    await this.start(store);
+    await this.homepage?.html;
+  }
+
   private async open(store: ContentStore) {
-    const engine = await ensureSiteEngine();
     if (this.url) return this.url;
+    const engine = await ensureSiteEngine();
     await this.close();
     const server = Fastify({ bodyLimit: 4096, logger: false });
     this.server = server;
@@ -151,17 +164,31 @@ export class Preview {
       const session = url.searchParams.get('cairn-session');
       const editSelection = !studioCanvas && (this.assistantPreview || !!session && session !== 'local');
       const etag = request.headers['if-none-match'];
+      if (!url.search && url.pathname === '/' && !etag && this.homepage?.content === content) {
+        return reply.type('text/html; charset=utf-8').send(await this.homepage.html);
+      }
       const response = await engine.render(new Request(url, { method: request.method, headers: etag ? { 'If-None-Match': etag } : undefined }), { content, siteUrl: content.site.url || url.origin,
         previewMode: true, studioCanvas, editSelection, allowDraftRoute });
       return reply.send(response);
     });
     try {
       this.url = `${await server.listen({ host: '127.0.0.1', port: Number(process.env.CAIRN_PREVIEW_PORT ?? 0) })}/`;
+      this.instanceId = randomUUID();
+      const url = new URL(this.url);
+      const content = store.previewContent();
+      const html = engine.render(new Request(url), { content, siteUrl: content.site.url || url.origin, previewMode: true,
+        studioCanvas: false, editSelection: this.assistantPreview }).then(response => {
+        if (!response.ok) throw new Error(`首页预览返回 HTTP ${response.status}`);
+        return response.text();
+      });
+      this.homepage = { content, html };
+      void html.catch(() => { if (this.homepage?.html === html) this.homepage = undefined; });
       return this.url;
     } catch (error) { await this.close(); throw error; }
   }
 
   stop() {
+    this.starting = undefined;
     return this.changing = this.changing.catch(() => {}).then(() => this.close());
   }
 
@@ -170,7 +197,9 @@ export class Preview {
     this.viewStates.clear();
     const server = this.server;
     this.server = undefined;
+    this.homepage = undefined;
     this.url = undefined;
+    this.instanceId = undefined;
     await server?.close();
   }
 }

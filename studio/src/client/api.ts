@@ -36,8 +36,10 @@ export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;
   readonly plan?: PublicationPlan;
-  constructor(status: number, message: string, code?: string, plan?: PublicationPlan) {
-    super(message); this.status = status; this.code = code; this.plan = plan;
+  readonly unlinkable?: string[];
+  readonly blocking?: string[];
+  constructor(status: number, message: string, code?: string, plan?: PublicationPlan, unlinkable?: string[], blocking?: string[]) {
+    super(message); this.status = status; this.code = code; this.plan = plan; this.unlinkable = unlinkable; this.blocking = blocking;
   }
 }
 
@@ -49,7 +51,7 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, keepa
   const response = await fetch(`/api${path}`, { method, keepalive, headers,
     body: body === undefined ? undefined : multipart ? body : JSON.stringify(body) });
   const data = await response.json();
-  if (!response.ok) throw new ApiError(response.status, data.message ?? '操作失败', data.code, data.plan);
+  if (!response.ok) throw new ApiError(response.status, data.message ?? '操作失败', data.code, data.plan, data.unlinkable, data.blocking);
   return data as T;
 }
 

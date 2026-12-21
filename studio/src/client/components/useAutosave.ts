@@ -246,6 +246,7 @@ export function useAutosave<K extends Kind>({
     let active = true;
     const unsubscribe = subscribeWorkspace(async event => {
       if (event.kind !== 'workspace' && (event.kind !== initial.kind || event.key && event.key !== diskEntry.current.key)) return;
+      if (event.originWindow === windowId && event.key && !event.revision) return;
       if (event.revision && event.revision === diskEntry.current.revision) return;
       if (!diskEntry.current.saved && !diskEntry.current.revision) return;
       await autosave.pending();
@@ -276,20 +277,20 @@ export function useAutosave<K extends Kind>({
   };
 }
 
-export function useSaveShortcut(save: () => void) {
+export function useSaveShortcut(save: () => void, onTrigger?: () => void, enabled = true) {
   const current = useRef(save);
   useLayoutEffect(() => { current.current = save; });
-  const saveNow = () => current.current();
+  const saveNow = () => { onTrigger?.(); current.current(); };
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      if (enabled && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
         saveNow();
       }
     };
     addEventListener('keydown', shortcut);
     return () => removeEventListener('keydown', shortcut);
-  }, []);
+  }, [enabled]);
   return saveNow;
 }
 

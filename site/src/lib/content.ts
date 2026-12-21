@@ -1,6 +1,6 @@
 import { localize, publicMediaUrl, resolveTranslation, SECTIONS } from '@cairn/shared';
 import type { Frame, Locale, Media, Section, SiteContent } from '@cairn/shared';
-import { copy, href, translated } from './i18n.ts';
+import { href, translated } from './i18n.ts';
 import { currentRequest } from './request.ts';
 
 export type PublicAlbum = SiteContent['gallery'][number];
@@ -16,9 +16,8 @@ export function sectionLabel(section: Section, locale: Locale) {
   return currentRequest().content.site.sections?.[section]?.label?.[locale] ?? SECTIONS[section].defaultLabels[locale];
 }
 
-export function gamePageTitle(locale: Locale) {
-  const { site } = currentRequest().content;
-  return site.copy?.gamesTitle?.[locale] ?? site.sections?.games?.label?.[locale] ?? copy(locale).gamesTitle;
+export function sectionTitle(section: Section, locale: Locale) {
+  return currentRequest().content.site.sections?.[section]?.title?.[locale] ?? sectionLabel(section, locale);
 }
 
 export function mediaUrl(item: Pick<Media, 'file' | 'url'>) {

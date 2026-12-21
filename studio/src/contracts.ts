@@ -40,7 +40,10 @@ export type SaveEntry<K extends Kind> = K extends Kind ? {
 } : never;
 export interface WorkspaceEvent {
   workspaceId: string;
-  kind: Kind | 'theme' | 'preferences' | 'workspace';
+  kind: Kind | 'theme' | 'preferences' | 'capabilities' | 'preview' | 'workspace';
+  ffmpegState?: 'unknown' | 'available' | 'unavailable';
+  previewUrl?: string;
+  previewInstanceId?: string;
   key?: string;
   revision?: string;
   version: number;
@@ -110,7 +113,10 @@ export interface Overview {
   publication?: PublicationPlan;
   activePublish?: PublishProgress;
   previewUrl?: string;
+  previewInstanceId?: string;
+  initialPages?: { projects?: Entry<'projects'>; about?: Entry<'about'> };
   ffmpeg: boolean;
+  ffmpegState?: 'unknown' | 'available' | 'unavailable';
   r2: boolean;
   moerise: boolean;
   translation: boolean;
@@ -119,6 +125,7 @@ export interface Overview {
 export interface PublicationPlan {
   target?: PublishTarget;
   last?: Pick<PublicationReceipt, 'accountId' | 'worker' | 'url' | 'defaultUrl' | 'publishedAt' | 'versionId'>;
+  accountName?: string;
   url?: string;
   defaultUrl: boolean;
   contentDigest: string;

@@ -81,9 +81,25 @@ const siteField = (field: 'greeting' | 'description', text: Site['description'])
     </div>
     {hero && !nameCard && <div class="hero-portrait-col" data-whispers={JSON.stringify(whispers)}>
       <div class="hero-portrait-wrap" data-hero-light={JSON.stringify(light)} data-hero-dark={JSON.stringify(dark)} {...editable({ kind: 'site', field: 'hero' })}>
-        <img class="hero-portrait" src={hero.src} alt="" width={hero.width} height={hero.height} style={{ objectPosition: hero.position }} fetchpriority="high" />
+        <img class="hero-portrait" alt="" width={hero.width} height={hero.height} fetchpriority="high" />
         {whispers.length > 0 && <button type="button" class="hero-portrait-hit" aria-label={translated(locale, '松枝案头短句', 'A note from the desk')}></button>}
       </div>
+      <script is:inline>
+        {
+          const frame = document.querySelector('.hero-portrait-wrap[data-hero-light]');
+          const portraitImage = frame?.querySelector('img.hero-portrait');
+          if (frame && portraitImage) {
+            const raw = document.documentElement.dataset.theme === 'dark' ? frame.dataset.heroDark : frame.dataset.heroLight;
+            if (raw) {
+              try {
+                const source = JSON.parse(raw);
+                if (source?.position) portraitImage.style.objectPosition = source.position;
+                if (source?.src) portraitImage.src = source.src;
+              } catch {}
+            }
+          }
+        }
+      </script>
       {whispers.length > 0 && <p class="pine-whisper" aria-live="polite"></p>}
     </div>}
   </div>
@@ -91,20 +107,22 @@ const siteField = (field: 'greeting' | 'description', text: Site['description'])
 {!nameCard && contentBlocks.map(({ key }) => <Fragment>
 {key === 'writing' && <section data-home-block="writing">
   <div class="section-label-row home-section-head"><h2><a class="section-label section-label-link" href={href(locale, 'writing')} data-cairn-inline={studioCanvas ? 'homeRecentWriting' : undefined} data-cairn-raw={studioCanvas ? (site.copy?.homeRecentWriting?.[locale] ?? '') : undefined} data-cairn-fallback={studioCanvas ? t.recentWritingHeading : undefined} {...editable({ kind: 'site', field: 'homeRecentWriting', locale })}>{site.copy?.homeRecentWriting?.[locale] ?? t.recentWritingHeading}</a></h2></div>
-  <div class="writing-list" id="homeWritingList">{articles.slice(0, count('writing', 5)).map(post => <PostRow post={post} locale={locale} />)}</div>
+  <div class="writing-list" id="homeWritingList">{articles.slice(0, count('writing', 5)).map((post, index) => <PostRow post={post} locale={locale} eagerThumb={index < 5} />)}</div>
 </section>}
 {key === 'games' && <section data-home-block="games" class="home-shelf-section">
   <div class="section-label-row home-shelf-head"><h2><a class="section-label section-label-link" href={href(locale, 'games')} data-cairn-inline={studioCanvas ? 'homeRecentGames' : undefined} data-cairn-raw={studioCanvas ? (site.copy?.homeRecentGames?.[locale] ?? '') : undefined} data-cairn-fallback={studioCanvas ? t.homeRecentGames : undefined} {...editable({ kind: 'site', field: 'homeRecentGames', locale })}>{site.copy?.homeRecentGames?.[locale] ?? t.homeRecentGames}</a></h2></div>
-  <div class="home-games-row">{homeGames.map(game => <GameCard game={game} locale={locale} home />)}</div>
+  <div class="home-games-row">{homeGames.map(game => <GameCard game={game} locale={locale} home eagerCover />)}</div>
 </section>}
 {key === 'gallery' && <section data-home-block="gallery" class="home-shelf-section">
   <div class="section-label-row home-shelf-head"><h2><a class="section-label section-label-link" href={href(locale, 'gallery')} data-cairn-inline={studioCanvas ? 'homeFeaturedAlbums' : undefined} data-cairn-raw={studioCanvas ? (site.copy?.homeFeaturedAlbums?.[locale] ?? '') : undefined} data-cairn-fallback={studioCanvas ? t.homeFeaturedAlbums : undefined} {...editable({ kind: 'site', field: 'homeFeaturedAlbums', locale })}>{site.copy?.homeFeaturedAlbums?.[locale] ?? t.homeFeaturedAlbums}</a></h2></div>
-  <div class="home-albums-row">{homeAlbums.map(album => <AlbumCard album={album} locale={locale} />)}</div>
+  <div class="home-albums-row">{homeAlbums.map(album => <AlbumCard album={album} locale={locale} eagerCover />)}</div>
 </section>}
 </Fragment>)}
 </div>
 <script>
-  {
+  import { registerLifecycle } from '../lib/lifecycle.ts';
+  registerLifecycle(() => {
+    const cleanups: (() => void)[] = [];
     const frame = document.querySelector<HTMLElement>('.hero-portrait-wrap[data-hero-light]');
     const portraitImage = frame?.querySelector<HTMLImageElement>('img.hero-portrait');
     if (frame && portraitImage) {
@@ -121,6 +139,7 @@ const siteField = (field: 'greeting' | 'description', text: Site['description'])
       updatePortrait();
       const observer = new MutationObserver(updatePortrait);
       observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+      cleanups.push(() => observer.disconnect());
     }
 
     const portrait = document.querySelector<HTMLElement>('[data-whispers]');
@@ -129,22 +148,25 @@ const siteField = (field: 'greeting' | 'description', text: Site['description'])
     if (portrait && portraitButton && whisper) {
       const lines: string[] = JSON.parse(portrait.dataset.whispers ?? '[]');
       let index = 0;
-      portraitButton.addEventListener('click', () => {
+      const onWhisper = () => {
         if (!lines.length) return;
         whisper.textContent = lines[index];
         whisper.classList.add('visible');
         index = (index + 1) % lines.length;
-      });
+      };
+      portraitButton.addEventListener('click', onWhisper);
+      cleanups.push(() => portraitButton.removeEventListener('click', onWhisper));
     }
 
     const email = document.querySelector<HTMLAnchorElement>('#homeEmailBtn');
     const status = document.querySelector<HTMLElement>('#emailInlineStatus');
     if (email && status && navigator.clipboard) {
       let timer: ReturnType<typeof setTimeout> | undefined;
-      email.addEventListener('click', async event => {
+      const onEmail = async (event: MouseEvent) => {
         event.preventDefault();
         try { await navigator.clipboard.writeText(email.dataset.email!); }
-        catch { location.href = email.href; return; }
+        catch { if (email.isConnected) location.href = email.href; return; }
+        if (!email.isConnected) return;
         status.textContent = email.dataset.copied!;
         status.classList.add('visible');
         email.classList.add('is-copied');
@@ -153,7 +175,9 @@ const siteField = (field: 'greeting' | 'description', text: Site['description'])
           status.classList.remove('visible');
           email.classList.remove('is-copied');
         }, 2000);
-      });
+      };
+      email.addEventListener('click', onEmail);
+      cleanups.push(() => { email.removeEventListener('click', onEmail); if (timer) clearTimeout(timer); });
     }
 
     const row = document.querySelector<HTMLElement>('#nowSignalRow');
@@ -162,7 +186,7 @@ const siteField = (field: 'greeting' | 'description', text: Site['description'])
     if (row && items.length > 1) {
       let index = 0;
       let fadeTimer: ReturnType<typeof setTimeout> | undefined;
-      setInterval(() => {
+      const interval = setInterval(() => {
         if (row.matches(':hover, :focus-within') || document.hidden || reduced.matches) return;
         row.classList.add('fading');
         clearTimeout(fadeTimer);
@@ -175,7 +199,8 @@ const siteField = (field: 'greeting' | 'description', text: Site['description'])
           row.classList.remove('fading');
         }, 260);
       }, 5000);
+      cleanups.push(() => { clearInterval(interval); clearTimeout(fadeTimer); });
     }
-
-  }
+    return () => { for (const cleanup of cleanups) cleanup(); };
+  });
 </script>

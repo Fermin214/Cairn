@@ -4,8 +4,9 @@ import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { articleSchema, nowSchema, resolveTranslation, signalParts, siteSchema, socialIcons, writeBundleFile } from '@cairn/shared';
 import { contentDirectory, loadContent } from '@cairn/shared/node';
+import { ensureSiteEngine } from '../engine.ts';
 import { draftEntryFor, matchRoute, publicRedirects, publicRoutes } from '../src/lib/routes.ts';
-import { gameArticleUrl, readTime } from '../src/lib/content.ts';
+import { gameArticleUrl, readTime, sectionTitle } from '../src/lib/content.ts';
 import { editableText } from '../src/lib/editable.ts';
 import { renderMarkdown, renderNoteMarkdown } from '../src/lib/markdown.ts';
 import { currentRequest, siteRequest } from '../src/lib/request.ts';
@@ -43,6 +44,46 @@ afterEach(() => {
 });
 
 describe('public content', () => {
+  it('频道页标题按自定义 title、label、默认 label 依次回退', () => {
+    const content = loadContent(demo);
+    const sections = {
+      ...content.site.sections,
+      writing: { ...content.site.sections?.writing, enabled: true, label: { zh: '文章栏目' }, title: { zh: '随笔集' } },
+      games: { ...content.site.sections?.games, enabled: true, label: { zh: '游玩记录' } },
+    };
+    siteRequest.run({ content: { ...content, site: { ...content.site, sections } }, siteUrl: content.site.url, previewMode: false, studioCanvas: false }, () => {
+      expect(sectionTitle('writing', 'zh')).toBe('随笔集');
+      expect(sectionTitle('games', 'zh')).toBe('游玩记录');
+      expect(sectionTitle('about', 'zh')).toBe('关于');
+    });
+  });
+
+  it('只为公开站输出软导航和预取，预览画布在 head 内输出首帧约束', { timeout: 30_000 }, async () => {
+    const { render } = await ensureSiteEngine();
+    const content = loadContent(demo);
+    const html = async (path: string, previewMode: boolean, studioCanvas: boolean) => {
+      const response = await render(new Request(new URL(path, content.site.url)), { content, siteUrl: content.site.url, previewMode, studioCanvas });
+      expect(response.status).toBe(200);
+      return response.text();
+    };
+    const publicSite = await html('/games/', false, false);
+    expect(publicSite).toMatch(/<html[^>]+data-client-router="1"/);
+    expect(publicSite).toContain('name="astro-view-transitions-enabled"');
+    expect(publicSite).toMatch(/<a[^>]+class="brand-btn"[^>]+data-astro-prefetch="load"/);
+    expect(publicSite).not.toContain('speculationrules');
+    expect(publicSite).not.toContain('document.prerendering');
+    const covers = [...publicSite.matchAll(/class="game-cover [^"]*"[^>]*>\s*(<img[^>]+>)/g)];
+    expect(covers.length).toBeGreaterThan(0);
+    for (const [, image] of covers) expect(image).not.toMatch(/loading="lazy"|decoding="async"/);
+    const preview = await html('/', true, false);
+    const canvas = await html('/', true, true);
+    for (const page of [preview, canvas]) {
+      expect(page).not.toMatch(/data-client-router=|name="astro-view-transitions-enabled"|data-astro-prefetch=/);
+    }
+    expect(canvas).toMatch(/<html[^>]+class="cairn-canvas"/);
+    expect(canvas.split('</head>')[0]).toMatch(/<style id="cairn-canvas-style">[^<]*scrollbar-width:\s*thin/);
+  });
+
   it('adds one route per notes page in each enabled language', () => {
     const directory = blankSite();
     for (let index = 0; index < 61; index++) write(['notes', `${index}.json`], {

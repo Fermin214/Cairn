@@ -16,37 +16,82 @@ function editorMediaUrl(src: string, clip: boolean) {
   return clip ? url.split('?')[0] : url;
 }
 
-function MediaFigure({ node, updateAttributes }: NodeViewProps) {
+function MediaFigure({ node, updateAttributes, selected, editor, getPos }: NodeViewProps) {
   const { src, alt, caption, preview, video } = node.attrs;
   const { alt: description, width, ratio } = parseMediaAlt(alt);
   const image = useRef<HTMLImageElement>(null);
-  const drag = useRef<{ x: number; width: number }>(undefined);
+  const drag = useRef<{ x: number; width: number; next?: number }>(undefined);
   const [resizing, setResizing] = useState<number>();
+  const [editingCaption, setEditingCaption] = useState(false);
   const clip = video || videoFilePath(src.split(/[?#]/, 1)[0]);
   const url = preview || editorMediaUrl(src, clip);
-  return <NodeViewWrapper as="figure" className={preview ? 'editor-media upload-preview' : 'editor-media'} contentEditable={false}>
-    <div className="editor-media-image" style={{ width: resizing ?? width ?? (ratio ? `${ratio * 100}%` : undefined) }}>
-      {clip ? <video src={url} preload="metadata" controls={!preview} /> : <img ref={image} src={url} alt={description} />}
-      {!clip && !preview && <button type="button" className="image-resize-handle" aria-label="调整图片宽度" onPointerDown={event => {
-        event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current = { x: event.clientX, width: image.current!.getBoundingClientRect().width };
-      }} onPointerMove={event => {
-        if (!drag.current) return;
-        setResizing(Math.round(Math.max(60, Math.min(1200, drag.current.width + 2 * (event.clientX - drag.current.x)))));
-      }} onLostPointerCapture={() => {
-        drag.current = undefined;
-        if (resizing) updateAttributes({ alt: `${description}|${resizing}` });
-        setResizing(undefined);
-      }} onKeyDown={event => {
-        if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
-        event.preventDefault();
-        const size = image.current!.getBoundingClientRect().width + (event.key === 'ArrowRight' ? 10 : -10);
-        updateAttributes({ alt: `${description}|${Math.round(Math.max(60, Math.min(1200, size)))}` });
-      }} />}
+  const displayCaption = caption ?? description;
+  const altSuffix = width ? `|${width}` : ratio ? `|${ratio}` : '';
+  const updateCaption = (value: string) => {
+    const next = value.replace(/[\r\n]+/g, ' ');
+    if (caption == null && description) updateAttributes({ alt: `${next.trim()}${altSuffix}` });
+    else updateAttributes({ caption: next || null });
+  };
+  const exitCaption = (moveAfter: boolean) => {
+    setEditingCaption(false);
+    const position = getPos();
+    if (position === undefined) return;
+    if (!moveAfter) {
+      editor.commands.focus();
+      return;
+    }
+    const after = position + node.nodeSize;
+    if (after >= editor.state.doc.content.size) {
+      editor.chain().focus().insertContentAt(after, { type: 'paragraph' }).setTextSelection(after + 1).run();
+    } else {
+      editor.chain().focus().setTextSelection(after).run();
+    }
+  };
+  return <NodeViewWrapper as="figure" className={`${preview ? 'editor-media upload-preview' : 'editor-media'}${selected ? ' is-selected' : ''}`} contentEditable={false}>
+    <div className="editor-media-image" style={{ width: resizing ?? width ?? (ratio ? `${ratio * 100}%` : undefined) }} onClick={event => {
+      if (event.target !== image.current && !(event.target instanceof HTMLVideoElement)) return;
+      const position = getPos();
+      if (position !== undefined) editor.commands.setNodeSelection(position);
+    }}>
+      {clip ? <video src={url} preload="metadata" controls={!preview} /> : <img ref={image} src={url} alt={description} draggable={false} />}
+      {!clip && !preview && <button type="button" className="image-resize-handle" aria-label="调整图片宽度"
+        onMouseDown={event => { event.preventDefault(); event.stopPropagation(); }}
+        onPointerDown={event => {
+          event.preventDefault();
+          event.stopPropagation();
+          event.currentTarget.setPointerCapture(event.pointerId);
+          drag.current = { x: event.clientX, width: image.current!.getBoundingClientRect().width };
+        }} onPointerMove={event => {
+          if (!drag.current) return;
+          const next = Math.round(Math.max(60, Math.min(1200, drag.current.width + 2 * (event.clientX - drag.current.x))));
+          drag.current.next = next;
+          setResizing(next);
+        }} onLostPointerCapture={() => {
+          const next = drag.current?.next;
+          drag.current = undefined;
+          if (next) updateAttributes({ alt: `${description}|${next}` });
+          setResizing(undefined);
+        }} onKeyDown={event => {
+          if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+          event.preventDefault();
+          const size = image.current!.getBoundingClientRect().width + (event.key === 'ArrowRight' ? 10 : -10);
+          updateAttributes({ alt: `${description}|${Math.round(Math.max(60, Math.min(1200, size)))}` });
+        }} />}
+      {!preview && selected && !displayCaption && !editingCaption && <button type="button" className="editor-caption-add"
+        onMouseDown={event => { event.preventDefault(); event.stopPropagation(); }} onClick={() => setEditingCaption(true)}>
+        {clip ? '添加视频说明' : '添加说明'}
+      </button>}
     </div>
-    {!preview && <input className="writing-object-input editor-caption" aria-label={clip ? '视频说明' : '图片说明'}
-      placeholder={description || (clip ? '视频说明' : '图片说明')} value={caption ?? ''}
-      onChange={event => updateAttributes({ caption: event.target.value || null })} />}
+    {!preview && (editingCaption ? <textarea className="writing-object-input editor-caption" aria-label={clip ? '视频说明' : '图片说明'}
+      placeholder={clip ? '视频说明' : '图片说明'} value={caption ?? (description || '')}
+      autoFocus rows={1} onMouseDown={event => event.stopPropagation()}
+      onChange={event => updateCaption(event.target.value)} onBlur={() => setEditingCaption(false)}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === 'Escape') { event.preventDefault(); exitCaption(false); }
+        else if (event.key === 'Enter') { event.preventDefault(); exitCaption(true); }
+      }} /> : displayCaption ? <button type="button" className="editor-caption-display" aria-label={clip ? '视频说明' : '图片说明'}
+        onMouseDown={event => { event.preventDefault(); event.stopPropagation(); }} onClick={() => setEditingCaption(true)}>{displayCaption}</button> : null)}
   </NodeViewWrapper>;
 }
 
@@ -78,14 +123,14 @@ function GameEmbed({ node, extension, updateAttributes, deleteNode }: NodeViewPr
   </NodeViewWrapper>;
 }
 
-const mediaAttrs = () => ({ src: { default: '' }, alt: { default: '' }, caption: { default: null }, preview: { default: null }, video: { default: false } });
+const mediaAttrs = () => ({ src: { default: '' }, alt: { default: '' }, caption: { default: null }, captionStyle: { default: 'title' }, compactBefore: { default: false }, preview: { default: null }, video: { default: false } });
 
 const readMedia = (element: HTMLElement) => ({
   src: element.getAttribute('data-src'), alt: element.getAttribute('data-alt'),
-  caption: element.getAttribute('data-caption'), video: element.hasAttribute('data-video'),
+  caption: element.getAttribute('data-caption'), captionStyle: element.getAttribute('data-caption-style') ?? 'title', video: element.hasAttribute('data-video'),
 });
-const mediaHTML = ({ src, alt, caption, video }: Record<string, unknown>) => ({
-  'data-src': src, 'data-alt': alt, 'data-caption': caption, 'data-video': video ? '' : null,
+const mediaHTML = ({ src, alt, caption, captionStyle, video }: Record<string, unknown>) => ({
+  'data-src': src, 'data-alt': alt, 'data-caption': caption, 'data-caption-style': captionStyle, 'data-video': video ? '' : null,
 });
 
 export const MediaFigureNode = Node.create({
@@ -97,7 +142,9 @@ export const MediaFigureNode = Node.create({
     return ['figure', { 'data-cairn-media': '', ...mediaHTML(attrs) },
       [clip ? 'video' : 'img', { src: attrs.preview || editorMediaUrl(attrs.src, clip), alt: attrs.alt, title: attrs.caption }]];
   },
-  addNodeView: () => ReactNodeViewRenderer(MediaFigure),
+  addNodeView: () => ReactNodeViewRenderer(MediaFigure, {
+    stopEvent: ({ event }) => event.target instanceof Element && !!event.target.closest('button, textarea, input'),
+  }),
 });
 
 export const MissingImageNode = Node.create<{

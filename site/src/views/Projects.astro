@@ -5,16 +5,18 @@ import { currentRequest } from '../lib/request.ts';
 import { resolveTranslation } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
 import Lightbox from '../components/Lightbox.astro';
-import { sectionLabel } from '../lib/content.ts';
+import { sectionLabel, sectionTitle } from '../lib/content.ts';
 import { translated } from '../lib/i18n.ts';
 const { locale } = Astro.props as { locale: Locale };
 const { content } = currentRequest();
 const { body, locale: bodyLocale, fallback } = resolveTranslation(content.projects, locale);
 const { code } = await renderMarkdown(body, bodyLocale);
-const title = sectionLabel('projects', locale);
+const title = sectionTitle('projects', locale);
 ---
 <div class="reading-col">
-  <div class="page-heading"><h1>{title}</h1></div>
+  <div class="page-heading"><h1 data-cairn-inline={currentRequest().studioCanvas ? 'sectionTitle:projects' : undefined}
+    data-cairn-raw={currentRequest().studioCanvas ? (content.site.sections?.projects?.title?.[locale] ?? '') : undefined}
+    data-cairn-fallback={currentRequest().studioCanvas ? sectionLabel('projects', locale) : undefined}>{title}</h1></div>
   {fallback && <p class="translation-note">{translated(locale, '此页暂提供英文原文。', 'This page is available in Chinese.')}</p>}
   <div class="prose projects-prose" lang={bodyLocale} data-lightbox-group {...editable({ kind: 'projects', locale: bodyLocale })} set:html={code} />
 </div>

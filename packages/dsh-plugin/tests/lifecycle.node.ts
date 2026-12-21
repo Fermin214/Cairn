@@ -13,6 +13,126 @@ import type { Connection } from '../src/lifecycle.ts';
 
 const connection: Connection = { pid: 123, port: 4322, token: 'local', owner: 'studio' };
 
+test('first discovery after warm rebinds writes and tolerates a half-written session file', async () => {
+  const { apply } = await import('../src/host.ts');
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'cairn-dsh-discover-')));
+  const homeVar = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+  const previousHome = process.env[homeVar];
+  const previousContent = process.env.CAIRN_CONTENT_DIR;
+  const previousFetch = globalThis.fetch;
+  const program = join(home, 'Cairn 程序');
+  const sites = [join(home, '站点 A'), join(home, '站点 B')];
+  const connections = sites.map((_, index) => ({ ...connection, port: connection.port + index, token: String(index).repeat(64) }));
+  const paths = sites.map(site => join(site, '.cairn', 'studio-session.json'));
+  let dispatch!: (request: Request) => Promise<Response>;
+  let tool!: { execute(args: unknown, context: unknown): Promise<unknown> };
+  try {
+    process.env[homeVar] = home;
+    delete process.env.CAIRN_CONTENT_DIR;
+    mkdirSync(join(program, 'studio'), { recursive: true });
+    writeFileSync(join(program, 'studio', 'start.ts'), '');
+    for (const [index, site] of sites.entries()) {
+      mkdirSync(join(site, '.cairn'), { recursive: true });
+      writeFileSync(join(site, 'site.json'), JSON.stringify({ name: `站点 ${index}` }));
+      writeFileSync(paths[index], index === 0 ? '{' : JSON.stringify(connections[index]));
+    }
+    const select = (index: number) => writeFileSync(join(program, '.env'), `CAIRN_CONTENT_DIR="${sites[index]}"\n`);
+    select(0);
+    const writes: number[] = [];
+    globalThis.fetch = async (input, init) => {
+      const endpoint = new URL(String(input));
+      const index = connections.findIndex(item => item.port === Number(endpoint.port));
+      assert.equal(new Headers(init?.headers).get('authorization'), `Bearer ${connections[index].token}`);
+      if (endpoint.pathname === '/api/connection') return Response.json({ id: siteIdOf(sites[index]) });
+      if (endpoint.pathname === '/api/end-session') return Response.json({ ended: true });
+      assert.equal(`${init?.method} ${endpoint.pathname}`, 'PUT /api/preferences');
+      writes.push(index);
+      return Response.json({});
+    };
+    apply({
+      tools: { register: (value: typeof tool) => { tool = value; return () => {}; } },
+      on() {}, effect() {},
+      inject: (_deps: string[], register: (scope: object) => void) => register({
+        effect: (setup: () => void) => setup(),
+        connection: { fetch: { register: (value: { fetch: typeof dispatch }) => { dispatch = value.fetch; } } },
+      }),
+    }, { programDirectory: program });
+    const request = (action: string) => dispatch(new Request('http://127.0.0.1/api/cairn', { method: 'POST', body: JSON.stringify({ action }) }));
+    const warming = request('warm');
+    await delay(30);
+    writeFileSync(paths[0], JSON.stringify(connections[0]));
+    assert.deepEqual(await (await warming).json(), { warmed: true, generation: 0 });
+    const write = () => tool.execute({ action: 'preferences', args: { subaction: 'save', raw: '## 翻译' } }, { agent: { session: { id: 'chat-session' } } });
+    await write();
+    select(1);
+    const discovered = await request('discover');
+    assert(discovered.ok, await discovered.clone().text());
+    const discovery = await discovered.json();
+    assert.equal(discovery.contentDirectory, sites[1]);
+    assert.equal(discovery.generation, 1);
+    await write();
+    assert.deepEqual(writes, [0, 1]);
+  } finally {
+    if (previousHome === undefined) delete process.env[homeVar];
+    else process.env[homeVar] = previousHome;
+    if (previousContent === undefined) delete process.env.CAIRN_CONTENT_DIR;
+    else process.env.CAIRN_CONTENT_DIR = previousContent;
+    globalThis.fetch = previousFetch;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('failed warm is retried by the first open and an existing Studio is never shut down', async () => {
+  let attempts = 0;
+  const paths: string[] = [];
+  const studio = new LocalStudio({ idleShutdownMs: 10,
+    find: async () => { if (++attempts === 1) throw new Error('offline'); return connection; },
+    start: async () => assert.fail('already running'),
+    call: async (_, request) => { paths.push(request.path); } });
+  await assert.rejects(studio.warm(), /offline/);
+  await studio.call('a', { method: 'POST', path: '/open-sidebar' });
+  await studio.end('a');
+  await studio.warm();
+  await delay(30);
+  await studio.dispose();
+  assert.equal(attempts, 2);
+  assert.deepEqual(paths, ['/open-sidebar', '/end-session']);
+});
+
+test('closing cancels the merged open and serializes reopening the same session', async () => {
+  const entered = Promise.withResolvers<void>();
+  const requests: string[] = [];
+  const studio = new LocalStudio({ find: async () => connection, start: async () => assert.fail('already running'),
+    call: async (_, request, signal) => {
+      requests.push(request.path);
+      if (requests.length !== 1) return;
+      entered.resolve();
+      await delay(10_000, undefined, { signal });
+    } });
+  const request = { method: 'POST', path: '/open-sidebar' } as const;
+  const cancelled = assert.rejects(studio.call('a', request), { name: 'AbortError' });
+  await entered.promise;
+  const closing = studio.end('a');
+  const reopened = studio.call('a', request);
+  await Promise.all([cancelled, closing, reopened]);
+  assert.deepEqual(requests, ['/open-sidebar', '/end-session', '/open-sidebar']);
+  await studio.dispose();
+});
+
+test('checks a warm binding before writes and switches to the currently registered instance', async () => {
+  const next = { ...connection, pid: 456, token: 'replacement' };
+  let registered = connection;
+  const written: Connection[] = [];
+  const studio = new LocalStudio({ find: async () => registered, start: async () => assert.fail('already running'),
+    isCurrent: async candidate => candidate === registered,
+    call: async (candidate, request) => { if (request.method === 'PUT') written.push(candidate); } });
+  await studio.warm();
+  registered = next;
+  await studio.call('a', { method: 'PUT', path: '/entities/articles/example' });
+  assert.deepEqual(written, [next]);
+  await studio.dispose();
+});
+
 test('reuses Studio and releases only the plugin sessions', async () => {
   const requests: unknown[] = [];
   const studio = new LocalStudio({ find: async () => connection, start: async () => assert.fail('already running'),
@@ -300,12 +420,14 @@ test('client mounts the header and right pane and opens once per foreground sess
     },
     globalThis: {} as Record<string, unknown>,
     document,
+    setTimeout, clearTimeout,
     setInterval: (callback: () => Promise<void>) => { poll = callback; return 1; },
     clearInterval: () => { poll = undefined; },
     AbortController, AbortSignal,
     fetch: async (url: string, init: RequestInit) => {
       assert.equal(url, 'http://127.0.0.1/api/cairn');
       const body = JSON.parse(String(init.body));
+      if (body.action === 'warm') return Response.json({ warmed: true });
       assert.equal(body.action, 'tool-event');
       assert(init.signal instanceof AbortSignal);
       requests++;
@@ -342,6 +464,9 @@ test('client mounts the header and right pane and opens once per foreground sess
   const registeredShortcuts: Array<{ id: string; defaults: Record<string, { code: string; modifiers: string[] }> }> = [];
   const cleanups: (() => void)[] = [];
   const openedTabs: string[] = [];
+  let mounted = true;
+  let mountListener: (() => void) | undefined;
+  let openFromHeader: (() => void) | undefined;
   let foreground = 'chat-session';
   const mockCtx = {
     effect: (fn: () => void | (() => void)) => { const cleanup = fn(); if (cleanup) cleanups.push(cleanup); },
@@ -352,10 +477,11 @@ test('client mounts the header and right pane and opens once per foreground sess
     })[name],
     slots: {
       inject: (_name: string, fn: () => () => void) => fn(),
-      register: (opts: { name: string; inject?: (sessionId: string) => { sessionId?: string } }, component: (props: { open(): void }) => Element) => {
+      register: (opts: { name: string; inject?: (sessionId: string) => { sessionId?: string; open?(): void } }, component: (props: { open(): void }) => Element) => {
         registeredSlots.push(opts.name);
         if (opts.name === 'sidebar.right.pane.tab') assert.equal(opts.inject?.('chat-session').sessionId, 'chat-session');
         if (opts.name === 'conversation.session.header.utilities') {
+          openFromHeader = opts.inject?.('chat-session').open;
           const tooltip = component({ open() {} });
           assert.equal(tooltip.type, seed['@deepseek-ai/dsh-client-ui-primitives'].Tooltip);
           assert.equal(tooltip.props.delayMs, 500);
@@ -373,7 +499,10 @@ test('client mounts the header and right pane and opens once per foreground sess
         return () => {};
       },
     },
-    sidebarRight: { openTab: (kind: string) => openedTabs.push(kind), mounted: { getSnapshot: () => foreground } },
+    sidebarRight: { openTab: (kind: string) => openedTabs.push(kind), mounted: {
+      getSnapshot: () => mounted ? foreground : undefined,
+      subscribe: (listener: () => void) => { mountListener = listener; return () => { mountListener = undefined; }; },
+    } },
     sidebarRightTabs: {
       get: () => ({ id: 'cairn' }),
       register: (def: { kind: string }) => { registeredTabs.push(def.kind); return () => {}; },
@@ -392,6 +521,14 @@ test('client mounts the header and right pane and opens once per foreground sess
   assert(!registeredSlots.includes('plugins.bundle.activation'));
   assert.deepEqual(registeredTabs, ['cairn']);
   assert.deepEqual(registeredShortcuts.map(c => c.id), ['cairn.open']);
+  mounted = false;
+  openFromHeader!();
+  assert.deepEqual(openedTabs, []);
+  assert(mountListener);
+  mounted = true;
+  mountListener();
+  assert.deepEqual(openedTabs.splice(0), ['cairn']);
+  assert.equal(mountListener, undefined);
 
   let seq = 0;
   await new Promise(setImmediate);

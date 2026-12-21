@@ -59,6 +59,7 @@ export function invalidateData(workspaceId: string, kind: WorkspaceEvent['kind']
     if (!affected) continue;
     resource.request = undefined;
     if (resource.listeners.size) revalidate(workspaceId, resource, path, notify);
+    else resource.data = undefined;
   }
 }
 
@@ -104,13 +105,37 @@ export function useDataState<T>(path: string) {
     return () => { resource.listeners.delete(listener); };
   }, [resource]);
   const data = useSyncExternalStore(subscribe, () => resource.data) as T | undefined;
-  useEffect(() => { revalidate(workspaceId, resource, path, notify); }, [workspaceId, resource, path]);
+  useEffect(() => { if (resource.data === undefined) revalidate(workspaceId, resource, path, notify); }, [workspaceId, resource, path]);
   function setData(next: SetStateAction<T | undefined>) {
     resource.request = undefined;
     resource.data = typeof next === 'function' ? (next as (current?: T) => T | undefined)(resource.data as T | undefined) : next;
     for (const listener of resource.listeners) listener();
   }
   return [data, setData] as const;
+}
+
+export function seedOverviewData(workspaceId: string, overview: Overview) {
+  const cache = resources.get(workspaceId) ?? new Map<string, Resource>();
+  resources.set(workspaceId, cache);
+  for (const [kind, entry] of Object.entries(overview.initialPages ?? {})) {
+    if (!entry) continue;
+    const path = `/entities/${kind}/index`;
+    const resource = cache.get(path) ?? { listeners: new Set<() => void>() };
+    resource.data = entry;
+    resource.request = undefined;
+    cache.set(path, resource);
+    for (const listener of resource.listeners) listener();
+  }
+}
+
+export function clearWorkspaceData(workspaceId: string) { resources.delete(workspaceId); }
+
+export function preloadData(workspaceId: string, path: string, notify: StudioContext['notify']) {
+  const cache = resources.get(workspaceId) ?? new Map<string, Resource>();
+  resources.set(workspaceId, cache);
+  const resource = cache.get(path) ?? { listeners: new Set<() => void>() };
+  cache.set(path, resource);
+  if (resource.data === undefined) revalidate(workspaceId, resource, path, notify);
 }
 
 export function useData<T>(path: string) {
@@ -132,11 +157,11 @@ export function useEntrySelection<K extends Collection>(entries?: Entry<K>[]) {
   return [selected, (entry?: Entry<K>) => setSelection(entry ?? null)] as const;
 }
 
-export function useNavigationGuard(guard: (leaving: boolean) => Promise<boolean>) {
+export function useNavigationGuard(guard: (leaving: boolean) => Promise<boolean>, enabled = true) {
   const { guardNavigation } = useStudio();
   const latest = useRef(guard);
   useLayoutEffect(() => { latest.current = guard; });
-  useLayoutEffect(() => guardNavigation(leaving => latest.current(leaving)), [guardNavigation]);
+  useLayoutEffect(() => enabled ? guardNavigation(leaving => latest.current(leaving)) : undefined, [guardNavigation, enabled]);
 }
 
 export async function runNavigationGuards(guards: Set<(leaving: boolean) => Promise<boolean>>, leaving: boolean) {
