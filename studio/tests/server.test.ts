@@ -1694,7 +1694,7 @@ it('isolates foreign D1 databases, migrates and manages comments through the Clo
     const key = target.accountId + ':' + target.worker;
     writePublicationReceipts(store, { lastTarget: key, targets: { [key]: receipt } });
     expect(publicationReceipts(store).targets[key]).toMatchObject(fields);
-    await expect(verifyCommentsDatabase(cloud, target, receipt)).resolves.toMatchObject({ site_id: fields.commentsSiteId, schema_version: '3' });
+    await expect(verifyCommentsDatabase(cloud, target, receipt)).resolves.toMatchObject({ site_id: fields.commentsSiteId, schema_version: '1' });
     await expect(verifyCommentsDatabase(cloud, target, { ...receipt, commentsDbId: foreign })).rejects.toThrow('归属');
     const own = databases.get(fields.commentsDbId)!.db;
     own.exec("INSERT INTO users(id,provider,provider_uid,display_name,email,created_at,updated_at) VALUES ('guest','guest','guest','访客','guest@example.test',1,1)");

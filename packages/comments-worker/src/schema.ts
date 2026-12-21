@@ -1,4 +1,4 @@
-export const schemaVersion = 3;
+export const schemaVersion = 1;
 export const migrations = [
   [
     'CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
@@ -12,6 +12,7 @@ export const migrations = [
       reply_to_id TEXT, reply_to_name TEXT, user_id TEXT NOT NULL REFERENCES users(id),
       author_name TEXT NOT NULL, is_owner INTEGER NOT NULL DEFAULT 0, body TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'approved', notified INTEGER NOT NULL DEFAULT 0,
+      notify_attempt INTEGER NOT NULL DEFAULT 0, notify_payload TEXT, notify_started INTEGER,
       client_nonce TEXT, ip_hash TEXT, created_at INTEGER NOT NULL)`,
     'CREATE INDEX IF NOT EXISTS idx_comments_thread_status ON comments(thread_id, status, created_at)',
     'CREATE INDEX IF NOT EXISTS idx_comments_parent ON comments(parent_id, status, created_at)',
@@ -23,12 +24,6 @@ export const migrations = [
     'CREATE INDEX IF NOT EXISTS idx_oauth_states_expires ON oauth_states(expires_at)',
     'CREATE TABLE IF NOT EXISTS rate_limits (bucket TEXT PRIMARY KEY, count INTEGER NOT NULL, expires_at INTEGER NOT NULL)',
     'CREATE INDEX IF NOT EXISTS idx_rate_limits_expires ON rate_limits(expires_at)',
-  ],
-  ['ALTER TABLE comments ADD COLUMN notify_attempt INTEGER NOT NULL DEFAULT 0'],
-  [
-    'ALTER TABLE comments ADD COLUMN notify_payload TEXT',
-    'ALTER TABLE comments ADD COLUMN notify_started INTEGER',
-    'UPDATE comments SET notify_started=0 WHERE notified=0 AND notify_attempt<>0',
   ],
 ];
 
