@@ -20,12 +20,15 @@ const browser = await chromium.launch({
 });
 const errors: string[] = [];
 
-async function open(options: BrowserContextOptions) {
+async function open(options: BrowserContextOptions, expectedCommentErrors?: Set<number>) {
   const context = await browser.newContext({ baseURL, ...options });
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(`${page.url()}: ${error.message}`));
   page.on('console', message => {
-    if (message.type() === 'error') errors.push(`${page.url()}: ${message.text()}`);
+    if (message.type() !== 'error') return;
+    const status = message.text().match(/^Failed to load resource: the server responded with a status of (\d+) \(/);
+    if (status && message.location().url === new URL('/api/comments', baseURL).href && expectedCommentErrors?.delete(Number(status[1]))) return;
+    errors.push(`${page.url()}: ${message.text()}`);
   });
   return page;
 }
@@ -91,7 +94,8 @@ async function checkCommentAndGameFixtures() {
     for (const viewport of (commentsOnly ? [{ width: 1440, height: 900 }] : [{ width: 1440, height: 900 }, { width: 390, height: 844 }])) {
       const mobile = viewport.width === 390;
       const label = `${viewport.width}-${colorScheme}`;
-      const page = await open({ viewport, colorScheme, isMobile: mobile, hasTouch: mobile });
+      const expectedCommentErrors = new Set<number>();
+      const page = await open({ viewport, colorScheme, isMobile: mobile, hasTouch: mobile }, expectedCommentErrors);
       if (commentsOnly) {
         await page.route(baseURL + '/**', async route => {
           const url = new URL(route.request().url());
@@ -213,12 +217,22 @@ async function checkCommentAndGameFixtures() {
       let allowGuest = true, turnstileRequests = 0, viaOpener = false;
       await page.context().route('https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', route => {
         turnstileRequests++;
-        return route.fulfill({ contentType: 'text/javascript', body: "window.turnstile = { render(slot, options) { const button = document.createElement(\"button\"); button.type = \"button\"; button.textContent = \"完成验证\"; button.dataset.appearance = options.appearance; button.onclick = () => options.callback(\"fixture-token\"); slot.append(button); this.button = button; return \"widget\"; }, remove() { this.button.remove(); }, reset() {} };" });
+        return route.fulfill({ contentType: 'text/javascript', body: `window.turnstile = {
+          render(slot, options) {
+            if (window.failVerification) throw new Error('Fixture unavailable');
+            const button = document.createElement('button');
+            button.type = 'button'; button.textContent = '完成验证'; button.dataset.appearance = options.appearance;
+            button.onclick = () => options.callback('fixture-token');
+            window.fixtureVerificationError = options['error-callback'];
+            slot.append(button); this.button = button; return 'widget';
+          }, remove() { this.button.remove(); }, reset() {}
+        };` });
       });
       let viewer: { id: string; name: string; isOwner: boolean; notifyEmail: string } | null = null;
       let readingComments: Comment[] = [];
       let pausePage: Promise<void> | undefined, pausePost: Promise<void> | undefined, pauseDelete: Promise<void> | undefined;
-      let losePostResponse = false;
+      let pauseAuthRead: Promise<void> | undefined, pausePopup: Promise<void> | undefined;
+      let losePostResponse = false, postStatus: number | undefined, pendingPost = false;
       const postedNonces = new Map<string, Comment>();
       await page.route('**/api/comments?*', async route => {
         const query = new URL(route.request().url()).searchParams;
@@ -231,14 +245,20 @@ async function checkCommentAndGameFixtures() {
           comments: page.map(comment => ({ ...comment, canDelete: !!viewer })),
           total: list.length, nextCursor: list.length > offset + limit ? page.at(-1)?.id ?? null : null };
         if (cursor && pausePage) await pausePage;
+        if (!cursor && limit !== 1 && viewer && pauseAuthRead) await pauseAuthRead;
         await route.fulfill({ json: result }).catch(error => { if (!cursor && limit !== 1) throw error; });
       });
       await page.route('**/api/comments', async route => {
         const { name, body, replyToId, clientNonce } = route.request().postDataJSON();
+        if (postStatus) {
+          expectedCommentErrors.add(postStatus);
+          return route.fulfill({ status: postStatus, json: {} });
+        }
         const existing = postedNonces.get(clientNonce);
         if (existing) return route.fulfill({ json: { status: 'approved', comment: existing } });
         const comment = { id: String(Number(readingComments.at(-1)?.id ?? 99) + 1), name: viewer?.name ?? name, body, isOwner: false, canDelete: !!viewer,
           createdAt: Date.now(), parentId: replyToId, replyToName: replyToId ? readingComments[0].name : undefined };
+        if (pendingPost) return route.fulfill({ json: { status: 'pending', comment } });
         readingComments.push(comment);
         postedNonces.set(clientNonce, comment);
         if (pausePost) await pausePost;
@@ -255,12 +275,15 @@ async function checkCommentAndGameFixtures() {
         if (pauseDelete) await pauseDelete;
         return route.fulfill({ json: { ok: true } });
       });
-      const githubAuth = (route: Route) => {
+      const githubAuth = async (route: Route) => {
+        if (pausePopup) await pausePopup;
         viewer = { id: 'fixture', name: '平台访客', isOwner: false, notifyEmail: 'platform@example.com' };
-        const popup = new URL(route.request().url()).searchParams.get('popup') === '1';
+        const query = new URL(route.request().url()).searchParams;
+        const popup = query.get('popup') === '1';
+        const result = JSON.stringify({ attempt: query.get('attempt'), ok: true });
         const script = !popup ? 'location.replace(' + JSON.stringify(routes.reading + '#comments') + ')' : viaOpener
-          ? 'opener.postMessage({type:"cairn-comment-auth",ok:true},location.origin);window.close()'
-          : 'new BroadcastChannel("cairn-comment-auth").postMessage({ok:true});window.close()';
+          ? 'opener.postMessage({type:"cairn-comment-auth",attempt:crypto.randomUUID(),ok:false},location.origin);opener.postMessage({type:"cairn-comment-auth",...' + result + '},location.origin);window.close()'
+          : 'new BroadcastChannel("cairn-comment-auth").postMessage(' + result + ');window.close()';
         return route.fulfill({ contentType: 'text/html', body: '<script>' + script + '</script>' });
       };
       await page.context().route('**/api/comments/auth/github?*', githubAuth);
@@ -383,20 +406,111 @@ async function checkCommentAndGameFixtures() {
           await quick.getByRole('button', { name: '退出' }).click();
           await requiredLogin.waitFor();
 
+          const more = section.getByRole('button', { name: '加载更多' });
+          const laterRow = section.locator('[data-comment-id="130"]');
+          readingComments = Array.from({ length: 125 }, (_, index) => ({ ...comments[2], id: String(index + 100), body: '评论 ' + index }));
           allowGuest = true;
           await page.reload(); await section.scrollIntoViewIfNeeded();
+          await more.click(); await laterRow.waitFor();
+          await laterRow.getByRole('button', { name: '回复', exact: true }).click();
+          await reply.getByPlaceholder('昵称', { exact: true }).fill('后页游客');
+          await text.fill('分页时正在回复');
+          const replySend = reply.getByRole('button', { name: '发送' });
+          const replyVerify = reply.getByRole('button', { name: '完成验证' });
+          await replyVerify.click();
+          const widget = await replyVerify.elementHandle();
+          await more.click(); await section.getByText('评论 64', { exact: true }).waitFor();
+          assert(await widget!.evaluate(node => node.isConnected));
+          assert(await replySend.isEnabled());
+          await more.click(); await section.getByText('评论 119', { exact: true }).waitFor();
+          await more.click(); await section.getByText('评论 124', { exact: true }).waitFor();
+          await reply.getByRole('button', { name: '取消' }).click();
+
           await input.fill('弹窗被拦时保留主框草稿');
-          await row.getByRole('button', { name: '回复', exact: true }).click();
+          await laterRow.getByRole('button', { name: '回复', exact: true }).click();
           await text.fill('弹窗被拦时保留回复草稿');
           await page.evaluate(() => { window.open = () => null; });
           await quick.getByRole('button', { name: 'GitHub' }).click();
           await page.waitForURL('**/#comments');
           await quick.getByRole('button', { name: '平台访客' }).waitFor();
           assert.equal(await input.inputValue(), '弹窗被拦时保留主框草稿');
-          assert.equal(await row.locator('.comments-reply textarea').inputValue(), '弹窗被拦时保留回复草稿');
+          assert.equal(await laterRow.locator('.comments-reply textarea').inputValue(), '弹窗被拦时保留回复草稿');
+          assert.equal(await section.getByText('评论 124', { exact: true }).count(), 1);
           assert.equal(await page.locator('html').evaluate(node => getComputedStyle(node).scrollBehavior), 'auto');
-          await quick.getByRole('button', { name: '退出' }).click();
+
+          viewer = null; postStatus = 401;
+          await replySend.click();
           await name.waitFor();
+          const localStatus = laterRow.getByRole('status');
+          await localStatus.filter({ hasText: '登录已失效' }).waitFor();
+          assert.equal(await text.inputValue(), '弹窗被拦时保留回复草稿');
+          await page.evaluate(() => Object.assign(window, { failVerification: true }));
+          await text.fill('在评论下显示反馈');
+          await localStatus.filter({ hasText: '验证暂时不可用' }).waitFor();
+          await page.evaluate(() => Object.assign(window, { failVerification: false }));
+          await text.fill('验证后重试');
+          await replyVerify.click();
+          await page.evaluate(() => (window as unknown as { fixtureVerificationError(): void }).fixtureVerificationError());
+          await localStatus.filter({ hasText: '验证暂时不可用' }).waitFor();
+          assert(await replySend.isDisabled());
+          await replyVerify.click();
+          postStatus = 500;
+          await replySend.click();
+          await localStatus.filter({ hasText: '发送失败，请重试' }).waitFor();
+          assert.equal(await text.inputValue(), '验证后重试');
+          postStatus = undefined; pendingPost = true;
+          await replyVerify.click();
+          await replySend.click();
+          await reply.waitFor({ state: 'detached' });
+          await localStatus.filter({ hasText: '留言已提交，等待审核' }).waitFor();
+          pendingPost = false;
+
+          const waitingPost = Promise.withResolvers<void>();
+          const waitingPopup = Promise.withResolvers<void>();
+          const waitingAuth = Promise.withResolvers<void>();
+          pausePost = waitingPost.promise; pausePopup = waitingPopup.promise; pauseAuthRead = waitingAuth.promise;
+          await input.fill('发表期间完成登录');
+          await verify.click();
+          const guestPost = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/comments'));
+          await submit.click(); await guestPost;
+          const opening = page.context().waitForEvent('request', { predicate: request => request.url().includes('/auth/github?') });
+          await quick.getByRole('button', { name: 'GitHub' }).click();
+          const attempt = new URL((await opening).url()).searchParams.get('attempt');
+          assert(attempt);
+          await page.evaluate(async () => {
+            const channel = new BroadcastChannel('cairn-comment-auth');
+            channel.postMessage({ attempt: crypto.randomUUID(), ok: false });
+            channel.close();
+          });
+          const authRead = page.waitForRequest(request => request.url().includes('/api/comments?thread=') && !request.url().includes('cursor='));
+          waitingPopup.resolve(); pausePopup = undefined;
+          await authRead;
+          waitingPost.resolve(); pausePost = undefined;
+          await section.getByText('发表期间完成登录', { exact: true }).waitFor();
+          waitingAuth.resolve(); pauseAuthRead = undefined;
+          await quick.getByRole('button', { name: '平台访客' }).waitFor();
+          assert.equal(await section.getByText('登录失败，请重试', { exact: true }).count(), 0);
+          assert.equal(await section.getByText('发表期间完成登录', { exact: true }).count(), 1);
+
+          const waitingDelete = Promise.withResolvers<void>();
+          pauseDelete = waitingDelete.promise;
+          page.once('dialog', dialog => dialog.accept());
+          const deleting = page.waitForRequest(request => request.method() === 'DELETE' && request.url().endsWith('/101'));
+          await section.locator('[data-comment-id="101"]').getByRole('button', { name: '删除' }).click();
+          await deleting;
+          await quick.getByRole('button', { name: '退出' }).click(); await name.waitFor();
+          const waitingDeleteAuth = Promise.withResolvers<void>();
+          pauseAuthRead = waitingDeleteAuth.promise;
+          const deleteAuthRead = page.waitForRequest(request => request.url().includes('/api/comments?thread=') && !request.url().includes('cursor=') && !request.url().includes('limit=1&'));
+          await quick.getByRole('button', { name: 'GitHub' }).click();
+          await deleteAuthRead;
+          waitingDelete.resolve(); pauseDelete = undefined;
+          await section.getByText('评论 1', { exact: true }).waitFor({ state: 'detached' });
+          waitingDeleteAuth.resolve(); pauseAuthRead = undefined;
+          await quick.getByRole('button', { name: '平台访客' }).waitFor();
+          await count.filter({ hasText: /^125$/ }).waitFor();
+          assert.equal(await section.getByText('评论 1', { exact: true }).count(), 0);
+          await quick.getByRole('button', { name: '退出' }).click(); await name.waitFor();
 
           viaOpener = true;
           readingComments = Array.from({ length: 35 }, (_, index) => ({ ...comments[2], id: String(index + 100), body: '评论 ' + index }));
@@ -404,7 +518,6 @@ async function checkCommentAndGameFixtures() {
           await section.scrollIntoViewIfNeeded();
           await quick.getByRole('button', { name: 'GitHub' }).click();
           await quick.getByRole('button', { name: '平台访客' }).waitFor();
-          const more = section.getByRole('button', { name: '加载更多' });
           async function slowPage() {
             const { promise, resolve } = Promise.withResolvers<void>();
             pausePage = promise;

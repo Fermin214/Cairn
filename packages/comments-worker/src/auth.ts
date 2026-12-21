@@ -6,12 +6,13 @@ import type { Provider, RuntimeConfig } from './types.ts';
 
 const authPath = '/api/comments/auth';
 const steamEndpoint = 'https://steamcommunity.com/openid/login';
+const popupAttempt = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const nonceName = (state: string) => `cairn_oauth_${state.slice(0, 12)}`;
 const oauthCookie = (state: string, nonce: string, age: number) => cookieValue(nonceName(state), nonce, authPath, age);
 function returnUrl(value: string, origin: string) {
   try {
     const parsed = new URL(value, origin);
-    if (parsed.origin === origin && !parsed.username && !parsed.password) return parsed;
+    if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.origin === origin && !parsed.username && !parsed.password) return parsed;
   } catch {}
   return new URL('/', origin);
 }
@@ -39,7 +40,9 @@ export async function auth(request: Request, env: Env, config: RuntimeConfig, pr
   const db = env.COMMENTS_DB;
   if (!callback) {
     const state = random(), nonce = random(), verifier = random(), now = Date.now();
-    const returnTo = (url.searchParams.get('popup') === '1' ? 'popup:' : '') + returnUrl(url.searchParams.get('returnTo') ?? '/', origin).href;
+    const attempt = url.searchParams.get('attempt') ?? '';
+    const prefix = url.searchParams.get('popup') === '1' && popupAttempt.test(attempt) ? 'popup:' + attempt + ':' : '';
+    const returnTo = prefix + returnUrl(url.searchParams.get('returnTo') ?? '/', origin).href;
     await db.batch([
       db.prepare('DELETE FROM oauth_states WHERE expires_at<=?').bind(now),
       db.prepare('INSERT INTO oauth_states VALUES (?,?,?,?,?,?)').bind(state, provider, returnTo, await hash(nonce), verifier, now + 600000),
@@ -63,8 +66,8 @@ export async function auth(request: Request, env: Env, config: RuntimeConfig, pr
   const saved = await db.prepare('DELETE FROM oauth_states WHERE state=? AND provider=? AND nonce_hash=? AND expires_at>? RETURNING return_to,code_verifier')
     .bind(state, provider, await hash(nonce), Date.now()).first<{ return_to: string; code_verifier: string }>();
   if (!saved) return new Response('Invalid state', { status: 400 });
-  const popup = saved.return_to.startsWith('popup:');
-  const destination = returnUrl(popup ? saved.return_to.slice('popup:'.length) : saved.return_to, origin);
+  const [, attempt, target] = saved.return_to.match(/^popup:([^:]*):(.*)$/) ?? [];
+  const destination = returnUrl(target ?? saved.return_to, origin);
   destination.searchParams.delete('commentLogin');
   destination.hash = 'comments';
   const cookies = [oauthCookie(state, '', 0)];
@@ -139,15 +142,16 @@ export async function auth(request: Request, env: Env, config: RuntimeConfig, pr
   } catch {
     destination.searchParams.set('commentLogin', 'failed');
   }
-  if (!popup) return redirect(destination.href, cookies);
+  if (!attempt || !popupAttempt.test(attempt)) return redirect(destination.href, cookies);
   const headers = new Headers({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store' });
   for (const value of cookies) headers.append('Set-Cookie', value);
   return new Response(
     '<!doctype html><meta charset="utf-8"><title>Cairn</title><script>' +
     'const type = "cairn-comment-auth";' +
-    'try { const channel = new BroadcastChannel(type); channel.postMessage({ ok: ' + ok + ' }); channel.close(); } catch {}' +
-    'try { window.opener?.postMessage({ type, ok: ' + ok + ' }, location.origin); } catch {}' +
+    'const result = ' + JSON.stringify({ attempt, ok }) + ';' +
+    'try { const channel = new BroadcastChannel(type); channel.postMessage(result); channel.close(); } catch {}' +
+    'try { window.opener?.postMessage({ type, ...result }, location.origin); } catch {}' +
     'window.close();' +
-    'setTimeout(() => location.replace(' + JSON.stringify(destination.href).replaceAll('<', '\u003c') + '), 250);' +
+    'setTimeout(() => location.replace(' + JSON.stringify(destination.href).replaceAll('<', '\\u003c') + '), 250);' +
     '</script>', { headers });
 }
