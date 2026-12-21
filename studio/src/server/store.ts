@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { z } from 'zod';
@@ -284,6 +285,13 @@ export class ContentStore {
     if (data && 'id' in data && data.id !== key && data.id !== (this.get(kind, key)?.data as { id?: string } | undefined)?.id) {
       throw new StudioError(400, '新条目的标识须与文件名一致');
     }
+    if (kind === 'articles') {
+      const article = articleSchema.parse(data);
+      const existing = this.getValid('articles', key)?.data;
+      const reserved = new Set(this.list('articles', true).filter(entry => entry.key !== key).map(entry => entry.data.commentThread ?? entry.data.slug));
+      const commentThread = existing ? existing.commentThread : reserved.has(article.slug) ? randomUUID() : undefined;
+      Object.assign(data!, { commentThread });
+    }
     if (kind === 'notes') {
       const note = data as Note;
       const frames = note.images;
@@ -401,19 +409,25 @@ export class ContentStore {
     if (now.some(item => item.postId === key)) {
       changes.push({ file: 'now.json', before: readText(this.path('now.json')), value: now.map(item => item.postId === key ? { ...item, postId: slug } : item) });
     }
+    if (entry.kind === 'articles' && !entry.data.commentThread) {
+      const file = this.files(kind, key)[0];
+      const before = readText(this.path(file))!;
+      changes.push({ file: this.files(kind, slug)[0], before, value: { ...entry.data, commentThread: key } });
+    }
     renameSync(source, target);
     let written = 0;
     try {
       for (const { file, value } of changes) {
-        this.writeJson(file, value);
+        if (file.endsWith('/index.md')) this.writeText(file, writeBundleFile(value as Record<string, unknown>, 'zh', markdownBody(readText(this.path(file))!), readText(this.path(file))));
+        else this.writeJson(file, value);
         written++;
       }
     } catch (error) {
-      renameSync(target, source);
       for (const { file, before } of changes.slice(0, written).reverse()) {
         if (before === undefined) this.removeFile(file);
         else this.writeText(file, before);
       }
+      renameSync(target, source);
       throw error;
     }
     this.invalidate(from);

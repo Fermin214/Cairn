@@ -45,7 +45,7 @@ node studio/start.ts --help
 
 文稿、照片、站点配置和自定义样式都保存在独立的内容文件夹。换机时复制这个文件夹，升级程序后在工作台重新打开即可。
 
-**按需扩展**　媒体默认随站打包，也可托管至 Cloudflare R2。评论（Artalk）、访问统计（Umami）、AI 英文翻译和 [Moerise](https://moerise.hifermin.com) 动态导入可按需启用。
+**按需扩展**　媒体默认随站打包，也可托管至 Cloudflare R2。原生评论（Cloudflare D1）、访问统计（Umami）、AI 英文翻译和 [Moerise](https://moerise.hifermin.com) 动态导入可按需启用。
 
 ## 建站与部署
 

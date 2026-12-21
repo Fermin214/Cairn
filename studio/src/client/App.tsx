@@ -15,6 +15,7 @@ import { HomeView } from './views/HomeView.tsx';
 import { WritingPageView } from './views/WritingPageView.tsx';
 const GamesView = lazy(() => import('./views/GamesView.tsx').then(module => ({ default: module.GamesView })));
 const NotesView = lazy(() => import('./views/NotesView.tsx').then(module => ({ default: module.NotesView })));
+const CommentsView = lazy(() => import('./views/CommentsView.tsx').then(module => ({ default: module.CommentsView })));
 const SettingsView = lazy(() => import('./views/SettingsView.tsx').then(module => ({ default: module.SettingsView })));
 const ArticlesView = lazy(() => import('./views/ArticlesView.tsx').then(module => ({ default: module.ArticlesView })));
 const GalleryView = lazy(() => import('./views/GalleryView.tsx').then(module => ({ default: module.GalleryView })));
@@ -32,7 +33,7 @@ const groups = [
     { id: SECTIONS.projects.studio, section: SECTIONS.projects.key, name: SECTIONS.projects.defaultLabels.zh, icon: Folder, component: () => <WritingPageView kind="projects" /> },
     { id: SECTIONS.about.studio, section: SECTIONS.about.key, name: SECTIONS.about.defaultLabels.zh, icon: BookOpen, component: () => <WritingPageView kind="about" /> },
   ],
-  [{ id: 'settings', name: '设置', icon: Settings2, component: SettingsView }],
+  [{ id: 'comments', name: '评论', icon: MessageSquare, component: CommentsView }, { id: 'settings', name: '设置', icon: Settings2, component: SettingsView }],
 ] as const;
 const items = [...groups[0], ...groups[1], ...groups[2], ...groups[3]];
 
@@ -80,7 +81,6 @@ export function App() {
   const clearSwitchHint = useCallback(() => setSwitchHint(undefined), []);
   const [routePath] = route.split('?');
   const [section, entryKey] = routePath.split('/');
-  const view = items.find(item => item.id === section)?.id ?? 'overview';
   const [overview, setOverview] = useState<Overview | undefined>(() => {
     const raw = document.getElementById('cairn-overview')?.textContent;
     if (!raw) return;
@@ -89,8 +89,23 @@ export function App() {
     seedOverviewData(data.workspaceId, data);
     return data;
   });
+  const view = section === 'comments' && !overview?.commentsEnabled ? 'overview' : items.find(item => item.id === section)?.id ?? 'overview';
+  const [pendingComments, setPendingComments] = useState(0);
   const bootstrapped = useRef(!!overview);
   const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setPendingComments(0);
+    if (overview?.commentsEnabled) void api<{ pending: number }>('/comments/summary').then(value => {
+      if (active) setPendingComments(value.pending);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [overview?.workspaceId, overview?.commentsEnabled, revision]);
+  useEffect(() => {
+    if (overview && section === 'comments' && !overview.commentsEnabled) {
+      history.replaceState(null, '', '#overview'); setRoute('overview');
+    }
+  }, [overview, section]);
   const [drawer, setDrawer] = useState(false);
   const [theme, setTheme] = useState(initialTheme);
   const guards = useRef(new Set<(leaving: boolean) => Promise<boolean>>());
@@ -267,7 +282,7 @@ export function App() {
     return () => removeEventListener('pagehide', unload);
   }, [windowId]);
 
-  const flushEdits = () => runNavigationGuards(guards.current, false);
+  const flushEdits = (leaving = false) => runNavigationGuards(guards.current, leaving);
 
   async function controlPreview(stop = false) {
     const tab = stop ? null : window.open('', '_blank');
@@ -299,9 +314,10 @@ export function App() {
       <nav aria-label="工作台导航">
         {groups.map(group => <ul className="nav-list" key={group[0].id}>{group.map(item => {
           const { id, name, icon: Icon } = item;
+          if (id === 'comments' && !overview?.commentsEnabled) return null;
           const options = 'section' in item ? (sectionDraft ?? overview?.sections)?.[item.section] : undefined;
           return <li key={id}><a href={`#${id}`} className="nav-item" aria-current={view === id ? 'page' : undefined}
-            data-disabled={options?.enabled === false || undefined} onClick={event => { event.preventDefault(); navigate(id); }}><Icon size={18} aria-hidden="true" />{options?.label?.zh?.trim() || name}</a></li>; })}</ul>)}
+            data-disabled={options?.enabled === false || undefined} onClick={event => { event.preventDefault(); navigate(id); }}><Icon size={18} aria-hidden="true" />{options?.label?.zh?.trim() || name}{id === 'comments' && pendingComments > 0 && <span className="nav-count">{pendingComments}</span>}</a></li>; })}</ul>)}
       </nav>
       <div className="sidebar-footer">
         <div className="sidebar-controls">

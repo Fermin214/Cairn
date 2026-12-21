@@ -2,10 +2,12 @@ import { spawnSync } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { commentsWorker } from './comments-deploy.ts';
 import { ensureSiteEngine, latestMtime } from '@cairn/site/engine';
 
 export async function startStudio(repositoryRoot: string) {
   await ensureSiteEngine();
+  commentsWorker();
   ensureStudioClient(repositoryRoot);
   const studio = join(repositoryRoot, 'studio');
   const entry = join(studio, 'dist', 'server', 'server', 'index.js');

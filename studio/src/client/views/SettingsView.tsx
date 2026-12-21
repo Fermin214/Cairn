@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { artalkEnabled, siteSchema, umamiEnabled } from '@cairn/shared/schemas';
+import { siteSchema, umamiEnabled } from '@cairn/shared/schemas';
 import { parsePreferences } from '@cairn/shared/preferences';
 import type { Site } from '@cairn/shared';
-import { settingsSchema } from '../../contracts.ts';
-import type { CloudflareAccount, Entry, LocalSettings } from '../../contracts.ts';
+import { commentSecretFields, settingsSchema } from '../../contracts.ts';
+import type { CloudflareAccount, Entry, ClientSettings, CommentsSettingsPatch, ClientCommentsSettings } from '../../contracts.ts';
 import { canonicalJson } from '../../home-fields.ts';
 import { entryPath, api } from '../api.ts';
 import { useData, useDataState, useNavigationGuard, useStudio } from '../context.ts';
@@ -18,20 +18,20 @@ const emptyR2 = { enabled: false, accountId: '', bucket: '', accessKeyId: '', se
 const emptyMoerise = { enabled: false, baseUrl: '', token: '', tag: '公开' };
 const emptyTranslation = { enabled: false, baseUrl: '', apiKey: '', model: '' };
 const autoFields = ['name', 'url', 'bilingual', 'showReadTime', 'showPhotoExif'] as const;
-const serviceNames = ['artalk', 'umami', 'r2', 'moerise', 'translation'] as const;
+const serviceNames = ['umami', 'r2', 'moerise', 'translation'] as const;
 type Service = typeof serviceNames[number];
-type DashboardService = 'artalk' | 'umami';
+type DashboardService = 'umami';
 type Message = { text: string; error?: boolean; pending?: boolean };
 
-function servicePatch(service: Service, site: Site, local: LocalSettings) {
-  const sitePatch = service === 'artalk' || service === 'umami' ? { [service]: site[service] ?? null } : {};
+function servicePatch(service: Service, site: Site, local: ClientSettings) {
+  const sitePatch = service === 'umami' ? { [service]: site[service] ?? null } : {};
   const localPatch = service === 'umami' ? { umamiToken: local.umamiToken ?? null }
-    : service === 'artalk' ? {} : { [service]: local[service] ?? null };
+    : { [service]: local[service] ?? null };
   return {
     site: sitePatch,
     local: {
       ...localPatch,
-      ...(service === 'artalk' || service === 'umami'
+      ...(service === 'umami'
         ? { dashboards: { [service]: local.dashboards?.[service] ?? null } } : {}),
     },
   };
@@ -51,6 +51,64 @@ function ServiceSection({ title, enabled, active, busy, onChange, children, acti
       {actions}
     </div>
   </details>;
+}
+
+function CommentsSettings({ site, local, url, onSaved }: {
+  site: Site; local?: ClientCommentsSettings; url?: string; onSaved(value: { site: Entry<'site'>; local: ClientSettings }): void;
+}) {
+  const { confirm, notify } = useStudio();
+  const defaults = { enabled: false, allowGuest: true, moderateGuest: false };
+  const [draft, setDraft] = useState(site.comments ?? defaults);
+  const [fields, setFields] = useState<CommentsSettingsPatch>({});
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<Message>();
+  const dirty = canonicalJson(draft) !== canonicalJson(site.comments ?? defaults) || Object.keys(fields).length > 0;
+  useEffect(() => { if (!dirty) setDraft(site.comments ?? defaults); }, [site.comments]);
+  useNavigationGuard(async leaving => !busy && (!dirty || leaving && await confirm('评论设置尚未保存', '放弃并离开')));
+  const update = (patch: Partial<typeof defaults>) => { setDraft(current => ({ ...current, ...patch })); setMessage(undefined); };
+  const setField = (key: keyof CommentsSettingsPatch, value: string | null) => {
+    setMessage(undefined); setFields(current => ({ ...current, [key]: value }));
+  };
+  const reset = () => { setDraft(site.comments ?? defaults); setFields({}); setMessage(undefined); };
+  const save = async () => {
+    setBusy(true);
+    try {
+      const result = await api<{ site: Entry<'site'>; local: ClientSettings }>('/settings/service', 'PATCH', { site: { comments: draft }, local: { comments: fields } });
+      onSaved(result); setDraft(result.site.data.comments ?? defaults); setFields({}); setMessage({ text: '已保存' });
+    } catch (error) { setMessage({ text: (error as Error).message, error: true }); }
+    finally { setBusy(false); }
+  };
+  const publicField = (key: 'ownerEmail' | 'googleClientId' | 'githubClientId' | 'turnstileSiteKey' | 'resendFrom', label: string, placeholder = '选填') =>
+    <TextField label={label} value={fields[key] ?? local?.[key]} placeholder={placeholder} onChange={value => setField(key, value)} />;
+  const secret = (key: typeof commentSecretFields[number], label: string) =>
+    <div className="comment-secret"><TextField label={label} type="password" autoComplete="new-password" value={fields[key] ?? ''}
+      placeholder={fields[key] === null ? '已清除' : local?.configured[key] ? '已配置' : '选填'} onChange={value => {
+        if (value.trim()) setField(key, value);
+        else setFields(current => { const next = { ...current }; delete next[key]; return next; });
+      }} />
+      {(local?.configured[key] || fields[key]) && fields[key] !== null && <Button className="text-button" onClick={() => setField(key, null)}>清除</Button>}</div>;
+  const callback = (provider: 'google' | 'github') => url && URL.canParse(url) ? new URL(`/api/comments/auth/${provider}/callback`, url).href : '';
+  return <ServiceSection title="站点评论" enabled={draft.enabled} active={!!site.comments?.enabled} busy={busy}
+    onChange={enabled => update({ enabled })} actions={<div className="actions service-actions">
+      <Button primary disabled={!dirty || busy} onClick={() => void save()}>保存</Button><Button disabled={!dirty || busy} onClick={reset}>还原</Button>
+      {message && <span className="meta" role={message.error ? 'alert' : 'status'}>{message.text}</span>}
+    </div>}>
+    <Check label="允许游客免登录留言" value={draft.allowGuest} onChange={allowGuest => update({ allowGuest })} />
+    {draft.allowGuest && <Check label="游客留言先审后发" value={draft.moderateGuest} onChange={moderateGuest => update({ moderateGuest })} />}
+    {publicField('ownerEmail', '站长邮箱')}
+    <h3>社交登录</h3>
+    {(['google', 'github'] as const).map(provider => <div className="form-stack" key={provider}>
+      <div className="split comment-provider"><strong>{provider === 'google' ? 'Google' : 'GitHub'}</strong>
+        {callback(provider) && <div className="actions"><span className="meta">{callback(provider)}</span>
+          <Button className="text-button" onClick={() => void navigator.clipboard.writeText(callback(provider)).then(() => notify('已复制'))}>复制</Button></div>}</div>
+      <div className="columns">{publicField(provider === 'google' ? 'googleClientId' : 'githubClientId', 'Client ID')}
+        {secret(provider === 'google' ? 'googleSecret' : 'githubSecret', 'Client Secret')}</div>
+    </div>)}
+    <strong>Steam</strong>{secret('steamApiKey', 'Web API Key')}
+    <h3>防垃圾与邮件通知</h3>
+    <div className="columns">{publicField('turnstileSiteKey', 'Turnstile Site Key')}{secret('turnstileSecret', 'Turnstile Secret Key')}</div>
+    <div className="columns">{secret('resendApiKey', 'Resend API Key')}{publicField('resendFrom', '发件邮箱', 'noreply@你的域名')}</div>
+  </ServiceSection>;
 }
 
 function WorkspacePaths({ open, obsidian, onObsidian }: { open(): void; obsidian?: string; onObsidian?(value?: string): void }) {
@@ -74,7 +132,7 @@ function WorkspacePaths({ open, obsidian, onObsidian }: { open(): void; obsidian
 }
 
 function SettingsEditor({ initial, initialLocal, updateSite, openWorkspace }: {
-  initial: Entry<'site'>; initialLocal: LocalSettings; updateSite(site: Entry<'site'>): void; openWorkspace(): void;
+  initial: Entry<'site'>; initialLocal: ClientSettings; updateSite(site: Entry<'site'>): void; openWorkspace(): void;
 }) {
   const last = useStudio().overview?.publication?.last;
   const workersDevUrl = last?.defaultUrl ? last.url : undefined;
@@ -87,7 +145,7 @@ function SettingsEditor({ initial, initialLocal, updateSite, openWorkspace }: {
   const [errors, setErrors] = useState<Partial<Record<typeof autoFields[number], string>>>({});
   const [applied, setApplied] = useState<Partial<Record<Service, Message>>>({});
   const [tests, setTests] = useState<Partial<Record<Service, Message>>>({});
-  const { refresh, notify, setSavedBilingual } = useStudio();
+  const { refresh, notify, setSavedBilingual, flushEdits } = useStudio();
   const { r2: r2Draft = emptyR2, moerise = emptyMoerise, translation = emptyTranslation, dashboards } = config;
   const accountId = last?.accountId ?? knownAccount;
   const r2 = !r2Draft.accountId && config.r2 === base.local.r2 && accountId ? { ...r2Draft, accountId } : r2Draft;
@@ -99,8 +157,6 @@ function SettingsEditor({ initial, initialLocal, updateSite, openWorkspace }: {
     }).catch(() => {});
     return () => { active = false; };
   }, [last?.accountId, initialLocal.r2?.accountId]);
-  const artalk = data.artalk ?? {};
-  const artalkOn = artalk.enabled ?? !!artalk.server;
   const umami = data.umami;
   const umamiMode = umami.mode;
   const umamiDraft = { websiteId: umami.websiteId ?? '', scriptUrl: umami.scriptUrl ?? '' };
@@ -111,7 +167,7 @@ function SettingsEditor({ initial, initialLocal, updateSite, openWorkspace }: {
   const dirty = unapplied || autoDirty;
   const autosave = useAutosaveTask(data, autoDirty, save, 650);
   const update = (value: Partial<Site>) => setData(current => ({ ...current, ...value }));
-  const editService = (service: Service, site?: Partial<Site>, local?: Partial<LocalSettings>) => {
+  const editService = (service: Service, site?: Partial<Site>, local?: Partial<ClientSettings>) => {
     setApplied(current => ({ ...current, [service]: undefined }));
     setTests(current => ({ ...current, [service]: undefined }));
     if (site) update(site);
@@ -123,12 +179,11 @@ function SettingsEditor({ initial, initialLocal, updateSite, openWorkspace }: {
     editService('umami', { umami: { enabled, mode, ...values } });
 
   function toggleService(service: Service, enabled: boolean) {
-    const site = service === 'artalk' ? { artalk: { ...artalk, enabled } } : service === 'umami'
+    const site = service === 'umami'
       ? { umami: { enabled, mode: umamiMode, ...umamiDraft } } : undefined;
     const local = service === 'r2' ? { r2: { ...r2, enabled } } : service === 'moerise'
       ? { moerise: { ...moerise, enabled } } : service === 'translation' ? { translation: { ...translation, enabled } } : undefined;
-    const ready = service === 'artalk' ? siteSchema.shape.artalk.safeParse({ ...artalk, enabled: true }).success
-      : service === 'umami' ? siteSchema.shape.umami.safeParse({ enabled: true, mode: umamiMode, ...umamiDraft }).success
+    const ready = service === 'umami' ? siteSchema.shape.umami.safeParse({ enabled: true, mode: umamiMode, ...umamiDraft }).success
       : settingsSchema.safeParse({ [service]: { ...{ r2, moerise, translation }[service], enabled: true } }).success;
     const autoApply = ready && !serviceDirty(service);
     editService(service, site, local);
@@ -197,11 +252,11 @@ function SettingsEditor({ initial, initialLocal, updateSite, openWorkspace }: {
       setBase(saved);
       updateSite(saved.site);
       if (unchanged(service, snapshot)) {
-        if (service === 'artalk' || service === 'umami') setData(current => ({ ...current, [service]: saved.site.data[service] }));
+        if (service === 'umami') setData(current => ({ ...current, [service]: saved.site.data[service] }));
         setConfig(current => ({
           ...current,
-          ...(service === 'umami' ? { umamiToken: saved.local.umamiToken } : service === 'artalk' ? {} : { [service]: saved.local[service] }),
-          ...((service === 'artalk' || service === 'umami') && {
+          ...(service === 'umami' ? { umamiToken: saved.local.umamiToken } : { [service]: saved.local[service] }),
+          ...((service === 'umami') && {
             dashboards: { ...current.dashboards, [service]: saved.local.dashboards?.[service] },
           }),
         }));
@@ -214,7 +269,7 @@ function SettingsEditor({ initial, initialLocal, updateSite, openWorkspace }: {
     finally { setBusy(false); }
   }
 
-  async function test(service: Exclude<Service, 'artalk'>) {
+  async function test(service: Service) {
     const snapshot = canonicalJson(servicePatch(service, data, config));
     const pending = { text: '正在测试…', pending: true };
     setTests(current => ({ ...current, [service]: pending }));
@@ -231,7 +286,7 @@ function SettingsEditor({ initial, initialLocal, updateSite, openWorkspace }: {
   }
 
   const serviceActions = (service: Service) => <div className="actions service-actions">
-    {service !== 'artalk' && <Button aria-label={`测试${{ r2: ' R2', moerise: ' Moerise', translation: '翻译服务', umami: ' Umami' }[service]}连接`}
+    {<Button aria-label={`测试${{ r2: ' R2', moerise: ' Moerise', translation: '翻译服务', umami: ' Umami' }[service]}连接`}
       disabled={tests[service]?.pending} onClick={() => void test(service)}>测试连接</Button>}
     <Button primary disabled={busy || !serviceDirty(service)} onClick={() => void apply(service)}>保存</Button>
     {[tests[service], applied[service]].map((message, index) => message &&
@@ -257,14 +312,13 @@ function SettingsEditor({ initial, initialLocal, updateSite, openWorkspace }: {
       </div>
       <section className="paper-section">
         <h2>外部服务</h2>
-        <ServiceSection title="Artalk 评论" enabled={artalkOn} busy={busy} active={artalkEnabled(savedSite)}
-          onChange={enabled => toggleService('artalk', enabled)} actions={serviceActions('artalk')}>
-          <div className="columns"><TextField label="Artalk 服务地址" type="url" value={artalk.server}
-            onChange={server => editService('artalk', { artalk: { ...artalk, enabled: artalkOn, server: server.trim() ? server : undefined } })} />
-            <TextField label="站点标识" value={artalk.site}
-              onChange={site => editService('artalk', { artalk: { ...artalk, site: site.trim() ? site : undefined } })} /></div>
-          <TextField label="Artalk 后台地址" type="url" placeholder="选填" value={dashboards?.artalk} onChange={url => setDashboard('artalk', url)} />
-        </ServiceSection>
+        <CommentsSettings site={savedSite} local={savedLocal.comments} url={data.url || workersDevUrl}
+          onSaved={saved => {
+            setBase(current => ({ site: { ...saved.site, data: { ...current.site.data, comments: saved.site.data.comments } }, local: { ...current.local, comments: saved.local.comments } }));
+            setData(current => ({ ...current, comments: saved.site.data.comments }));
+            setConfig(current => ({ ...current, comments: saved.local.comments }));
+            updateSite(saved.site); refresh();
+          }} />
         <ServiceSection title="Umami 访问统计" enabled={umamiEnabled(data)} busy={busy} active={umamiEnabled(savedSite)}
           onChange={enabled => toggleService('umami', enabled)} actions={serviceActions('umami')}>
           <Select label="统计模式" options={umamiModes} value={umamiMode} onChange={mode => updateUmami(umamiEnabled(data), mode)} />
@@ -315,8 +369,8 @@ function SettingsEditor({ initial, initialLocal, updateSite, openWorkspace }: {
         </ServiceSection>
       </section>
       <PreferencesSettings />
-      <WorkspacePaths open={async () => { if (await canLeave(true)) openWorkspace(); }} obsidian={config.obsidianDirectory}
-        onObsidian={obsidianDirectory => { void api<LocalSettings>('/settings/obsidian', 'PUT', { obsidianDirectory: obsidianDirectory ?? '' }).then(local => {
+      <WorkspacePaths open={async () => { if (await flushEdits(true)) openWorkspace(); }} obsidian={config.obsidianDirectory}
+        onObsidian={obsidianDirectory => { void api<ClientSettings>('/settings/obsidian', 'PUT', { obsidianDirectory: obsidianDirectory ?? '' }).then(local => {
           setConfig(previous => ({ ...previous, obsidianDirectory: local.obsidianDirectory }));
           setBase(previous => ({ ...previous, local: { ...previous.local, obsidianDirectory: local.obsidianDirectory } }));
           refresh();
@@ -351,7 +405,7 @@ function PreferencesSettings() {
 
 export function SettingsView() {
   const [site, setSite] = useDataState<Entry<'site'>>(entryPath('site'));
-  const settings = useData<LocalSettings>('/settings');
+  const settings = useData<ClientSettings>('/settings');
   const [workspace, setWorkspace] = useState(false);
   const open = () => setWorkspace(true);
   return <>

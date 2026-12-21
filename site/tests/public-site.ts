@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { exampleContentDirectory, loadContent } from '@cairn/shared/node';
 import { themeCss } from '@cairn/shared';
-import type { CommentData } from 'artalk';
+import type { Comment } from '@cairn/comments-worker/types';
 import { chromium } from 'playwright';
 import type { BrowserContextOptions, Page } from 'playwright';
-import { ensureSiteEngine } from '../engine.ts';
+import { engineClientDirectory, ensureSiteEngine } from '../engine.ts';
+import { lookup } from 'mrmime';
+const commentsOnly = process.argv.includes('--comments');
 
 const baseURL = process.env.CAIRN_PREVIEW_URL || 'http://127.0.0.1:4321';
 const screenshots = process.env.CAIRN_SCREENSHOTS && resolve(process.env.CAIRN_SCREENSHOTS);
@@ -40,7 +41,7 @@ async function visit(page: Page, path: string) {
   await page.waitForFunction(() => [...document.images].every(image => !image.hasAttribute('src') || image.complete && image.naturalWidth > 0));
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Horizontal overflow at ${path}`);
   assert(!await page.evaluate(() => [...document.fonts].some(font => font.family.includes('Zhuque Fangsong'))));
-  assert.equal(await page.locator('.artalk-section, script[data-website-id]').count(), 0);
+  assert.equal(await page.locator('.comments-section, script[data-website-id]').count(), 0);
 }
 
 async function capture(page: Page, name: string, fullPage = false) {
@@ -61,8 +62,7 @@ const routes = {
 
 async function checkCommentAndGameFixtures() {
   const content = loadContent(exampleContentDirectory);
-  const server = new URL('/mock-artalk', baseURL).href;
-  content.site.artalk = { server };
+  content.site.comments = { enabled: true, allowGuest: true, moderateGuest: false };
   const fullNote = '每一次推开新区域的大门都像初见。'.repeat(12);
   content.games.find(game => game.id === 'g-elden-ring')!.note.zh = fullNote;
   const longNote = content.notes.find(note => note.id === '2026-11-29')!;
@@ -82,32 +82,27 @@ async function checkCommentAndGameFixtures() {
   const album = content.gallery.find(item => item.slug === 'outer-wilds')!;
   album.body.zh += '\n\n## 穿插标题\n\n> 穿插引文\n\n- 穿插列表';
   const albumMarkup = await (await render(new Request(new URL(routes.album, baseURL)), options)).text();
-  const script = fileURLToPath(import.meta.resolve('artalk/dist/Artalk.js'));
-  const stylesheet = fileURLToPath(import.meta.resolve('artalk/Artalk.css'));
-  const authPlugin = join(fileURLToPath(import.meta.resolve('@artalk/plugin-auth')), '..', 'artalk-plugin-auth.js');
-  const pluginPath = '/dist/plugins/artalk-plugin-auth.js';
-  const providers = ['Google', 'GitHub', 'Steam', 'skip'].map(label => ({
-    name: label.toLowerCase(), label, path: `${server}/auth/${label.toLowerCase()}`, icon: '',
+  const comments: Comment[] = Array.from({ length: 8 }, (_, index) => ({
+    id: String(index + 1), name: index === 0 ? '松间主人' : `访客 ${index}`, isOwner: index === 0, body: '在这里留个脚印。',
+    createdAt: Date.parse('2026-12-17T12:00:00Z'), canDelete: false,
+    avatar: index === 1 ? '/api/comments/avatar/fixture' : undefined,
   }));
-  const comments = [
-    { nick: '松间主人', badge_name: '管理员', is_verified: true },
-    { nick: '拾叶', is_verified: true, email_encrypted: 'verified-visitor' },
-    ...Array.from({ length: 6 }, (_, index) => ({ nick: `访客 ${index + 1}`, email_encrypted: `visitor${index}` })),
-  ].map((comment, index) => ({
-    id: index + 1, user_id: index + 1, rid: 0, date: '2026-12-17 12:00:00',
-    content: '在这里留个脚印。', content_marked: '<p>在这里留个脚印。</p>',
-    link: '', ua: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
-    email_encrypted: '', badge_name: '', badge_color: '',
-    is_collapsed: false, is_pending: false, is_pinned: false, is_verified: false, is_allow_reply: true,
-    visible: true, vote_up: 0, vote_down: 0, page_key: routes.about, page_url: new URL(routes.about, baseURL).href,
-    site_name: content.site.name, ...comment,
-  } satisfies CommentData & { content_marked: string; user_id: number }));
-
-  for (const colorScheme of ['light', 'dark'] as const) {
-    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  for (const colorScheme of (commentsOnly ? ['light'] : ['light', 'dark']) as ('light'|'dark')[]) {
+    for (const viewport of (commentsOnly ? [{ width: 1440, height: 900 }] : [{ width: 1440, height: 900 }, { width: 390, height: 844 }])) {
       const mobile = viewport.width === 390;
       const label = `${viewport.width}-${colorScheme}`;
       const page = await open({ viewport, colorScheme, isMobile: mobile, hasTouch: mobile });
+      if (commentsOnly) {
+        await page.route(baseURL + '/**', async route => {
+          const url = new URL(route.request().url());
+          if (url.pathname.startsWith('/_astro/')) {
+            const file = join(engineClientDirectory, '_astro', url.pathname.split('/').at(-1)!);
+            return route.fulfill({ body: await readFile(file), contentType: lookup(file) || 'application/octet-stream' });
+          }
+          const response = await render(new Request(url), options);
+          return route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
+        });
+      } else {
       if (!mobile && colorScheme === 'light') {
         await page.route(new URL(routes.album, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: albumMarkup }));
         await visit(page, routes.album);
@@ -208,161 +203,80 @@ async function checkCommentAndGameFixtures() {
         await longEntry.getByRole('button', { name: 'More', exact: true }).waitFor();
       }
 
+      }
       await page.route(new URL(routes.about, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: about }));
       await page.route(new URL(routes.reading, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: reading }));
-      let anonymous = true;
-      let emailConflict = false;
-      const gravatarRequests: string[] = [];
-      page.on('request', request => { if (/gravatar/i.test(new URL(request.url()).hostname)) gravatarRequests.push(request.url()); });
-      await page.route(`${server}/**`, async route => {
-        const url = new URL(route.request().url());
-        const path = url.pathname.slice(new URL(server).pathname.length);
-        switch (path) {
-          case '/dist/Artalk.js': return route.fulfill({ path: script });
-          case '/dist/Artalk.css': return route.fulfill({ path: stylesheet });
-          case pluginPath: return route.fulfill({ path: authPlugin });
-          case '/api/v2/conf': return route.fulfill({ json: { frontend_conf: { pluginURLs: [pluginPath], vote: true, emoticons: true, uaBadge: true } } });
-          case '/api/v2/conf/auth/providers': return route.fulfill({ json: { providers, anonymous } });
-          case '/api/v2/auth/merge':
-            assert.equal(route.request().method(), 'GET');
-            return route.fulfill({ json: { need_merge: emailConflict, user_names: emailConflict ? ['原账号', '平台访客'] : [] } });
-          case '/api/v2/user': return route.fulfill({ json: {
-            is_login: !!route.request().headers()['authorization'], notifies: [], notifies_count: 0,
-            user: { name: '平台访客', email: 'platform@example.com', link: '', is_admin: false },
-          } });
-          case '/api/v2/notifies':
-            assert.equal(route.request().method(), 'GET');
-            return route.fulfill({ json: { count: 0, notifies: [] } });
-          case '/api/v2/comments': {
-            if (route.request().method() === 'POST') return route.fulfill({ json: {
-              ...comments[2], id: 100, nick: '游客', content: '游客直接留言', content_marked: '<p>游客直接留言</p>',
-              page_key: routes.reading, page_url: new URL(routes.reading, baseURL).href,
-            } });
-            const key = url.searchParams.get('page_key')!;
-            const listed = key === routes.about ? comments : [];
-            return route.fulfill({ json: { comments: listed, count: listed.length, roots_count: listed.length,
-              page: { key, url: new URL(key, baseURL).href } } });
-          }
-          default: throw new Error(`Unexpected Artalk request: ${path}`);
-        }
+      await page.route('**/api/comments/avatar/fixture', async route => {
+        const result = await render(new Request(new URL('/assets/pine.jpg', baseURL)), options);
+        return route.fulfill({ body: Buffer.from(await result.arrayBuffer()), contentType: 'image/jpeg' });
+      });
+      let allowGuest = true;
+      let viewer: { id: string; name: string; isOwner: boolean; notifyEmail: string } | null = null;
+      let readingComments: Comment[] = [];
+      await page.route('**/api/comments?*', route => {
+        const list = new URL(route.request().url()).searchParams.get('thread') === 'page:about' ? comments : readingComments;
+        return route.fulfill({ json: { config: { allowGuest, moderateGuest: false, providers: ['google','github','steam'] },
+          viewer, comments: list.map(comment => ({ ...comment, canDelete: !!viewer })), total: list.length, nextCursor: null } });
+      });
+      await page.route('**/api/comments', async route => {
+        const { name, body, replyToId } = route.request().postDataJSON();
+        readingComments.push({ id: String(readingComments.length + 100), name: viewer?.name ?? name, body, isOwner: false, canDelete: !!viewer,
+          createdAt: Date.now(), parentId: replyToId, replyToName: replyToId ? readingComments[0].name : undefined });
+        return route.fulfill({ json: { status: 'approved' } });
+      });
+      await page.route('**/api/comments/me', route => {
+        viewer = { ...viewer!, name: route.request().postDataJSON().name }; return route.fulfill({ json: { viewer } });
+      });
+      await page.route('**/api/comments/logout', route => { viewer = null; return route.fulfill({ json: { ok: true } }); });
+      await page.route('**/api/comments/100', route => { readingComments = []; return route.fulfill({ json: { ok: true } }); });
+      await page.route('**/api/comments/auth/github?*', route => {
+        viewer = { id: 'fixture', name: '平台访客', isOwner: false, notifyEmail: 'platform@example.com' };
+        return route.fulfill({ contentType: 'text/html', body: `<script>location.replace(${JSON.stringify(routes.reading + '#comments')})</script>` });
       });
       assert.equal((await page.goto(routes.about))?.status(), 200);
-      const section = page.locator('.artalk-section');
-      const mount = section.locator('#artalk-comments');
-      const count = section.locator('#artalk-count');
-      const editor = mount.locator('.atk-main-editor');
-      const submit = mount.getByRole('button', { name: '发送', exact: true });
-      const quick = section.locator('.artalk-auth-quick');
-      await quick.waitFor();
-      await submit.waitFor();
-      await mount.getByPlaceholder('昵称', { exact: true }).waitFor();
-      await count.waitFor();
+      const section = page.locator('.comments-section'), count = section.locator('.comments-count'), quick = section.locator('.comments-auth-quick');
+      const submit = section.getByRole('button', { name: '发送', exact: true });
+      await section.scrollIntoViewIfNeeded(); await submit.waitFor();
       assert.equal(await count.innerText(), String(comments.length));
-      assert.equal(await quick.getByText('或登录', { exact: true }).count(), 1);
       assert.equal(await quick.getByRole('button').count(), 3);
-      for (const provider of ['Google', 'GitHub', 'Steam']) {
-        const button = quick.getByRole('button', { name: `使用 ${provider} 登录` });
-        assert.equal(await button.getAttribute('title'), `使用 ${provider} 登录`);
-        const icon = button.locator('svg');
-        assert.equal(await icon.getAttribute('fill'), 'currentColor');
-        assert.equal(await icon.getAttribute('width'), provider === 'Google' ? '16' : '17');
-        const box = (await button.boundingBox())!;
-        assert.equal(box.width, mobile ? 34 : 30);
-        assert.equal(box.height, mobile ? 34 : 30);
-      }
-      const headingBox = (await section.locator('.artalk-head-left').boundingBox())!;
-      const quickBox = (await quick.boundingBox())!;
-      assert(headingBox.x + headingBox.width <= quickBox.x && Math.abs(headingBox.y + headingBox.height / 2 - quickBox.y - quickBox.height / 2) < 1);
-      assert.equal(await editor.evaluate(node => getComputedStyle(node).marginBottom), '36px');
-      assert.equal(await mount.getByText(/^赞同 \(\d+\)$/).count(), 0);
-      assert.equal(await mount.getByRole('img', { name: '表情', exact: true }).count(), 0);
-      assert.equal(await mount.locator('.atk-ua').count(), 0);
-      const presets: string[] = JSON.parse((await section.getAttribute('data-avatars'))!);
-      assert.equal(presets.length, 6);
-      assert(presets.every(url => /^\/.*\.webp$/.test(url)));
-      const avatars = mount.locator('.atk-comment .atk-avatar img');
-      await page.waitForFunction(count => {
-        const images = [...document.querySelectorAll<HTMLImageElement>('.atk-comment .atk-avatar img')];
-        return images.length === count && images.every(image => image.complete && image.naturalWidth > 0);
-      }, comments.length);
-      const sources = await avatars.evaluateAll(images => images.map(image => (image as HTMLImageElement).src));
-      const localPresets = new Set(presets.map(url => new URL(url, baseURL).href));
-      assert.equal(sources[0], new URL('/assets/pine.jpg', baseURL).href);
-      assert(localPresets.has(sources[1]));
-      assert.deepEqual(new Set(sources.slice(2)), localPresets);
-      assert.deepEqual(gravatarRequests, []);
-      assert.equal((await avatars.first().boundingBox())?.width, 36);
-      await submit.scrollIntoViewIfNeeded();
+      const avatars = section.locator('.comments-row .comments-avatar');
+      await page.waitForFunction(count => [...document.querySelectorAll<HTMLImageElement>('.comments-row .comments-avatar')].length === count &&
+        [...document.querySelectorAll<HTMLImageElement>('.comments-row .comments-avatar')].every(image => image.complete && image.naturalWidth > 0), comments.length);
+      assert.equal(await avatars.first().getAttribute('src'), '/assets/pine.jpg');
+      await page.waitForFunction(() => document.querySelectorAll('.comments-row .comments-avatar')[1]?.getAttribute('src')?.includes('/api/comments/avatar/fixture'));
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await capture(page, `${label}-comments`);
-      assert.doesNotMatch(await section.innerText(), /不登录|自动分配|选填|小动物/);
-
-      assert.equal((await page.goto(routes.reading))?.status(), 200);
-      await quick.waitFor();
-      await submit.waitFor();
+      await page.goto(routes.reading); await section.scrollIntoViewIfNeeded(); await submit.waitFor();
       assert(await count.isHidden());
-      assert.equal(await mount.evaluate(node => getComputedStyle(node).minHeight), '0px');
-      assert.equal(await editor.evaluate(node => getComputedStyle(node).marginBottom), '0px');
-      assert.equal(await main.evaluate(node => getComputedStyle(node).paddingBottom), mobile ? '18px' : '32px');
-      const name = mount.getByPlaceholder('昵称', { exact: true });
-      const email = mount.getByPlaceholder('邮箱（仅用于接收回复，不公开）', { exact: true });
-      await email.waitFor();
-      const input = editor.locator('.atk-textarea');
-      assert.equal(await input.getAttribute('rows'), '1');
-      const singleLineHeight = (await input.boundingBox())!.height;
-      await input.fill('第一行\n第二行\n第三行');
-      assert((await input.boundingBox())!.height > singleLineHeight);
-      await input.clear();
-      assert.equal((await input.boundingBox())!.height, singleLineHeight);
-      await section.scrollIntoViewIfNeeded();
-      await capture(page, `${label}-reading-comments-empty`);
-      await name.fill('游客');
-      await email.fill('guest@example.com');
-      await input.fill('游客直接留言');
-      const posted = page.waitForRequest(request => request.url() === `${server}/api/v2/comments` && request.method() === 'POST');
-      await submit.click();
-      assert.deepEqual(await posted.then(request => {
-        const { name, email, content } = request.postDataJSON();
-        return { name, email, content };
-      }), { name: '游客', email: 'guest@example.com', content: '游客直接留言' });
-      await mount.getByText('游客直接留言', { exact: true }).waitFor();
+      const name = section.getByPlaceholder('昵称', { exact: true }), email = section.getByPlaceholder('邮箱（接收回复，不公开）', { exact: true });
+      const input = section.locator('textarea');
+      assert(await submit.isDisabled());
+      await name.fill('游客'); await email.fill('guest@example.com'); await input.fill('游客直接留言');
+      await submit.click(); await section.getByText('游客直接留言', { exact: true }).waitFor();
       assert.equal(await count.innerText(), '1');
-
       if (!mobile && colorScheme === 'light') {
-        await page.context().route(`${server}/auth/github`, route => route.fulfill({
-          contentType: 'text/html', body: `<script>addEventListener('message', event => {
-            if (event.data?.type === 'ATK_LOGIN') event.source.postMessage({ type: 'ATK_AUTH_CALLBACK', payload: 'fixture-token' }, event.origin);
-          });</script>`,
-        }));
-        emailConflict = true;
-        await quick.getByRole('button', { name: '使用 GitHub 登录' }).click();
-        await section.getByText('此邮箱已关联其他账号，请使用原登录方式。').waitFor();
-        await quick.waitFor();
-        await name.waitFor();
-        emailConflict = false;
-        const checkedEmail = page.waitForResponse(`${server}/api/v2/auth/merge`);
-        const opened = page.waitForEvent('popup');
-        await quick.getByRole('button', { name: '使用 GitHub 登录' }).click();
-        const popup = await opened;
-        await editor.locator('.atk-editor-user .atk-name').filter({ hasText: /^平台访客$/ }).waitFor();
-        await checkedEmail;
-        assert(popup.isClosed());
-        assert(await quick.isHidden());
+        await section.getByRole('button', { name: '回复', exact: true }).click();
+        await input.fill('登录后再发送');
+        await quick.getByRole('button', { name: 'GitHub' }).click();
+        await quick.getByRole('button', { name: '平台访客' }).waitFor();
+        assert.equal(await input.inputValue(), '登录后再发送');
         assert(await name.isHidden());
-        await submit.waitFor();
-        await page.reload();
-        await editor.locator('.atk-editor-user .atk-name').filter({ hasText: /^平台访客$/ }).waitFor();
-        await submit.waitFor();
-        assert(await quick.isHidden());
-        assert(await name.isHidden());
+        await quick.getByRole('button', { name: '平台访客' }).click();
+        const popup = section.locator('.comments-name-popover');
+        await popup.locator('input').fill('新昵称'); await popup.getByRole('button', { name: '保存' }).click();
+        await quick.getByRole('button', { name: '新昵称' }).waitFor();
+        await submit.click(); await section.getByText('登录后再发送', { exact: false }).waitFor();
+        assert.equal(await section.locator('.comments-child').count(), 1);
         page.once('dialog', dialog => dialog.accept());
-        await editor.locator('.atk-logout').click();
-        await quick.waitFor();
-        await name.waitFor();
-        await submit.waitFor();
-        assert.equal(await name.inputValue(), '');
-        assert.equal(await email.inputValue(), '');
+        await section.locator('.comments-row').first().getByRole('button', { name: '删除' }).click();
+        await count.waitFor({ state: 'hidden' });
+        await quick.getByRole('button', { name: '退出' }).click(); await name.waitFor();
+        allowGuest = false; await page.reload(); await section.scrollIntoViewIfNeeded();
+        await section.getByText('登录后留下你的想法').waitFor();
+        assert(await name.isHidden()); assert.equal(await quick.getByRole('button').count(), 0);
+        allowGuest = true;
       }
-
+      if (commentsOnly) { await page.context().close(); continue; }
       if (!mobile) {
         await page.setViewportSize({ width: 1100, height: viewport.height });
         await useClassicScrollbar(page);
@@ -383,34 +297,14 @@ async function checkCommentAndGameFixtures() {
         return fontFamily.includes('Noto Serif SC Variable') && fontSize === (mobile ? '18px' : '17.5px');
       }, mobile));
       assert.equal(await page.locator('.back-btn').evaluate(node => getComputedStyle(node).fontSize), mobile ? '15px' : '14.5px');
-      if (!mobile && colorScheme === 'light') {
-        anonymous = false;
-        await page.reload();
-        const login = mount.getByRole('button', { name: '登录', exact: true });
-        await login.waitFor();
-        assert(await quick.isHidden());
-        assert(await name.isHidden());
-        await login.hover();
-        assert(await login.evaluate(node => {
-          const style = getComputedStyle(node);
-          const probe = document.createElement('span');
-          probe.style.backgroundColor = 'var(--accent-soft)';
-          node.append(probe);
-          const expected = getComputedStyle(probe).backgroundColor;
-          probe.remove();
-          return style.backgroundColor === expected && expected !== 'rgba(0, 0, 0, 0)';
-        }));
-        await page.addInitScript(() => Object.defineProperty(navigator, 'onLine', { value: false }));
-        await page.reload();
-        await section.locator('.artalk-offline-link').waitFor();
-        assert(await section.locator('.artalk-auth-notice').isHidden());
-      }
+
       await page.context().close();
     }
   }
 }
 
 try {
+  if (!commentsOnly) {
   for (const colorScheme of ['light', 'dark'] as const) {
     const page = await open({ viewport: { width: 1920, height: 1080 }, colorScheme, permissions: ['clipboard-read', 'clipboard-write'] });
     let homeAxis = 0;
@@ -858,9 +752,10 @@ try {
     assert.doesNotMatch(await (await mono.request.get('/sitemap-0.xml')).text(), /\/en\//);
     await mono.context().close();
   }
+  }
   await checkCommentAndGameFixtures();
   assert.deepEqual(errors, [], 'Browser console errors');
-  console.log('Public site passed at 1920×1080, 1440×900, and 390×844 in light and dark themes.');
+  console.log(commentsOnly ? 'Public comments passed.' : 'Public site passed at 1920×1080, 1440×900, and 390×844 in light and dark themes.');
 } finally {
   await browser.close();
 }

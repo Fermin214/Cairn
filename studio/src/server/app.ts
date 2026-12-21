@@ -18,7 +18,7 @@ import type { Connection } from './connection.ts';
 import { CloudflareAuthorization } from './cloudflare.ts';
 import type { CloudflareAccount } from '../contracts.ts';
 import { hasActivePublishLock, StudioError } from './fs-utils.ts';
-import { privateDirectory } from './local-settings.ts';
+import { clientSettings, privateDirectory } from './local-settings.ts';
 import { detectFfmpeg, ffmpegStatus } from './ffmpeg.ts';
 import type { FfmpegState } from './ffmpeg.ts';
 import type { ImportFile } from './migration.ts';
@@ -153,7 +153,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
     const id = request.headers[workspaceHeader];
     const write = !['GET', 'HEAD', 'OPTIONS'].includes(request.method);
     if (write && origin !== `http://${host}`) throw new StudioError(403, '写入请求须来自工作台');
-    if ((write || id !== undefined || request.routeOptions.url === '/api/settings') && id !== core.workspaceId) {
+    if ((write || id !== undefined || (request.routeOptions.url === '/api/settings' || request.url.startsWith('/api/comments'))) && id !== core.workspaceId) {
       throw new StudioError(412, '内容目录已切换，请刷新工作台。');
     }
   });
@@ -268,7 +268,12 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.post('/api/translate', request => core.translate(request.body));
   app.get('/api/preferences', assistant, () => core.preferences());
   app.put('/api/preferences', assistant, request => core.savePreferences(request.body));
-  app.get('/api/settings', () => core.settings());
+  app.get('/api/comments/summary', () => core.comments().summary());
+  app.get('/api/comments', request => core.comments().list(request.query));
+  app.post<{ Params: { id: string } }>('/api/comments/:id/approve', request => core.comments().approve(request.params.id));
+  app.post<{ Params: { id: string } }>('/api/comments/:id/reply', request => core.comments().reply(request.params.id, request.body));
+  app.delete<{ Params: { id: string } }>('/api/comments/:id', request => core.comments().remove(request.params.id));
+  app.get('/api/settings', () => clientSettings(core.settings()));
   app.put('/api/settings/obsidian', request => core.saveObsidianSetting(request.body));
   app.patch('/api/settings/site', request => core.saveSiteSettings(request.body));
   app.patch('/api/settings/service', request => core.saveServiceSettings(request.body));

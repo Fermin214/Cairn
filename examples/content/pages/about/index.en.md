@@ -14,4 +14,4 @@ A cairn is a small stack of stones left along a trail: no feed, no schedule, jus
 | --- | --- |
 | Framework | [Astro 7](https://astro.build/) static build · Bilingual Markdown source |
 | Code & Media | [Shiki](https://shiki.style/) · [PhotoSwipe](https://photoswipe.com/) darkroom lightbox · FFmpeg 1080p clips |
-| Comments & Type | Self-hosted [Artalk](https://artalk.js.org/) comments & guestbook · Newsreader / Noto Serif SC / JetBrains Mono |
+| Comments & Type | Native comments & guestbook via Cloudflare D1 · Newsreader / Noto Serif SC / JetBrains Mono |

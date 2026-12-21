@@ -15,13 +15,14 @@ import type { Entry, Kind, PendingChange, PublicationPlan, PublicationReceipt, P
 import { canonicalJson } from '../home-fields.ts';
 import type { CloudflareClient } from './cloudflare.ts';
 import { hash, readText, StudioError, withEditLock, withPublishLock } from './fs-utils.ts';
-import { r2Configured, readSettings } from './local-settings.ts';
+import { r2Configured, readSettings, validateComments } from './local-settings.ts';
 import { mediaFile, mediaKey, r2Client, type MediaLibrary } from './media.ts';
 import { publishError, recordPublish } from './publish-log.ts';
 import { ContentStore } from './store.ts';
 import { publishTarget, revisionSchema } from './operation-inputs.ts';
 import { validateThemeFile } from './appearance.ts';
 import { publicationReceipts, writePublicationReceipts } from './receipt.ts';
+import { commentsWorker, deployComments, verifyCommentsDatabase } from './comments-deploy.ts';
 import { validationMessage } from './validation.ts';
 
 const pageLabels = { about: '关于页', projects: '项目页', now: '首页近况', site: '站点配置' } as const;
@@ -87,10 +88,11 @@ function publicMediaInput(item: Media, digest: string | undefined, r2Pending: bo
   return { ...item, hash: digest ?? item.hash, r2Pending: r2Pending || undefined };
 }
 
-function publicInput(store: ContentStore, freeze = false) {
+function publicInput(store: ContentStore, freeze = false, receipt?: PublicationReceipt) {
   const content = store.publicContent();
   validateThemeFile(store.root);
-  const r2 = readSettings(store.root).r2;
+  const settings = readSettings(store.root);
+  const { r2 } = settings;
   const r2On = r2Configured(r2);
   const r2PendingMediaIds: string[] = [];
   const items: Record<string, string> = {};
@@ -106,6 +108,11 @@ function publicInput(store: ContentStore, freeze = false) {
     if (freeze && value !== undefined) files.set(key, value);
   }
   const site = store.site();
+  validateComments(site, settings);
+  const commentsSource = site.comments?.enabled ? commentsWorker() : undefined;
+  const commentsInput = commentsSource ? { comments: site.comments, commentsConfigVersion: settings.comments?.commentsConfigVersion ?? 0,
+    commentsWorkerDigest: hash(commentsSource), commentsDbId: receipt?.commentsDbId } : undefined;
+  if (commentsInput) add('comments', '站点评论', commentsInput);
   const articleIds = new Set(content.articles.map(item => item.id));
   const gameIds = new Set(content.games.map(item => item.id));
   add('site/index', pageLabels.site, site);
@@ -157,7 +164,7 @@ function publicInput(store: ContentStore, freeze = false) {
     }
   }
   store.saveMediaHashes();
-  return { site, items, files, assets, media, labels, r2, r2PendingMediaIds, contentDigest: hash(canonicalJson(items)) };
+  return { site, items, files, assets, media, labels, r2, settings, commentsInput, commentsSource, r2PendingMediaIds, contentDigest: hash(canonicalJson(items)) };
 }
 
 export function planPublish(store: ContentStore, requested?: PublishTarget): PublicationPlan {
@@ -172,7 +179,7 @@ export function planPublish(store: ContentStore, requested?: PublishTarget): Pub
   const defaultUrl = last?.defaultUrl ? last.url : undefined;
   const base = { target, last, url: url || defaultUrl, defaultUrl: !url };
   try {
-    const { items, labels, contentDigest, r2PendingMediaIds } = publicInput(store);
+    const { items, labels, contentDigest, r2PendingMediaIds } = publicInput(store, false, receipt);
     const before = receipt?.items ?? {};
     const changes = [...new Set([...Object.keys(items), ...Object.keys(before)])].sort()
       .filter(key => items[key] !== before[key]).map(key => ({ key, label: resolveChangeLabel(store, key, labels, receipt?.labels),
@@ -214,7 +221,19 @@ export async function preparePublish(store: ContentStore, target: PublishTarget,
   const accounts = cachedName || !cloud.cacheActive()
     ? undefined
     : cloud.listAccounts().then(items => items.find(item => item.id === target.accountId)?.name).catch(() => undefined);
-  const [checked, fetchedName] = await Promise.all([verification, accounts]);
+  let [checked, fetchedName] = await Promise.all([verification, accounts]);
+  if (checked.state !== 'unavailable' && store.site().comments?.enabled && !plan.issues.length) {
+    try {
+      const receipt = publicationReceipts(store).targets[targetKey(target)];
+      const siteId = readSettings(store.root).commentsSiteId;
+      if (siteId && receipt?.commentsDbId && receipt.commentsSiteId !== siteId) throw new StudioError(409, '评论数据库归属校验失败');
+      await verifyCommentsDatabase(cloud, target, receipt);
+    }
+    catch (error) {
+      checked = { state: 'unavailable', authorize: error instanceof StudioError && [401, 403].includes(error.statusCode),
+        message: (error as Error).message };
+    }
+  }
   const accountName = cachedName ?? fetchedName;
   return { ...plan, ...(accountName ? { accountName } : {}), verification: checked };
 }
@@ -245,7 +264,7 @@ async function deployPublication(library: MediaLibrary, input: z.infer<typeof pu
   const receipts = publicationReceipts(store);
   const disk = new ContentStore(store.root);
   let batch: ReturnType<typeof publicInput>;
-  try { batch = publicInput(disk, true); }
+  try { batch = publicInput(disk, true, receipts.targets[key]); }
   catch { throw new PublishCheckError('本地内容无法发布，请查看发布清单', planPublish(disk, target)); }
   if (expectedDigest !== batch.contentDigest) throw new PublishCheckError('内容已变化，请重新查看发布清单', planPublish(disk, target));
   const { r2 } = batch;
@@ -309,6 +328,10 @@ async function deployPublication(library: MediaLibrary, input: z.infer<typeof pu
     const files = checkAssetSizes(dist);
     progress('deploying', '正在上传站点');
     let created = false;
+    let commentsFields: Pick<PublicationReceipt, 'commentsDbId' | 'commentsSiteId' | 'commentsEnabled' | 'commentsSchemaVersion'> = {
+      commentsDbId: receipts.targets[key]?.commentsDbId, commentsSiteId: receipts.targets[key]?.commentsSiteId,
+      commentsEnabled: false, commentsSchemaVersion: receipts.targets[key]?.commentsSchemaVersion,
+    };
     const versionId = await cloud.deployStaticAssets(accountId, worker, files, async () => {
       const verification = await verifyTarget(cloud, target, batch.contentDigest, receipts.targets[key]?.versionId, true);
       if (verification.state === 'unavailable') throw new PublishCheckError(verification.message, { ...planPublish(disk, target), verification });
@@ -320,12 +343,25 @@ async function deployPublication(library: MediaLibrary, input: z.infer<typeof pu
           changed ? 'publish_changed' : 'publish_overwrite');
       }
       created = verification.state === 'new';
+      if (batch.commentsSource && batch.commentsInput) {
+        try {
+          const result = await deployComments(store, cloud, target, receipts.targets[key], batch.site, batch.settings, url, batch.commentsSource);
+          commentsFields = result.fields;
+          batch.items.comments = hash(canonicalJson({ ...batch.commentsInput, commentsDbId: commentsFields.commentsDbId }));
+          return result.module;
+        } catch (error) {
+          if (error instanceof StudioError && [401, 403].includes(error.statusCode)) {
+            throw new PublishCheckError(error.message, { ...planPublish(disk, target), verification: { state: 'unavailable', authorize: true, message: error.message } });
+          }
+          throw error;
+        }
+      }
     });
     deployed = true;
     progress('finalizing', '正在保存发布回执');
     const remoteObjectKeys = [...new Set([...batch.media.values()].flatMap(({ item }) => item.objectKey ? [item.objectKey] : []))];
     const receipt: PublicationReceipt = { accountId, worker, url, defaultUrl: !batch.site.url, versionId,
-      publishedAt: new Date().toISOString(), items: batch.items, remoteObjectKeys, labels: Object.fromEntries(batch.labels) };
+      publishedAt: new Date().toISOString(), items: batch.items, remoteObjectKeys, labels: Object.fromEntries(batch.labels), ...commentsFields };
     await withEditLock(store.root, () => writePublicationReceipts(store, { lastTarget: key, targets: { ...receipts.targets, [key]: receipt } }));
     await withEditLock(store.root, () => {
       for (const { item, previous, revision } of backfill) {
@@ -335,9 +371,9 @@ async function deployPublication(library: MediaLibrary, input: z.infer<typeof pu
       }
     });
     store.invalidateDerived();
-    if (receipt.defaultUrl) {
-      try { await cloud.enableWorkersDev(accountId, worker, created); }
-      catch { throw new StudioError(502, '站点版本已部署，但未能开启 workers.dev 网址。请检查网络或权限后重新发布。', 'publish_subdomain'); }
+    {
+      try { await cloud.enableWorkersDev(accountId, worker, created, receipt.defaultUrl ? true : null); }
+      catch { throw new StudioError(502, '站点版本已部署，但未能更新 workers.dev 和预览网址设置。请检查网络或权限后重新发布。', 'publish_subdomain'); }
     }
     progress('done', '发布完成', { url });
     const probeStarted = Date.now();

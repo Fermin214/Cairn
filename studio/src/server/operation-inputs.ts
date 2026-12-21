@@ -78,7 +78,7 @@ const siteChanges = z.strictObject({
   home: siteFields.home.nullable(),
   sections: sectionsPatch.nullable(),
   copy: z.partialRecord(siteFields.copy.unwrap().keyof(), localizedPatch.nullable()).nullable(),
-  artalk: siteFields.artalk.nullable(),
+  comments: siteFields.comments.nullable(),
   whispers: siteFields.whispers.unwrap(),
   articleCategories: siteFields.articleCategories.unwrap(),
   albumCategories: siteFields.albumCategories.unwrap(),

@@ -1,6 +1,6 @@
 import { HeadBucketCommand } from '@aws-sdk/client-s3';
 import { z } from 'zod';
-import { artalkBaseUrl, artalkEnabled, countWords, siteSchema, umamiEnabled } from '@cairn/shared';
+import { countWords, siteSchema, umamiEnabled } from '@cairn/shared';
 import type { Site } from '@cairn/shared';
 import type { Entry, LocalSettings, Pulse } from '../contracts.ts';
 import { fetchJson, StudioError } from './fs-utils.ts';
@@ -36,9 +36,6 @@ export function overviewStats(entries: Entry[], albumDates: Map<string, string>,
 
 const metric = z.union([z.number(), z.object({ value: z.number() }).transform(value => value.value)]);
 const stats = z.object({ visitors: metric, pageviews: metric });
-const comments = z.object({ data: z.array(z.object({ nick: z.string(), content: z.string(), date: z.string(),
-  is_pending: z.boolean().optional(), visible: z.boolean().optional() })) });
-
 async function umamiStats(umami: Site['umami'], token: string | undefined, fetcher: typeof fetch) {
   if (!token) throw new StudioError(400, '请填写 Umami 网站标识和 API Token');
   const endpoint = umami.mode === 'cloud' ? 'https://api.umami.is/v1' : `${new URL(umami.scriptUrl!).origin}/api`;
@@ -52,28 +49,8 @@ async function umamiStats(umami: Site['umami'], token: string | undefined, fetch
   return { visitors: result.data.visitors, views: result.data.pageviews };
 }
 
-function plainText(html: string) {
-  return html.replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&quot;/gi, '"').replace(/&#39;/g, "'")
-    .replace(/\s+/g, ' ').trim();
-}
-
-async function artalkComments(site: Site, fetcher: typeof fetch) {
-  if (!artalkEnabled(site)) return;
-  const query = new URLSearchParams({ site_name: site.artalk.site ?? site.name, limit: '3' });
-  const data = await fetchJson(`${artalkBaseUrl(site.artalk.server)}/api/v2/stats/latest_comments?${query}`, {
-    fetcher, service: 'Artalk', timeout: 3000,
-  });
-  return comments.parse(data).data.filter(item => !item.is_pending && item.visible !== false).slice(0, 3)
-    .map(({ nick, date, content }) => ({ nick, date, excerpt: plainText(content).slice(0, 100) }));
-}
-
 export async function sitePulse(site: Site, config: LocalSettings, fetcher: typeof fetch): Promise<Pulse> {
-  const [comments, umami] = await Promise.all([
-    artalkComments(site, fetcher).catch(() => undefined),
-    umamiEnabled(site) ? umamiStats(site.umami, config.umamiToken, fetcher).catch(() => undefined) : undefined,
-  ]);
-  return { comments, umami };
+  return { umami: umamiEnabled(site) ? await umamiStats(site.umami, config.umamiToken, fetcher).catch(() => undefined) : undefined };
 }
 
 export async function testIntegration(service: typeof integrations[number], config: LocalSettings, umami: Site['umami'], fetcher: typeof fetch,

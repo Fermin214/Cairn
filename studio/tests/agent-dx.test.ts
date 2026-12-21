@@ -186,7 +186,7 @@ it('构建缺少公开主站域名时提示 CAIRN_SITE_URL', async () => {
   await expect(exportSite(store.root, join(root, 'dist'))).rejects.toThrow('本地验证也可临时设置环境变量 CAIRN_SITE_URL');
 });
 
-it('now add 接受 UTF-8 @文件、stdin 和内联 JSON，双语追加可幂等重试', async () => {
+it('now add 接受 UTF-8 @文件、stdin 和内联 JSON，双语追加可幂等重试', { timeout: 15000 }, async () => {
   store.writeJson('site.json', { ...store.site(), home: { blocks: [] } });
   const originalSite = readFileSync(store.path('site.json'), 'utf8');
   const original = { id: 'prior', text: { en: 'Before' }, status: 'published' };

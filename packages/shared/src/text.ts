@@ -1,5 +1,3 @@
-export const artalkBaseUrl = (server: string) => server.replace(/\/(?:api\/?)?$/, '');
-
 const introToken = /(?<!\*)\*\*([^*]+)\*\*(?!\*)|(?<!~)~~([^~]+)~~(?!~)|\[([^\[\]]+)\]\(([^()\s]+(?:\([^()\s]*\)[^()\s]*)*)\)/g;
 const escapeHtml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
   .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');

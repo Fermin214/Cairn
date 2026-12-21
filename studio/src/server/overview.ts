@@ -1,6 +1,6 @@
 import { existsSync, statSync } from 'node:fs';
 import { visit } from 'unist-util-visit';
-import { artalkBaseUrl, artalkEnabled, collections, localize, parseIntroMarkdown, parseMarkdown, resolveTranslation, umamiEnabled, writingPages } from '@cairn/shared';
+import { collections, localize, parseIntroMarkdown, parseMarkdown, resolveTranslation, umamiEnabled, writingPages } from '@cairn/shared';
 import type { Collection } from '@cairn/shared';
 import { markdownGameReferences } from '@cairn/shared/markdown';
 import { compareNotes } from '@cairn/shared/node';
@@ -207,11 +207,8 @@ export function overview(store: ContentStore, id: string, example: boolean, ffmp
     );
 
     const umami = site && umamiEnabled(site) ? site.umami : undefined;
-    const artalk = site && artalkEnabled(site) ? artalkBaseUrl(site.artalk.server) : undefined;
     const r2 = r2Configured(config.r2) ? config.r2 : undefined;
     const services: Overview['services'] = {
-      artalkUrl: artalk ? config.dashboards?.artalk ?? artalk : undefined,
-      artalkSite: artalk ? site?.artalk?.site ?? site?.name : undefined,
       umamiMode: umami?.mode,
       umamiUrl: umami ? config.dashboards?.umami ??
         (umami.mode === 'cloud' ? 'https://cloud.umami.is/' : new URL(umami.scriptUrl!).origin) : undefined,
@@ -223,7 +220,7 @@ export function overview(store: ContentStore, id: string, example: boolean, ffmp
       profileReady, hasContent,
       bilingual: site?.bilingual ?? true, mediaSummary, recent: recent.slice(0, 8), services,
       counts, ...overviewStats(entries, albumDates), issues, sections: site?.sections, pending,
-      publication: plan,
+      commentsEnabled: site?.comments?.enabled, publication: plan,
       ffmpeg, r2: !!r2, moerise: moeriseConfigured(config.moerise), translation: translationConfigured(config.translation),
       initialPages: { projects: projectsEntry, about: aboutEntry } };
   }

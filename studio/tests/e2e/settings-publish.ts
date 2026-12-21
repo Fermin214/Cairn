@@ -158,14 +158,14 @@ export function settingsPublish(browser: Browser) {
       page.waitForResponse(response => response.url().endsWith('/api/settings/service') && response.request().method() === 'PATCH' && response.ok()),
       field(section, '启用此服务').setChecked(enabled),
     ]);
-    const titles = ['Artalk 评论', 'Umami 访问统计', 'Cloudflare R2 媒体存储', 'Moerise 导入', '英文翻译服务'];
+    const titles = ['站点评论', 'Umami 访问统计', 'Cloudflare R2 媒体存储', 'Moerise 导入', '英文翻译服务'];
     for (const title of titles) {
       await service(title).locator('summary').getByText('配置', { exact: true }).waitFor();
       await service(title).locator('summary').click();
       assert(await button(service(title), '保存').isDisabled());
       await field(service(title), '启用此服务').check();
     }
-    await field(page, 'Artalk 服务地址').fill('https://artalk.test');
+    await field(page, '站长邮箱').fill('owner@example.test');
     await field(page, '统计模式').selectOption('cloud');
     await field(page, '网站标识').fill('d84237be-37cb-4095-a4bc-fdde3350193f');
     await field(page, 'Moerise 服务地址').fill('https://moerise.test');
@@ -404,6 +404,18 @@ export function settingsPublish(browser: Browser) {
     assert(publicContent.now.some(item => item.text.zh === '新增近况测试'));
     assert(!publicContent.articles.some(item => item.id === 'article-draft'));
     assert(!publicContent.gallery.some(item => item.id === 'album-draft'));
+    await nav.getByRole('link', { name: /评论/ }).waitFor();
+    await view(page, 'comments');
+    await button(page, '待审核').click();
+    await page.getByText('待审核留言', { exact: true }).waitFor();
+    await button(page, '通过').click();
+    await page.getByText('暂无评论', { exact: true }).waitFor();
+    await button(page, '全部').click();
+    await page.getByText('待审核留言', { exact: true }).waitFor();
+    await button(page, '回复').click();
+    await field(page, '回复').fill('站长回复');
+    await button(page, '发送').click();
+    await page.getByText('站长回复', { exact: false }).waitFor();
     await page.context().close();
 
     for (const colorScheme of ['light', 'dark'] as const) {
@@ -431,7 +443,7 @@ export function settingsPublish(browser: Browser) {
     await checkLayout(mobile, '390-overview-publish');
     await button(mobilePublication, '关闭').click();
     await button(mobile, '打开导航').click();
-    assert.deepEqual(await mobile.getByRole('dialog').getByRole('navigation').getByRole('link').allTextContents(), navigation);
+    assert.deepEqual(await mobile.getByRole('dialog').getByRole('navigation').getByRole('link').allTextContents(), [...navigation.slice(0, -1), '评论', '设置']);
     await mobile.keyboard.press('Escape');
     await view(mobile, 'settings');
     await field(mobile, '站点名称').waitFor();

@@ -175,7 +175,7 @@
   padding-block: 64px;
 }
 
-.main-wrap:has(.artalk-section) {
+.main-wrap:has(.comments-section) {
   padding-bottom: 32px;
 }
 

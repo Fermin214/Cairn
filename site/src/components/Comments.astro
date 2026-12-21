@@ -1,0 +1,48 @@
+---
+import type { Locale } from '@cairn/shared';
+import bird from '../assets/comment-avatars/bird.webp?url&no-inline';
+import cat from '../assets/comment-avatars/cat.webp?url&no-inline';
+import deer from '../assets/comment-avatars/deer.webp?url&no-inline';
+import fox from '../assets/comment-avatars/fox.webp?url&no-inline';
+import shiba from '../assets/comment-avatars/shiba.webp?url&no-inline';
+import squirrel from '../assets/comment-avatars/squirrel.webp?url&no-inline';
+import { imageFor, mediaUrl } from '../lib/content.ts';
+import { currentRequest } from '../lib/request.ts';
+import { copy, translated } from '../lib/i18n.ts';
+interface Props { locale: Locale; threadId: string; pageKey: string; guestbook?: boolean; }
+const { locale, threadId, pageKey, guestbook } = Astro.props;
+const { content: { site }, previewMode } = currentRequest();
+const t = copy(locale);
+const avatar = imageFor(site.avatarMediaId);
+---
+{!previewMode && site.comments?.enabled && <section id="comments" class="comments-section" aria-labelledby="comments-title"
+  data-thread={threadId} data-page={pageKey} data-locale={locale} data-owner-avatar={avatar && mediaUrl(avatar)}
+  data-avatars={JSON.stringify([cat, bird, shiba, fox, squirrel, deer])}>
+  <div class="comments-head">
+    <div class="comments-head-left"><h2 class="comments-title" id="comments-title">{guestbook ? t.guestbookTitle : t.commentsTitle}</h2>
+      <span class="comments-count tabular" hidden></span></div>
+    <div class="comments-auth-quick"></div>
+  </div>
+  <div class="comments-content" hidden>
+    <div class="comments-login" hidden></div>
+    <form class="comments-form" hidden>
+      <div class="comments-guest" hidden>
+        <input name="name" aria-label={translated(locale, '昵称', 'Name')} placeholder={translated(locale, '昵称', 'Name')} maxlength="40" />
+        <input name="email" type="email" aria-label={translated(locale, '邮箱（接收回复，不公开）', 'Email (for replies, private)')} placeholder={translated(locale, '邮箱（接收回复，不公开）', 'Email (for replies, private)')} maxlength="254" />
+      </div>
+      <div class="comments-reply" hidden></div>
+      <textarea name="body" aria-label={t.commentPlaceholder} placeholder={guestbook ? t.guestbookPlaceholder : t.commentPlaceholder} maxlength="4000" required rows="3"></textarea>
+      <div class="comments-turnstile"></div>
+      <div class="comments-actions"><button class="comments-send" type="submit" disabled>{t.commentSubmit}</button></div>
+    </form>
+    <p class="comments-notice" role="status" hidden></p>
+    <div class="comments-list"></div>
+    <button class="comments-more" hidden>{translated(locale, '加载更多', 'Load more')}</button>
+  </div>
+  <p class="comments-offline" role="status" hidden>{translated(locale, '评论暂时不可用', 'Comments are temporarily unavailable.')}</p>
+</section>}
+<script>
+  import { mountComments } from '../lib/comments-client.ts';
+  import { registerLifecycle } from '../lib/lifecycle.ts';
+  registerLifecycle(mountComments);
+</script>
