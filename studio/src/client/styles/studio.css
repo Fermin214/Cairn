@@ -5,3 +5,8 @@
 @import './responsive.css';
 @import './design.css';
 @import './operations.css';
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ink-faint) 52%, transparent) transparent;
+}

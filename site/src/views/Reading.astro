@@ -3,7 +3,7 @@ import { renderMarkdown } from '../lib/markdown.ts';
 import { currentRequest } from '../lib/request.ts';
 import { localize, resolveTranslation } from '@cairn/shared';
 import type { Locale, SiteContent } from '@cairn/shared';
-import ArtalkComments from '../components/ArtalkComments.astro';
+import Comments from '../components/Comments.astro';
 import Lightbox from '../components/Lightbox.astro';
 import Icon from '../components/Icon.astro';
 import SideToc from '../components/SideToc.astro';
@@ -25,7 +25,7 @@ const linkedGame = content.games.some(game => game.postId === post.id);
 const hasMobileToc = headings.filter(({ depth }) => depth === 2 || depth === 3).length >= 2;
 const tocLabel = translated(locale, '目录', 'Contents');
 ---
-<BaseLayout locale={locale} route={`writing/${post.slug}`} title={title} description={localize(post.description, locale)} fallback={fallback} reading>
+<BaseLayout locale={locale} route={`writing/${post.slug}`} title={title} description={localize(post.description, locale)} fallback={fallback} bodyLocale={bodyLocale} reading>
   <Fragment slot="nav-tools">
     {hasMobileToc && <button type="button" class="tool-btn reading-toc-toggle" aria-haspopup="dialog" aria-controls="reading-toc">
       <Icon name="list" />{tocLabel}
@@ -55,7 +55,7 @@ const tocLabel = translated(locale, '目录', 'Contents');
       <div class="prose" lang={bodyLocale} data-lightbox-group
         {...editable({ kind: 'articles', id: post.slug, field: 'body', locale: bodyLocale })}
         set:html={code} />
-      <ArtalkComments locale={locale} pageKey={href('zh', `writing/${post.slug}`)} title={title} />
+      <Comments locale={locale} pageKey={href('zh', `writing/${post.slug}`)} threadId={`article:${post.commentThread ?? post.slug}`} />
     </article>
   </div>
   <SideToc slot="aside" locale={locale} headings={headings} />

@@ -16,7 +16,7 @@ const require = createRequire(import.meta.url);
 const cfRoot = dirname(require.resolve('cf/package.json'));
 export const cfEntrypoint = join(cfRoot, 'bin', 'cf');
 const cfProfile = 'cairn';
-const cfScopes = ['account:read', 'workers_scripts:write'];
+const cfScopes = ['account:read', 'workers_scripts:write', 'd1:write'];
 const subdomainHelp = '这个 Cloudflare 账号还没有开通 workers.dev。到 Cloudflare 控制台的「Compute → Workers & Pages」设置子域名，再回来重试。';
 
 export function cfError(error: unknown) {
@@ -127,6 +127,9 @@ function singleAssetUploads(jwt: string) {
   catch { return false; }
 }
 
+export type WorkerModule = { source: string; bindings: { name: string; type: string; text?: string; id?: string }[] };
+export type D1Statement = { sql: string; params?: (string | number | null)[] };
+export type D1Result<T> = { success: boolean; results: T[]; meta?: { changes?: number } };
 export class CloudflareClient {
   private readonly fetcher: typeof fetch;
   private readonly token: () => Promise<string>;
@@ -157,7 +160,7 @@ export class CloudflareClient {
     const body: ApiResult<T> | undefined = await response.json().catch(() => undefined);
     if (optional && (response.status === 404 || body?.errors?.some(error => error.code === 10007))) return undefined as T;
     if (missingWorker && response.status === 404 && body?.errors?.some(error => error.code === 10007)) return undefined as T;
-    if (!response.ok || !body?.success) throw Object.assign(new StudioError(502, body?.errors?.[0]?.message ?? 'Cloudflare 操作失败'), { httpStatus: response.status });
+    if (!response.ok || !body?.success) throw Object.assign(new StudioError(502, 'Cloudflare 操作失败'), { httpStatus: response.status });
     if (missingWorker && body.result == null) throw new StudioError(502, 'Cloudflare 操作失败');
     return body.result;
   }
@@ -262,7 +265,26 @@ export class CloudflareClient {
     throw new StudioError(502, '暂时无法核实 Cloudflare 目标，请检查网络后重试。');
   }
 
-  async deployStaticAssets(accountId: string, worker: string, files: ReadonlyMap<string, string>, beforeDeploy: () => Promise<void>) {
+  listDatabases(accountId: string, name?: string) {
+    return this.request<{ uuid: string; name: string }[]>(`/accounts/${accountId}/d1/database${name ? '?' + new URLSearchParams({ name }) : ''}`);
+  }
+
+  createDatabase(accountId: string, name: string) {
+    return this.request<{ uuid: string; name: string }>(`/accounts/${accountId}/d1/database`, {
+      retry: false, init: { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) },
+    });
+  }
+
+  async d1Query<T = Record<string, unknown>>(accountId: string, dbId: string, statements: D1Statement[], readOnly = false) {
+    const result = await this.request<D1Result<T>[]>(`/accounts/${accountId}/d1/database/${dbId}/query`, {
+      retry: readOnly, init: { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(statements.length === 1 ? statements[0] : { batch: statements }) },
+    });
+    if (!Array.isArray(result) || !result.length || !result.every(row => row.success !== false)) throw new StudioError(502, 'D1 查询失败');
+    return result;
+  }
+
+  async deployStaticAssets(accountId: string, worker: string, files: ReadonlyMap<string, string>, beforeDeploy: () => Promise<WorkerModule | void>) {
     const script = scriptPath(accountId, worker);
     const hasher = await createBLAKE3();
     const manifest: Record<string, { hash: string; size: number }> = {};
@@ -312,14 +334,22 @@ export class CloudflareClient {
       ...(redirects && { _redirects: readFileSync(redirects, 'utf8') }),
       ...(headers && existsSync(headers) && { _headers: readFileSync(headers, 'utf8') }),
     };
-    metadata.set('metadata', JSON.stringify({ compatibility_date: '2026-12-10', assets: { jwt, config } }));
-    await beforeDeploy();
+    const module = await beforeDeploy();
+    metadata.set('metadata', JSON.stringify({ compatibility_date: '2026-12-10',
+      assets: { jwt, config: { ...config, ...(module && { run_worker_first: ['/api/comments', '/api/comments/*'] }) } },
+      ...(module && { main_module: 'comments-worker.js', bindings: module.bindings }),
+    }));
+    if (module) metadata.set('comments-worker.js', new File([module.source], 'comments-worker.js', { type: 'application/javascript+module' }));
     const deployed = await this.request<{ deployment_id: string }>(script, { init: { method: 'PUT', body: metadata }, retry: false });
     return versionId(deployed.deployment_id);
   }
 
-  async enableWorkersDev(accountId: string, worker: string, created = false) {
+  async enableWorkersDev(accountId: string, worker: string, _created = false, enabled: boolean | null = true) {
+    if (enabled === null) {
+      const current = await this.request<{ enabled: boolean }>(`${scriptPath(accountId, worker)}/subdomain`);
+      enabled = current.enabled;
+    }
     await this.request(`${scriptPath(accountId, worker)}/subdomain`, { retry: false, init: { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: true, ...(created && { previews_enabled: false }) }) } });
+      body: JSON.stringify({ enabled, previews_enabled: false }) } });
   }
 }

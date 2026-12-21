@@ -12,7 +12,14 @@ export function settingsPublish(browser: Browser) {
   let finishBuild!: () => void;
   const build = new Promise<string>(resolve => { beginBuild = resolve; });
   const building = new Promise<void>(resolve => { finishBuild = resolve; });
-  return withSuite(browser, 'settings-publish', { publication: true, fetcher: mockFetch, beforeBuild: async source => {
+  let deliveries = 0;
+  return withSuite(browser, 'settings-publish', { publication: true, fetcher: picture => {
+    const fetcher = mockFetch(picture);
+    return async (input, init) => {
+      if (String(input) !== 'https://api.resend.com/emails') return fetcher(input, init);
+      return ++deliveries === 1 ? Response.json({}, { status: 429 }) : Response.json({ id: 'email' });
+    };
+  }, beforeBuild: async source => {
     beginBuild(source);
     await building;
   } }, async ({ app, atomicWriteBundle, atomicWriteFile, capture, directory, open, picture, sameOrigin, store, temp }) => {
@@ -87,8 +94,12 @@ export function settingsPublish(browser: Browser) {
     const bilingual = field(page, '启用英文版（双语站）');
     assert.equal(await domain.getAttribute('placeholder'), '选填，留空则使用 Cloudflare 默认地址');
     assert(await hint.isHidden());
-    const trash = page.locator('.paper-section').filter({ has: page.getByRole('heading', { name: '回收站', exact: true }) });
-    assert.equal(await button(trash, '查看').evaluate(element => getComputedStyle(element).borderWidth), '0px');
+    const workspace = page.locator('.settings-stack > .paper-section').filter({ has: page.getByRole('heading', { name: '工作区', exact: true }) });
+    const workspaceLabels = workspace.locator('.path-label > span:first-child');
+    await workspace.getByText('个人偏好', { exact: true }).waitFor();
+    assert.deepEqual(await workspaceLabels.allTextContents(), ['内容文件夹', 'Obsidian 仓库目录', '个人偏好', '回收站']);
+    assert.deepEqual(await workspaceLabels.evaluateAll(labels => labels.map(label => getComputedStyle(label).fontSize)), Array(4).fill('17px'));
+    assert.equal(await button(workspace, '查看').evaluate(element => getComputedStyle(element).borderWidth), '0px');
     await capture(page, '1440-settings');
     const bilingualY = (await bilingual.boundingBox())!.y;
     await domain.focus();
@@ -158,14 +169,24 @@ export function settingsPublish(browser: Browser) {
       page.waitForResponse(response => response.url().endsWith('/api/settings/service') && response.request().method() === 'PATCH' && response.ok()),
       field(section, '启用此服务').setChecked(enabled),
     ]);
-    const titles = ['Artalk 评论', 'Umami 访问统计', 'Cloudflare R2 媒体存储', 'Moerise 导入', '英文翻译服务'];
+    const titles = ['站点评论', 'Umami 访问统计', 'Cloudflare R2 媒体存储', 'Moerise 导入', '英文翻译服务'];
     for (const title of titles) {
       await service(title).locator('summary').getByText('配置', { exact: true }).waitFor();
       await service(title).locator('summary').click();
       assert(await button(service(title), '保存').isDisabled());
       await field(service(title), '启用此服务').check();
     }
-    await field(page, 'Artalk 服务地址').fill('https://artalk.test');
+    const comments = service('站点评论');
+    const checks = await comments.getByRole('checkbox').evaluateAll(boxes => boxes.map(box => box.getBoundingClientRect().y));
+    assert.equal(checks.length, 3);
+    assert.equal(new Set(checks).size, 1);
+    assert.deepEqual(await comments.locator('summary > span:first-child, h3').evaluateAll(headings => headings.map(heading => getComputedStyle(heading).fontSize)), ['17px', '15px', '15px']);
+    assert.equal(await comments.getByPlaceholder('选填', { exact: true }).count(), 0);
+    assert.equal(await field(comments, '站长标识').getAttribute('placeholder'), '作者');
+    await field(comments, '站长标识').fill(' 松间主人 ');
+    await field(page, '站长邮箱').fill('owner@example.test');
+    await field(page, 'Resend API Key').fill('fixture-resend');
+    await field(page, '发件邮箱').fill('sender@example.test');
     await field(page, '统计模式').selectOption('cloud');
     await field(page, '网站标识').fill('d84237be-37cb-4095-a4bc-fdde3350193f');
     await field(page, 'Moerise 服务地址').fill('https://moerise.test');
@@ -198,6 +219,14 @@ export function settingsPublish(browser: Browser) {
       await button(service(title), '保存').click();
       await service(title).getByText('已保存', { exact: true }).waitFor();
     }
+    assert.equal(store.site().comments?.ownerLabel, '松间主人');
+    assert.equal(await field(comments, '站长标识').inputValue(), '松间主人');
+    assert.equal(await field(comments, 'Resend API Key').getAttribute('placeholder'), '已配置');
+    const resend = comments.locator('.comment-secret').filter({ has: page.getByLabel('Resend API Key', { exact: true }) });
+    await button(resend, '清除').click();
+    assert.equal(await field(resend, 'Resend API Key').getAttribute('placeholder'), '已清除');
+    await button(comments, '还原').click();
+    assert.equal(await field(resend, 'Resend API Key').getAttribute('placeholder'), '已配置');
     assert.equal(await field(page, '模型名称').inputValue(), 'fixture-model');
     releaseTest();
     await translation.getByText('正在测试…', { exact: true }).waitFor({ state: 'hidden' });
@@ -233,7 +262,7 @@ export function settingsPublish(browser: Browser) {
     await analytics.locator('summary').click();
     await field(page, 'Umami 访问令牌').scrollIntoViewIfNeeded();
     await capture(page, '1440-settings-services');
-    await page.getByText('本机路径', { exact: true }).scrollIntoViewIfNeeded();
+    await workspace.getByRole('heading', { name: '工作区' }).scrollIntoViewIfNeeded();
     await checkLayout(page, '1440-settings-paths');
     await service('英文翻译服务').locator('summary').click();
     await field(page, '翻译密钥').fill('unapplied-fixture-key');
@@ -404,6 +433,22 @@ export function settingsPublish(browser: Browser) {
     assert(publicContent.now.some(item => item.text.zh === '新增近况测试'));
     assert(!publicContent.articles.some(item => item.id === 'article-draft'));
     assert(!publicContent.gallery.some(item => item.id === 'album-draft'));
+    await nav.getByRole('link', { name: /评论/ }).waitFor();
+    await view(page, 'comments');
+    await button(page, '待审核').click();
+    await page.getByText('待审核留言', { exact: true }).waitFor();
+    await button(page, '通过').click();
+    await page.getByText('暂无评论', { exact: true }).waitFor();
+    await button(page, '全部').click();
+    await page.getByText('待审核留言', { exact: true }).waitFor();
+    const retry = button(page, '重试邮件通知');
+    await retry.click();
+    await retry.waitFor({ state: 'detached' });
+    assert.equal(deliveries, 2);
+    await button(page, '回复').click();
+    await field(page, '回复').fill('站长回复');
+    await button(page, '发送').click();
+    await page.getByText('站长回复', { exact: false }).waitFor();
     await page.context().close();
 
     for (const colorScheme of ['light', 'dark'] as const) {
@@ -431,14 +476,14 @@ export function settingsPublish(browser: Browser) {
     await checkLayout(mobile, '390-overview-publish');
     await button(mobilePublication, '关闭').click();
     await button(mobile, '打开导航').click();
-    assert.deepEqual(await mobile.getByRole('dialog').getByRole('navigation').getByRole('link').allTextContents(), navigation);
+    assert.deepEqual(await mobile.getByRole('dialog').getByRole('navigation').getByRole('link').allTextContents(), [...navigation.slice(0, -1), '评论', '设置']);
     await mobile.keyboard.press('Escape');
     await view(mobile, 'settings');
     await field(mobile, '站点名称').waitFor();
     const mobileDomain = field(mobile, '站点公开网址');
     assert.equal(await mobileDomain.getAttribute('placeholder'), `选填，留空则使用 ${url}`);
     await capture(mobile, '390-settings');
-    const mobileChecks = mobile.locator('.setting-checks');
+    const mobileChecks = mobile.locator('.settings-stack > .form-stack > .setting-checks');
     const mobileChecksY = (await mobileChecks.boundingBox())!.y;
     await mobileDomain.focus();
     const mobileHint = await mobile.locator('#site-url-hint').boundingBox();

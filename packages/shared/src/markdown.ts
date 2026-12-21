@@ -59,7 +59,7 @@ export function markdownGameReferences(body: Markdown) {
 
 export const bundleFiles = { zh: 'index.md', en: 'index.en.md' } as const;
 const bundleFieldScopes = {
-  category: 'shared', date: 'shared', status: 'shared', cover: 'shared', featured: 'shared', order: 'shared',
+  category: 'shared', commentThread: 'shared', date: 'shared', status: 'shared', cover: 'shared', featured: 'shared', order: 'shared',
   title: 'localized', subtitle: 'localized', description: 'localized',
 } satisfies Record<Exclude<keyof Article | keyof Album, 'id' | 'slug'>, 'shared' | 'localized'>;
 const bundleFields = Object.entries(bundleFieldScopes);

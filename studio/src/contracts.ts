@@ -60,6 +60,20 @@ const translationFields = z.object({ baseUrl: field, apiKey: field, model: field
 export const r2Connection = r2Fields.extend({ accountId: text, bucket: text, accessKeyId: text, secretAccessKey: text, publicBaseUrl: url });
 export const translationConnection = translationFields.extend({ baseUrl: url, model: text });
 
+export const commentSecretFields = ['googleSecret', 'githubSecret', 'steamApiKey', 'turnstileSecret', 'resendApiKey'] as const;
+export const commentsSettingsSchema = z.object({
+  ownerEmail: z.union([z.email(), z.literal('')]).optional(),
+  ownerProvider: z.enum(['google', 'github', 'steam']).optional(),
+  ownerProviderUid: text.optional(),
+  googleClientId: field, githubClientId: field, turnstileSiteKey: field, resendFrom: field,
+  googleSecret: text.optional(), githubSecret: text.optional(), steamApiKey: text.optional(),
+  turnstileSecret: text.optional(), resendApiKey: text.optional(), sessionSecret: text.optional(),
+  commentsConfigVersion: z.number().int().nonnegative().default(0),
+});
+export const commentsSettingsPatch = commentsSettingsSchema.omit({ sessionSecret: true, commentsConfigVersion: true, googleClientId: true, githubClientId: true, turnstileSiteKey: true, resendFrom: true }).partial()
+  .extend({ googleClientId: z.string().trim().optional(), githubClientId: z.string().trim().optional(), turnstileSiteKey: z.string().trim().optional(), resendFrom: z.string().trim().optional() })
+  .extend(Object.fromEntries(commentSecretFields.map(key => [key, text.nullable().optional()])) as Record<typeof commentSecretFields[number], z.ZodOptional<z.ZodNullable<typeof text>>>).strict();
+
 export const settingsSchema = z.object({
   obsidianDirectory: text.optional(),
   r2: r2Fields.extend({ enabled: z.boolean().default(true) })
@@ -69,10 +83,25 @@ export const settingsSchema = z.object({
   translation: translationFields.extend({ enabled: z.boolean().default(true) })
     .refine(value => !value.enabled || translationConnection.safeParse(value).success, '启用翻译服务时须填写接口地址和模型').optional(),
   umamiToken: text.optional(),
-  dashboards: z.object({ artalk: url.optional(), umami: url.optional(), r2: url.optional() }).optional(),
+  comments: commentsSettingsSchema.optional(),
+  commentsSiteId: z.uuid().optional(),
+  dashboards: z.object({ umami: url.optional(), r2: url.optional() }).optional(),
 });
 
 export type LocalSettings = z.infer<typeof settingsSchema>;
+export type CommentsSettingsPatch = z.infer<typeof commentsSettingsPatch>;
+export type ClientCommentsSettings = Omit<NonNullable<LocalSettings['comments']>, typeof commentSecretFields[number] | 'sessionSecret' | 'commentsConfigVersion'> & {
+  configured: Record<typeof commentSecretFields[number], boolean>;
+};
+export type ClientSettings = Omit<LocalSettings, 'comments' | 'commentsSiteId'> & { comments?: ClientCommentsSettings };
+export type ClientSettingsPatch = Partial<Omit<ClientSettings, 'comments'>> & { comments?: CommentsSettingsPatch };
+export interface ManagedComment {
+  id: string; name: string; body: string; threadId: string; title: string; pageKey?: string; status: string;
+  createdAt: number; avatar?: string; isOwner: boolean; parentId?: string; replyToName?: string;
+  notification?: 'retry' | 'unknown' | 'expired';
+}
+export interface ManagedComments { comments: ManagedComment[]; nextCursor: string | null; }
+
 
 export interface PendingChange { kind: Kind | 'file'; key: string; label: string; deleted?: boolean; thumbnail?: string }
 export interface RecentEdit {
@@ -103,13 +132,12 @@ export interface Overview {
   mediaSummary: { total: number; r2Published: number; r2Pending: number; local: number };
   recent: RecentEdit[];
   services: {
-    artalkUrl?: string;
-    artalkSite?: string;
     umamiUrl?: string;
     umamiMode?: Site['umami']['mode'];
     r2Bucket?: string;
     r2DashboardUrl?: string;
   };
+  commentsEnabled?: boolean;
   publication?: PublicationPlan;
   activePublish?: PublishProgress;
   previewUrl?: string;
@@ -158,7 +186,6 @@ export interface MoeriseNote {
 }
 
 export interface Pulse {
-  comments?: { nick: string; excerpt: string; date: string }[];
   umami?: { visitors: number; views: number };
 }
 
@@ -177,6 +204,11 @@ export interface PublicationReceipt extends PublishTarget {
   items: Record<string, string>;
   remoteObjectKeys: string[];
   labels?: Record<string, string>;
+  commentsDbId?: string;
+  commentsSiteId?: string;
+  commentsEnabled?: boolean;
+  commentsSchemaVersion?: number;
+  commentPaths?: Record<string, string>;
 }
 export interface PublishProgress {
   id: string;

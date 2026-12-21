@@ -247,7 +247,7 @@ it.each(['empty', 'single', 'batch'] as const)('uploads static assets with a %s 
   if (mode === 'empty') {
     await cloud.enableWorkersDev(target.accountId, target.worker, true);
     await cloud.enableWorkersDev(target.accountId, target.worker, false);
-    expect(subdomainRequests).toEqual([{ enabled: true, previews_enabled: false }, { enabled: true }]);
+    expect(subdomainRequests).toEqual([{ enabled: true, previews_enabled: false }, { enabled: true, previews_enabled: false }]);
   }
   expect(uploads.sort()).toEqual(mode === 'empty' ? [] : digests.sort());
 });
@@ -292,6 +292,10 @@ it('verifies all four publish target states and rejects a stale replacement conf
       return Response.json({ success: true, result: { jwt: 'fixture-completion' } });
     }
     if (init?.method === 'PUT') return putWorker();
+    if (path.endsWith('/subdomain')) {
+      if (init?.method === 'POST') expect(JSON.parse(String(init.body))).toEqual({ enabled: false, previews_enabled: false });
+      return Response.json({ success: true, result: { enabled: false, previews_enabled: false } });
+    }
     if (offline) throw new TypeError('offline');
     if (path.includes('/workers/workers/')) return metadataError
       ? Response.json({ success: false }, { status: 503 })
@@ -618,7 +622,7 @@ it('keeps a successful deployment receipt when workers.dev fails and enables it 
   };
   await expect(run('new')).rejects.toMatchObject({ code: 'publish_subdomain' });
   await expect(run('update')).resolves.toMatchObject({ versionId });
-  expect(enable.mock.calls).toEqual([[target.accountId, target.worker, true], [target.accountId, target.worker, false]]);
+  expect(enable.mock.calls).toEqual([[target.accountId, target.worker, true, true], [target.accountId, target.worker, false, true]]);
 });
 
 it('holds the publication lock through R2 deletion and metadata cleanup', async () => {
@@ -660,6 +664,7 @@ it('records a manually configured workers.dev address as custom even after the f
     await beforeDeploy();
     return version;
   });
+  vi.spyOn(cloud, 'enableWorkersDev').mockResolvedValue();
   const subdomain = vi.spyOn(cloud, 'getSubdomain');
   const plan = () => planPublish(store, target);
   const first = await preparePublish(store, target, cloud);

@@ -487,3 +487,46 @@ describe('public content', () => {
     expect(siteSchema.safeParse({ ...site, social: [{ ...social[0], icon: 'unknown' }] }).success).toBe(false);
   });
 });
+
+it('exports public-only robots, llms and metadata with escaped structured data', { timeout: 30000 }, async () => {
+  const { exportSite } = await import('../engine.ts');
+  const { readdirSync } = await import('node:fs');
+  const directory = blankSite();
+  const site = JSON.parse(readFileSync(join(directory, 'site.json'), 'utf8'));
+  site.url = 'https://example.test';
+  site.bilingual = true;
+  site.comments = { enabled: true };
+  write(['site.json'], site);
+  write(['.cairn', 'local-settings.json'], { comments: { sessionSecret: 'private-comment-sentinel' } });
+  mkdirSync(join(directory, 'assets'));
+  cpSync(join(demo, 'assets', 'pine.jpg'), join(directory, 'assets', 'pine.jpg'));
+  bundle('articles', 'visible', { title: { zh: '可见 <文章>', en: 'Visible' }, date: '2026-12-01', category: 'essay', cover: '../../assets/pine.jpg' }, '公开正文', 'Public content');
+  bundle('articles', 'private-draft', { title: { zh: '不公开' }, date: '2026-12-01', category: 'essay', status: 'draft' }, '草稿');
+  const dist = join(directory, 'dist');
+  await exportSite(directory, dist);
+  expect(readFileSync(join(dist, 'robots.txt'), 'utf8')).toContain('Disallow: /api/\n\nSitemap: https://example.test/sitemap-index.xml');
+  const llms = readFileSync(join(dist, 'llms.txt'), 'utf8');
+  expect(llms).toContain('https://example.test/writing/visible/');
+  expect(llms).toContain('https://example.test/en/writing/visible/');
+  expect(llms).not.toMatch(/private-draft|\/gallery\/|\/games\//);
+  const html = readFileSync(join(dist, 'writing', 'visible', 'index.html'), 'utf8');
+  expect(html).toContain('property="og:url" content="https://example.test/writing/visible/"');
+  expect(html).toContain('name="twitter:card"');
+  expect(html).toContain('property="og:image" content="https://example.test/assets/pine.jpg"');
+  expect(html).toContain('name="twitter:image" content="https://example.test/assets/pine.jpg"');
+  const json = html.match(/<script[^>]+type="application\/ld\+json"[^>]*>(.*?)<\/script>/s)![1];
+  expect(json).toContain('\\u003c');
+  expect(JSON.parse(json)).toMatchObject({ '@type': 'BlogPosting', url: 'https://example.test/writing/visible/', image: 'https://example.test/assets/pine.jpg' });
+  expect(JSON.parse(readFileSync(join(dist, 'cairn-comment-paths.json'), 'utf8'))).toEqual({ 'article:visible': '/writing/visible/' });
+  for (const file of readdirSync(dist, { recursive: true }) as string[]) {
+    if (/\.(html|xml|txt)$/.test(file)) expect(readFileSync(join(dist, file), 'utf8')).not.toContain('private-comment-sentinel');
+  }
+});
+
+it('blocks public export of two articles sharing a discussion', () => {
+  blankSite();
+  const data = { title: { zh: '文章' }, date: '2026-12-01', category: 'essay', commentThread: 'shared' };
+  bundle('articles', 'one', data, '正文');
+  bundle('articles', 'two', data, '正文');
+  expect(() => loadContent(fixture)).toThrow('同一讨论标识 shared');
+});

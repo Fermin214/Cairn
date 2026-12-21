@@ -25,4 +25,4 @@ const { code, metadata: { headings } } = await renderMarkdown(body, bodyLocale);
 
 ## 3. Quiet Interactions Built to Last
 
-Code blocks reuse the exact warm-paper and pine-green palette, 1080p game clips sit calmly beside 35mm frames in the gallery, and Artalk handles comments quietly. The goal of tinkering is software that steps back and lets the writing breathe.
+Code blocks reuse the exact warm-paper and pine-green palette, 1080p game clips sit calmly beside 35mm frames in the gallery, and Cloudflare D1 supports native comments. The goal of tinkering is software that steps back and lets the writing breathe.

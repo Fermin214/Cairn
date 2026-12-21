@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -104,13 +105,37 @@ export async function checkLayout(page: Page, name: string) {
 }
 
 function publicationCloud() {
-  return new CloudflareClient(async input => {
+  const databases = new Map<string, { name: string; db: DatabaseSync }>();
+  return new CloudflareClient(async (input, init) => {
     const endpoint = String(input);
+    const respond = (result: unknown) => Response.json({ success: true, result });
+    if (endpoint.includes('/d1/database')) {
+      if (endpoint.endsWith('/database') && init?.method === 'POST') {
+        const { name } = JSON.parse(String(init.body));
+        const uuid = randomUUID();
+        databases.set(uuid, { name, db: new DatabaseSync(':memory:') });
+        return respond({ uuid, name });
+      }
+      if (endpoint.endsWith('/query')) {
+        const db = databases.get(endpoint.split('/').at(-2)!)!.db;
+        const body = JSON.parse(String(init?.body));
+        const statements = body.batch ?? [body];
+        const results = statements.map(({ sql, params = [] }: { sql: string; params?: (string | number | null)[] }) => ({
+          success: true, results: db.prepare(sql).all(...params),
+        }));
+        if (statements.some(({ sql }: { sql: string }) => sql.includes('CREATE TABLE IF NOT EXISTS comments'))) {
+          db.exec("INSERT INTO users(id,provider,provider_uid,display_name,created_at,updated_at) VALUES ('guest','guest','guest','访客',1,1)");
+          db.exec("INSERT INTO comments(id,thread_id,page_key,user_id,author_name,body,status,created_at) VALUES ('root','page:about','/about/','guest','访客','待审核留言','pending',1)");
+        }
+        return respond(results);
+      }
+      return respond([...databases].map(([uuid, { name }]) => ({ uuid, name })));
+    }
     const result = endpoint.endsWith('/scripts') ? [{ id: worker }, { id: 'fixture-overwrite' }]
       : endpoint.endsWith('/deployments') ? { deployments: [{ id: 'fixture-deployment', versions: [{ version_id: deployment, percentage: 100 }] }] }
       : endpoint.endsWith('/assets-upload-session') ? { jwt: 'upload-token', buckets: [] }
-      : endpoint.endsWith('/subdomain') ? { subdomain: 'fixture' } : { deployment_id: deployment };
-    return Response.json({ success: true, result });
+      : endpoint.endsWith('/subdomain') ? { subdomain: 'fixture', enabled: true } : { deployment_id: deployment };
+    return respond(result);
   }, async () => 'fixture-token');
 }
 
@@ -123,7 +148,6 @@ export function mockFetch(picture: Buffer): typeof fetch {
     }
     if (url.pathname === '/api/ext/v1/notes') return Response.json({ notes: [{ name: 'memos/e2e', content: '用于导入的散步记录。\n#公开',
       tags: ['公开'], create_time: '2026-12-10T10:00:00Z', attachments: [{ filename: '松枝.jpg', type: 'image/jpeg', content_url: '/cover' }] }] });
-    if (url.pathname.includes('latest_comments')) return Response.json({ data: [{ nick: '松枝', content: '好久不见。', date: '2026-12-10' }] });
     if (url.pathname.endsWith('/stats')) return Response.json({ visitors: 12, pageviews: 27 });
     return new Response(new Uint8Array(picture), { headers: { 'Content-Type': 'image/jpeg' } });
   };

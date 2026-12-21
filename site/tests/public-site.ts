@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { exampleContentDirectory, loadContent } from '@cairn/shared/node';
 import { themeCss } from '@cairn/shared';
-import type { CommentData } from 'artalk';
+import type { Comment } from '@cairn/comments-worker/types';
 import { chromium } from 'playwright';
-import type { BrowserContextOptions, Page } from 'playwright';
-import { ensureSiteEngine } from '../engine.ts';
+import type { BrowserContextOptions, Page, Route } from 'playwright';
+import { engineClientDirectory, ensureSiteEngine } from '../engine.ts';
+import { lookup } from 'mrmime';
+const commentsOnly = process.argv.includes('--comments');
 
 const baseURL = process.env.CAIRN_PREVIEW_URL || 'http://127.0.0.1:4321';
 const screenshots = process.env.CAIRN_SCREENSHOTS && resolve(process.env.CAIRN_SCREENSHOTS);
@@ -19,12 +20,15 @@ const browser = await chromium.launch({
 });
 const errors: string[] = [];
 
-async function open(options: BrowserContextOptions) {
+async function open(options: BrowserContextOptions, expectedCommentErrors?: Set<number>) {
   const context = await browser.newContext({ baseURL, ...options });
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(`${page.url()}: ${error.message}`));
   page.on('console', message => {
-    if (message.type() === 'error') errors.push(`${page.url()}: ${message.text()}`);
+    if (message.type() !== 'error') return;
+    const status = message.text().match(/^Failed to load resource: the server responded with a status of (\d+) \(/);
+    if (status && message.location().url === new URL('/api/comments', baseURL).href && expectedCommentErrors?.delete(Number(status[1]))) return;
+    errors.push(`${page.url()}: ${message.text()}`);
   });
   return page;
 }
@@ -40,7 +44,7 @@ async function visit(page: Page, path: string) {
   await page.waitForFunction(() => [...document.images].every(image => !image.hasAttribute('src') || image.complete && image.naturalWidth > 0));
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Horizontal overflow at ${path}`);
   assert(!await page.evaluate(() => [...document.fonts].some(font => font.family.includes('Zhuque Fangsong'))));
-  assert.equal(await page.locator('.artalk-section, script[data-website-id]').count(), 0);
+  assert.equal(await page.locator('.comments-section, script[data-website-id]').count(), 0);
 }
 
 async function capture(page: Page, name: string, fullPage = false) {
@@ -61,8 +65,7 @@ const routes = {
 
 async function checkCommentAndGameFixtures() {
   const content = loadContent(exampleContentDirectory);
-  const server = new URL('/mock-artalk', baseURL).href;
-  content.site.artalk = { server };
+  content.site.comments = { enabled: true, allowGuest: true, moderateGuest: false, ownerLabel: '松间作者' };
   const fullNote = '每一次推开新区域的大门都像初见。'.repeat(12);
   content.games.find(game => game.id === 'g-elden-ring')!.note.zh = fullNote;
   const longNote = content.notes.find(note => note.id === '2026-11-29')!;
@@ -82,32 +85,28 @@ async function checkCommentAndGameFixtures() {
   const album = content.gallery.find(item => item.slug === 'outer-wilds')!;
   album.body.zh += '\n\n## 穿插标题\n\n> 穿插引文\n\n- 穿插列表';
   const albumMarkup = await (await render(new Request(new URL(routes.album, baseURL)), options)).text();
-  const script = fileURLToPath(import.meta.resolve('artalk/dist/Artalk.js'));
-  const stylesheet = fileURLToPath(import.meta.resolve('artalk/Artalk.css'));
-  const authPlugin = join(fileURLToPath(import.meta.resolve('@artalk/plugin-auth')), '..', 'artalk-plugin-auth.js');
-  const pluginPath = '/dist/plugins/artalk-plugin-auth.js';
-  const providers = ['Google', 'GitHub', 'Steam', 'skip'].map(label => ({
-    name: label.toLowerCase(), label, path: `${server}/auth/${label.toLowerCase()}`, icon: '',
+  const comments: Comment[] = Array.from({ length: 8 }, (_, index) => ({
+    id: String(index + 1), name: index === 0 ? '松间主人' : `访客 ${index}`, isOwner: index === 0, body: '在这里留个脚印。',
+    createdAt: Date.parse('2026-12-17T12:00:00Z'), canDelete: false,
+    avatar: index === 1 ? '/api/comments/avatar/fixture' : undefined,
   }));
-  const comments = [
-    { nick: '松间主人', badge_name: '管理员', is_verified: true },
-    { nick: '拾叶', is_verified: true, email_encrypted: 'verified-visitor' },
-    ...Array.from({ length: 6 }, (_, index) => ({ nick: `访客 ${index + 1}`, email_encrypted: `visitor${index}` })),
-  ].map((comment, index) => ({
-    id: index + 1, user_id: index + 1, rid: 0, date: '2026-12-17 12:00:00',
-    content: '在这里留个脚印。', content_marked: '<p>在这里留个脚印。</p>',
-    link: '', ua: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
-    email_encrypted: '', badge_name: '', badge_color: '',
-    is_collapsed: false, is_pending: false, is_pinned: false, is_verified: false, is_allow_reply: true,
-    visible: true, vote_up: 0, vote_down: 0, page_key: routes.about, page_url: new URL(routes.about, baseURL).href,
-    site_name: content.site.name, ...comment,
-  } satisfies CommentData & { content_marked: string; user_id: number }));
-
-  for (const colorScheme of ['light', 'dark'] as const) {
-    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  for (const colorScheme of (commentsOnly ? ['light'] : ['light', 'dark']) as ('light'|'dark')[]) {
+    for (const viewport of (commentsOnly ? [{ width: 1440, height: 900 }] : [{ width: 1440, height: 900 }, { width: 390, height: 844 }])) {
       const mobile = viewport.width === 390;
       const label = `${viewport.width}-${colorScheme}`;
-      const page = await open({ viewport, colorScheme, isMobile: mobile, hasTouch: mobile });
+      const expectedCommentErrors = new Set<number>();
+      const page = await open({ viewport, colorScheme, isMobile: mobile, hasTouch: mobile }, expectedCommentErrors);
+      if (commentsOnly) {
+        await page.route(baseURL + '/**', async route => {
+          const url = new URL(route.request().url());
+          if (url.pathname.startsWith('/_astro/')) {
+            const file = join(engineClientDirectory, '_astro', url.pathname.split('/').at(-1)!);
+            return route.fulfill({ body: await readFile(file), contentType: lookup(file) || 'application/octet-stream' });
+          }
+          const response = await render(new Request(url), options);
+          return route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
+        });
+      } else {
       if (!mobile && colorScheme === 'light') {
         await page.route(new URL(routes.album, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: albumMarkup }));
         await visit(page, routes.album);
@@ -208,161 +207,465 @@ async function checkCommentAndGameFixtures() {
         await longEntry.getByRole('button', { name: 'More', exact: true }).waitFor();
       }
 
+      }
       await page.route(new URL(routes.about, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: about }));
       await page.route(new URL(routes.reading, baseURL).href, route => route.fulfill({ contentType: 'text/html', body: reading }));
-      let anonymous = true;
-      let emailConflict = false;
-      const gravatarRequests: string[] = [];
-      page.on('request', request => { if (/gravatar/i.test(new URL(request.url()).hostname)) gravatarRequests.push(request.url()); });
-      await page.route(`${server}/**`, async route => {
-        const url = new URL(route.request().url());
-        const path = url.pathname.slice(new URL(server).pathname.length);
-        switch (path) {
-          case '/dist/Artalk.js': return route.fulfill({ path: script });
-          case '/dist/Artalk.css': return route.fulfill({ path: stylesheet });
-          case pluginPath: return route.fulfill({ path: authPlugin });
-          case '/api/v2/conf': return route.fulfill({ json: { frontend_conf: { pluginURLs: [pluginPath], vote: true, emoticons: true, uaBadge: true } } });
-          case '/api/v2/conf/auth/providers': return route.fulfill({ json: { providers, anonymous } });
-          case '/api/v2/auth/merge':
-            assert.equal(route.request().method(), 'GET');
-            return route.fulfill({ json: { need_merge: emailConflict, user_names: emailConflict ? ['原账号', '平台访客'] : [] } });
-          case '/api/v2/user': return route.fulfill({ json: {
-            is_login: !!route.request().headers()['authorization'], notifies: [], notifies_count: 0,
-            user: { name: '平台访客', email: 'platform@example.com', link: '', is_admin: false },
-          } });
-          case '/api/v2/notifies':
-            assert.equal(route.request().method(), 'GET');
-            return route.fulfill({ json: { count: 0, notifies: [] } });
-          case '/api/v2/comments': {
-            if (route.request().method() === 'POST') return route.fulfill({ json: {
-              ...comments[2], id: 100, nick: '游客', content: '游客直接留言', content_marked: '<p>游客直接留言</p>',
-              page_key: routes.reading, page_url: new URL(routes.reading, baseURL).href,
-            } });
-            const key = url.searchParams.get('page_key')!;
-            const listed = key === routes.about ? comments : [];
-            return route.fulfill({ json: { comments: listed, count: listed.length, roots_count: listed.length,
-              page: { key, url: new URL(key, baseURL).href } } });
-          }
-          default: throw new Error(`Unexpected Artalk request: ${path}`);
-        }
+      await page.route('**/api/comments/avatar/fixture', async route => {
+        const result = await render(new Request(new URL('/assets/pine.jpg', baseURL)), options);
+        return route.fulfill({ body: Buffer.from(await result.arrayBuffer()), contentType: 'image/jpeg' });
       });
+      let allowGuest = true, turnstileRequests = 0, viaOpener = false;
+      await page.context().route('https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', route => {
+        turnstileRequests++;
+        return route.fulfill({ contentType: 'text/javascript', body: `window.turnstile = {
+          render(slot, options) {
+            if (window.failVerification) throw new Error('Fixture unavailable');
+            const button = document.createElement('button');
+            button.type = 'button'; button.textContent = '完成验证'; button.dataset.appearance = options.appearance;
+            button.onclick = () => options.callback('fixture-token');
+            window.fixtureVerificationError = options['error-callback'];
+            slot.append(button); this.button = button; this.callback = options.callback; return 'widget';
+          }, remove() { this.button.remove(); }, reset() {
+            if (window.autoVerifyOnReset) setTimeout(this.callback, 0, 'fixture-token');
+          }
+        };` });
+      });
+      let viewer: { id: string; name: string; isOwner: boolean; notifyEmail: string } | null = null;
+      let readingComments: Comment[] = [];
+      let pausePage: Promise<void> | undefined, pausePost: Promise<void> | undefined, pauseDelete: Promise<void> | undefined;
+      let pauseAuthRead: Promise<void> | undefined, pausePopup: Promise<void> | undefined;
+      let pauseWrite: Promise<void> | undefined, beforeLogin: (() => void) | undefined;
+      let authReadStarted: (() => void) | undefined;
+      let losePostResponse = false, postStatus: number | undefined, pendingPost = false;
+      const postedNonces = new Map<string, Comment>();
+      await page.route('**/api/comments?*', async route => {
+        const query = new URL(route.request().url()).searchParams;
+        const list = query.get('thread') === 'page:about' ? comments : readingComments;
+        const cursor = Number(query.get('cursor'));
+        const limit = Number(query.get('limit')) || 30;
+        const roots = list.filter(comment => !comment.parentId);
+        const offset = cursor ? roots.findIndex(comment => Number(comment.id) > cursor) : 0;
+        const pageRoots = offset < 0 ? [] : roots.slice(offset, offset + limit);
+        const page = pageRoots.flatMap(root => [root, ...list.filter(comment => comment.parentId === root.id)]);
+        const result = { config: { allowGuest, moderateGuest: false, providers: ['google','github','steam'], turnstileSiteKey: 'fixture' }, viewer,
+          comments: page.map(comment => ({ ...comment, canDelete: !!viewer })),
+          total: list.length, nextCursor: roots.length > offset + limit ? pageRoots.at(-1)?.id ?? null : null };
+        if (cursor && pausePage) await pausePage;
+        if (!cursor && limit !== 1 && viewer && pauseAuthRead) {
+          authReadStarted?.(); authReadStarted = undefined;
+          await pauseAuthRead;
+        }
+        await route.fulfill({ json: result }).catch(error => { if (!cursor && limit !== 1) throw error; });
+      });
+      await page.route('**/api/comments', async route => {
+        const { name, body, replyToId, clientNonce } = route.request().postDataJSON();
+        if (postStatus) {
+          expectedCommentErrors.add(postStatus);
+          return route.fulfill({ status: postStatus, json: {} });
+        }
+        const existing = postedNonces.get(clientNonce);
+        if (existing) return route.fulfill({ json: { status: 'approved', comment: existing } });
+        const comment = { id: String(Number(readingComments.at(-1)?.id ?? 99) + 1), name: viewer?.name ?? name, body, isOwner: false, canDelete: !!viewer,
+          createdAt: Date.now(), parentId: replyToId, replyToName: replyToId ? readingComments[0].name : undefined };
+        if (pendingPost) return route.fulfill({ json: { status: 'pending', comment } });
+        if (pauseWrite) await pauseWrite;
+        readingComments.push(comment);
+        postedNonces.set(clientNonce, comment);
+        if (pausePost) await pausePost;
+        if (losePostResponse) { losePostResponse = false; return route.fulfill({ status: 201, body: '' }); }
+        return route.fulfill({ json: { status: 'approved', comment } });
+      });
+      await page.route('**/api/comments/me', route => {
+        viewer = { ...viewer!, name: route.request().postDataJSON().name }; return route.fulfill({ json: { viewer } });
+      });
+      await page.route('**/api/comments/logout', route => { viewer = null; return route.fulfill({ json: { ok: true } }); });
+      await page.route(/\/api\/comments\/10[01]$/, async route => {
+        const id = route.request().url().split('/').at(-1);
+        if (pauseWrite) await pauseWrite;
+        readingComments = readingComments.filter(comment => comment.id !== id && comment.parentId !== id);
+        if (pauseDelete) await pauseDelete;
+        return route.fulfill({ json: { ok: true } });
+      });
+      const githubAuth = async (route: Route) => {
+        if (pausePopup) await pausePopup;
+        beforeLogin?.(); beforeLogin = undefined;
+        viewer = { id: 'fixture', name: '平台访客', isOwner: false, notifyEmail: 'platform@example.com' };
+        const query = new URL(route.request().url()).searchParams;
+        const popup = query.get('popup') === '1';
+        const result = JSON.stringify({ attempt: query.get('attempt'), ok: true });
+        const script = !popup ? 'location.replace(' + JSON.stringify(routes.reading + '#comments') + ')' : viaOpener
+          ? 'opener.postMessage({type:"cairn-comment-auth",attempt:crypto.randomUUID(),ok:false},location.origin);opener.postMessage({type:"cairn-comment-auth",...' + result + '},location.origin);window.close()'
+          : 'new BroadcastChannel("cairn-comment-auth").postMessage(' + result + ');window.close()';
+        return route.fulfill({ contentType: 'text/html', body: '<script>' + script + '</script>' });
+      };
+      await page.context().route('**/api/comments/auth/github?*', githubAuth);
+      await page.route('**/api/comments/auth/github?*', githubAuth);
       assert.equal((await page.goto(routes.about))?.status(), 200);
-      const section = page.locator('.artalk-section');
-      const mount = section.locator('#artalk-comments');
-      const count = section.locator('#artalk-count');
-      const editor = mount.locator('.atk-main-editor');
-      const submit = mount.getByRole('button', { name: '发送', exact: true });
-      const quick = section.locator('.artalk-auth-quick');
-      await quick.waitFor();
-      await submit.waitFor();
-      await mount.getByPlaceholder('昵称', { exact: true }).waitFor();
-      await count.waitFor();
+      const section = page.locator('.comments-section'), count = section.locator('.comments-count'), quick = section.locator('.comments-auth-quick');
+      const main = section.locator('.comments-content > .comments-form:not(.comments-reply)');
+      const reply = section.locator('.comments-reply');
+      const submit = main.getByRole('button', { name: '发送', exact: true });
+      await section.scrollIntoViewIfNeeded(); await submit.waitFor();
       assert.equal(await count.innerText(), String(comments.length));
-      assert.equal(await quick.getByText('或登录', { exact: true }).count(), 1);
       assert.equal(await quick.getByRole('button').count(), 3);
-      for (const provider of ['Google', 'GitHub', 'Steam']) {
-        const button = quick.getByRole('button', { name: `使用 ${provider} 登录` });
-        assert.equal(await button.getAttribute('title'), `使用 ${provider} 登录`);
-        const icon = button.locator('svg');
-        assert.equal(await icon.getAttribute('fill'), 'currentColor');
-        assert.equal(await icon.getAttribute('width'), provider === 'Google' ? '16' : '17');
-        const box = (await button.boundingBox())!;
-        assert.equal(box.width, mobile ? 34 : 30);
-        assert.equal(box.height, mobile ? 34 : 30);
-      }
-      const headingBox = (await section.locator('.artalk-head-left').boundingBox())!;
-      const quickBox = (await quick.boundingBox())!;
-      assert(headingBox.x + headingBox.width <= quickBox.x && Math.abs(headingBox.y + headingBox.height / 2 - quickBox.y - quickBox.height / 2) < 1);
-      assert.equal(await editor.evaluate(node => getComputedStyle(node).marginBottom), '36px');
-      assert.equal(await mount.getByText(/^赞同 \(\d+\)$/).count(), 0);
-      assert.equal(await mount.getByRole('img', { name: '表情', exact: true }).count(), 0);
-      assert.equal(await mount.locator('.atk-ua').count(), 0);
-      const presets: string[] = JSON.parse((await section.getAttribute('data-avatars'))!);
-      assert.equal(presets.length, 6);
-      assert(presets.every(url => /^\/.*\.webp$/.test(url)));
-      const avatars = mount.locator('.atk-comment .atk-avatar img');
-      await page.waitForFunction(count => {
-        const images = [...document.querySelectorAll<HTMLImageElement>('.atk-comment .atk-avatar img')];
-        return images.length === count && images.every(image => image.complete && image.naturalWidth > 0);
-      }, comments.length);
-      const sources = await avatars.evaluateAll(images => images.map(image => (image as HTMLImageElement).src));
-      const localPresets = new Set(presets.map(url => new URL(url, baseURL).href));
-      assert.equal(sources[0], new URL('/assets/pine.jpg', baseURL).href);
-      assert(localPresets.has(sources[1]));
-      assert.deepEqual(new Set(sources.slice(2)), localPresets);
-      assert.deepEqual(gravatarRequests, []);
-      assert.equal((await avatars.first().boundingBox())?.width, 36);
-      await submit.scrollIntoViewIfNeeded();
+      const badge = section.locator('.comments-owner');
+      assert.equal(await badge.innerText(), '松间作者');
+      assert(await badge.evaluate(node => getComputedStyle(node).backgroundColor !== 'rgba(0, 0, 0, 0)' && getComputedStyle(node).fontSize === '12px'));
+      assert.equal(turnstileRequests, 0);
+      const avatars = section.locator('.comments-row .comments-avatar');
+      await page.waitForFunction(count => [...document.querySelectorAll<HTMLImageElement>('.comments-row .comments-avatar')].length === count &&
+        [...document.querySelectorAll<HTMLImageElement>('.comments-row .comments-avatar')].every(image => image.complete && image.naturalWidth > 0), comments.length);
+      assert.equal(await avatars.first().getAttribute('src'), '/assets/pine.jpg');
+      await page.waitForFunction(() => document.querySelectorAll('.comments-row .comments-avatar')[1]?.getAttribute('src')?.includes('/api/comments/avatar/fixture'));
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await capture(page, `${label}-comments`);
-      assert.doesNotMatch(await section.innerText(), /不登录|自动分配|选填|小动物/);
-
-      assert.equal((await page.goto(routes.reading))?.status(), 200);
-      await quick.waitFor();
-      await submit.waitFor();
-      assert(await count.isHidden());
-      assert.equal(await mount.evaluate(node => getComputedStyle(node).minHeight), '0px');
-      assert.equal(await editor.evaluate(node => getComputedStyle(node).marginBottom), '0px');
-      assert.equal(await main.evaluate(node => getComputedStyle(node).paddingBottom), mobile ? '18px' : '32px');
-      const name = mount.getByPlaceholder('昵称', { exact: true });
-      const email = mount.getByPlaceholder('邮箱（仅用于接收回复，不公开）', { exact: true });
-      await email.waitFor();
-      const input = editor.locator('.atk-textarea');
-      assert.equal(await input.getAttribute('rows'), '1');
-      const singleLineHeight = (await input.boundingBox())!.height;
-      await input.fill('第一行\n第二行\n第三行');
-      assert((await input.boundingBox())!.height > singleLineHeight);
-      await input.clear();
-      assert.equal((await input.boundingBox())!.height, singleLineHeight);
-      await section.scrollIntoViewIfNeeded();
-      await capture(page, `${label}-reading-comments-empty`);
-      await name.fill('游客');
-      await email.fill('guest@example.com');
-      await input.fill('游客直接留言');
-      const posted = page.waitForRequest(request => request.url() === `${server}/api/v2/comments` && request.method() === 'POST');
-      await submit.click();
-      assert.deepEqual(await posted.then(request => {
-        const { name, email, content } = request.postDataJSON();
-        return { name, email, content };
-      }), { name: '游客', email: 'guest@example.com', content: '游客直接留言' });
-      await mount.getByText('游客直接留言', { exact: true }).waitFor();
-      assert.equal(await count.innerText(), '1');
-
-      if (!mobile && colorScheme === 'light') {
-        await page.context().route(`${server}/auth/github`, route => route.fulfill({
-          contentType: 'text/html', body: `<script>addEventListener('message', event => {
-            if (event.data?.type === 'ATK_LOGIN') event.source.postMessage({ type: 'ATK_AUTH_CALLBACK', payload: 'fixture-token' }, event.origin);
-          });</script>`,
-        }));
-        emailConflict = true;
-        await quick.getByRole('button', { name: '使用 GitHub 登录' }).click();
-        await section.getByText('此邮箱已关联其他账号，请使用原登录方式。').waitFor();
-        await quick.waitFor();
-        await name.waitFor();
-        emailConflict = false;
-        const checkedEmail = page.waitForResponse(`${server}/api/v2/auth/merge`);
-        const opened = page.waitForEvent('popup');
-        await quick.getByRole('button', { name: '使用 GitHub 登录' }).click();
-        const popup = await opened;
-        await editor.locator('.atk-editor-user .atk-name').filter({ hasText: /^平台访客$/ }).waitFor();
-        await checkedEmail;
-        assert(popup.isClosed());
-        assert(await quick.isHidden());
-        assert(await name.isHidden());
-        await submit.waitFor();
-        await page.reload();
-        await editor.locator('.atk-editor-user .atk-name').filter({ hasText: /^平台访客$/ }).waitFor();
-        await submit.waitFor();
-        assert(await quick.isHidden());
-        assert(await name.isHidden());
-        page.once('dialog', dialog => dialog.accept());
-        await editor.locator('.atk-logout').click();
-        await quick.waitFor();
-        await name.waitFor();
-        await submit.waitFor();
-        assert.equal(await name.inputValue(), '');
-        assert.equal(await email.inputValue(), '');
+      if (commentsOnly) {
+        const rows = section.locator('.comments-row');
+        for (const i of [0, 2]) {
+          await rows.nth(i).getByRole('button', { name: '回复', exact: true }).click();
+          assert.equal(await reply.count(), 1);
+          assert.equal(await rows.nth(i).locator('.comments-reply').count(), 1);
+        }
+        await reply.getByRole('button', { name: '取消' }).click();
+        await reply.waitFor({ state: 'detached' });
       }
+      const requestsBeforeReading = turnstileRequests;
+      await page.goto(routes.reading); await section.scrollIntoViewIfNeeded(); await submit.waitFor();
+      assert.equal(turnstileRequests, requestsBeforeReading);
+      assert(await count.isHidden());
+      const name = main.getByPlaceholder('昵称', { exact: true }), email = main.getByPlaceholder('邮箱（接收回复，不公开）', { exact: true });
+      const input = main.locator('textarea');
+      assert(await submit.isDisabled());
+      const singleLine = (await input.boundingBox())!.height;
+      assert(Math.abs(singleLine - (await name.boundingBox())!.height) < 2);
+      assert.equal(await input.evaluate(node => getComputedStyle(node).resize), 'none');
+      await input.fill('第一行\n第二行');
+      assert((await input.boundingBox())!.height > singleLine);
+      await input.fill('增高\n'.repeat(30));
+      assert.equal((await input.boundingBox())!.height, 240);
+      await name.fill('游客'); await email.fill('guest@example.com'); await input.fill('游客直接留言');
+      const verify = main.getByRole('button', { name: '完成验证' });
+      await verify.waitFor();
+      assert.equal(turnstileRequests, requestsBeforeReading + 1);
+      assert(await submit.isDisabled());
+      assert.equal(await verify.getAttribute('data-appearance'), 'interaction-only');
+      assert((await verify.boundingBox())!.x < (await submit.boundingBox())!.x);
+      await verify.click();
+      await submit.click(); await section.getByText('游客直接留言', { exact: true }).waitFor();
+      await count.filter({ hasText: /^1$/ }).waitFor();
+      await verify.waitFor({ state: 'detached' });
+      assert.equal((await input.boundingBox())!.height, singleLine);
+      if (!mobile && colorScheme === 'light') {
+        const text = reply.locator('textarea');
+        const row = section.locator('[data-comment-id="100"]');
+        const replyButton = row.getByRole('button', { name: '回复', exact: true });
+        await replyButton.click();
+        assert.equal(await row.locator('.comments-reply').count(), 1);
+        assert.equal(await reply.getByPlaceholder('昵称', { exact: true }).inputValue(), '游客');
+        await reply.getByPlaceholder('昵称', { exact: true }).fill('新游客');
+        assert.equal(await name.inputValue(), '新游客');
+        await reply.getByRole('button', { name: '完成验证' }).waitFor();
+        await text.press('Escape');
+        await reply.waitFor({ state: 'detached' });
+        assert(await replyButton.evaluate(node => node === document.activeElement));
+        await input.fill('主框草稿');
+        await replyButton.click();
+        await text.fill('登录后再发送');
+        const buttons = async (container: typeof reply, primary: string) => {
+          const cancel = container.getByRole('button', { name: '取消' });
+          assert(await cancel.evaluate(node => getComputedStyle(node).borderWidth === '1px' && getComputedStyle(node).backgroundColor !== 'rgba(0, 0, 0, 0)'));
+          assert.equal((await cancel.boundingBox())!.height, (await container.getByRole('button', { name: primary }).boundingBox())!.height);
+        };
+        await buttons(reply, '发送');
+        const signIn = quick.getByRole('button', { name: 'GitHub' });
+        await signIn.scrollIntoViewIfNeeded();
+        const url = page.url(), scroll = await page.evaluate(() => scrollY);
+        const loginPopup = page.waitForEvent('popup');
+        await signIn.click(); await loginPopup;
+        await quick.getByRole('button', { name: '平台访客' }).waitFor();
+        assert.equal(page.url(), url);
+        assert.equal(await page.evaluate(() => scrollY), scroll);
+        assert.equal(await input.inputValue(), '主框草稿');
+        assert.equal(await text.inputValue(), '登录后再发送');
+        assert(await name.isHidden());
+        assert(await reply.getByPlaceholder('昵称', { exact: true }).isHidden());
+        await quick.getByRole('button', { name: '平台访客' }).click();
+        const popup = section.locator('.comments-name-popover');
+        await buttons(popup, '保存');
+        await popup.locator('input').fill('新昵称'); await popup.getByRole('button', { name: '保存' }).click();
+        await quick.getByRole('button', { name: '新昵称' }).waitFor();
+        await reply.getByRole('button', { name: '发送' }).click(); await section.getByText('登录后再发送', { exact: false }).waitFor();
+        await reply.waitFor({ state: 'detached' });
+        assert.equal(await section.locator('.comments-child').count(), 1);
+        page.once('dialog', dialog => dialog.accept());
+        await section.locator('.comments-row').first().getByRole('button', { name: '删除' }).click();
+        await count.waitFor({ state: 'hidden' });
+        await quick.getByRole('button', { name: '退出' }).click(); await name.waitFor();
+        allowGuest = false; await page.reload(); await section.scrollIntoViewIfNeeded();
+        await section.getByText('登录后留下你的想法').waitFor();
+        assert(await name.isHidden()); assert.equal(await quick.getByRole('button').count(), 0);
+        allowGuest = true;
+        if (commentsOnly) {
+          readingComments = [{ ...comments[2], id: '100' }];
+          allowGuest = false;
+          await page.reload(); await section.scrollIntoViewIfNeeded();
+          await row.getByRole('button', { name: '回复', exact: true }).click();
+          assert.equal(await reply.count(), 0);
+          const requiredLogin = section.locator('.comments-login').getByRole('button', { name: 'GitHub' });
+          await requiredLogin.click();
+          await row.locator('.comments-reply textarea').waitFor();
+          await reply.getByRole('button', { name: '取消' }).click();
+          await quick.getByRole('button', { name: '退出' }).click();
+          await requiredLogin.waitFor();
 
+          const more = section.getByRole('button', { name: '加载更多' });
+          const laterRow = section.locator('[data-comment-id="130"]');
+          readingComments = Array.from({ length: 125 }, (_, index) => ({ ...comments[2], id: String(index + 100), body: '评论 ' + index }));
+          allowGuest = true;
+          await page.reload(); await section.scrollIntoViewIfNeeded();
+          await more.click(); await laterRow.waitFor();
+          await laterRow.getByRole('button', { name: '回复', exact: true }).click();
+          await reply.getByPlaceholder('昵称', { exact: true }).fill('后页游客');
+          await text.fill('分页时正在回复');
+          const replySend = reply.getByRole('button', { name: '发送' });
+          const replyVerify = reply.getByRole('button', { name: '完成验证' });
+          await replyVerify.click();
+          const widget = await replyVerify.elementHandle();
+          await more.click(); await section.getByText('评论 64', { exact: true }).waitFor();
+          assert(await widget!.evaluate(node => node.isConnected));
+          assert(await replySend.isEnabled());
+          await more.click(); await section.getByText('评论 119', { exact: true }).waitFor();
+          await more.click(); await section.getByText('评论 124', { exact: true }).waitFor();
+          await reply.getByRole('button', { name: '取消' }).click();
+
+          await input.fill('弹窗被拦时保留主框草稿');
+          const restoredRow = section.locator('[data-comment-id="224"]');
+          await restoredRow.getByRole('button', { name: '回复', exact: true }).click();
+          await text.fill('弹窗被拦时保留回复草稿');
+          beforeLogin = () => readingComments.unshift({ ...comments[2], id: '99', body: '登录期间批准的旧评论', createdAt: comments[2].createdAt - 1 });
+          await page.evaluate(() => { window.open = () => null; });
+          await quick.getByRole('button', { name: 'GitHub' }).click();
+          await page.waitForURL('**/#comments');
+          await quick.getByRole('button', { name: '平台访客' }).waitFor();
+          assert.equal(await input.inputValue(), '弹窗被拦时保留主框草稿');
+          assert.equal(await restoredRow.locator('.comments-reply textarea').inputValue(), '弹窗被拦时保留回复草稿');
+          assert.equal(await section.getByText('评论 124', { exact: true }).count(), 1);
+          assert.equal(await section.getByText('登录期间批准的旧评论', { exact: true }).count(), 1);
+          assert.equal(await page.locator('html').evaluate(node => getComputedStyle(node).scrollBehavior), 'auto');
+
+          viewer = null; postStatus = 401;
+          await replySend.click();
+          await name.waitFor();
+          const localStatus = restoredRow.getByRole('status');
+          await localStatus.filter({ hasText: '登录已失效' }).waitFor();
+          assert.equal(await text.inputValue(), '弹窗被拦时保留回复草稿');
+          await page.evaluate(() => Object.assign(window, { failVerification: true }));
+          await text.fill('在评论下显示反馈');
+          await localStatus.filter({ hasText: '验证暂时不可用' }).waitFor();
+          await page.evaluate(() => Object.assign(window, { failVerification: false }));
+          await text.fill('验证后重试');
+          await replyVerify.click();
+          await page.evaluate(() => (window as unknown as { fixtureVerificationError(): void }).fixtureVerificationError());
+          await localStatus.filter({ hasText: '验证暂时不可用' }).waitFor();
+          assert(await replySend.isDisabled());
+          await replyVerify.click();
+          postStatus = 500;
+          await page.evaluate(() => Object.assign(window, { autoVerifyOnReset: true }));
+          await replySend.click();
+          await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('.comments-reply .comments-send')?.disabled === false);
+          await localStatus.filter({ hasText: '发送失败，请重试' }).waitFor();
+          assert.equal(await text.inputValue(), '验证后重试');
+          postStatus = undefined; pendingPost = true;
+          await replySend.click();
+          await reply.waitFor({ state: 'detached' });
+          await localStatus.filter({ hasText: '留言已提交，等待审核' }).waitFor();
+          pendingPost = false;
+
+          await input.fill('主框发送失败后自动验证');
+          await verify.click();
+          postStatus = 500;
+          await submit.click();
+          await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('.comments-content > .comments-form:not(.comments-reply) .comments-send')?.disabled === false);
+          await section.locator('.comments-content > .comments-notice').filter({ hasText: '发送失败，请重试' }).waitFor();
+          assert.equal(await input.inputValue(), '主框发送失败后自动验证');
+          postStatus = undefined;
+          await page.evaluate(() => Object.assign(window, { autoVerifyOnReset: false }));
+
+          const waitingPost = Promise.withResolvers<void>();
+          const waitingPopup = Promise.withResolvers<void>();
+          const waitingAuth = Promise.withResolvers<void>();
+          pauseWrite = waitingPost.promise; pausePopup = waitingPopup.promise; pauseAuthRead = waitingAuth.promise;
+          await input.fill('发表期间完成登录');
+          await verify.click();
+          const guestPost = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/comments'));
+          await submit.click(); await guestPost;
+          const opening = page.context().waitForEvent('request', { predicate: request => request.url().includes('/auth/github?') });
+          await quick.getByRole('button', { name: 'GitHub' }).click();
+          const attempt = new URL((await opening).url()).searchParams.get('attempt');
+          assert(attempt);
+          await page.evaluate(async () => {
+            const channel = new BroadcastChannel('cairn-comment-auth');
+            channel.postMessage({ attempt: crypto.randomUUID(), ok: false });
+            channel.close();
+          });
+          const authRead = Promise.withResolvers<void>();
+          authReadStarted = authRead.resolve;
+          waitingPopup.resolve(); pausePopup = undefined;
+          await authRead.promise;
+          waitingPost.resolve(); pauseWrite = undefined;
+          await section.getByText('发表期间完成登录', { exact: true }).waitFor();
+          waitingAuth.resolve(); pauseAuthRead = undefined;
+          await quick.getByRole('button', { name: '平台访客' }).waitFor();
+          assert.equal(await section.getByText('登录失败，请重试', { exact: true }).count(), 0);
+          assert.equal(await section.getByText('发表期间完成登录', { exact: true }).count(), 1);
+
+          const waitingDelete = Promise.withResolvers<void>();
+          pauseWrite = waitingDelete.promise;
+          page.once('dialog', dialog => dialog.accept());
+          const deleting = page.waitForRequest(request => request.method() === 'DELETE' && request.url().endsWith('/101'));
+          await section.locator('[data-comment-id="101"]').getByRole('button', { name: '删除' }).click();
+          await deleting;
+          await quick.getByRole('button', { name: '退出' }).click(); await name.waitFor();
+          const waitingDeleteAuth = Promise.withResolvers<void>();
+          pauseAuthRead = waitingDeleteAuth.promise;
+          const deleteAuthRead = Promise.withResolvers<void>();
+          authReadStarted = deleteAuthRead.resolve;
+          await quick.getByRole('button', { name: 'GitHub' }).click();
+          await deleteAuthRead.promise;
+          waitingDelete.resolve(); pauseWrite = undefined;
+          await section.getByText('评论 1', { exact: true }).waitFor({ state: 'detached' });
+          waitingDeleteAuth.resolve(); pauseAuthRead = undefined;
+          await quick.getByRole('button', { name: '平台访客' }).waitFor();
+          await count.filter({ hasText: /^126$/ }).waitFor();
+          assert.equal(await section.getByText('评论 1', { exact: true }).count(), 0);
+          await quick.getByRole('button', { name: '退出' }).click(); await name.waitFor();
+
+          readingComments = [];
+          await page.goto(routes.reading); await section.scrollIntoViewIfNeeded();
+          await quick.getByRole('button', { name: 'GitHub' }).waitFor();
+          assert(await count.isHidden());
+          readingComments = Array.from({ length: 35 }, (_, index) => ({ ...comments[2], id: String(index + 100), body: '外部评论 ' + index }));
+          await quick.getByRole('button', { name: 'GitHub' }).click();
+          await quick.getByRole('button', { name: '平台访客' }).waitFor();
+          assert.equal(await count.innerText(), '35');
+          await section.getByText('外部评论 0', { exact: true }).waitFor();
+          await more.click(); await section.getByText('外部评论 34', { exact: true }).waitFor();
+          await quick.getByRole('button', { name: '退出' }).click(); await name.waitFor();
+          readingComments = readingComments.filter(comment => comment.id !== '100');
+          readingComments.push({ ...comments[2], id: '135', parentId: '101', body: '其他访客的新回复' });
+          await quick.getByRole('button', { name: 'GitHub' }).click();
+          await quick.getByRole('button', { name: '平台访客' }).waitFor();
+          await section.getByText('其他访客的新回复', { exact: true }).waitFor();
+          assert.equal(await section.getByText('外部评论 0', { exact: true }).count(), 0);
+          await quick.getByRole('button', { name: '退出' }).click(); await name.waitFor();
+
+          await input.fill('原主框草稿');
+          await section.locator('[data-comment-id="134"]').getByRole('button', { name: '回复', exact: true }).click();
+          await text.fill('原回复对象被删时保留的草稿');
+          beforeLogin = () => { readingComments = readingComments.filter(comment => comment.id !== '134'); };
+          await page.evaluate(() => { window.open = () => null; });
+          await quick.getByRole('button', { name: 'GitHub' }).click();
+          await page.waitForURL('**/#comments');
+          await quick.getByRole('button', { name: '平台访客' }).waitFor();
+          await reply.getByRole('status').filter({ hasText: '原回复对象已不可用' }).waitFor();
+          assert.equal(await input.inputValue(), '原主框草稿');
+          assert.equal(await text.inputValue(), '原回复对象被删时保留的草稿');
+          assert(await replySend.isDisabled());
+          await text.fill('补充原回复草稿');
+          await page.reload(); await section.scrollIntoViewIfNeeded();
+          await reply.getByRole('status').filter({ hasText: '原回复对象已不可用' }).waitFor();
+          assert.equal(await text.inputValue(), '补充原回复草稿');
+          await section.locator('[data-comment-id="101"]').getByRole('button', { name: '回复', exact: true }).click();
+          assert.equal(await section.locator('[data-comment-id="101"] .comments-reply textarea').inputValue(), '补充原回复草稿');
+          assert(await replySend.isEnabled());
+          assert.equal(await input.inputValue(), '原主框草稿');
+          await reply.getByRole('button', { name: '取消' }).click();
+          await quick.getByRole('button', { name: '退出' }).click(); await name.waitFor();
+
+          viaOpener = true;
+          readingComments = Array.from({ length: 35 }, (_, index) => ({ ...comments[2], id: String(index + 100), body: '评论 ' + index }));
+          await page.goto(routes.reading);
+          await section.scrollIntoViewIfNeeded();
+          await quick.getByRole('button', { name: 'GitHub' }).click();
+          await quick.getByRole('button', { name: '平台访客' }).waitFor();
+          async function slowPage() {
+            const { promise, resolve } = Promise.withResolvers<void>();
+            pausePage = promise;
+            const started = page.waitForRequest('**/api/comments?*cursor=*');
+            await more.click(); await started;
+            return () => { resolve(); pausePage = undefined; };
+          }
+          const releaseDelete = await slowPage();
+          page.once('dialog', dialog => dialog.accept());
+          await section.locator('[data-comment-id="100"]').getByRole('button', { name: '删除' }).click();
+          await section.getByText('评论 0', { exact: true }).waitFor({ state: 'detached' });
+          releaseDelete();
+
+          const { promise, resolve } = Promise.withResolvers<void>();
+          pausePost = promise;
+          const releasePost = await slowPage();
+          await input.fill('分页时发布');
+          const posted = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/comments'));
+          await submit.click(); await posted;
+          await input.fill('等待时继续写');
+          resolve(); pausePost = undefined;
+          await section.getByText('分页时发布', { exact: true }).waitFor();
+          assert.equal(await input.inputValue(), '等待时继续写');
+          releasePost();
+
+          const releaseLogout = await slowPage();
+          await quick.getByRole('button', { name: '退出' }).click(); await name.waitFor();
+          releaseLogout();
+          await more.click();
+          await section.getByText('评论 34', { exact: true }).waitFor();
+          assert(await name.isVisible());
+          assert.equal(await section.getByRole('button', { name: '删除' }).count(), 0);
+          assert.equal(await section.getByText('分页时发布', { exact: true }).count(), 1);
+          assert.equal(await section.getByText('评论 0', { exact: true }).count(), 0);
+
+          readingComments = Array.from({ length: 65 }, (_, index) => ({ ...comments[2], id: String(index + 100), body: '评论 ' + index }));
+          await page.reload(); await section.scrollIntoViewIfNeeded();
+          await quick.getByRole('button', { name: 'GitHub' }).click();
+          await quick.getByRole('button', { name: '平台访客' }).waitFor();
+          async function holdWrite(method: 'POST' | 'DELETE', click: () => Promise<void>) {
+            const { promise, resolve } = Promise.withResolvers<void>();
+            if (method === 'POST') pausePost = promise; else pauseDelete = promise;
+            const path = method === 'POST' ? '/api/comments' : '/api/comments/101';
+            const started = page.waitForRequest(request => request.method() === method && new URL(request.url()).pathname === path);
+            await click(); await started;
+            return () => { resolve(); pausePost = pauseDelete = undefined; };
+          }
+          await input.fill('在第三页的新评论');
+          const finishPost = await holdWrite('POST', () => submit.click());
+          await more.click();
+          await count.filter({ hasText: /^66$/ }).waitFor();
+          finishPost();
+          await section.getByText('在第三页的新评论', { exact: true }).waitFor();
+          assert.equal(await count.innerText(), '66');
+          assert.equal(await section.getByText('评论 59', { exact: true }).count(), 1);
+
+          page.once('dialog', dialog => dialog.accept());
+          const finishDelete = await holdWrite('DELETE', () => section.locator('[data-comment-id="101"]').getByRole('button', { name: '删除' }).click());
+          await more.click();
+          await count.filter({ hasText: /^65$/ }).waitFor();
+          finishDelete();
+          await section.getByText('评论 1', { exact: true }).waitFor({ state: 'detached' });
+          assert.equal(await count.innerText(), '65');
+          assert.equal(await section.getByText('评论 64', { exact: true }).count(), 1);
+
+          losePostResponse = true;
+          await input.fill('已入库但响应丢失');
+          await submit.click();
+          await section.getByText('发送失败，请重试', { exact: true }).waitFor();
+          assert.equal(await input.inputValue(), '已入库但响应丢失');
+          await input.fill('修改后重新发送');
+          await submit.click();
+          await section.getByText('修改后重新发送', { exact: true }).waitFor();
+          await count.filter({ hasText: /^67$/ }).waitFor();
+          assert.deepEqual(readingComments.slice(-2).map(comment => comment.body), ['已入库但响应丢失', '修改后重新发送']);
+        }
+      }
+      if (commentsOnly) { await page.context().close(); continue; }
       if (!mobile) {
         await page.setViewportSize({ width: 1100, height: viewport.height });
         await useClassicScrollbar(page);
@@ -383,34 +686,14 @@ async function checkCommentAndGameFixtures() {
         return fontFamily.includes('Noto Serif SC Variable') && fontSize === (mobile ? '18px' : '17.5px');
       }, mobile));
       assert.equal(await page.locator('.back-btn').evaluate(node => getComputedStyle(node).fontSize), mobile ? '15px' : '14.5px');
-      if (!mobile && colorScheme === 'light') {
-        anonymous = false;
-        await page.reload();
-        const login = mount.getByRole('button', { name: '登录', exact: true });
-        await login.waitFor();
-        assert(await quick.isHidden());
-        assert(await name.isHidden());
-        await login.hover();
-        assert(await login.evaluate(node => {
-          const style = getComputedStyle(node);
-          const probe = document.createElement('span');
-          probe.style.backgroundColor = 'var(--accent-soft)';
-          node.append(probe);
-          const expected = getComputedStyle(probe).backgroundColor;
-          probe.remove();
-          return style.backgroundColor === expected && expected !== 'rgba(0, 0, 0, 0)';
-        }));
-        await page.addInitScript(() => Object.defineProperty(navigator, 'onLine', { value: false }));
-        await page.reload();
-        await section.locator('.artalk-offline-link').waitFor();
-        assert(await section.locator('.artalk-auth-notice').isHidden());
-      }
+
       await page.context().close();
     }
   }
 }
 
 try {
+  if (!commentsOnly) {
   for (const colorScheme of ['light', 'dark'] as const) {
     const page = await open({ viewport: { width: 1920, height: 1080 }, colorScheme, permissions: ['clipboard-read', 'clipboard-write'] });
     let homeAxis = 0;
@@ -515,7 +798,8 @@ try {
       return Math.abs(parseFloat(getComputedStyle(link, '::after').width) - link.getBoundingClientRect().width) < 1;
     });
     await page.mouse.move(0, 0);
-    assert.equal(await page.locator('.reading-col article > *').count(), 2);
+    assert.deepEqual(await page.locator('.reading-col > article > :not(script)').evaluateAll(nodes => nodes.map(node => node.className)),
+      ['article-header', 'prose']);
     await page.locator('.side-toc').hover();
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.toc-panel')!).opacity === '1');
     await capture(page, `1920-${nextTheme}-reading-toc`);
@@ -858,9 +1142,10 @@ try {
     assert.doesNotMatch(await (await mono.request.get('/sitemap-0.xml')).text(), /\/en\//);
     await mono.context().close();
   }
+  }
   await checkCommentAndGameFixtures();
   assert.deepEqual(errors, [], 'Browser console errors');
-  console.log('Public site passed at 1920×1080, 1440×900, and 390×844 in light and dark themes.');
+  console.log(commentsOnly ? 'Public comments passed.' : 'Public site passed at 1920×1080, 1440×900, and 390×844 in light and dark themes.');
 } finally {
   await browser.close();
 }

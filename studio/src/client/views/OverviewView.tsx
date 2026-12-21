@@ -64,12 +64,12 @@ export function OverviewView() {
   const visibleCounts = counts.filter(kind => (overview?.counts[kind] ?? 0) > 0);
   const months = overview?.months ?? [];
   const workspaceId = overview?.workspaceId;
-  const { umamiUrl, artalkUrl } = services ?? {};
-  const pulseKey = `${workspaceId ?? ''}|${umamiUrl ?? ''}|${artalkUrl ?? ''}`;
+  const { umamiUrl } = services ?? {};
+  const pulseKey = `${workspaceId ?? ''}|${umamiUrl ?? ''}`;
   const [pulseState, setPulseState] = useState(() => ({ key: pulseKey, ...pulseCache.get(pulseKey) }));
   const { pulse, loaded } = (pulseState.key === pulseKey ? pulseState : pulseCache.get(pulseKey)) ?? {};
   useEffect(() => {
-    if (!artalkUrl && !umamiUrl) return;
+    if (!umamiUrl) return;
     let active = true;
     function update(pulse?: Pulse) {
       if (!active) return;
@@ -80,7 +80,7 @@ export function OverviewView() {
     void api<Pulse>('/overview/pulse', 'GET', undefined, false, workspaceId)
       .then(update, () => update(pulseCache.get(pulseKey)?.pulse));
     return () => { active = false; };
-  }, [artalkUrl, umamiUrl, pulseKey, workspaceId, revision]);
+  }, [umamiUrl, pulseKey, workspaceId, revision]);
 
 
   if (overview?.siteMissing) {
@@ -202,7 +202,7 @@ export function OverviewView() {
           </a></li>)}</ul> : <p className="meta">暂无编辑记录</p>}
       </section>}
 
-      {overview && services && (services.umamiUrl || services.artalkUrl || services.r2DashboardUrl) && <section className="paper-section">
+      {overview && services && (services.umamiUrl || services.r2DashboardUrl) && <section className="paper-section">
         <h2>站点服务</h2>
         <ul className="rows">
           {services.umamiUrl && <li className="split overview-row">
@@ -210,12 +210,6 @@ export function OverviewView() {
               `近 7 天 · ${pulse.umami.visitors} 访客 · ${pulse.umami.views} 浏览`
               : !loaded ? '\u00A0' : services.umamiMode === 'cloud' ? 'Umami Cloud' : '自建 Umami'}</div></div>
             <a className="button text-button" href={services.umamiUrl} target="_blank" rel="noreferrer">面板</a>
-          </li>}
-          {services.artalkUrl && <li className="overview-row">
-            <div className="split"><div><strong>Artalk 评论</strong><div className="meta">{services.artalkSite}</div></div>
-              <a className="button text-button" href={services.artalkUrl} target="_blank" rel="noreferrer">后台</a></div>
-            {!!pulse?.comments?.length && <ul className="rows pulse-comments">{pulse.comments.map(({ nick, date, excerpt }, index) =>
-              <li key={index}><div className="split meta"><span>{nick}</span><time>{date.slice(0, 10)}</time></div><p>{excerpt}</p></li>)}</ul>}
           </li>}
           {services.r2DashboardUrl && <li className="split overview-row">
             <div><strong>Cloudflare R2</strong><div className="meta">{services.r2Bucket} · 已托管 {overview.mediaSummary.r2Published} 项

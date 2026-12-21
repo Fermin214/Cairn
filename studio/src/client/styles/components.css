@@ -257,9 +257,6 @@ dialog .toast { position: sticky; margin-top: 12px; inset: auto 0 0; max-width: 
 .creation-rhythm > span:nth-child(n + 7) .month-tooltip { left: auto; right: 0; }
 .creation-rhythm > span:is(:hover, :focus) .month-tooltip { display: block; }
 .health-issues ul { margin-block-start: 6px; padding-inline-start: 18px; color: var(--ink-secondary); }
-.pulse-comments { margin-block-start: 4px; }
-.pulse-comments li { padding-block: 5px; }
-.pulse-comments p { color: var(--ink-secondary); }
 
 .sheet { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(440px, 100%); height: 100dvh; max-height: none; border-radius: 0; }
 .sheet.property-sheet { width: min(360px, 100%); }
@@ -367,7 +364,10 @@ dialog .toast { position: sticky; margin-top: 12px; inset: auto 0 0; max-width: 
 .service-head .text-button { display: inline-flex; align-items: center; white-space: nowrap; }
 .service-head:is(:hover, :focus-visible) .text-button { background: var(--accent-soft); }
 .service-section:not([open]) .service-collapse, .service-section[open] .service-expand { display: none; }
+.service-section[open] > .service-head > span:first-child { color: var(--ink); font-weight: 500; }
 .service-fields { padding: 8px 12px 16px; }
+.service-fields > .setting-checks { margin-block-start: 0; }
+.service-group-title { border-top: 1px solid var(--ink-ghost); margin-block-start: 4px; padding-block-start: 12px; color: var(--ink-muted); font-size: var(--text-meta); font-weight: 500; }
 .service-actions .button { white-space: nowrap; }
 .service-actions .meta { white-space: pre-wrap; }
 .setting-checks { gap: 8px 24px; margin-block-start: 20px; }
@@ -457,3 +457,14 @@ dialog .toast { position: sticky; margin-top: 12px; inset: auto 0 0; max-width: 
 @media (hover: hover) { .media-quick:not(:hover, :focus-within, [data-selected]) .media-quick-actions { opacity: 0; } }
 .remote-media-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-block: 10px; }
 .remote-media-row > .button { justify-self: start; }
+
+.comment-provider { flex-wrap: wrap; }
+.comment-provider strong, strong.comment-provider { font-size: var(--text-ui); font-weight: 500; }
+.comment-provider > .actions { gap: 4px; overflow-wrap: anywhere; }
+.comment-secret { display: flex; align-items: end; gap: 6px; }
+.comment-secret .field { flex: 1; min-width: 0; }
+.managed-comment { display: flex; gap: 12px; padding-block: 14px; }
+.managed-comment-avatar { flex: none; width: 36px; height: 36px; border: 1px solid var(--border); border-radius: 50%; object-fit: cover; }
+.managed-comment-main { flex: 1; min-width: 0; }
+.managed-comment-main p { white-space: pre-wrap; overflow-wrap: anywhere; margin-block: 6px; }
+.managed-comment-main > a { display: inline-block; margin-top: 4px; }

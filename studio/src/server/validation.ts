@@ -15,7 +15,7 @@ const fieldNames: Record<string, string> = {
   slug: '自定义链接', category: '分类', articleCategories: '文章分类', albumCategories: '影集分类', date: '日期', year: '年份', playedAt: '游玩日期',
   whispers: '耳语', social: '社交外链', footer: '页脚链接', icon: '平台', id: '条目标识',
   websiteId: 'Umami 网站标识', scriptUrl: '统计脚本地址', umamiToken: 'Umami 访问令牌', mode: '统计模式',
-  server: 'Artalk 服务地址', site: '站点标识', worker: '站点标识', baseUrl: '服务地址', token: '访问令牌', tag: '导入标签',
+  worker: '站点标识', baseUrl: '服务地址', token: '访问令牌', tag: '导入标签',
   publicBaseUrl: '公开媒体域名', accountId: '账户标识', bucket: '存储桶', accessKeyId: '访问密钥标识', secretAccessKey: '访问密钥',
   apiKey: '翻译密钥', model: '模型名称', directory: '数据目录', obsidianDirectory: 'Obsidian 仓库目录',
   mediaId: '媒体', coverMediaId: '封面', avatarMediaId: '头像', posterMediaId: '视频封面',

@@ -419,7 +419,7 @@ export function articles(browser: Browser) {
 
     const siteFile = join(directory, 'site.json');
     const originalSite = await readFile(siteFile, 'utf8');
-    await atomicWriteFile(siteFile, JSON.stringify({ ...JSON.parse(originalSite), artalk: { server: 'https://comments.test' },
+    await atomicWriteFile(siteFile, JSON.stringify({ ...JSON.parse(originalSite), comments: { enabled: true },
       umami: { enabled: true, mode: 'self-hosted', websiteId: 'd84237be-37cb-4095-a4bc-fdde3350193f', scriptUrl: 'https://analytics.test/script.js' } }));
     const missingArticle = join(directory, 'articles/preview-missing-image');
     const stagedArticle = join(temp, 'preview-missing-image');
@@ -431,7 +431,8 @@ export function articles(browser: Browser) {
       'index.en.md': writeBundleFile(missingData, 'en', 'A pine trail.\n\n![Pine trail](../../assets/preview-missing-image.jpg)\n\nIt rained on the way back.'),
     });
     const previewRequests: string[] = [];
-    await page.context().route(/https:\/\/(comments|analytics)\.test\//, route => {
+    await page.context().route(/https:\/\/analytics\.test\/|\/api\/comments(?:[/?]|$)/, route => {
+      if (new URL(route.request().url()).origin === new URL(address).origin) return route.continue();
       previewRequests.push(route.request().url());
       return route.fulfill({ status: 200, body: '' });
     });
@@ -494,7 +495,7 @@ export function articles(browser: Browser) {
     missingPreview.searchParams.set('cairn-draft', missingPath);
     await draftPreview.goto(missingPreview.href);
     await draftPreview.getByText('媒体缺失', { exact: true }).waitFor();
-    assert.equal(await draftPreview.locator('.artalk-section, [data-website-id]').count(), 0);
+    assert.equal(await draftPreview.locator('.comments-section, [data-website-id]').count(), 0);
     await capture(draftPreview, '1440-review-missing-media');
     await draftPreview.setViewportSize({ width: 1920, height: 1080 });
     await draftPreview.locator('#themeToggle').click();
@@ -759,7 +760,8 @@ export function articles(browser: Browser) {
     assert.equal(store.get('now', 'index')!.data.find(item => item.id === 'linked-article')!.postId, undefined);
     await importedRow.waitFor({ state: 'hidden' });
     await view(page, 'settings');
-    await button(page.locator('section').filter({ has: page.getByRole('heading', { name: '回收站', exact: true }) }), '查看').click();
+    const workspace = page.locator('.settings-stack > section').filter({ has: page.getByRole('heading', { name: '工作区', exact: true }) });
+    await button(workspace.locator('.path-item').filter({ hasText: '回收站' }), '查看').click();
     const trash = page.getByRole('dialog', { name: '回收站' });
     const trashedArticle = trash.getByRole('listitem').filter({ hasText: '散步手记' });
     await trashedArticle.waitFor();

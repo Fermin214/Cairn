@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { z } from 'zod';
@@ -10,6 +11,7 @@ import type { Collection } from '@cairn/shared';
 import { canonicalJson } from '../home-fields.ts';
 import { assertInsideRoot, hash, identifier, readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
 import type { saveSchema } from './operation-inputs.ts';
+import { privateDirectory } from './local-settings.ts';
 
 const schemas = {
   articles: articleSchema, gallery: albumSchema, games: gameSchema, notes: noteSchema,
@@ -269,6 +271,28 @@ export class ContentStore {
     return entry.data;
   }
 
+  private trashThread(id: string, key: string) {
+    const zh = readText(this.path('.cairn/trash/' + id + '/content/index.md'))!;
+    const article = articleSchema.parse(parseBundle(key, { zh }).data);
+    return article.commentThread ?? article.slug;
+  }
+
+  private retiredThreads() {
+    const file = readText(this.path('.cairn/comment-threads.json'));
+    return new Set(file ? z.array(articleSchema.shape.commentThread.unwrap()).parse(JSON.parse(file)) : []);
+  }
+
+  private reserveThreads(threads: string[]) {
+    if (!threads.length) return;
+    const reserved = this.retiredThreads();
+    if (threads.every(thread => reserved.has(thread))) return;
+    writeJson(join(privateDirectory(this.root), 'comment-threads.json'), [...new Set([...reserved, ...threads])].sort());
+  }
+
+  private activeThreads(except?: string) {
+    return new Set(this.list('articles', true).filter(entry => entry.key !== except).map(({ data }) => data.commentThread ?? data.slug));
+  }
+
   checkRevision(kind: Kind, key: string, baseRevision?: string) {
     if (baseRevision === undefined) return;
     const disk = new ContentStore(this.root).get(kind, key);
@@ -283,6 +307,16 @@ export class ContentStore {
     const data = schemas[kind].parse(writing && input.data && typeof input.data === 'object' ? { ...input.data, id: key } : input.data);
     if (data && 'id' in data && data.id !== key && data.id !== (this.get(kind, key)?.data as { id?: string } | undefined)?.id) {
       throw new StudioError(400, '新条目的标识须与文件名一致');
+    }
+    if (kind === 'articles') {
+      const existing = this.getValid('articles', key)?.data;
+      const slug = articleSchema.parse(data).slug;
+      const active = this.activeThreads(key);
+      if (existing && active.has(existing.commentThread ?? existing.slug)) throw new StudioError(409, '文章讨论标识重复');
+      const occupied = active.has(slug) || this.retiredThreads().has(slug) || this.trash().some(entry =>
+        entry.kind === 'articles' && this.trashThread(entry.id, entry.key) === slug);
+      const commentThread = existing ? existing.commentThread : occupied ? randomUUID() : undefined;
+      Object.assign(data!, { commentThread });
     }
     if (kind === 'notes') {
       const note = data as Note;
@@ -384,6 +418,7 @@ export class ContentStore {
     const entry = this.get(kind, key);
     if (!entry) throw new StudioError(404, '内容不存在');
     if (key === slug) return entry;
+    if (entry.kind === 'articles' && this.activeThreads(key).has(entry.data.commentThread ?? key)) throw new StudioError(409, '文章讨论标识重复');
     schemas[kind].parse({ ...entry.data, id: slug, slug });
     const from = contentPath(kind, key);
     const to = contentPath(kind, slug);
@@ -401,19 +436,25 @@ export class ContentStore {
     if (now.some(item => item.postId === key)) {
       changes.push({ file: 'now.json', before: readText(this.path('now.json')), value: now.map(item => item.postId === key ? { ...item, postId: slug } : item) });
     }
+    if (entry.kind === 'articles' && !entry.data.commentThread) {
+      const file = this.files(kind, key)[0];
+      const before = readText(this.path(file))!;
+      changes.push({ file: this.files(kind, slug)[0], before, value: { ...entry.data, commentThread: key } });
+    }
     renameSync(source, target);
     let written = 0;
     try {
       for (const { file, value } of changes) {
-        this.writeJson(file, value);
+        if (file.endsWith('/index.md')) this.writeText(file, writeBundleFile(value as Record<string, unknown>, 'zh', markdownBody(readText(this.path(file))!), readText(this.path(file))));
+        else this.writeJson(file, value);
         written++;
       }
     } catch (error) {
-      renameSync(target, source);
       for (const { file, before } of changes.slice(0, written).reverse()) {
         if (before === undefined) this.removeFile(file);
         else this.writeText(file, before);
       }
+      renameSync(target, source);
       throw error;
     }
     this.invalidate(from);
@@ -425,6 +466,10 @@ export class ContentStore {
   }
 
   remove(kind: Collection, key: string) {
+    if (kind === 'articles') {
+      const article = this.getValid(kind, key)?.data;
+      if (article) this.reserveThreads([article.commentThread ?? article.slug]);
+    }
     for (const path of this.files(kind, key)) this.removeFile(path);
     if (isWritingCollection(kind)) {
       const folder = this.path(contentPath(kind, key));
@@ -442,6 +487,7 @@ export class ContentStore {
 
   moveToTrash(kind: 'articles' | 'gallery' | 'games' | 'notes', key: string) {
     const entry = this.get(kind, key)!;
+    if (entry.kind === 'articles') this.reserveThreads([entry.data.commentThread ?? entry.data.slug]);
     const original = contentPath(kind, key);
     const id = `${Date.now()}-${kind}-${key}`;
     const folder = this.path(`.cairn/trash/${id}`);
@@ -473,6 +519,9 @@ export class ContentStore {
     if (!entry) throw new StudioError(404, '回收站条目不存在');
     const original = contentPath(entry.kind, entry.key);
     if (existsSync(this.path(original))) throw new StudioError(409, '原位置已有同名条目，请先处理后恢复');
+    if (entry.kind === 'articles' && this.activeThreads().has(this.trashThread(id, entry.key))) {
+      throw new StudioError(409, '文章讨论标识已被使用，请先处理后恢复');
+    }
     mkdirSync(this.path(entry.kind), { recursive: true });
     renameSync(this.path(`.cairn/trash/${id}/content`), this.path(original));
     rmSync(this.path(`.cairn/trash/${id}`), { recursive: true, force: true });
@@ -483,6 +532,7 @@ export class ContentStore {
   }
 
   clearTrash() {
+    this.reserveThreads(this.trash().filter(entry => entry.kind === 'articles').map(entry => this.trashThread(entry.id, entry.key)));
     rmSync(this.path('.cairn/trash'), { recursive: true, force: true });
     this.invalidateDerived();
   }

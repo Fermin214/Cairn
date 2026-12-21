@@ -7,7 +7,7 @@ import { join, relative } from 'node:path';
 import { parseEnv, promisify } from 'node:util';
 import { DeleteObjectCommand, HeadBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { exampleContentDirectory, loadAllContent, loadContent, repositoryRoot } from '@cairn/shared/node';
-import { artalkEnabled, bundleMediaPath, markdownMedia, parseMarkdownFile, sectionVisibility, umamiEnabled, writeBundleFile, splitMarkdown, missingMarkdownImages, noteSchema } from '@cairn/shared';
+import { bundleMediaPath, markdownMedia, parseMarkdownFile, sectionVisibility, umamiEnabled, writeBundleFile, splitMarkdown, missingMarkdownImages, noteSchema } from '@cairn/shared';
 import exifr from 'exifr';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -686,8 +686,8 @@ describe('本机 API 与内容文件', () => {
     const core = new CairnCore(directory);
     const websiteId = 'd84237be-37cb-4095-a4bc-fdde3350193f';
     const translation = { baseUrl: 'https://translate.example/v1', apiKey: 'token', model: 'fixture' };
-    await expect(core.saveServiceSettings({ site: { artalk: { enabled: true } }, local: {} }))
-      .rejects.toThrow('请填写 Artalk 服务地址');
+    await expect(core.saveServiceSettings({ site: { comments: { enabled: true, allowGuest: false } }, local: {} }))
+      .rejects.toThrow('关闭游客留言前请配置至少一个社交登录平台');
     for (const umami of [{ enabled: true, mode: 'cloud', websiteId: ' ' },
       { enabled: true, mode: 'self-hosted', websiteId },
       { enabled: true, mode: 'self-hosted', websiteId, scriptUrl: 'ftp://umami.test/script.js' }]) {
@@ -696,31 +696,31 @@ describe('本机 API 与内容文件', () => {
     const incomplete = { enabled: false, mode: 'self-hosted', websiteId: '', scriptUrl: 'incomplete' };
     expect((await core.saveServiceSettings({ site: { umami: incomplete }, local: {} })).site.data.umami).toEqual(incomplete);
     const enabled = await core.saveServiceSettings({
-      site: { artalk: { server: ' https://artalk.test ', site: ' cairn ' },
+      site: { comments: { enabled: true },
         umami: { enabled: true, mode: 'self-hosted', websiteId: ` ${websiteId} `, scriptUrl: ' https://umami.test/script.js ' } },
       local: { r2: { ...r2, bucket: ' fixtures ' }, translation: { ...translation, model: ' fixture ' }, umamiToken: ' token ',
         moerise: { enabled: true, baseUrl: 'https://moerise.test', token: 'read-only', tag: ' 公开 ' } },
     });
-    expect(enabled.site.data.artalk).toEqual({ server: 'https://artalk.test', site: 'cairn' });
+    expect(enabled.site.data.comments).toEqual({ enabled: true, allowGuest: true, moderateGuest: false });
     expect(enabled.site.data.umami).toEqual({ enabled: true, mode: 'self-hosted', websiteId, scriptUrl: 'https://umami.test/script.js' });
     expect(enabled.local).toMatchObject({ r2, translation: { ...translation, enabled: true }, umamiToken: 'token', moerise: { tag: '公开' } });
-    expect([artalkEnabled(enabled.site.data), umamiEnabled(enabled.site.data), r2Configured(enabled.local.r2),
+    expect([enabled.site.data.comments?.enabled, umamiEnabled(enabled.site.data), r2Configured(enabled.local.r2),
       translationConfigured(enabled.local.translation), moeriseConfigured(enabled.local.moerise)]).toEqual([true, true, true, true, true]);
-    const artalkChanged = await core.saveServiceSettings({ site: { artalk: { ...enabled.site.data.artalk, site: 'new-site' } }, local: {} });
-    expect(artalkChanged.site.data.umami).toEqual(enabled.site.data.umami);
+    const commentsChanged = await core.saveServiceSettings({ site: { comments: { ...enabled.site.data.comments, moderateGuest: true } }, local: {} });
+    expect(commentsChanged.site.data.umami).toEqual(enabled.site.data.umami);
     expect(store.site().umami).toEqual(enabled.site.data.umami);
-    await expect(core.saveServiceSettings({ site: { artalk: { enabled: true, site: 'cairn' } }, local: {} }))
-      .rejects.toThrow('请填写 Artalk 服务地址');
-    expect(store.site().artalk).toEqual(artalkChanged.site.data.artalk);
+    await expect(core.saveServiceSettings({ site: { comments: { enabled: true, allowGuest: false } }, local: {} }))
+      .rejects.toThrow('关闭游客留言前请配置至少一个社交登录平台');
+    expect(store.site().comments).toEqual(commentsChanged.site.data.comments);
 
-    const disabledArtalk = { ...enabled.site.data.artalk, enabled: false };
+    const disabledComments = { ...enabled.site.data.comments, enabled: false };
     const disabledUmami = { ...enabled.site.data.umami, enabled: false };
     const disabledLocal = { r2: { ...r2, enabled: false }, translation: { ...translation, enabled: false },
       moerise: { ...enabled.local.moerise, enabled: false } };
-    const disabled = await core.saveServiceSettings({ site: { artalk: disabledArtalk, umami: disabledUmami }, local: disabledLocal });
-    expect(disabled.site.data).toMatchObject({ artalk: disabledArtalk, umami: disabledUmami });
+    const disabled = await core.saveServiceSettings({ site: { comments: disabledComments, umami: disabledUmami }, local: disabledLocal });
+    expect(disabled.site.data).toMatchObject({ comments: disabledComments, umami: disabledUmami });
     expect(disabled.local).toMatchObject({ ...disabledLocal, umamiToken: 'token' });
-    expect([artalkEnabled(disabled.site.data), umamiEnabled(disabled.site.data), r2Configured(disabled.local.r2),
+    expect([disabled.site.data.comments?.enabled, umamiEnabled(disabled.site.data), r2Configured(disabled.local.r2),
       translationConfigured(disabled.local.translation), moeriseConfigured(disabled.local.moerise)]).toEqual([false, false, false, false, false]);
     expect(settingsSchema.safeParse({ r2: { enabled: false, bucket: 'partial' }, translation: { enabled: false, model: 'partial' } }).success).toBe(true);
     expect(settingsSchema.safeParse({ r2: { enabled: true, bucket: 'partial' } }).success).toBe(false);
@@ -730,7 +730,7 @@ describe('本机 API 与内容文件', () => {
   it('概览列出最新内容、媒体计数和本机服务入口', async () => {
     const site = store.get('site', 'index')!;
     const websiteId = 'd84237be-37cb-4095-a4bc-fdde3350193f';
-    const data = { ...site.data, bilingual: false, artalk: { server: 'https://comments.example' } };
+    const data = { ...site.data, bilingual: false, comments: { enabled: true, allowGuest: true, moderateGuest: false } };
     store.save('site', 'index', { data: { ...data, umami: { enabled: true, mode: 'self-hosted', websiteId, scriptUrl: 'https://stats.example/tools/script.js' } } });
     const article = draftArticle('recent-draft', '正文');
     const newest = new Date('2035-01-01T00:00:00Z');
@@ -751,7 +751,7 @@ describe('本机 API 与内容文件', () => {
       expect(summary).toMatchObject({
         bilingual: false, counts: { media: total + 2 },
         mediaSummary: { total: total + 2, r2Published: 1, r2Pending: total, local: 1 },
-        services: { artalkUrl: 'https://comments.example', artalkSite: site.data.name,
+        commentsEnabled: true, services: {
           umamiUrl: 'https://stats.example', umamiMode: 'self-hosted', r2Bucket: r2.bucket,
           r2DashboardUrl: `https://dash.cloudflare.com/${r2.accountId}/r2/default/buckets/${r2.bucket}` },
       });
@@ -760,10 +760,10 @@ describe('本机 API 与内容文件', () => {
       expect(summary.recent.map(({ kind }: { kind: string }) => kind)).not.toContain('media');
       expect(summary.recent.map(({ kind }: { kind: string }) => kind)).not.toContain('about');
       expect(summary.pending).toEqual([]);
-      saveSettings(directory, { r2, dashboards: { artalk: 'https://comments.example/admin', r2: 'https://dash.example/bucket' } });
+      saveSettings(directory, { r2, dashboards: { r2: 'https://dash.example/bucket' } });
       store.save('site', 'index', { data: { ...data, umami: { enabled: true, mode: 'cloud', websiteId } } });
       expect((await overview()).services).toMatchObject({
-        artalkUrl: 'https://comments.example/admin', r2DashboardUrl: 'https://dash.example/bucket',
+        r2DashboardUrl: 'https://dash.example/bucket',
         umamiUrl: 'https://cloud.umami.is/', umamiMode: 'cloud',
       });
       expect(readFileSync(join(directory, 'site.json'), 'utf8')).not.toContain('/admin');
@@ -1007,12 +1007,6 @@ describe('本机 API 与内容文件', () => {
     const fetcher = vi.fn<typeof fetch>(async (input, init) => {
       const url = new URL(String(input));
       expect(init?.signal).toBeInstanceOf(AbortSignal);
-      if (url.hostname === 'artalk.test') {
-        if (url.searchParams.get('site_name') === 'offline') throw new Error('offline');
-        expect(url.pathname).toBe('/api/v2/stats/latest_comments');
-        return Response.json({ data: [{ nick: '松', date: '2026-12-10', content: '<p>纸上见。</p>', visible: true },
-          { nick: '未公开', date: '2026-12-10', content: '不可见', visible: false }] });
-      }
       if (url.hostname === 'api.umami.is') {
         expect(init?.headers).toEqual({ 'x-umami-api-key': 'fixture-token' });
         expect(url.pathname).toBe(`/v1/websites/${websiteId}/stats`);
@@ -1027,16 +1021,12 @@ describe('本机 API 与内容文件', () => {
     try {
       const headers = workspaceHeaders();
       const save = await app.inject({ method: 'PATCH', url: '/api/settings/service', headers, payload: {
-        site: { artalk: { server: 'https://artalk.test/api/' }, umami }, local: config,
+        site: { umami }, local: config,
       } });
       expect(save.statusCode).toBe(200);
       expect(readFileSync(join(directory, 'site.json'), 'utf8')).not.toContain(config.umamiToken);
       expect(readSettings(directory).umamiToken).toBe(config.umamiToken);
       const pulse = () => app.inject({ url: '/api/overview/pulse', headers }).then(response => response.json());
-      expect((await app.inject({ url: '/api/overview', headers })).json().services.artalkUrl).toBe('https://artalk.test');
-      expect(await pulse()).toEqual({ comments: [{ nick: '松', date: '2026-12-10', excerpt: '纸上见。' }], umami: { visitors: 2, views: 4 } });
-      const next = store.get('site', 'index')!;
-      store.save('site', 'index', { data: { ...next.data, artalk: { server: 'https://artalk.test', site: 'offline' } } });
       expect(await pulse()).toEqual({ umami: { visitors: 2, views: 4 } });
       const disabledConfig = { ...config, r2: { ...r2, enabled: false, publicBaseUrl: '' },
         moerise: { ...config.moerise, enabled: false }, translation: { ...config.translation, enabled: false } };
@@ -1525,7 +1515,7 @@ describe('发布与内容仓边界', () => {
 it('浏览器授权完成后读取账号，切换设备码时先结束旧授权', async () => {
   const { CloudflareAuthorization, cfLoginArgs } = await import('../src/server/cloudflare.ts');
   const accounts = [{ id: 'a'.repeat(32), name: '样本文档' }];
-  expect(cfLoginArgs('browser')).toEqual(['auth', 'create', 'cairn', '--no-device', '--scopes', 'account:read', 'workers_scripts:write']);
+  expect(cfLoginArgs('browser')).toEqual(['auth', 'create', 'cairn', '--no-device', '--scopes', 'account:read', 'workers_scripts:write', 'd1:write']);
   expect(cfLoginArgs('device')).toContain('--device');
   const events: string[] = [];
   let complete!: () => void;
@@ -1580,4 +1570,166 @@ it('助手通过统一接口导入已绑定库中的媒体', async () => {
     expect(result.failed).toEqual([]);
     expect(result.imported[0].entry.data.kind).toBe('image');
   } finally { await app.close(); }
+});
+
+it('keeps comment identities stable after renaming and reusing an article slug', () => {
+  const article = draftArticle('comment-original', '正文');
+  const renamed = store.rename('articles', article.key, 'comment-renamed', article.revision);
+  expect(renamed.data).toMatchObject({ slug: 'comment-renamed', commentThread: 'comment-original' });
+  store.moveToTrash('articles', renamed.key);
+  const replacement = draftArticle('comment-original', '新正文');
+  expect(replacement.data.commentThread).toMatch(/^[a-f0-9-]{36}$/);
+  const restored = store.restoreTrash(store.trash().find(entry => entry.key === renamed.key)!.id);
+  expect(restored.data).toMatchObject({ commentThread: 'comment-original' });
+  expect(store.rename('articles', renamed.key, 'comment-final').data).toMatchObject({ commentThread: 'comment-original' });
+  store.moveToTrash('articles', 'comment-final');
+  store.moveToTrash('articles', replacement.key);
+  store.clearTrash();
+  const restarted = new ContentStore(directory);
+  expect(restarted.save('articles', article.key, { data: article.data, body: { zh: '第三篇文章' } }).data.commentThread)
+    .not.toBe(replacement.data.commentThread);
+  expect(restarted.get('articles', article.key)?.data.commentThread).toMatch(/^[a-f0-9-]{36}$/);
+});
+
+it('redacts comment secrets from settings and preserves omitted keys', async () => {
+  const secret = 'cairn-comment-private-sentinel';
+  saveSettings(directory, { comments: { googleClientId: 'google', googleSecret: secret, sessionSecret: secret, steamApiKey: secret } });
+  const app = await createApp({ directory });
+  try {
+    const headers = workspaceHeaders();
+    const initial = await app.inject({ url: '/api/settings', headers });
+    expect(initial.statusCode).toBe(200);
+    expect(initial.body).not.toContain(secret);
+    expect(initial.json().comments.configured).toMatchObject({ googleSecret: true, steamApiKey: true });
+    const saved = await app.inject({ method: 'PATCH', url: '/api/settings/service', headers,
+      payload: { site: { comments: { enabled: true } }, local: { comments: { steamApiKey: null } } } });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.body).not.toContain(secret);
+    expect(readSettings(directory).comments).toMatchObject({ sessionSecret: secret, googleSecret: secret, commentsConfigVersion: 1 });
+    expect(readSettings(directory).comments?.steamApiKey).toBeUndefined();
+    const invalid = await app.inject({ method: 'PATCH', url: '/api/settings/service', headers,
+      payload: { site: {}, local: { comments: { googleClientId: '' } } } });
+    expect(invalid.statusCode).toBe(400);
+    expect(invalid.body).not.toContain(secret);
+  } finally { await app.close(); }
+});
+
+it('isolates foreign D1 databases, migrates and manages comments through the Cloudflare REST client', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { randomUUID } = await import('node:crypto');
+  const { CloudflareClient } = await import('../src/server/cloudflare.ts');
+  const { deployComments, verifyCommentsDatabase } = await import('../src/server/comments-deploy.ts');
+  const { CommentsManagement } = await import('../src/server/comments.ts');
+  const { publicationReceipts, writePublicationReceipts } = await import('../src/server/receipt.ts');
+  const target = { accountId: 'a'.repeat(32), worker: 'fixture' };
+  const databases = new Map<string, { name: string; db: InstanceType<typeof DatabaseSync> }>();
+  const foreign = randomUUID(), db = new DatabaseSync(':memory:');
+  db.exec("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT); INSERT INTO meta VALUES ('site_id','foreign')");
+  databases.set(foreign, { name: 'cairn-comments-fixture', db });
+  let denied = true;
+  let failMarker = true;
+  let loseCreationReceipt = false;
+  const cloud = new CloudflareClient(async (input, init) => {
+    const url = new URL(String(input));
+    if (denied) return Response.json({ errors: [{ message: 'cairn-private-error-sentinel' }] }, { status: 403 });
+    const respond = (result: unknown) => Response.json({ success: true, result });
+    if (url.pathname.endsWith('/database')) {
+      if (init?.method === 'POST') {
+        const { name } = JSON.parse(String(init.body));
+        const uuid = randomUUID(); databases.set(uuid, { name, db: new DatabaseSync(':memory:') });
+        if (loseCreationReceipt) throw new DOMException('Timed out', 'TimeoutError');
+        return respond({ uuid, name });
+      }
+      return respond([...databases].map(([uuid, { name }]) => ({ uuid, name })));
+    }
+    const database = databases.get(url.pathname.split('/').at(-2)!)!.db;
+    const inputBody = JSON.parse(String(init?.body));
+    const statements = inputBody.batch ?? [inputBody];
+    if (failMarker && statements.some(({ sql }: { sql: string }) => sql.includes("VALUES ('site_id'"))) {
+      failMarker = false;
+      return Response.json({ success: false }, { status: 502 });
+    }
+    database.exec('BEGIN');
+    try {
+      const results = statements.map(({ sql, params = [] }: { sql: string; params?: (string | number | null)[] }) => ({
+        success: true, results: database.prepare(sql).all(...params),
+      }));
+      database.exec('COMMIT');
+      return respond(results);
+    } catch {
+      database.exec('ROLLBACK');
+      return respond([{ success: false, results: [] }]);
+    }
+  }, async () => 'fixture-token');
+  try {
+    await expect(verifyCommentsDatabase(cloud, target)).rejects.toMatchObject({ statusCode: 403 });
+    store.writeJson('site.json', { ...store.site(), comments: { enabled: true, allowGuest: true, moderateGuest: true } });
+    vi.spyOn(cloud, 'inspectWorker').mockResolvedValue(undefined);
+    const plan = await preparePublish(store, target, cloud);
+    expect(plan.verification).toMatchObject({ state: 'unavailable', authorize: true });
+    expect(JSON.stringify(plan)).not.toContain('cairn-private-error-sentinel');
+    denied = false;
+    saveSettings(directory, { comments: { ownerEmail: 'owner@example.test', resendApiKey: 'test-key', resendFrom: 'sender@example.test' } });
+    const settings = readSettings(directory);
+    const publishComments = (destination = target) => deployComments(store, cloud, destination, undefined, store.site(), settings, 'https://example.test', 'export default {}');
+    await expect(publishComments()).rejects.toThrow();
+    expect(databases.size).toBe(2);
+    const interrupted = [...databases.keys()].find(id => id !== foreign);
+    const deployed = await publishComments();
+    const fields = deployed.fields;
+    expect(fields.commentsDbId).toBe(interrupted);
+    const lostTarget = { ...target, worker: 'lost-receipt' };
+    loseCreationReceipt = true;
+    await expect(publishComments(lostTarget)).rejects.toThrow('建库结果未确认');
+    loseCreationReceipt = false;
+    await expect(publishComments(lostTarget)).rejects.toThrow('建库结果未确认');
+    expect(databases.size).toBe(3);
+    const [lostId, lost] = [...databases].find(([, { name }]) => name === 'cairn-comments-lost-receipt')!;
+    expect(lost.db.prepare('SELECT count(*) AS count FROM sqlite_master').get()).toMatchObject({ count: 0 });
+    lost.db.close(); databases.delete(lostId);
+    await expect(publishComments(lostTarget)).resolves.toBeDefined();
+    expect(databases.get(fields.commentsDbId)?.name).toBe('cairn-comments-fixture-' + fields.commentsSiteId.slice(0, 6));
+    const receipt = { ...target, ...fields, url: 'https://example.test', defaultUrl: false, versionId: 'version', publishedAt: new Date().toISOString(), items: {}, remoteObjectKeys: [],
+      commentPaths: { 'article:original': '/writing/renamed/' } };
+    const key = target.accountId + ':' + target.worker;
+    writePublicationReceipts(store, { lastTarget: key, targets: { [key]: receipt } });
+    expect(publicationReceipts(store).targets[key]).toMatchObject(fields);
+    await expect(verifyCommentsDatabase(cloud, target, receipt)).resolves.toMatchObject({ site_id: fields.commentsSiteId, schema_version: '1' });
+    await expect(verifyCommentsDatabase(cloud, target, { ...receipt, commentsDbId: foreign })).rejects.toThrow('归属');
+    const own = databases.get(fields.commentsDbId)!.db;
+    own.exec("INSERT INTO users(id,provider,provider_uid,display_name,email,created_at,updated_at) VALUES ('guest','guest','guest','访客','guest@example.test',1,1)");
+    own.exec("INSERT INTO comments(id,thread_id,page_key,user_id,author_name,body,status,created_at) VALUES ('root','article:original','/writing/original/','guest','访客','留言','pending',1)");
+    const send = vi.fn(async (_input: unknown, _init?: RequestInit) => Response.json({ id: 'email' }))
+      .mockResolvedValueOnce(Response.json({}, { status: 429 }));
+    const management = new CommentsManagement(store, cloud, send as typeof fetch);
+    expect(await management.summary()).toEqual({ pending: 1 });
+    expect(await management.list({ status: 'pending' })).toMatchObject({ comments: [{ id: 'root', pageKey: '/writing/renamed/' }] });
+    expect(await management.approve('root')).toMatchObject({ ok: true, notification: 'retry' });
+    expect(await management.list({})).toMatchObject({ comments: [{ id: 'root', status: 'approved', notification: 'retry' }] });
+    await Promise.all([management.approve('root'), management.approve('root')]);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[0][1]?.headers).toMatchObject({ 'Idempotency-Key': 'comment-root' });
+    expect(send.mock.calls[1][1]?.headers).toMatchObject({ 'Idempotency-Key': 'comment-root' });
+    send.mockRejectedValueOnce(new DOMException('Timed out', 'TimeoutError'));
+    expect(await management.reply('root', { body: '站长回复' })).toMatchObject({ notification: 'unknown' });
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(String(send.mock.calls[2][1]?.body)).text).toContain('https://example.test/writing/renamed/#comments');
+    const { comments: [reply] } = await management.list({});
+    expect(reply).toMatchObject({ isOwner: true, parentId: 'root', notification: 'unknown' });
+    writePublicationReceipts(store, { lastTarget: key, targets: { [key]: { ...receipt, commentPaths: { 'article:original': '/writing/renamed-again/' } } } });
+    send.mockResolvedValueOnce(Response.json({}, { status: 429 }));
+    expect(await management.retryNotification(reply.id)).toMatchObject({ notification: 'unknown' });
+    expect(send.mock.calls[3][1]?.body).toBe(send.mock.calls[2][1]?.body);
+    expect(send.mock.calls[3][1]?.headers).toEqual(send.mock.calls[2][1]?.headers);
+    expect(await management.retryNotification(reply.id)).toMatchObject({ ok: true, notification: undefined });
+    expect(send.mock.calls[4][1]?.body).toBe(send.mock.calls[2][1]?.body);
+    expect(own.prepare('SELECT notified,notify_payload FROM comments WHERE id=?').get(reply.id)).toMatchObject({ notified: 1, notify_payload: null });
+    own.prepare('UPDATE comments SET notified=0,notify_attempt=-1,notify_started=1,notify_payload=? WHERE id=?').run(String(send.mock.calls[2][1]?.body), reply.id);
+    expect(await management.retryNotification(reply.id)).toMatchObject({ notification: 'expired' });
+    expect(send).toHaveBeenCalledTimes(5);
+    await management.remove('root');
+    expect(await management.list({})).toMatchObject({ comments: [] });
+    expect(own.prepare("SELECT count(*) AS count FROM comments WHERE status='deleted'").get()).toMatchObject({ count: 2 });
+    await expect(cloud.d1Query(target.accountId, fields.commentsDbId, [{ sql: 'invalid sql' }])).rejects.toThrow('D1 查询失败');
+  } finally { for (const { db } of databases.values()) db.close(); }
 });

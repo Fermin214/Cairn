@@ -10,12 +10,13 @@ import { canonicalJson, homeFields, setHomeField } from '../home-fields.ts';
 import { assertInsideRoot, hash, readText, StudioError, withEditLock } from './fs-utils.ts';
 import { dismissedMoeriseIds, prepareMoerise, moeriseNotes, translate } from './external.ts';
 import { integrations, sitePulse, testIntegration } from './insights.ts';
-import { settingsSchema } from '../contracts.ts';
-import { moeriseConfigured, obsidianVaultRoot, readSettings, saveSettings } from './local-settings.ts';
+import { commentsSettingsPatch, commentsSettingsSchema, settingsSchema } from '../contracts.ts';
+import { clientSettings, validateComments, moeriseConfigured, obsidianVaultRoot, readSettings, saveSettings } from './local-settings.ts';
 import { MediaLibrary, mediaFile, r2Client, thumbnail } from './media.ts';
 import type { ImportFile } from './migration.ts';
 import { importNotePath, ObsidianMigration, portablePath, vaultFiles } from './migration.ts';
 import { readPreferences, savePreferences } from './preferences.ts';
+import { CommentsManagement } from './comments.ts';
 import { CloudflareClient } from './cloudflare.ts';
 import type { Connection } from './connection.ts';
 import { appearance, colorsFromHero, saveAppearance, validateThemeFile } from './appearance.ts';
@@ -87,6 +88,7 @@ export class CairnCore {
   status() { return siteStatus(this.store); }
   validate() { validate(this.store); validateThemeFile(this.store.root); return { valid: true }; }
   settings() { return readSettings(this.store.root); }
+  comments() { return new CommentsManagement(this.store, this.cloudflare, this.fetcher); }
   get publishProgress() { return this.publication; }
   get isPublishing() { return !!this.publishing; }
 
@@ -135,6 +137,10 @@ export class CairnCore {
     const { store } = this;
     const kind = kinds.exclude(['media']).parse(kindValue);
     const input = saveSchema.parse(body);
+    if (kind === 'site' && input.data && typeof input.data === 'object' &&
+      ['ownerEmail', 'ownerProvider', 'ownerProviderUid', 'commentsSiteId', 'local'].some(field => Object.hasOwn(input.data as object, field))) {
+      throw new StudioError(400, '站长身份仅可在工作台评论设置中修改');
+    }
     const saved = await withEditLock(store.root, () => store.save(kind, key, input));
     const listWrite = kind === 'articles' || kind === 'gallery' || kind === 'games' || kind === 'notes';
     await this.notifyChange(kind === 'site' ? 'workspace' : kind, saved.key, saved.revision, listWrite ? originWindow : undefined);
@@ -606,7 +612,7 @@ export class CairnCore {
     const result = await withEditLock(store.root, () =>
       saveSettings(store.root, { ...this.settings(), obsidianDirectory: obsidianDirectory || undefined }, { verifyObsidian: true }));
     await this.notifyChange();
-    return result;
+    return clientSettings(result);
   }
 
   async saveSiteSettings(body: unknown) {
@@ -621,21 +627,26 @@ export class CairnCore {
   async saveServiceSettings(body: unknown) {
     const { store } = this;
     const input = z.strictObject({
-      site: z.strictObject({ artalk: siteSchema.shape.artalk.nullable(), umami: siteSchema.shape.umami.unwrap().nullable() }).partial(),
+      site: z.strictObject({ comments: siteSchema.shape.comments.nullable(), umami: siteSchema.shape.umami.unwrap().nullable() }).partial(),
       local: z.strictObject({
         obsidianDirectory: settingsSchema.shape.obsidianDirectory.nullable(), r2: settingsSchema.shape.r2.nullable(),
         moerise: settingsSchema.shape.moerise.nullable(), translation: settingsSchema.shape.translation.nullable(),
         umamiToken: settingsSchema.shape.umamiToken.nullable(),
-        dashboards: z.strictObject({ artalk: z.string().nullable(), umami: z.string().nullable() }).partial(),
+        comments: commentsSettingsPatch,
+        dashboards: z.strictObject({ umami: z.string().nullable() }).partial(),
       }).partial(),
     }).parse(body);
     const assign = (base: object, changes: Record<string, unknown>) => Object.fromEntries(Object.entries({ ...base, ...changes }).filter(([, value]) => value !== null));
     const result = await withEditLock(store.root, () => {
       const before = readSettings(store.root);
-      const { dashboards, ...fields } = input.local;
-      const local = settingsSchema.parse(assign(before, { ...fields, ...(dashboards ? { dashboards: assign(before.dashboards ?? {}, dashboards) } : {}) }));
+      const { dashboards, comments, ...fields } = input.local;
+      const commentSettings = comments && commentsSettingsSchema.parse(assign(before.comments ?? {}, {
+        ...comments, commentsConfigVersion: (before.comments?.commentsConfigVersion ?? 0) + 1,
+      }));
+      const local = settingsSchema.parse(assign(before, { ...fields, ...(commentSettings && { comments: commentSettings }), ...(dashboards ? { dashboards: assign(before.dashboards ?? {}, dashboards) } : {}) }));
+      validateComments(siteSchema.parse({ ...store.site(), ...Object.fromEntries(Object.entries(input.site).map(([key, value]) => [key, value ?? undefined])) }), local);
       const site = this.patchSite(current => ({ ...current, ...Object.fromEntries(Object.entries(input.site).map(([key, value]) => [key, value ?? undefined])) }));
-      return { site, local: saveSettings(store.root, local) };
+      return { site, local: clientSettings(saveSettings(store.root, local)) };
     });
     await this.notifyChange();
     return result;

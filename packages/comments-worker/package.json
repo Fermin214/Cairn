@@ -1,0 +1,19 @@
+{
+  "name": "@cairn/comments-worker",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./notification": "./src/notification.ts",
+    "./schema": "./src/schema.ts",
+    "./types": "./src/types.ts"
+  },
+  "scripts": {
+    "build": "node build.ts",
+    "check": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "*",
+    "rolldown": "*",
+    "miniflare": "5.20261208.1"
+  }
+}

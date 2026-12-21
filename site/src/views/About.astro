@@ -4,7 +4,7 @@ import { editable } from '../lib/editable.ts';
 import { currentRequest } from '../lib/request.ts';
 import { resolveTranslation } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
-import ArtalkComments from '../components/ArtalkComments.astro';
+import Comments from '../components/Comments.astro';
 import Lightbox from '../components/Lightbox.astro';
 import { sectionLabel, sectionTitle } from '../lib/content.ts';
 import { href, translated } from '../lib/i18n.ts';
@@ -20,6 +20,6 @@ const title = sectionTitle('about', locale);
     data-cairn-fallback={currentRequest().studioCanvas ? sectionLabel('about', locale) : undefined}>{title}</h1></div>
   {fallback && <p class="translation-note">{translated(locale, '此页暂提供英文原文。', 'This page is available in Chinese.')}</p>}
   <div class="prose about-prose" lang={bodyLocale} data-lightbox-group {...editable({ kind: 'about', locale: bodyLocale })} set:html={code} />
-  <ArtalkComments locale={locale} pageKey={href('zh', 'about')} title={title} guestbook />
+  <Comments locale={locale} pageKey={href('zh', 'about')} threadId="page:about" guestbook />
 </div>
 <Lightbox locale={locale} />

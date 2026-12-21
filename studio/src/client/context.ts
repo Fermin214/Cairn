@@ -21,7 +21,7 @@ export interface StudioContext {
   navigate(view: string): void;
   setSavedBilingual(value: boolean): void;
   setSectionDraft(sections: Overview['sections']): void;
-  flushEdits(): Promise<boolean>;
+  flushEdits(leaving?: boolean): Promise<boolean>;
   guardNavigation(guard: (leaving: boolean) => Promise<boolean>): () => void;
   notify(message: string, error?: boolean): void;
   notifyUndo(message: string, undo: () => void, commit?: () => void): void;

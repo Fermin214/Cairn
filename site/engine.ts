@@ -4,6 +4,9 @@ import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { linkOrCopy, loadContent, repositoryRoot } from '@cairn/shared/node';
+import { localize, SECTIONS, stripIntroMarkdown } from '@cairn/shared';
+import type { SiteContent } from '@cairn/shared';
+import { commentPathsAsset } from '@cairn/comments-worker/notification';
 import { href } from './src/lib/i18n.ts';
 import { publicRedirects, publicRoutes } from './src/lib/routes.ts';
 import type { Page } from './src/lib/routes.ts';
@@ -46,6 +49,13 @@ export async function ensureSiteEngine(): Promise<Pick<typeof import('./src/entr
 
 const xml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
+export function commentPaths(content: SiteContent) {
+  return Object.fromEntries([
+    ...(content.sections.about ? [['page:about', '/about/']] : []),
+    ...content.articles.map(post => ['article:' + (post.commentThread ?? post.slug), href('zh', 'writing/' + post.slug)]),
+  ]);
+}
+
 export async function exportSite(directory: string, dist: string, url?: string) {
   const content = loadContent(directory);
   const siteUrl = url || content.site.url;
@@ -73,7 +83,20 @@ export async function exportSite(directory: string, dist: string, url?: string) 
   }
   const results = await Promise.allSettled([
     ...feeds.map(({ path }) => render(path, path.slice(1))),
+    ...(content.site.comments?.enabled ? [writeFile(join(dist, commentPathsAsset.slice(1)), JSON.stringify(commentPaths(content)))] : []),
     render('/404', '404.html'),
+    writeFile(join(dist, 'robots.txt'), `User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: ${publicUrl('/sitemap-index.xml')}\n`),
+    writeFile(join(dist, 'llms.txt'), [`# ${content.site.name}`,
+      `> ${stripIntroMarkdown(localize(content.site.description, 'zh')) || content.site.name}`, '',
+      ...pages.flatMap(page => {
+        const section = Object.values(SECTIONS).find(section => section.key === page.route);
+        const visible = section && (section.key === 'writing' ? content.articles.length : section.key === 'gallery' ? content.gallery.length :
+          section.key === 'games' ? content.games.length : section.key === 'notes' ? content.notes.length : content.sections[section.key]);
+        const title = page.post ? localize(page.post.title, page.locale)
+          : visible && section ? content.site.sections?.[section.key]?.label?.[page.locale] ?? section.defaultLabels[page.locale] : !page.route ? content.site.name : undefined;
+        return title ? [`- [${title.replaceAll('\n', ' ')}](${publicUrl(page.path)})`] : [];
+      }), ...feeds.map(feed => `- [RSS](${publicUrl(feed.path)})`), '',
+    ].join('\n')),
     writeFile(join(dist, '_redirects'), redirects.length ? `${redirects.join('\n')}\n` : ''),
     writeFile(join(dist, '_headers'), '/_astro/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/assets/media-*\n  Cache-Control: public, max-age=31536000, immutable\n'),
     writeFile(join(dist, 'sitemap-index.xml'), `${sitemap}<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>${xml(publicUrl('/sitemap-0.xml'))}</loc></sitemap></sitemapindex>`),
@@ -89,7 +112,7 @@ export async function exportSite(directory: string, dist: string, url?: string) 
   }
   if (assets.size) await mkdir(join(dist, 'assets'), { recursive: true });
   for (const [file, source] of assets) linkOrCopy(source, join(dist, 'assets', file));
-  await Promise.all((await readdir(dist, { recursive: true })).filter(file => /\.(?:html|xml)$/i.test(file)).map(async file => {
+  await Promise.all((await readdir(dist, { recursive: true })).filter(file => /\.(?:html|xml|txt)$/i.test(file)).map(async file => {
     if (/\.cairn[\\/]|preferences\.md/i.test(await readFile(join(dist, file), 'utf8'))) throw new Error(`公开产物包含工作台私有路径：${file}`);
   }));
 }

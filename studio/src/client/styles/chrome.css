@@ -76,3 +76,5 @@
 .meta { color: var(--ink-faint); font-size: var(--text-meta); font-variant-numeric: tabular-nums; }
 .empty { color: var(--ink-muted); padding: 25px 0; }
 .align-start { justify-self: start; align-self: start; }
+
+.nav-count { margin-inline-start: auto; font-variant-numeric: tabular-nums; color: var(--ink-faint); }

@@ -9,7 +9,7 @@ import '../styles/site.css';
 import defaultFavicon from './cairn-favicon.png?inline';
 import { formatCopyrightYear, localize, sectionVisibility, SECTIONS, stripIntroMarkdown, umamiEnabled } from '@cairn/shared';
 import type { Locale } from '@cairn/shared';
-import { imageFor, mediaUrl, sectionLabel } from '../lib/content.ts';
+import { coverFor, imageFor, mediaUrl, sectionLabel } from '../lib/content.ts';
 import { href, otherLocale, translated } from '../lib/i18n.ts';
 import Icon from '../components/Icon.astro';
 import StudioCanvas from '../components/StudioCanvas.astro';
@@ -29,8 +29,9 @@ interface Props {
   fallback?: boolean;
   errorPage?: boolean;
   reading?: boolean;
+  bodyLocale?: Locale;
 }
-const { locale, route, title, description, fallback, errorPage, reading } = Astro.props;
+const { locale, route, title, description, fallback, errorPage, reading, bodyLocale } = Astro.props;
 const { content, siteUrl, previewMode, studioCanvas, editSelection, page } = currentRequest();
 const { site, sections } = content;
 const lang = locale === 'zh' ? 'zh-CN' : 'en';
@@ -64,6 +65,19 @@ const copyrightLabel = formatCopyrightYear(site.copyright, buildYear);
 const alternatePath = href(alternate, errorPage ? '' : route);
 const draftLink = page?.post?.status === 'draft' || page?.album?.status === 'draft'
   ? `?${new URLSearchParams({ 'cairn-draft': alternatePath })}` : '';
+const canonical = new URL(href(site.bilingual && fallback ? alternate : locale, route), siteUrl).href;
+const pageTitle = title || site.name;
+const pageDescription = description || stripIntroMarkdown(localize(site.description, locale)) || site.name;
+const image = (page?.post && coverFor(page.post.coverMediaId)) || avatar;
+const imageUrl = image && new URL(mediaUrl(image), siteUrl).href;
+const actualLocale = bodyLocale ?? (fallback ? alternate : locale);
+const person = { '@type': 'Person', name: author, url: new URL(href(locale), siteUrl).href, sameAs: site.social.map(link => link.url) };
+const structured = page?.post ? { '@context': 'https://schema.org', '@type': 'BlogPosting', headline: pageTitle,
+  description: pageDescription, url: canonical, mainEntityOfPage: canonical, image: imageUrl || undefined,
+  datePublished: page.post.date, author: person, inLanguage: actualLocale === 'zh' ? 'zh-CN' : 'en' }
+  : route === '' ? { '@context': 'https://schema.org', '@graph': [
+    { '@type': 'WebSite', name: site.name, url: canonical, description: pageDescription, inLanguage: lang }, person,
+  ] } : undefined;
 const main = await Astro.slots.render('default');
 ---
 <!doctype html>
@@ -95,10 +109,24 @@ const main = await Astro.slots.render('default');
     <title>{title || site.name}</title>
     <meta name="description" content={description || stripIntroMarkdown(localize(site.description, locale)) || site.name} />
     <meta name="author" content={author} />
+    {!previewMode && !errorPage && <>
+      <meta property="og:site_name" content={site.name} />
+      <meta property="og:title" content={pageTitle} />
+      <meta property="og:description" content={pageDescription} />
+      <meta property="og:url" content={canonical} />
+      <meta property="og:type" content={page?.post ? 'article' : 'website'} />
+      <meta property="og:locale" content={actualLocale === 'zh' ? 'zh_CN' : 'en_US'} />
+      {imageUrl && <meta property="og:image" content={imageUrl} />}
+      <meta name="twitter:card" content={imageUrl ? 'summary_large_image' : 'summary'} />
+      <meta name="twitter:title" content={pageTitle} />
+      <meta name="twitter:description" content={pageDescription} />
+      {imageUrl && <meta name="twitter:image" content={imageUrl} />}
+      {structured && <script is:inline type="application/ld+json" set:html={JSON.stringify(structured).replaceAll('<', '\\u003c')} />}
+    </>}
     {avatar ? <link rel="icon" href={mediaUrl(avatar)} />
       : <link rel="icon" type="image/png" href={defaultFavicon} />}
     {!errorPage && <>
-      <link rel="canonical" href={new URL(href(site.bilingual && fallback ? alternate : locale, route), siteUrl)} />
+      <link rel="canonical" href={canonical} />
       <link rel="alternate" hreflang={lang} href={new URL(href(locale, route), siteUrl)} />
       {site.bilingual && <link rel="alternate" hreflang={alternate === 'zh' ? 'zh-CN' : 'en'} href={new URL(href(alternate, route), siteUrl)} />}
     </>}

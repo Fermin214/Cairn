@@ -106,6 +106,10 @@ describe('Cairn editing', () => {
       expect((await app.inject({ method: 'GET', url: '/api/connection', headers })).statusCode).toBe(200);
       expect((await app.inject({ method: 'GET', url: '/api/settings', headers })).statusCode).toBe(403);
       expect((await app.inject({ method: 'POST', url: '/api/publish', headers })).statusCode).toBe(403);
+      expect((await app.inject({ method: 'GET', url: '/api/comments/summary', headers })).statusCode).toBe(403);
+      expect((await app.inject({ method: 'POST', url: '/api/site/update', headers, payload: { ownerEmail: 'owner@example.com' } })).statusCode).toBe(400);
+      expect((await app.inject({ method: 'POST', url: '/api/site/update', headers, payload: { comments: { enabled: true, ownerEmail: 'owner@example.com' } } })).statusCode).toBe(400);
+      expect((await app.inject({ method: 'PUT', url: '/api/entities/site/index', headers, payload: { data: { ...new ContentStore(directory).site(), ownerEmail: 'owner@example.com' } } })).statusCode).toBe(400);
     } finally {
       await app.close();
       rmSync(directory, { recursive: true, force: true });
@@ -114,6 +118,13 @@ describe('Cairn editing', () => {
 });
 
 describe('source boundaries', () => {
+  it('keeps the comments Worker independent of Node and Studio', () => {
+    for (const path of files('packages/comments-worker/src', ['.ts'])) {
+      const { imports, usesProcess } = dependencies(path);
+      expect(usesProcess, path).toBe(false);
+      expect(imports.filter(specifier => isBuiltin(specifier) || specifier.startsWith('node:') || specifier.includes('studio')), path).toEqual([]);
+    }
+  });
   it('keeps shared theme defaults identical to the shared stylesheet in light and dark mode', () => {
     const css = readFileSync(join(root, 'packages/shared/src/styles/tokens.css'), 'utf8');
     const blocks = { light: /:root\s*\{([^}]+)\}/, dark: /\[data-theme="dark"\]\s*\{([^}]+)\}/ };
@@ -156,7 +167,7 @@ describe('source boundaries', () => {
       expect(imports.filter(specifier => isBuiltin(specifier) || specifier.startsWith('node:') || specifier === '@cairn/shared/node'), path).toEqual([]);
       for (const specifier of imports) {
         const dependency = specifier.startsWith('.') ? localImport(path, specifier) : sharedEntries.get(specifier);
-        if (dependency) visit(dependency);
+        if (dependency && /\.[cm]?tsx?$/.test(dependency)) visit(dependency);
       }
     }
     visit(sharedEntries.get('@cairn/shared')!);

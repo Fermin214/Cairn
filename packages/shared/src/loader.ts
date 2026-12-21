@@ -159,6 +159,14 @@ export function loadContent(directory = contentDirectory(), { draft, preview = f
   const byDate = (a: { date: string }, b: { date: string }) => b.date.localeCompare(a.date);
   const visibleSection = (section: Section) => sectionVisibility(site, section).enabled;
   const visibleArticles = visibleSection('writing') ? visible(articles) : [];
+  if (!preview) {
+    const threads = new Map<string, string>();
+    for (const article of visibleArticles) {
+      const id = article.commentThread ?? article.slug;
+      if (threads.has(id)) throw new Error(`文章 ${threads.get(id)} 与 ${article.slug} 使用同一讨论标识 ${id}`);
+      threads.set(id, article.slug);
+    }
+  }
   const visibleAlbums = visibleSection('gallery') ? visible(gallery) : [];
   const visibleGames = visibleSection('games') ? visible(games) : [];
   const visibleNow = visible(now);

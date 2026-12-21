@@ -63,6 +63,8 @@ Cairn 通过浏览器或设备码授权，将授权保存在本机的 `cairn` �
 
 发布成功后，内容目录的 `.cairn/publication.json` 记录部署目标、版本和网址，供下次计算变更及判断线上仍在使用的 R2 媒体。
 
+如果首次发布评论时提示「评论数据库建库结果未确认」，按提示的库名到 Cloudflare D1 核对。只有确认是本次发布新建且未使用的空库，才删除该库并重试发布。已取得建库回执的数据库可以直接重试发布。
+
 可在程序目录执行 dry run 验证构建和部署配置。如果「站点公开网址（选填）」留空，先在当前 PowerShell 设置 `$env:CAIRN_SITE_URL = 'https://my-cairn-site.my-team.workers.dev'`，将示例替换为发布回执中的完整网址。
 
 ```powershell
@@ -70,7 +72,7 @@ npm run build
 npm exec -- cf deploy ./site/dist --profile cairn --dry-run
 ```
 
-- 本机预览自动屏蔽 Umami 与 Artalk 请求；尚未上传到 R2 的媒体由本机临时提供，正式发布产物保留公开媒体地址。
+- 本机预览自动屏蔽 Umami 与评论请求；尚未上传到 R2 的媒体由本机临时提供，正式发布产物保留公开媒体地址。
 - Cloudflare 静态资源直传单文件上限为 **25 MiB**，超过时请换用更小文件或开启 R2 托管。
 - 同一站点的发布与 R2 远端清理互斥执行，如提示已有任务在进行，等当前操作结束后重试。
 
@@ -166,7 +168,7 @@ Cairn 内容目录采用标准扁平与 Page Bundle 结构，方便直接用编�
 
 - **Obsidian**：在「设置 → 本机路径」选择 Obsidian 仓库目录。文章页「导入」支持从已绑定仓库、本机文件或目录树批量选稿并自动解析压缩本地附件；缺图稿可先存草稿，在正文占位原位点选或拖入补图。
 - **Cloudflare R2**：填写存储桶、公开媒体域名与访问凭据。发布时按文件内容哈希同步公开页面引用的已登记媒体。
-- **Artalk / Umami**：启用并填写评论服务地址或统计网站标识。
+- **站点评论 / Umami**：原生评论启用后可使用游客留言，按需配置社交登录及审核。启用原生评论的站点须使用 Cairn 工作台或 CLI 发布，以同时部署 Worker 和 D1。Umami 填写统计网站标识。
 - **英文翻译**：启用双语后，接入兼容的翻译服务辅助翻译。
 - **Moerise**：填入带 `notes:read` 权限的令牌，在动态页按标签手动导入。
 - **DeepSeek Harness 插件**：在 DSH 侧栏打开预览、工作台并分享页面选区，安装与配置见 [packages/dsh-plugin/README.md](../packages/dsh-plugin/README.md)。

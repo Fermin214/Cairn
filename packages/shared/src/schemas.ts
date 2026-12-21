@@ -91,8 +91,8 @@ export const siteSchema = z.object({
     url,
   })).default([]),
   footer: z.array(z.object({ label: text, url })).default([]),
-  artalk: z.object({ enabled: z.boolean().optional(), server: serviceUrl.optional(), site: text.optional() })
-    .refine(value => value.enabled !== true || !!value.server, { path: ['server'], message: '请填写 Artalk 服务地址' }).optional(),
+  comments: z.object({ enabled: z.boolean().default(false), allowGuest: z.boolean().default(true), moderateGuest: z.boolean().default(false),
+    ownerLabel: z.string().trim().max(20).optional() }).strict().optional(),
   umami: z.object({ enabled: z.boolean(), mode: z.enum(['cloud', 'self-hosted']),
     websiteId: z.string().trim().optional(), scriptUrl: z.string().trim().optional() })
     .superRefine((value, ctx) => {
@@ -117,6 +117,7 @@ export const nowSchema = z.array(nowItem);
 export const articleSchema = z.object({
   id,
   slug: id,
+  commentThread: id.optional(),
   category: categoryId,
   date,
   status: publication,
@@ -191,10 +192,6 @@ export const mediaSchema = z.object({
 }).refine(item => item.kind !== 'video' || !!item.posterMediaId && !!item.duration, '视频需要封面与时长');
 
 export type Site = z.infer<typeof siteSchema>;
-
-export function artalkEnabled(site: Pick<Site, 'artalk'>): site is { artalk: NonNullable<Site['artalk']> & { server: string } } {
-  return site.artalk?.enabled !== false && !!site.artalk?.server;
-}
 
 export function umamiEnabled(site: Pick<Site, 'umami'>): boolean {
   return site.umami.enabled;

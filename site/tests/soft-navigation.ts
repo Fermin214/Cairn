@@ -4,7 +4,6 @@ import { createReadStream } from 'node:fs';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import { exampleContentDirectory, loadContent } from '@cairn/shared/node';
 import { lookup } from 'mrmime';
 import { chromium } from 'playwright';
@@ -18,8 +17,6 @@ content.articles.push(...Array.from({ length: 18 }, (_, index) => ({ ...article,
 content.notes[0].text.zh = '日光照在石阶上，蕨类和青苔层层叠叠。\n\n'.repeat(60) + 'First frame.';
 const { render } = await ensureSiteEngine();
 const analyticsScript = '/stats-fixture.js';
-const commentScript = fileURLToPath(import.meta.resolve('artalk/dist/Artalk.js'));
-const commentStyles = fileURLToPath(import.meta.resolve('artalk/Artalk.css'));
 const server = createServer(async (request, response) => {
   const url = new URL(request.url!, `http://${request.headers.host}`);
   try {
@@ -146,22 +143,15 @@ try {
       await page.close();
     }
     const origin = `http://127.0.0.1:${address.port}`;
-    content.site.artalk = { server: `${origin}/comments-fixture` };
+    content.site.comments = { enabled: true, allowGuest: true, moderateGuest: false };
     content.site.hero = { light: { mediaId: 'pine', x: 50, y: 50 }, dark: { mediaId: 'alley', x: 50, y: 50 } };
     const dark = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
-    let scripts = 0;
-    let sheets = 0;
-    await dark.route('**/comments-fixture/**', route => {
-      const url = new URL(route.request().url());
-      switch (url.pathname.replace('/comments-fixture', '')) {
-        case '/dist/Artalk.js': scripts++; return route.fulfill({ path: commentScript });
-        case '/dist/Artalk.css': sheets++; return route.fulfill({ path: commentStyles });
-        case '/api/v2/conf': return route.fulfill({ json: { frontend_conf: {} } });
-        case '/api/v2/conf/auth/providers': return route.fulfill({ json: { providers: [], anonymous: true } });
-        case '/api/v2/user': return route.fulfill({ json: { is_login: false, notifies: [], notifies_count: 0, user: {} } });
-        case '/api/v2/comments': return route.fulfill({ json: { comments: [], count: 0, roots_count: 0, page: { key: url.searchParams.get('page_key'), url: origin } } });
-        default: throw new Error(`Unexpected comment request: ${url.pathname}`);
-      }
+    let requests = 0;
+    let hold: Promise<void> | undefined;
+    await dark.route('**/api/comments?*', async route => {
+      requests++;
+      await hold;
+      return route.fulfill({ json: { config: { allowGuest: true, moderateGuest: false, providers: [] }, viewer: null, comments: [], total: 0, nextCursor: null } }).catch(() => {});
     });
     await dark.goto(`${origin}/`, { waitUntil: 'domcontentloaded' });
     const portrait = dark.locator('.hero-portrait');
@@ -170,10 +160,9 @@ try {
     for (const attempt of [1, 2]) {
       await dark.locator('.site-header a[href="/writing/"]').click();
       await dark.locator(`.post-row[href="/writing/${article.slug}/"]`).click();
-      await dark.locator('#artalk-comments:not([hidden]) .atk-textarea').waitFor();
-      assert.equal(await dark.locator('link[data-artalk-css]').count(), 1);
-      assert.equal(scripts, 1, 'Artalk 脚本跨页复用');
-      assert.equal(sheets, attempt, '返回正文后重新挂载 Artalk 样式');
+      await dark.locator('.comments-section').scrollIntoViewIfNeeded();
+      await dark.locator('.comments-form textarea').waitFor();
+      assert.equal(requests, attempt, '返回正文后重新加载评论');
       await dark.locator('.site-header a[href="/gallery/"]').click();
       await dark.locator('.photostream-strip a[data-lightbox]').first().click();
       await dark.locator('.pswp--open:not([aria-busy])').waitFor();
@@ -192,6 +181,18 @@ try {
       await dark.waitForFunction(() => document.body.hasAttribute('data-test-hero'));
       assert.deepEqual(JSON.parse((await dark.locator('body').getAttribute('data-test-hero')) ?? 'null'), { src: darkPortrait, decoded: true });
     }
+    let release!: () => void;
+    hold = new Promise<void>(resolve => { release = resolve; });
+    await dark.locator('.site-header a[href="/writing/"]').click();
+    await dark.locator(`.post-row[href="/writing/${article.slug}/"]`).click();
+    const pending = dark.waitForRequest(request => request.url().includes('/api/comments?'));
+    await dark.locator('.comments-section').scrollIntoViewIfNeeded();
+    await pending;
+    const cancelled = dark.waitForEvent('requestfailed', { predicate: request => request.url().includes('/api/comments?') });
+    await dark.locator('.site-header a[href="/gallery/"]').click();
+    await cancelled;
+    release(); hold = undefined;
+    assert.equal(await dark.locator('.comments-section').count(), 0);
     await dark.close();
   } finally { await browser.close(); }
 } finally { server.close(); }
