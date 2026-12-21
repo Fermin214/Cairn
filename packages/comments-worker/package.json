@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./notification": "./src/notification.ts",
     "./schema": "./src/schema.ts",
     "./types": "./src/types.ts"
   },

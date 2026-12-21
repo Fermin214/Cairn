@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { localize, markdownSummary } from '@cairn/shared';
 import type { Media } from '@cairn/shared';
-import { exportSite } from '@cairn/site/engine';
+import { commentPaths, exportSite } from '@cairn/site/engine';
 import { lookup } from 'mrmime';
 import { z } from 'zod';
 import { collections, writingPages } from '@cairn/shared';
@@ -164,7 +164,8 @@ function publicInput(store: ContentStore, freeze = false, receipt?: PublicationR
     }
   }
   store.saveMediaHashes();
-  return { site, items, files, assets, media, labels, r2, settings, commentsInput, commentsSource, r2PendingMediaIds, contentDigest: hash(canonicalJson(items)) };
+  return { site, items, files, assets, media, labels, r2, settings, commentsInput, commentsSource, commentPaths: commentsSource ? commentPaths(content) : undefined,
+    r2PendingMediaIds, contentDigest: hash(canonicalJson(items)) };
 }
 
 export function planPublish(store: ContentStore, requested?: PublishTarget): PublicationPlan {
@@ -361,7 +362,8 @@ async function deployPublication(library: MediaLibrary, input: z.infer<typeof pu
     progress('finalizing', '正在保存发布回执');
     const remoteObjectKeys = [...new Set([...batch.media.values()].flatMap(({ item }) => item.objectKey ? [item.objectKey] : []))];
     const receipt: PublicationReceipt = { accountId, worker, url, defaultUrl: !batch.site.url, versionId,
-      publishedAt: new Date().toISOString(), items: batch.items, remoteObjectKeys, labels: Object.fromEntries(batch.labels), ...commentsFields };
+      publishedAt: new Date().toISOString(), items: batch.items, remoteObjectKeys, labels: Object.fromEntries(batch.labels),
+      commentPaths: batch.commentPaths, ...commentsFields };
     await withEditLock(store.root, () => writePublicationReceipts(store, { lastTarget: key, targets: { ...receipts.targets, [key]: receipt } }));
     await withEditLock(store.root, () => {
       for (const { item, previous, revision } of backfill) {

@@ -38,16 +38,18 @@ export function mountComments() {
   const name = select<HTMLInputElement>('input[name=name]'), email = select<HTMLInputElement>('input[name=email]'), body = select<HTMLTextAreaElement>('textarea');
   const send = select<HTMLButtonElement>('.comments-send'), notice = select('.comments-notice'), reply = select('.comments-reply'), count = select('.comments-count');
   const presets = JSON.parse(section.dataset.avatars!) as string[];
-  let data: CommentPage, replyTo: Pick<Comment, 'id' | 'name'> | undefined, loading = false, submitting = false, nonce = crypto.randomUUID(), widget: string | undefined;
+  let data: CommentPage, replyTo: Pick<Comment, 'id' | 'name'> | undefined, pageRequest: AbortController | undefined;
+  let submitting = false, nonce = crypto.randomUUID(), widget: string | undefined;
   let turnstileToken = '', verification: Turnstile | undefined;
   const draftKey = `cairn-comment-draft:${threadId}`;
-  const request = async <T>(path = '', method = 'GET', payload?: unknown) => {
-    const response = await fetch('/api/comments' + path, { method, signal, credentials: 'same-origin',
+  const request = async <T>(path = '', method = 'GET', payload?: unknown, requestSignal = signal) => {
+    const response = await fetch('/api/comments' + path, { method, signal: requestSignal, credentials: 'same-origin',
       headers: payload === undefined ? undefined : { 'Content-Type': 'application/json' }, body: payload === undefined ? undefined : JSON.stringify(payload) });
-    if (!response.ok) throw new Error(t('操作失败，请重试', 'Could not complete. Try again.'));
+    if (!response.ok) throw Object.assign(new Error(t('操作失败，请重试', 'Could not complete. Try again.')), { status: response.status });
     return await response.json() as T;
   };
   const message = (text: string) => { notice.textContent = text; notice.hidden = !text; };
+  const cancelPage = () => { pageRequest?.abort(); pageRequest = undefined; more.disabled = false; };
   const updateSend = () => {
     send.disabled = !body.value.trim() || submitting || !!data?.config.turnstileSiteKey && !data.viewer && !turnstileToken;
     send.classList.toggle('ready', !!body.value.trim());
@@ -97,7 +99,7 @@ export function mountComments() {
       event.preventDefault(); save.disabled = true;
       try {
         const result = await request<{ viewer: Viewer }>('/me', 'PATCH', { name: field.value });
-        if (!signal.aborted) { data.viewer = result.viewer; renderAuth(); }
+        if (!signal.aborted && data.viewer?.id === viewer.id) { cancelPage(); data.viewer = result.viewer; renderAuth(); }
       } catch { message(t('修改失败', 'Could not change name')); save.disabled = false; }
     }, { signal });
     auth.append(popover); field.focus();
@@ -112,7 +114,14 @@ export function mountComments() {
       const identity = button(viewer.name, () => namePopover(viewer), 'comments-identity');
       identity.prepend(picture(viewer.id, viewer.avatar, viewer.isOwner));
       auth.append(identity, element('span', 'comments-separator', '|'), button(t('退出', 'Sign out'), async () => {
-        try { await request('/logout', 'POST'); await load(); } catch { message(t('退出失败', 'Could not sign out')); }
+        try {
+          await request('/logout', 'POST');
+          if (signal.aborted) return;
+          cancelPage();
+          data.viewer = null;
+          for (const comment of data.comments) comment.canDelete = false;
+          renderAuth(); renderComments();
+        } catch { if (!signal.aborted) message(t('退出失败', 'Could not sign out')); }
       }));
     } else if (config.allowGuest) {
       if (config.providers.length) auth.append(element('span', '', t('或登录', 'Or sign in')), ...config.providers.map(provider => providerButton(provider, false)));
@@ -147,7 +156,8 @@ export function mountComments() {
   function renderComments() {
     list.replaceChildren();
     const roots = new Map<string, HTMLElement>();
-    for (const comment of data.comments) {
+    const ordered = data.comments.slice().sort((a, b) => Number(!!a.parentId) - Number(!!b.parentId) || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    for (const comment of ordered) {
       const row = element('article', 'comments-row' + (comment.parentId ? ' comments-child' : ''));
       row.dataset.commentId = comment.id;
       const main = element('div', 'comments-row-main');
@@ -164,8 +174,15 @@ export function mountComments() {
       actions.append(button(t('回复', 'Reply'), () => startReply(comment)));
       if (comment.canDelete) actions.append(button(t('删除', 'Delete'), async () => {
         if (!window.confirm(t('删除这条评论？', 'Delete this comment?'))) return;
-        try { await request('/' + encodeURIComponent(comment.id), 'DELETE'); await load(); }
-        catch { message(t('删除失败', 'Could not delete')); }
+        try {
+          await request('/' + encodeURIComponent(comment.id), 'DELETE');
+          if (signal.aborted) return;
+          cancelPage();
+          const remaining = data.comments.filter(row => row.id !== comment.id && row.parentId !== comment.id);
+          if (replyTo && (replyTo.id === comment.id || data.comments.some(row => row.id === replyTo?.id && row.parentId === comment.id))) startReply();
+          data.total -= data.comments.length - remaining.length;
+          data.comments = remaining; renderComments();
+        } catch { if (!signal.aborted) message(t('删除失败', 'Could not delete')); }
       }));
       main.append(head, text, actions); row.append(picture(comment.id, comment.avatar, comment.isOwner), main);
       if (comment.parentId) roots.get(comment.parentId)?.append(row);
@@ -174,16 +191,25 @@ export function mountComments() {
     count.hidden = !data.total; count.textContent = String(data.total); more.hidden = !data.nextCursor;
   }
   async function load(append = false) {
-    if (loading) return;
-    loading = true; more.disabled = true;
+    if (append && (pageRequest || !data.nextCursor)) return;
+    cancelPage();
+    const current = pageRequest = new AbortController();
+    const readSignal = AbortSignal.any([signal, current.signal]);
+    more.disabled = true;
     try {
       const query = new URLSearchParams({ thread: threadId });
-      if (append && data.nextCursor) query.set('cursor', data.nextCursor);
-      const next = await request<CommentPage>('?' + query);
-      if (signal.aborted || !section.isConnected || section.dataset.thread !== threadId) return;
-      if (append) next.comments = [...data.comments, ...next.comments];
+      if (append) query.set('cursor', data.nextCursor!);
+      const next = await request<CommentPage>('?' + query, 'GET', undefined, readSignal);
+      if (readSignal.aborted || !section.isConnected || section.dataset.thread !== threadId) return;
+      if (append) {
+        const unseen = new Set(next.comments.map(comment => comment.id));
+        const changedViewer = data.viewer?.id !== next.viewer?.id || data.viewer?.isOwner !== next.viewer?.isOwner;
+        next.comments = [...data.comments.filter(comment => !unseen.has(comment.id)).map(comment =>
+          changedViewer ? { ...comment, canDelete: !!next.viewer?.isOwner } : comment), ...next.comments];
+      }
+      const firstLoad = !data;
       data = next; content.hidden = false; renderAuth(); renderComments();
-      if (!append) {
+      if (firstLoad) {
         try {
           const draft = JSON.parse(sessionStorage.getItem(draftKey) ?? 'null');
           if (draft) {
@@ -194,8 +220,8 @@ export function mountComments() {
         } catch {}
         if (new URLSearchParams(location.search).has('commentLogin')) message(t('登录失败，请重试', 'Sign-in failed. Try again.'));
       }
-    } catch { if (!signal.aborted) { if (!data) select('.comments-offline').hidden = false; else message(t('加载失败', 'Could not load comments')); } }
-    finally { loading = false; more.disabled = false; }
+    } catch { if (!readSignal.aborted) { if (!data) select('.comments-offline').hidden = false; else message(t('加载失败', 'Could not load comments')); } }
+    finally { if (pageRequest === current) { pageRequest = undefined; more.disabled = false; } }
   }
   body.addEventListener('input', updateSend, { signal });
   more.addEventListener('click', () => void load(true), { signal });
@@ -203,14 +229,29 @@ export function mountComments() {
     event.preventDefault();
     if (submitting) return;
     submitting = true; updateSend(); message('');
+    const submittedBody = body.value, submittedReply = replyTo;
     try {
-      const result = await request<{ status: string }>('', 'POST', { threadId, pageKey, body: body.value,
-        name: name.value, email: email.value, replyToId: replyTo?.id, clientNonce: nonce, turnstileToken });
+      const result = await request<{ status: string; comment: Comment }>('', 'POST', { threadId, pageKey, body: submittedBody,
+        name: name.value, email: email.value, replyToId: submittedReply?.id, clientNonce: nonce, turnstileToken });
       if (signal.aborted) return;
-      body.value = ''; nonce = crypto.randomUUID(); startReply();
-      await load();
+      nonce = crypto.randomUUID();
+      if (body.value === submittedBody && replyTo === submittedReply) { body.value = ''; startReply(); }
+      cancelPage();
+      if (result.status === 'approved' && !data.comments.some(comment => comment.id === result.comment.id) &&
+        (!result.comment.parentId || data.comments.some(comment => comment.id === result.comment.parentId))) {
+        data.comments.push({ ...result.comment, canDelete: !!data.viewer && result.comment.canDelete });
+        data.total++; renderComments();
+      }
       if (result.status === 'pending') message(t('留言已提交，等待审核', 'Comment submitted for review.'));
-    } catch { if (!signal.aborted) message(t('发送失败，请重试', 'Could not send. Try again.')); }
+    } catch (error) {
+      if (signal.aborted) return;
+      if ((error as { status?: number }).status === 401) {
+        await load();
+        if (!signal.aborted) message(data.config.allowGuest
+          ? t('登录已失效，请重新登录或填写昵称后发送', 'Sign in again or enter a name to post as a guest.')
+          : t('登录已失效，请重新登录后发送', 'Sign in again to post.'));
+      } else message(t('发送失败，请重试', 'Could not send. Try again.'));
+    }
     finally { submitting = false; resetVerification(); }
   }, { signal });
   const observer = new IntersectionObserver(entries => {

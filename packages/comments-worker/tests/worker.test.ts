@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { Miniflare, convertV4MiniflareOptions, Response as MFResponse } from 'miniflare';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { migrations } from '../src/schema.ts';
+import { commentPathsAsset } from '../src/notification.ts';
 import { md5 } from '../src/crypto.ts';
 import type { RuntimeConfig } from '../src/types.ts';
 
@@ -19,7 +20,8 @@ const config: RuntimeConfig = { siteName: 'Cairn', siteUrl: origin, allowGuest: 
 let mf: Miniflare;
 let avatarMode = 'png';
 const outbound: string[] = [];
-const emails: unknown[] = [];
+const emails: { text: string; key: string | null }[] = [];
+let mailStatus = 200;
 const steamId = '76561198000000001';
 const providers = {
   google: { uid: 'google-id', name: 'Google name' },
@@ -30,6 +32,7 @@ beforeAll(async () => {
   execFileSync(process.execPath, [join(root, 'build.ts')]);
   writeFileSync(join(assets, 'index.html'), 'static asset');
   writeFileSync(join(assets, '404.html'), 'static missing');
+  writeFileSync(join(assets, commentPathsAsset.slice(1)), JSON.stringify({ 'page:about': '/about/', 'article:post': '/writing/renamed/' }));
   mf = new Miniflare(convertV4MiniflareOptions({
     name: 'comments-test', modules: true, scriptPath: join(root, 'dist', 'comments-worker.js'), compatibilityDate: '2026-12-10',
     assets: { directory: assets, binding: 'ASSETS', routerConfig: { has_user_worker: true }, run_worker_first: ['/api/comments', '/api/comments/*'],
@@ -67,7 +70,8 @@ beforeAll(async () => {
           return MFResponse.json({ success: fields.get('response') === 'valid', hostname: 'example.test', action: 'comment' });
         }
         case 'api.resend.com':
-          emails.push(await request.json()); return MFResponse.json({ id: 'sent' });
+          emails.push({ ...await request.json<{ text: string }>(), key: request.headers.get('Idempotency-Key') });
+          return MFResponse.json({ id: 'sent' }, { status: mailStatus });
         case 'weavatar.com':
           expect(url.pathname).toMatch(/^\/avatar\/[a-f0-9]{32}$/);
           expect(url.searchParams.get('d')).toBe('404');
@@ -84,7 +88,7 @@ beforeAll(async () => {
     },
   }));
   const db = await mf.getD1Database('COMMENTS_DB');
-  await db.batch(migrations[0].map(sql => db.prepare(sql)));
+  for (const migration of migrations) await db.batch(migration.map(sql => db.prepare(sql)));
 }, 30000);
 afterAll(async () => { await mf?.dispose(); rmSync(assets, { recursive: true, force: true }); });
 
@@ -94,8 +98,8 @@ function request(path = '', method = 'GET', body?: unknown, cookie?: string, hea
 }
 const thread = '?thread=page%3Aabout';
 const guest = { threadId: 'page:about', pageKey: '/about/', name: 'Guest', email: 'guest@example.test', body: 'Hello', turnstileToken: 'valid', clientNonce: 'guest-1' };
-async function startLogin(provider: keyof typeof providers) {
-  const response = await request(`/auth/${provider}?returnTo=%2Fen%2Fabout%2F%3Ffrom%3Dtest`);
+async function startLogin(provider: keyof typeof providers, returnTo = '/en/about/?from=test') {
+  const response = await request(`/auth/${provider}?${new URLSearchParams({ returnTo })}`);
   expect(response.status).toBe(302);
   const destination = new URL(response.headers.get('location')!);
   const state = provider === 'steam' ? new URL(destination.searchParams.get('openid.return_to')!).searchParams.get('state')! : destination.searchParams.get('state')!;
@@ -116,7 +120,7 @@ async function login(provider: keyof typeof providers) {
   const { path, nonce } = await startLogin(provider);
   const response = await request(path, 'GET', undefined, nonce);
   expect(response.status).toBe(302);
-  expect(response.headers.get('location')).toBe('/en/about/?from=test#comments');
+  expect(response.headers.get('location')).toBe(origin + '/en/about/?from=test#comments');
   const cookies = response.headers.getSetCookie();
   expect(cookies).toHaveLength(2);
   const session = cookies.find(value => value.startsWith('cairn_comment_session='))!;
@@ -187,15 +191,49 @@ describe('worker runtime with assets and D1', () => {
     avatarMode = 'png';
     expect(outbound.some(url => url.includes('unexpected.example'))).toBe(false);
   });
+  it('keeps callback redirects absolute and on the site on success and failure', async () => {
+    const target = origin + '//nested/about/?from=test';
+    for (const success of [true, false]) {
+      const { path, nonce } = await startLogin('github', target);
+      const result = await request(success ? path : path.replace('&code=fixture', ''), 'GET', undefined, nonce);
+      expect(result.status).toBe(302);
+      expect(result.headers.get('location')).toBe(target + (success ? '' : '&commentLogin=failed') + '#comments');
+    }
+  });
+  it('clears invalid sessions on read and allows the guest submission flow', async () => {
+    const db = await mf.getD1Database('COMMENTS_DB');
+    for (const method of ['GET', 'POST']) {
+      const session = await login('steam');
+      await db.prepare("UPDATE users SET provider='disabled' WHERE provider='steam'").run();
+      try {
+        const response = method === 'GET' ? await request(thread, 'GET', undefined, session)
+          : await request('', 'POST', { ...guest, clientNonce: 'revoked' }, session);
+        expect(response.headers.get('set-cookie')).toContain('Max-Age=0');
+        expect(await response.json()).toMatchObject(method === 'GET' ? { viewer: null } : { status: 'pending' });
+      } finally { await db.prepare("UPDATE users SET provider='steam' WHERE provider='disabled'").run(); }
+    }
+    await db.prepare("DELETE FROM comments WHERE client_nonce='revoked'").run();
+  });
   it('locks replies to approved roots, paginates, sends one notification and deletes entire threads', async () => {
     const github = await login('github'), owner = await login('google');
     const rootResult = await request('', 'POST', { ...guest, threadId: 'article:post', pageKey: '/writing/post/', clientNonce: 'root' }, github);
     expect(rootResult.status).toBe(201);
     const root = (await rootResult.json() as { comment: { id: string } }).comment.id;
-    const replyResult = await request('', 'POST', { ...guest, replyToId: root, clientNonce: 'reply' }, owner);
+    await viWait(() => expect(emails.some(mail => mail.key === 'comment-' + root)).toBe(true));
+    const replyInput = { ...guest, replyToId: root, clientNonce: 'reply' };
+    mailStatus = 503;
+    const replyResult = await request('', 'POST', replyInput, owner);
     expect(replyResult.status).toBe(201);
     const reply = (await replyResult.json() as { comment: { id: string; parentId: string } }).comment;
     expect(reply.parentId).toBe(root);
+    const db = await mf.getD1Database('COMMENTS_DB');
+    await viWait(async () => expect(await db.prepare('SELECT notified,notify_attempt FROM comments WHERE id=?').bind(reply.id).first()).toMatchObject({ notified: 0, notify_attempt: -1 }));
+    mailStatus = 200;
+    expect(await (await request('', 'POST', replyInput, owner)).json()).toMatchObject({ comment: { id: reply.id } });
+    await viWait(async () => expect(await db.prepare('SELECT notified FROM comments WHERE id=?').bind(reply.id).first('notified')).toBe(1));
+    const deliveries = emails.filter(mail => mail.key === 'comment-' + reply.id);
+    expect(deliveries).toHaveLength(2);
+    expect(deliveries.every(mail => mail.text.endsWith(origin + '/writing/renamed/#comments'))).toBe(true);
     const again = await request('', 'POST', { ...guest, replyToId: reply.id, clientNonce: 'reply-2' }, github);
     expect((await again.json() as { comment: { parentId: string } }).comment.parentId).toBe(root);
     await request('', 'POST', { ...guest, threadId: 'article:post', pageKey: '/writing/post/', clientNonce: 'root-2' }, github);

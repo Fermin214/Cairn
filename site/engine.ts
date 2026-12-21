@@ -5,6 +5,8 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { linkOrCopy, loadContent, repositoryRoot } from '@cairn/shared/node';
 import { localize, SECTIONS, stripIntroMarkdown } from '@cairn/shared';
+import type { SiteContent } from '@cairn/shared';
+import { commentPathsAsset } from '@cairn/comments-worker/notification';
 import { href } from './src/lib/i18n.ts';
 import { publicRedirects, publicRoutes } from './src/lib/routes.ts';
 import type { Page } from './src/lib/routes.ts';
@@ -47,6 +49,13 @@ export async function ensureSiteEngine(): Promise<Pick<typeof import('./src/entr
 
 const xml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
+export function commentPaths(content: SiteContent) {
+  return Object.fromEntries([
+    ...(content.sections.about ? [['page:about', '/about/']] : []),
+    ...content.articles.map(post => ['article:' + (post.commentThread ?? post.slug), href('zh', 'writing/' + post.slug)]),
+  ]);
+}
+
 export async function exportSite(directory: string, dist: string, url?: string) {
   const content = loadContent(directory);
   const siteUrl = url || content.site.url;
@@ -74,6 +83,7 @@ export async function exportSite(directory: string, dist: string, url?: string) 
   }
   const results = await Promise.allSettled([
     ...feeds.map(({ path }) => render(path, path.slice(1))),
+    ...(content.site.comments?.enabled ? [writeFile(join(dist, commentPathsAsset.slice(1)), JSON.stringify(commentPaths(content)))] : []),
     render('/404', '404.html'),
     writeFile(join(dist, 'robots.txt'), `User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: ${publicUrl('/sitemap-index.xml')}\n`),
     writeFile(join(dist, 'llms.txt'), [`# ${content.site.name}`,

@@ -8,13 +8,12 @@ const authPath = '/api/comments/auth';
 const steamEndpoint = 'https://steamcommunity.com/openid/login';
 const nonceName = (state: string) => `cairn_oauth_${state.slice(0, 12)}`;
 const oauthCookie = (state: string, nonce: string, age: number) => cookieValue(nonceName(state), nonce, authPath, age);
-function returnPath(value: string, origin: string) {
-  if (/[\\\x00-\x1f\x7f]/.test(value)) return '/';
+function returnUrl(value: string, origin: string) {
   try {
     const parsed = new URL(value, origin);
-    if (parsed.origin === origin && parsed.pathname.startsWith('/')) return parsed.pathname + parsed.search;
+    if (parsed.origin === origin && !parsed.username && !parsed.password) return parsed;
   } catch {}
-  return '/';
+  return new URL('/', origin);
 }
 const redirect = (location: string, cookies: string[]) => {
   const headers = new Headers({ Location: location, 'Cache-Control': 'private, no-store' });
@@ -40,7 +39,7 @@ export async function auth(request: Request, env: Env, config: RuntimeConfig, pr
   const db = env.COMMENTS_DB;
   if (!callback) {
     const state = random(), nonce = random(), verifier = random(), now = Date.now();
-    const returnTo = returnPath(url.searchParams.get('returnTo') ?? '/', origin);
+    const returnTo = returnUrl(url.searchParams.get('returnTo') ?? '/', origin).href;
     await db.batch([
       db.prepare('DELETE FROM oauth_states WHERE expires_at<=?').bind(now),
       db.prepare('INSERT INTO oauth_states VALUES (?,?,?,?,?,?)').bind(state, provider, returnTo, await hash(nonce), verifier, now + 600000),
@@ -64,6 +63,9 @@ export async function auth(request: Request, env: Env, config: RuntimeConfig, pr
   const saved = await db.prepare('DELETE FROM oauth_states WHERE state=? AND provider=? AND nonce_hash=? AND expires_at>? RETURNING return_to,code_verifier')
     .bind(state, provider, await hash(nonce), Date.now()).first<{ return_to: string; code_verifier: string }>();
   if (!saved) return new Response('Invalid state', { status: 400 });
+  const destination = returnUrl(saved.return_to, origin);
+  destination.searchParams.delete('commentLogin');
+  destination.hash = 'comments';
   const cookies = [oauthCookie(state, '', 0)];
   try {
     let profile: { uid: string; name: string; email?: string; avatar?: string };
@@ -126,7 +128,7 @@ export async function auth(request: Request, env: Env, config: RuntimeConfig, pr
     ]);
     cookies.push(cookieValue(sessionCookie, token, '/api/comments', 2592000));
   } catch {
-    return redirect(saved.return_to + (saved.return_to.includes('?') ? '&' : '?') + 'commentLogin=failed#comments', cookies);
+    destination.searchParams.set('commentLogin', 'failed');
   }
-  return redirect(saved.return_to + '#comments', cookies);
+  return redirect(returnUrl(destination.href, origin).href, cookies);
 }

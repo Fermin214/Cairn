@@ -1,6 +1,7 @@
 import { auth } from './auth.ts';
 import { guestAvatar } from './avatar.ts';
 import { hash } from './crypto.ts';
+import { commentPathsAsset, notifyComment } from './notification.ts';
 import { avatarURL, configFor, cookie, cookieValue, isOwner, sessionCookie } from './env.ts';
 import type { Env, User } from './env.ts';
 import { deleteThread, visibleComment } from './schema.ts';
@@ -58,23 +59,17 @@ async function verifyTurnstile(env: Env, request: Request, token: unknown) {
   const result = await response.json<{ success: boolean; hostname: string; action: string }>();
   if (!result.success || result.hostname !== new URL(request.url).hostname || result.action !== 'comment') fail(400, 'Verification failed');
 }
-async function notify(env: Env, config: RuntimeConfig, id: string) {
-  if (!env.RESEND_API_KEY || !config.resendFrom) return;
-  const db = env.COMMENTS_DB;
-  const row = await db.prepare(`SELECT c.*, u.email AS author_email, target.email AS target_email FROM comments c
-    JOIN users u ON u.id=c.user_id LEFT JOIN comments p ON p.id=c.reply_to_id LEFT JOIN users target ON target.id=p.user_id
-    WHERE c.id=? AND ${visibleComment}`).bind(id).first<Row & { author_email?: string; target_email?: string }>();
-  if (!row) return;
-  const to = row.reply_to_id ? row.target_email : config.ownerEmail;
-  if (!to || to.toLowerCase() === row.author_email?.toLowerCase() || row.is_owner && !row.reply_to_id) return;
-  const claimed = await db.prepare("UPDATE comments SET notified=1 WHERE id=? AND status='approved' AND notified=0 RETURNING id").bind(id).first();
-  if (!claimed) return;
-  await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json', 'Idempotency-Key': `comment-${id}` },
-    body: JSON.stringify({ from: config.resendFrom, to: [to], subject: config.siteName + ' · 评论 / Comment',
-      text: `${row.author_name}\n\n${row.body}\n\n${new URL(row.page_key, config.siteUrl).href}#comments` }), signal: AbortSignal.timeout(10000) });
+function notify(env: Env, config: RuntimeConfig, id: string) {
+  const query = <T>(sql: string, params: (string | number | null)[]) =>
+    env.COMMENTS_DB.prepare(sql).bind(...params).all<T>().then(result => result.results);
+  return notifyComment(query, fetch, { apiKey: env.RESEND_API_KEY, from: config.resendFrom,
+    ownerEmail: config.ownerEmail, siteName: config.siteName, url: config.siteUrl }, id, async thread => {
+    const response = await env.ASSETS.fetch(new Request(new URL(commentPathsAsset, config.siteUrl)));
+    if (response.ok) return (await response.json<Record<string, string>>())[thread];
+  });
 }
 
-async function handle(request: Request, env: Env, ctx: ExecutionContext) {
+async function handle(request: Request, env: Env, ctx: ExecutionContext, responseHeaders: Headers) {
   const url = new URL(request.url), path = url.pathname.slice(api.length), db = env.COMMENTS_DB, config = configFor(env);
   const method = request.method;
   if (method === 'GET' && /^\/auth\/(google|github|steam)(\/callback)?$/.test(path)) {
@@ -97,6 +92,10 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext) {
   const user = tokenHash ? await db.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?')
     .bind(tokenHash, Date.now()).first<User>() : null;
   const active = user && config.providers.includes(user.provider as Provider) ? user : null;
+  if (tokenHash && !active) {
+    if (user) await db.prepare('DELETE FROM sessions WHERE token_hash=?').bind(tokenHash).run();
+    responseHeaders.set('Set-Cookie', cookieValue(sessionCookie, '', api, 0));
+  }
   const viewer = active ? await viewerFor(env, config, active) : null;
   if (method === 'POST' && path === '/logout') {
     if (tokenHash) await db.prepare('DELETE FROM sessions WHERE token_hash=?').bind(tokenHash).run();
@@ -140,9 +139,11 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext) {
     return json({ ok: true });
   }
   if (method === 'POST' && !path) {
-    if (user && !active) return json({ message: 'Sign in again' }, 401);
     if (!active && !config.allowGuest) return json({ message: 'Sign in required' }, 401);
     const input = await request.json<Record<string, unknown>>();
+    if (tokenHash && !active && (typeof input.name !== 'string' || !input.name.trim())) {
+      return json({ message: 'Sign in again or post as a guest' }, 401);
+    }
     const body = string(input.body, 4000), nonce = input.clientNonce == null ? null : string(input.clientNonce, 128);
     const ip = await hash(env.SESSION_SECRET + ':' + (request.headers.get('CF-Connecting-IP') ?? 'unknown'));
     const now = Date.now();
@@ -156,10 +157,14 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext) {
       const uid = guestUid = 'guest:' + await hash(env.SESSION_SECRET + ':' + (email || ip + ':' + name));
       author = await db.prepare('SELECT * FROM users WHERE provider=? AND provider_uid=?').bind('guest', uid).first<User>();
     }
+    const posted = (row: Row, status: number) => {
+      if (row.status === 'approved') ctx.waitUntil(notify(env, config, row.id).catch(() => {}));
+      return json({ comment: publicComment(row, viewer), status: row.status }, status);
+    };
     if (nonce && author) {
       const existing = await db.prepare('SELECT c.*,u.avatar_etag FROM comments c JOIN users u ON u.id=c.user_id WHERE c.user_id=? AND c.client_nonce=?')
         .bind(author.id, nonce).first<Row>();
-      if (existing) return json({ comment: publicComment(existing, viewer), status: existing.status });
+      if (existing) return posted(existing, 200);
     }
     await rate(env, ip);
     if (!active) await verifyTurnstile(env, request, input.turnstileToken);
@@ -183,12 +188,11 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext) {
       .bind(id, threadId, pageKey, rootId, replyId, replyName, author.id, name, viewer?.isOwner ? 1 : 0, body, status, nonce, ip, now, replyId, replyId).first<Row>();
     if (!row) {
       const existing = nonce && await db.prepare('SELECT * FROM comments WHERE user_id=? AND client_nonce=?').bind(author.id, nonce).first<Row>();
-      if (existing) return json({ comment: publicComment(existing, viewer), status: existing.status });
+      if (existing) return posted(existing, 200);
       return json({ message: 'Comment unavailable' }, 409);
     }
     if (!active && email && !author.avatar_etag) ctx.waitUntil(guestAvatar(env, author.id, email));
-    if (status === 'approved') ctx.waitUntil(notify(env, config, id).catch(() => {}));
-    return json({ comment: publicComment(row, viewer), status }, 201);
+    return posted(row, 201);
   }
   return json({ message: 'Not found' }, 404);
 }
@@ -196,7 +200,11 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     const path = new URL(request.url).pathname;
     if (path !== api && !path.startsWith(api + '/')) return env.ASSETS.fetch(request);
-    try { return await handle(request, env, ctx); }
-    catch (error) { return json({ message: error instanceof Failure ? error.message : 'Comments unavailable' }, error instanceof Failure ? error.status : 500); }
+    const headers = new Headers();
+    let response: Response;
+    try { response = await handle(request, env, ctx, headers); }
+    catch (error) { response = json({ message: error instanceof Failure ? error.message : 'Comments unavailable' }, error instanceof Failure ? error.status : 500); }
+    headers.forEach((value, key) => response.headers.set(key, value));
+    return response;
   },
 };

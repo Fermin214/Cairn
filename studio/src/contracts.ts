@@ -96,8 +96,9 @@ export type ClientCommentsSettings = Omit<NonNullable<LocalSettings['comments']>
 export type ClientSettings = Omit<LocalSettings, 'comments' | 'commentsSiteId'> & { comments?: ClientCommentsSettings };
 export type ClientSettingsPatch = Partial<Omit<ClientSettings, 'comments'>> & { comments?: CommentsSettingsPatch };
 export interface ManagedComment {
-  id: string; name: string; body: string; threadId: string; title: string; pageKey: string; status: string;
+  id: string; name: string; body: string; threadId: string; title: string; pageKey?: string; status: string;
   createdAt: number; avatar?: string; isOwner: boolean; parentId?: string; replyToName?: string;
+  notificationFailed?: boolean;
 }
 export interface ManagedComments { comments: ManagedComment[]; nextCursor: string | null; }
 
@@ -207,6 +208,7 @@ export interface PublicationReceipt extends PublishTarget {
   commentsSiteId?: string;
   commentsEnabled?: boolean;
   commentsSchemaVersion?: number;
+  commentPaths?: Record<string, string>;
 }
 export interface PublishProgress {
   id: string;

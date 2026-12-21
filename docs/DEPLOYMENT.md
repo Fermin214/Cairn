@@ -63,6 +63,8 @@ Cairn 通过浏览器或设备码授权，将授权保存在本机的 `cairn` �
 
 发布成功后，内容目录的 `.cairn/publication.json` 记录部署目标、版本和网址，供下次计算变更及判断线上仍在使用的 R2 媒体。
 
+如果首次发布评论时提示「评论数据库建库结果未确认」，按提示的库名到 Cloudflare D1 核对。只有确认是本次发布新建且未使用的空库，才删除该库并重试发布。已取得建库回执的数据库可以直接重试发布。
+
 可在程序目录执行 dry run 验证构建和部署配置。如果「站点公开网址（选填）」留空，先在当前 PowerShell 设置 `$env:CAIRN_SITE_URL = 'https://my-cairn-site.my-team.workers.dev'`，将示例替换为发布回执中的完整网址。
 
 ```powershell

@@ -123,7 +123,7 @@ function publicationCloud() {
         const results = statements.map(({ sql, params = [] }: { sql: string; params?: (string | number | null)[] }) => ({
           success: true, results: db.prepare(sql).all(...params),
         }));
-        if (statements.some(({ sql }: { sql: string }) => sql.includes("VALUES ('schema_version'"))) {
+        if (statements.some(({ sql }: { sql: string }) => sql.includes('CREATE TABLE IF NOT EXISTS comments'))) {
           db.exec("INSERT INTO users(id,provider,provider_uid,display_name,created_at,updated_at) VALUES ('guest','guest','guest','访客',1,1)");
           db.exec("INSERT INTO comments(id,thread_id,page_key,user_id,author_name,body,status,created_at) VALUES ('root','page:about','/about/','guest','访客','待审核留言','pending',1)");
         }
@@ -148,7 +148,6 @@ export function mockFetch(picture: Buffer): typeof fetch {
     }
     if (url.pathname === '/api/ext/v1/notes') return Response.json({ notes: [{ name: 'memos/e2e', content: '用于导入的散步记录。\n#公开',
       tags: ['公开'], create_time: '2026-12-10T10:00:00Z', attachments: [{ filename: '松枝.jpg', type: 'image/jpeg', content_url: '/cover' }] }] });
-    if (url.pathname.includes('latest_comments')) return Response.json({ data: [{ nick: '松枝', content: '好久不见。', date: '2026-12-10' }] });
     if (url.pathname.endsWith('/stats')) return Response.json({ visitors: 12, pageviews: 27 });
     return new Response(new Uint8Array(picture), { headers: { 'Content-Type': 'image/jpeg' } });
   };

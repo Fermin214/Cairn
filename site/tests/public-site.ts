@@ -213,22 +213,35 @@ async function checkCommentAndGameFixtures() {
       let allowGuest = true;
       let viewer: { id: string; name: string; isOwner: boolean; notifyEmail: string } | null = null;
       let readingComments: Comment[] = [];
-      await page.route('**/api/comments?*', route => {
-        const list = new URL(route.request().url()).searchParams.get('thread') === 'page:about' ? comments : readingComments;
-        return route.fulfill({ json: { config: { allowGuest, moderateGuest: false, providers: ['google','github','steam'] },
-          viewer, comments: list.map(comment => ({ ...comment, canDelete: !!viewer })), total: list.length, nextCursor: null } });
+      let pausePage: Promise<void> | undefined, pausePost: Promise<void> | undefined;
+      await page.route('**/api/comments?*', async route => {
+        const query = new URL(route.request().url()).searchParams;
+        const list = query.get('thread') === 'page:about' ? comments : readingComments;
+        const cursor = Number(query.get('cursor'));
+        const offset = cursor ? list.findIndex(comment => Number(comment.id) > cursor) : 0;
+        const page = offset < 0 ? [] : list.slice(offset, offset + 30);
+        const result = { config: { allowGuest, moderateGuest: false, providers: ['google','github','steam'] }, viewer,
+          comments: page.map(comment => ({ ...comment, canDelete: !!viewer })),
+          total: list.length, nextCursor: list.length > offset + 30 ? page.at(-1)?.id ?? null : null };
+        if (cursor && pausePage) await pausePage;
+        await route.fulfill({ json: result }).catch(error => { if (!cursor) throw error; });
       });
       await page.route('**/api/comments', async route => {
         const { name, body, replyToId } = route.request().postDataJSON();
-        readingComments.push({ id: String(readingComments.length + 100), name: viewer?.name ?? name, body, isOwner: false, canDelete: !!viewer,
-          createdAt: Date.now(), parentId: replyToId, replyToName: replyToId ? readingComments[0].name : undefined });
-        return route.fulfill({ json: { status: 'approved' } });
+        const comment = { id: String(Number(readingComments.at(-1)?.id ?? 99) + 1), name: viewer?.name ?? name, body, isOwner: false, canDelete: !!viewer,
+          createdAt: Date.now(), parentId: replyToId, replyToName: replyToId ? readingComments[0].name : undefined };
+        if (pausePost) await pausePost;
+        readingComments.push(comment);
+        return route.fulfill({ json: { status: 'approved', comment } });
       });
       await page.route('**/api/comments/me', route => {
         viewer = { ...viewer!, name: route.request().postDataJSON().name }; return route.fulfill({ json: { viewer } });
       });
       await page.route('**/api/comments/logout', route => { viewer = null; return route.fulfill({ json: { ok: true } }); });
-      await page.route('**/api/comments/100', route => { readingComments = []; return route.fulfill({ json: { ok: true } }); });
+      await page.route('**/api/comments/100', route => {
+        readingComments = readingComments.filter(comment => comment.id !== '100' && comment.parentId !== '100');
+        return route.fulfill({ json: { ok: true } });
+      });
       await page.route('**/api/comments/auth/github?*', route => {
         viewer = { id: 'fixture', name: '平台访客', isOwner: false, notifyEmail: 'platform@example.com' };
         return route.fulfill({ contentType: 'text/html', body: `<script>location.replace(${JSON.stringify(routes.reading + '#comments')})</script>` });
@@ -275,6 +288,48 @@ async function checkCommentAndGameFixtures() {
         await section.getByText('登录后留下你的想法').waitFor();
         assert(await name.isHidden()); assert.equal(await quick.getByRole('button').count(), 0);
         allowGuest = true;
+        if (commentsOnly) {
+          readingComments = Array.from({ length: 35 }, (_, index) => ({ ...comments[2], id: String(index + 100), body: '评论 ' + index }));
+          await page.goto(routes.reading);
+          await section.scrollIntoViewIfNeeded();
+          await quick.getByRole('button', { name: 'GitHub' }).click();
+          await quick.getByRole('button', { name: '平台访客' }).waitFor();
+          const more = section.getByRole('button', { name: '加载更多' });
+          async function slowPage() {
+            const { promise, resolve } = Promise.withResolvers<void>();
+            pausePage = promise;
+            const started = page.waitForRequest('**/api/comments?*cursor=*');
+            await more.click(); await started;
+            return () => { resolve(); pausePage = undefined; };
+          }
+          const releaseDelete = await slowPage();
+          page.once('dialog', dialog => dialog.accept());
+          await section.locator('[data-comment-id="100"]').getByRole('button', { name: '删除' }).click();
+          await section.getByText('评论 0', { exact: true }).waitFor({ state: 'detached' });
+          releaseDelete();
+
+          const { promise, resolve } = Promise.withResolvers<void>();
+          pausePost = promise;
+          const releasePost = await slowPage();
+          await input.fill('分页时发布');
+          const posted = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/comments'));
+          await submit.click(); await posted;
+          await input.fill('等待时继续写');
+          resolve(); pausePost = undefined;
+          await section.getByText('分页时发布', { exact: true }).waitFor();
+          assert.equal(await input.inputValue(), '等待时继续写');
+          releasePost();
+
+          const releaseLogout = await slowPage();
+          await quick.getByRole('button', { name: '退出' }).click(); await name.waitFor();
+          releaseLogout();
+          await more.click();
+          await section.getByText('评论 34', { exact: true }).waitFor();
+          assert(await name.isVisible());
+          assert.equal(await section.getByRole('button', { name: '删除' }).count(), 0);
+          assert.equal(await section.getByText('分页时发布', { exact: true }).count(), 1);
+          assert.equal(await section.getByText('评论 0', { exact: true }).count(), 0);
+        }
       }
       if (commentsOnly) { await page.context().close(); continue; }
       if (!mobile) {

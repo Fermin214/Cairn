@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { localize, siteAuthor } from '@cairn/shared';
-import { deleteThread } from '@cairn/comments-worker/schema';
+import { notifyComment } from '@cairn/comments-worker/notification';
+import { deleteThread, schemaVersion } from '@cairn/comments-worker/schema';
 import type { ManagedComments } from '../contracts.ts';
 import type { CloudflareClient, D1Statement } from './cloudflare.ts';
 import { verifyCommentsDatabase } from './comments-deploy.ts';
@@ -24,7 +25,7 @@ export class CommentsManagement {
   private async database() {
     const { lastTarget, targets } = publicationReceipts(this.store);
     const receipt = lastTarget && targets[lastTarget];
-    if (!receipt || !receipt.commentsDbId) throw new StudioError(409, '请先发布站点评论');
+    if (!receipt || !receipt.commentsDbId || (receipt.commentsSchemaVersion ?? 0) < schemaVersion) throw new StudioError(409, '请先发布站点评论');
     const siteId = readSettings(this.store.root).commentsSiteId;
     if (siteId && receipt.commentsSiteId !== siteId) throw new StudioError(409, '评论数据库归属校验失败');
     await verifyCommentsDatabase(this.cloud, receipt, receipt);
@@ -47,29 +48,28 @@ export class CommentsManagement {
     const { receipt, query } = await this.database();
     const [time, id] = cursor?.split('_') ?? [];
     const rows = await query<{ id: string; name: string; body: string; threadId: string; pageKey: string; status: string;
-      createdAt: number; avatarEtag: string | null; userId: string; isOwner: number; parentId?: string; replyToName?: string }>(
+      createdAt: number; avatarEtag: string | null; userId: string; isOwner: number; parentId?: string; replyToName?: string; notificationFailed: number }>(
       `SELECT c.id,c.author_name AS name,c.body,c.thread_id AS threadId,c.page_key AS pageKey,c.status,c.created_at AS createdAt,
-      u.avatar_etag AS avatarEtag,c.user_id AS userId,c.is_owner AS isOwner,c.parent_id AS parentId,c.reply_to_name AS replyToName
+      u.avatar_etag AS avatarEtag,c.user_id AS userId,c.is_owner AS isOwner,c.parent_id AS parentId,c.reply_to_name AS replyToName, (c.notified=0 AND c.notify_attempt<>0 AND c.notify_attempt<?) AS notificationFailed
       FROM comments c JOIN users u ON u.id=c.user_id WHERE c.status<>'deleted' AND (?='all' OR c.status='pending')
       AND ${eligible} AND (c.created_at<? OR (c.created_at=? AND c.id<?)) ORDER BY c.created_at DESC,c.id DESC LIMIT 31`,
-      [status, Number(time) || Date.now() + 1, Number(time) || Date.now() + 1, id ?? '',], true);
+      [Date.now() - 30000, status, Number(time) || Date.now() + 1, Number(time) || Date.now() + 1, id ?? '',], true);
     const more = rows.length > 30;
     if (more) rows.pop();
     const end = rows.at(-1);
     const articles = new Map(this.store.list('articles').map(entry => ['article:' + (entry.data.commentThread ?? entry.data.slug), entry]));
-    return { comments: rows.map(({ avatarEtag, userId, isOwner, ...row }) => {
+    return { comments: rows.map(({ avatarEtag, userId, isOwner, notificationFailed, ...row }) => {
       const article = articles.get(row.threadId);
       return { ...row, title: row.threadId === 'page:about' ? '关于' : article ? localize(article.data.title, 'zh') : row.pageKey,
-        pageKey: article ? `/writing/${article.data.slug}/` : row.pageKey, isOwner: !!isOwner,
+        pageKey: receipt.commentPaths?.[row.threadId], isOwner: !!isOwner, notificationFailed: !!notificationFailed,
         avatar: avatarEtag ? new URL(`/api/comments/avatar/${userId}?v=${avatarEtag}`, receipt.url).href : undefined };
     }), nextCursor: more && end ? `${end.createdAt}_${end.id}` : null };
   }
 
   async approve(id: string) {
     const { query, receipt } = await this.database();
-    const rows = await query<{ id: string }>(`UPDATE comments AS c SET status='approved' WHERE id=? AND status='pending' AND ${eligible} RETURNING id`, [id]);
-    if (rows.length) await this.notify(id, query, receipt.url);
-    return { ok: true };
+    await query(`UPDATE comments AS c SET status='approved' WHERE id=? AND status='pending' AND ${eligible} RETURNING id`, [id]);
+    return this.retryNotification(id, { query, receipt });
   }
 
   async reply(id: string, input: unknown) {
@@ -83,8 +83,7 @@ export class CommentsManagement {
       SELECT ?,c.thread_id,c.page_key,coalesce(c.parent_id,c.id),c.id,c.author_name,?,?,1,?,'approved',?
       FROM comments c WHERE c.id=? AND c.status='approved' AND ${eligible} RETURNING id`, [replyId, user.id, name, body, now, id]);
     if (!rows.length) throw new StudioError(409, '请先通过评论审核');
-    await this.notify(replyId, query, receipt.url);
-    return { ok: true };
+    return this.retryNotification(replyId, { query, receipt });
   }
 
   async remove(id: string) {
@@ -93,21 +92,11 @@ export class CommentsManagement {
     return { ok: true };
   }
 
-  private async notify(id: string, query: Awaited<ReturnType<CommentsManagement['database']>>['query'], url: string) {
+  async retryNotification(id: string, database?: Awaited<ReturnType<CommentsManagement['database']>>) {
+    const { query, receipt } = database ?? await this.database();
     const c = readSettings(this.store.root).comments;
-    if (!c?.resendApiKey || !c.resendFrom) return;
-    const [row] = await query<{ body: string; name: string; pageKey: string; replyToId?: string; authorEmail?: string; targetEmail?: string; isOwner: number }>(
-      `SELECT c.body,c.author_name AS name,c.page_key AS pageKey,c.reply_to_id AS replyToId,c.is_owner AS isOwner,u.email AS authorEmail,target.email AS targetEmail
-      FROM comments c JOIN users u ON u.id=c.user_id LEFT JOIN comments p ON p.id=c.reply_to_id LEFT JOIN users target ON target.id=p.user_id
-      WHERE c.id=? AND c.status='approved' AND ${eligible}`, [id], true);
-    if (!row) return;
-    const to = row.replyToId ? row.targetEmail : c.ownerEmail;
-    if (!to || to.toLowerCase() === row.authorEmail?.toLowerCase() || row.isOwner && !row.replyToId) return;
-    const claimed = await query("UPDATE comments SET notified=1 WHERE id=? AND notified=0 AND status='approved' RETURNING id", [id]);
-    if (!claimed.length) return;
-    await this.fetcher('https://api.resend.com/emails', { method: 'POST', signal: AbortSignal.timeout(10000),
-      headers: { Authorization: `Bearer ${c.resendApiKey}`, 'Content-Type': 'application/json', 'Idempotency-Key': `comment-${id}` },
-      body: JSON.stringify({ from: c.resendFrom, to: [to], subject: this.store.site().name + ' · 评论 / Comment', text: `${row.name}\n\n${row.body}\n\n${new URL(row.pageKey, url).href}#comments` }),
-    }).catch(() => {});
+    const state = await notifyComment(query, this.fetcher, { apiKey: c?.resendApiKey, from: c?.resendFrom,
+      ownerEmail: c?.ownerEmail, siteName: this.store.site().name, url: receipt.url }, id, thread => receipt.commentPaths?.[thread]);
+    return { ok: true, notificationFailed: state === 'retry' };
   }
 }

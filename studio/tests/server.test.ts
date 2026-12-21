@@ -1576,9 +1576,19 @@ it('keeps comment identities stable after renaming and reusing an article slug',
   const article = draftArticle('comment-original', '正文');
   const renamed = store.rename('articles', article.key, 'comment-renamed', article.revision);
   expect(renamed.data).toMatchObject({ slug: 'comment-renamed', commentThread: 'comment-original' });
+  store.moveToTrash('articles', renamed.key);
   const replacement = draftArticle('comment-original', '新正文');
   expect(replacement.data.commentThread).toMatch(/^[a-f0-9-]{36}$/);
+  const restored = store.restoreTrash(store.trash().find(entry => entry.key === renamed.key)!.id);
+  expect(restored.data).toMatchObject({ commentThread: 'comment-original' });
   expect(store.rename('articles', renamed.key, 'comment-final').data).toMatchObject({ commentThread: 'comment-original' });
+  store.moveToTrash('articles', 'comment-final');
+  store.moveToTrash('articles', replacement.key);
+  store.clearTrash();
+  const restarted = new ContentStore(directory);
+  expect(restarted.save('articles', article.key, { data: article.data, body: { zh: '第三篇文章' } }).data.commentThread)
+    .not.toBe(replacement.data.commentThread);
+  expect(restarted.get('articles', article.key)?.data.commentThread).toMatch(/^[a-f0-9-]{36}$/);
 });
 
 it('redacts comment secrets from settings and preserves omitted keys', async () => {
@@ -1617,6 +1627,8 @@ it('isolates foreign D1 databases, migrates and manages comments through the Clo
   db.exec("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT); INSERT INTO meta VALUES ('site_id','foreign')");
   databases.set(foreign, { name: 'cairn-comments-fixture', db });
   let denied = true;
+  let failMarker = true;
+  let loseCreationReceipt = false;
   const cloud = new CloudflareClient(async (input, init) => {
     const url = new URL(String(input));
     if (denied) return Response.json({ errors: [{ message: 'cairn-private-error-sentinel' }] }, { status: 403 });
@@ -1625,6 +1637,7 @@ it('isolates foreign D1 databases, migrates and manages comments through the Clo
       if (init?.method === 'POST') {
         const { name } = JSON.parse(String(init.body));
         const uuid = randomUUID(); databases.set(uuid, { name, db: new DatabaseSync(':memory:') });
+        if (loseCreationReceipt) throw new DOMException('Timed out', 'TimeoutError');
         return respond({ uuid, name });
       }
       return respond([...databases].map(([uuid, { name }]) => ({ uuid, name })));
@@ -1632,6 +1645,10 @@ it('isolates foreign D1 databases, migrates and manages comments through the Clo
     const database = databases.get(url.pathname.split('/').at(-2)!)!.db;
     const inputBody = JSON.parse(String(init?.body));
     const statements = inputBody.batch ?? [inputBody];
+    if (failMarker && statements.some(({ sql }: { sql: string }) => sql.includes("VALUES ('site_id'"))) {
+      failMarker = false;
+      return Response.json({ success: false }, { status: 502 });
+    }
     database.exec('BEGIN');
     try {
       const results = statements.map(({ sql, params = [] }: { sql: string; params?: (string | number | null)[] }) => ({
@@ -1654,27 +1671,48 @@ it('isolates foreign D1 databases, migrates and manages comments through the Clo
     denied = false;
     saveSettings(directory, { comments: { ownerEmail: 'owner@example.test', resendApiKey: 'test-key', resendFrom: 'sender@example.test' } });
     const settings = readSettings(directory);
-    const deployed = await deployComments(store, cloud, target, undefined, store.site(), settings, 'https://example.test', 'export default {}');
+    const publishComments = (destination = target) => deployComments(store, cloud, destination, undefined, store.site(), settings, 'https://example.test', 'export default {}');
+    await expect(publishComments()).rejects.toThrow();
+    expect(databases.size).toBe(2);
+    const interrupted = [...databases.keys()].find(id => id !== foreign);
+    const deployed = await publishComments();
     const fields = deployed.fields;
-    expect(fields.commentsDbId).not.toBe(foreign);
+    expect(fields.commentsDbId).toBe(interrupted);
+    const lostTarget = { ...target, worker: 'lost-receipt' };
+    loseCreationReceipt = true;
+    await expect(publishComments(lostTarget)).rejects.toThrow('建库结果未确认');
+    loseCreationReceipt = false;
+    await expect(publishComments(lostTarget)).rejects.toThrow('建库结果未确认');
+    expect(databases.size).toBe(3);
+    const [lostId, lost] = [...databases].find(([, { name }]) => name === 'cairn-comments-lost-receipt')!;
+    expect(lost.db.prepare('SELECT count(*) AS count FROM sqlite_master').get()).toMatchObject({ count: 0 });
+    lost.db.close(); databases.delete(lostId);
+    await expect(publishComments(lostTarget)).resolves.toBeDefined();
     expect(databases.get(fields.commentsDbId)?.name).toBe('cairn-comments-fixture-' + fields.commentsSiteId.slice(0, 6));
-    const receipt = { ...target, ...fields, url: 'https://example.test', defaultUrl: false, versionId: 'version', publishedAt: new Date().toISOString(), items: {}, remoteObjectKeys: [] };
+    const receipt = { ...target, ...fields, url: 'https://example.test', defaultUrl: false, versionId: 'version', publishedAt: new Date().toISOString(), items: {}, remoteObjectKeys: [],
+      commentPaths: { 'article:original': '/writing/renamed/' } };
     const key = target.accountId + ':' + target.worker;
     writePublicationReceipts(store, { lastTarget: key, targets: { [key]: receipt } });
     expect(publicationReceipts(store).targets[key]).toMatchObject(fields);
-    await expect(verifyCommentsDatabase(cloud, target, receipt)).resolves.toMatchObject({ site_id: fields.commentsSiteId, schema_version: '1' });
+    await expect(verifyCommentsDatabase(cloud, target, receipt)).resolves.toMatchObject({ site_id: fields.commentsSiteId, schema_version: '2' });
     await expect(verifyCommentsDatabase(cloud, target, { ...receipt, commentsDbId: foreign })).rejects.toThrow('归属');
     const own = databases.get(fields.commentsDbId)!.db;
     own.exec("INSERT INTO users(id,provider,provider_uid,display_name,email,created_at,updated_at) VALUES ('guest','guest','guest','访客','guest@example.test',1,1)");
-    own.exec("INSERT INTO comments(id,thread_id,page_key,user_id,author_name,body,status,created_at) VALUES ('root','page:about','/about/','guest','访客','留言','pending',1)");
-    const send = vi.fn(async () => Response.json({ id: 'email' }));
+    own.exec("INSERT INTO comments(id,thread_id,page_key,user_id,author_name,body,status,created_at) VALUES ('root','article:original','/writing/original/','guest','访客','留言','pending',1)");
+    const send = vi.fn(async (_input: unknown, _init?: RequestInit) => Response.json({ id: 'email' }))
+      .mockResolvedValueOnce(Response.json({}, { status: 429 }));
     const management = new CommentsManagement(store, cloud, send as typeof fetch);
     expect(await management.summary()).toEqual({ pending: 1 });
-    expect(await management.list({ status: 'pending' })).toMatchObject({ comments: [{ id: 'root', title: '关于' }] });
+    expect(await management.list({ status: 'pending' })).toMatchObject({ comments: [{ id: 'root', pageKey: '/writing/renamed/' }] });
+    expect(await management.approve('root')).toMatchObject({ ok: true, notificationFailed: true });
+    expect(await management.list({})).toMatchObject({ comments: [{ id: 'root', status: 'approved', notificationFailed: true }] });
     await Promise.all([management.approve('root'), management.approve('root')]);
-    expect(send).toHaveBeenCalledTimes(1);
-    await management.reply('root', { body: '站长回复' });
     expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[0][1]?.headers).toMatchObject({ 'Idempotency-Key': 'comment-root' });
+    expect(send.mock.calls[1][1]?.headers).toMatchObject({ 'Idempotency-Key': 'comment-root' });
+    await management.reply('root', { body: '站长回复' });
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(String(send.mock.calls[2][1]?.body)).text).toContain('https://example.test/writing/renamed/#comments');
     expect(await management.list({})).toMatchObject({ comments: [{ isOwner: true, parentId: 'root' }, { id: 'root', status: 'approved' }] });
     await management.remove('root');
     expect(await management.list({})).toMatchObject({ comments: [] });

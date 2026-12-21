@@ -12,7 +12,14 @@ export function settingsPublish(browser: Browser) {
   let finishBuild!: () => void;
   const build = new Promise<string>(resolve => { beginBuild = resolve; });
   const building = new Promise<void>(resolve => { finishBuild = resolve; });
-  return withSuite(browser, 'settings-publish', { publication: true, fetcher: mockFetch, beforeBuild: async source => {
+  let deliveries = 0;
+  return withSuite(browser, 'settings-publish', { publication: true, fetcher: picture => {
+    const fetcher = mockFetch(picture);
+    return async (input, init) => {
+      if (String(input) !== 'https://api.resend.com/emails') return fetcher(input, init);
+      return ++deliveries === 1 ? Response.json({}, { status: 429 }) : Response.json({ id: 'email' });
+    };
+  }, beforeBuild: async source => {
     beginBuild(source);
     await building;
   } }, async ({ app, atomicWriteBundle, atomicWriteFile, capture, directory, open, picture, sameOrigin, store, temp }) => {
@@ -166,6 +173,8 @@ export function settingsPublish(browser: Browser) {
       await field(service(title), '启用此服务').check();
     }
     await field(page, '站长邮箱').fill('owner@example.test');
+    await field(page, 'Resend API Key').fill('fixture-resend');
+    await field(page, '发件邮箱').fill('sender@example.test');
     await field(page, '统计模式').selectOption('cloud');
     await field(page, '网站标识').fill('d84237be-37cb-4095-a4bc-fdde3350193f');
     await field(page, 'Moerise 服务地址').fill('https://moerise.test');
@@ -412,6 +421,10 @@ export function settingsPublish(browser: Browser) {
     await page.getByText('暂无评论', { exact: true }).waitFor();
     await button(page, '全部').click();
     await page.getByText('待审核留言', { exact: true }).waitFor();
+    const retry = button(page, '重试邮件通知');
+    await retry.click();
+    await retry.waitFor({ state: 'detached' });
+    assert.equal(deliveries, 2);
     await button(page, '回复').click();
     await field(page, '回复').fill('站长回复');
     await button(page, '发送').click();

@@ -272,6 +272,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.get('/api/comments', request => core.comments().list(request.query));
   app.post<{ Params: { id: string } }>('/api/comments/:id/approve', request => core.comments().approve(request.params.id));
   app.post<{ Params: { id: string } }>('/api/comments/:id/reply', request => core.comments().reply(request.params.id, request.body));
+  app.post<{ Params: { id: string } }>('/api/comments/:id/retry', request => core.comments().retryNotification(request.params.id));
   app.delete<{ Params: { id: string } }>('/api/comments/:id', request => core.comments().remove(request.params.id));
   app.get('/api/settings', () => clientSettings(core.settings()));
   app.put('/api/settings/obsidian', request => core.saveObsidianSetting(request.body));

@@ -68,7 +68,7 @@ const draftLink = page?.post?.status === 'draft' || page?.album?.status === 'dra
 const canonical = new URL(href(site.bilingual && fallback ? alternate : locale, route), siteUrl).href;
 const pageTitle = title || site.name;
 const pageDescription = description || stripIntroMarkdown(localize(site.description, locale)) || site.name;
-const image = (page?.post && coverFor(page.post.cover)) || avatar;
+const image = (page?.post && coverFor(page.post.coverMediaId)) || avatar;
 const imageUrl = image && new URL(mediaUrl(image), siteUrl).href;
 const actualLocale = bodyLocale ?? (fallback ? alternate : locale);
 const person = { '@type': 'Person', name: author, url: new URL(href(locale), siteUrl).href, sameAs: site.social.map(link => link.url) };

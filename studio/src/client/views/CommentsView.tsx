@@ -44,12 +44,13 @@ export function CommentsView() {
     return () => { active = false; };
   }, [workspace, status, generation]);
   const reload = () => { setGeneration(value => value + 1); refresh(); };
-  async function act(comment: ManagedComment, operation: 'approve' | 'reply' | 'remove') {
+  async function act(comment: ManagedComment, operation: 'approve' | 'reply' | 'remove' | 'retry') {
     if (operation === 'remove' && !await confirm('删除评论？', '删除')) return;
     setBusy(true);
     try {
-      await api(`/comments/${comment.id}${operation === 'remove' ? '' : '/' + operation}`, operation === 'remove' ? 'DELETE' : 'POST',
+      const response = await api<{ notificationFailed?: boolean }>(`/comments/${comment.id}${operation === 'remove' ? '' : '/' + operation}`, operation === 'remove' ? 'DELETE' : 'POST',
         operation === 'reply' ? { body: reply?.body } : undefined, false, workspace);
+      if (response.notificationFailed) notify('邮件通知未发送，可在评论中重试', true);
       setReply(undefined); reload();
     } catch (failure) { notify((failure as Error).message, true); }
     finally { setBusy(false); }
@@ -75,9 +76,11 @@ export function CommentsView() {
           <div className="managed-comment-main">
             <div className="split"><div className="actions"><strong>{comment.name}</strong>{comment.status === 'pending' && <span className="meta">待审核</span>}
               {comment.isOwner && <span className="meta">站长</span>}</div><time className="meta">{new Date(comment.createdAt).toLocaleString('zh-CN')}</time></div>
-            <a className="meta" href={(overview?.publication?.last?.url ?? '').replace(/\/$/, '') + comment.pageKey + '#comments'} target="_blank" rel="noreferrer">{comment.title}</a>
+            {comment.pageKey ? <a className="meta" href={(overview?.publication?.last?.url ?? '').replace(/\/$/, '') + comment.pageKey + '#comments'}
+              target="_blank" rel="noreferrer">{comment.title}</a> : <span className="meta">{comment.title}</span>}
             <p>{comment.replyToName && <span className="meta">回复 {comment.replyToName} · </span>}{comment.body}</p>
             <div className="actions">
+              {comment.notificationFailed && <Button className="text-button" disabled={busy} onClick={() => void act(comment, 'retry')}>重试邮件通知</Button>}
               {comment.status === 'pending' && <Button className="text-button" disabled={busy} onClick={() => void act(comment, 'approve')}>通过</Button>}
               <Button className="text-button" disabled={busy || comment.status === 'pending'} onClick={() => setReply({ id: comment.id, body: '' })}>回复</Button>
               <Button className="text-button" disabled={busy} onClick={() => void act(comment, 'remove')}>删除</Button>

@@ -11,6 +11,7 @@ import type { Collection } from '@cairn/shared';
 import { canonicalJson } from '../home-fields.ts';
 import { assertInsideRoot, hash, identifier, readJson, readText, StudioError, writeJson, writeText } from './fs-utils.ts';
 import type { saveSchema } from './operation-inputs.ts';
+import { privateDirectory } from './local-settings.ts';
 
 const schemas = {
   articles: articleSchema, gallery: albumSchema, games: gameSchema, notes: noteSchema,
@@ -270,6 +271,28 @@ export class ContentStore {
     return entry.data;
   }
 
+  private trashThread(id: string, key: string) {
+    const zh = readText(this.path('.cairn/trash/' + id + '/content/index.md'))!;
+    const article = articleSchema.parse(parseBundle(key, { zh }).data);
+    return article.commentThread ?? article.slug;
+  }
+
+  private retiredThreads() {
+    const file = readText(this.path('.cairn/comment-threads.json'));
+    return new Set(file ? z.array(articleSchema.shape.commentThread.unwrap()).parse(JSON.parse(file)) : []);
+  }
+
+  private reserveThreads(threads: string[]) {
+    if (!threads.length) return;
+    const reserved = this.retiredThreads();
+    if (threads.every(thread => reserved.has(thread))) return;
+    writeJson(join(privateDirectory(this.root), 'comment-threads.json'), [...new Set([...reserved, ...threads])].sort());
+  }
+
+  private activeThreads(except?: string) {
+    return new Set(this.list('articles', true).filter(entry => entry.key !== except).map(({ data }) => data.commentThread ?? data.slug));
+  }
+
   checkRevision(kind: Kind, key: string, baseRevision?: string) {
     if (baseRevision === undefined) return;
     const disk = new ContentStore(this.root).get(kind, key);
@@ -286,10 +309,13 @@ export class ContentStore {
       throw new StudioError(400, '新条目的标识须与文件名一致');
     }
     if (kind === 'articles') {
-      const article = articleSchema.parse(data);
       const existing = this.getValid('articles', key)?.data;
-      const reserved = new Set(this.list('articles', true).filter(entry => entry.key !== key).map(entry => entry.data.commentThread ?? entry.data.slug));
-      const commentThread = existing ? existing.commentThread : reserved.has(article.slug) ? randomUUID() : undefined;
+      const slug = articleSchema.parse(data).slug;
+      const active = this.activeThreads(key);
+      if (existing && active.has(existing.commentThread ?? existing.slug)) throw new StudioError(409, '文章讨论标识重复');
+      const occupied = active.has(slug) || this.retiredThreads().has(slug) || this.trash().some(entry =>
+        entry.kind === 'articles' && this.trashThread(entry.id, entry.key) === slug);
+      const commentThread = existing ? existing.commentThread : occupied ? randomUUID() : undefined;
       Object.assign(data!, { commentThread });
     }
     if (kind === 'notes') {
@@ -392,6 +418,7 @@ export class ContentStore {
     const entry = this.get(kind, key);
     if (!entry) throw new StudioError(404, '内容不存在');
     if (key === slug) return entry;
+    if (entry.kind === 'articles' && this.activeThreads(key).has(entry.data.commentThread ?? key)) throw new StudioError(409, '文章讨论标识重复');
     schemas[kind].parse({ ...entry.data, id: slug, slug });
     const from = contentPath(kind, key);
     const to = contentPath(kind, slug);
@@ -439,6 +466,10 @@ export class ContentStore {
   }
 
   remove(kind: Collection, key: string) {
+    if (kind === 'articles') {
+      const article = this.getValid(kind, key)?.data;
+      if (article) this.reserveThreads([article.commentThread ?? article.slug]);
+    }
     for (const path of this.files(kind, key)) this.removeFile(path);
     if (isWritingCollection(kind)) {
       const folder = this.path(contentPath(kind, key));
@@ -456,6 +487,7 @@ export class ContentStore {
 
   moveToTrash(kind: 'articles' | 'gallery' | 'games' | 'notes', key: string) {
     const entry = this.get(kind, key)!;
+    if (entry.kind === 'articles') this.reserveThreads([entry.data.commentThread ?? entry.data.slug]);
     const original = contentPath(kind, key);
     const id = `${Date.now()}-${kind}-${key}`;
     const folder = this.path(`.cairn/trash/${id}`);
@@ -487,6 +519,9 @@ export class ContentStore {
     if (!entry) throw new StudioError(404, '回收站条目不存在');
     const original = contentPath(entry.kind, entry.key);
     if (existsSync(this.path(original))) throw new StudioError(409, '原位置已有同名条目，请先处理后恢复');
+    if (entry.kind === 'articles' && this.activeThreads().has(this.trashThread(id, entry.key))) {
+      throw new StudioError(409, '文章讨论标识已被使用，请先处理后恢复');
+    }
     mkdirSync(this.path(entry.kind), { recursive: true });
     renameSync(this.path(`.cairn/trash/${id}/content`), this.path(original));
     rmSync(this.path(`.cairn/trash/${id}`), { recursive: true, force: true });
@@ -497,6 +532,7 @@ export class ContentStore {
   }
 
   clearTrash() {
+    this.reserveThreads(this.trash().filter(entry => entry.kind === 'articles').map(entry => this.trashThread(entry.id, entry.key)));
     rmSync(this.path('.cairn/trash'), { recursive: true, force: true });
     this.invalidateDerived();
   }
