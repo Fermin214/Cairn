@@ -5,7 +5,7 @@ import '@fontsource/inter/latin-600.css';
 import '@fontsource-variable/newsreader/opsz.css';
 import '@fontsource-variable/noto-serif-sc';
 import '@fontsource/jetbrains-mono/latin-400.css';
-import { App } from './App.tsx';
 import './styles/studio.css';
+import { App } from './App.tsx';
 
 createRoot(document.getElementById('root')!).render(<App />);

@@ -365,7 +365,10 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
 
   function warmPublication(plan: ReturnType<CairnCore['publishPlan']> | undefined) {
     const target = plan?.target ?? plan?.last;
-    if (target) void core.cloudflare.inspectWorker(target.accountId, target.worker).catch(() => {});
+    if (target) {
+      void core.cloudflare.inspectWorker(target.accountId, target.worker).catch(() => {});
+      void accounts().then(items => core.cloudflare.cacheAccounts(items)).catch(() => {});
+    }
   }
 
   function bootstrap() {

@@ -208,8 +208,15 @@ async function verifyTarget(cloud: CloudflareClient, target: PublishTarget, cont
 export async function preparePublish(store: ContentStore, target: PublishTarget, cloud: CloudflareClient): Promise<PublicationPlan> {
   store.recheckSite();
   const plan = planPublish(store, target);
-  return { ...plan, verification: await verifyTarget(cloud, target, plan.contentDigest, plan.last?.versionId,
-    (target as PublishTarget & { force?: boolean }).force) };
+  const verification = verifyTarget(cloud, target, plan.contentDigest, plan.last?.versionId,
+    (target as PublishTarget & { force?: boolean }).force);
+  const cachedName = cloud.cachedAccountName(target.accountId);
+  const accounts = cachedName || !cloud.cacheActive()
+    ? undefined
+    : cloud.listAccounts().then(items => items.find(item => item.id === target.accountId)?.name).catch(() => undefined);
+  const [checked, fetchedName] = await Promise.all([verification, accounts]);
+  const accountName = cachedName ?? fetchedName;
+  return { ...plan, ...(accountName ? { accountName } : {}), verification: checked };
 }
 
 export function checkAssetSizes(dist: string) {

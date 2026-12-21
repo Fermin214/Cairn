@@ -134,10 +134,12 @@ export class CloudflareClient {
   private authEpoch = 0;
   private credentialFingerprint?: string;
   private accountsCache?: { epoch: number; expires: number; value?: Promise<CloudflareAccount[]> };
+  private accountsSnapshot?: { epoch: number; expires: number; value: CloudflareAccount[] };
   private workerCache = new Map<string, { epoch: number; expires: number; value: Promise<WorkerInspection | undefined> }>();
 
   constructor(fetcher = fetch, token = oauthToken) { this.fetcher = fetcher; this.token = token; }
   enableCache() { this.cacheEnabled = true; }
+  cacheActive() { return this.cacheEnabled; }
 
   private async request<T>(path: string, { init, jwt, optional, missingWorker, retry = true, timeout = 15_000 }: {
     init?: RequestInit; jwt?: string; optional?: boolean; missingWorker?: boolean; retry?: boolean; timeout?: number;
@@ -163,6 +165,7 @@ export class CloudflareClient {
   invalidateAuth() {
     this.authEpoch++;
     this.accountsCache = undefined;
+    this.accountsSnapshot = undefined;
     this.workerCache.clear();
   }
 
@@ -188,6 +191,7 @@ export class CloudflareClient {
     const epoch = this.authEpoch;
     const value = this.request<CloudflareAccount[]>('/accounts?per_page=50').then(accounts => {
       if (epoch !== this.authEpoch) throw new StudioError(409, '暂时无法核实 Cloudflare 目标，请检查网络后重试。');
+      this.accountsSnapshot = { epoch, expires: now + 5 * 60_000, value: accounts };
       return accounts;
     });
     if (this.cacheEnabled) {
@@ -195,6 +199,16 @@ export class CloudflareClient {
       void value.catch(() => { if (this.accountsCache === entry) this.accountsCache = undefined; });
     }
     return value;
+  }
+
+  cachedAccountName(accountId: string) {
+    const snapshot = this.accountsSnapshot;
+    if (!snapshot || snapshot.epoch !== this.authEpoch || snapshot.expires <= Date.now()) return;
+    return snapshot.value.find(account => account.id === accountId)?.name;
+  }
+
+  cacheAccounts(accounts: CloudflareAccount[]) {
+    this.accountsSnapshot = { epoch: this.authEpoch, expires: Date.now() + 5 * 60_000, value: accounts };
   }
 
   async getSubdomain(accountId: string) {

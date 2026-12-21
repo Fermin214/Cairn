@@ -104,6 +104,7 @@ export function articles(browser: Browser) {
         const image = prose.getByRole('img', { name: '松枝' });
         const handle = button(prose, '调整图片宽度');
         await image.evaluate(node => (node as HTMLImageElement).decode());
+        await image.click();
         await handle.scrollIntoViewIfNeeded();
         const original = (await image.boundingBox())!;
         const resize = (await handle.boundingBox())!;

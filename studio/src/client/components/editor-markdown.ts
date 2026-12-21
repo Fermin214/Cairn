@@ -32,6 +32,32 @@ function paragraph(nodes: PhrasingContent[]) {
   if (content) return { type: 'paragraph', content };
 }
 
+function mediaParagraph(nodes: PhrasingContent[]) {
+  const result: JSONContent[] = [];
+  let index = 0;
+  while (index < nodes.length) {
+    const current = nodes[index];
+    if (current.type === 'text' && /^[\r\n\t ]+$/.test(current.value)) { index++; continue; }
+    const image = nodes[index];
+    if (image.type !== 'image') return;
+    const attrs: { src: string; alt: string; caption?: string | null; captionStyle: 'title' | 'emphasis' } =
+      { src: image.url, alt: image.alt ?? '', caption: image.title, captionStyle: 'title' };
+    index++;
+    const separator = nodes[index];
+    if (separator?.type === 'break' || (separator?.type === 'text' && /^[\r\n\t ]+$/.test(separator.value) && /\r?\n/.test(separator.value))) {
+      const emphasis = nodes[index + 1];
+      if (emphasis?.type === 'emphasis' && emphasis.children.every(child => child.type === 'text') && emphasis.children.map(child => child.value).join('').trim()) {
+        if (image.title) return;
+        attrs.caption = emphasis.children.map(child => child.type === 'text' ? child.value : '').join('');
+        attrs.captionStyle = 'emphasis';
+        index += 2;
+      } else index++;
+    }
+    result.push({ type: missingImageName(image.url) ? 'missingImage' : 'mediaFigure', attrs: { ...attrs, compactBefore: result.length > 0 } });
+  }
+  return result.length ? result : undefined;
+}
+
 export function markdownToEditor(source: string): JSONContent {
   const tree = parseMarkdown(source);
   const definitions = markdownDefinitions(tree);
@@ -46,6 +72,8 @@ export function markdownToEditor(source: string): JSONContent {
           if (nested && markdown.includes('\n')) return;
           return { type: 'gameEmbed', attrs: { ...game, source: markdown } };
         }
+        const media = mediaParagraph(node.children);
+        if (media) return media;
         const [image] = node.children;
         if (node.children.length === 1 && image.type === 'image') {
           return { type: missingImageName(image.url) ? 'missingImage' : 'mediaFigure',
@@ -96,8 +124,10 @@ export function markdownToEditor(source: string): JSONContent {
     }
   }
 
-  return { type: 'doc', content: tree.children.length ? tree.children.map(node => convert(node) ??
-    { type: 'rawMarkdown', content: [{ type: 'text', text: raw(node) }] }) : [{ type: 'paragraph' }] };
+  return { type: 'doc', content: tree.children.length ? tree.children.flatMap(node => {
+    const converted = convert(node);
+    return converted ?? { type: 'rawMarkdown', content: [{ type: 'text', text: raw(node) }] };
+  }) : [{ type: 'paragraph' }] };
 }
 
 function phrasing(nodes: JSONContent[]): PhrasingContent[] {
@@ -147,7 +177,13 @@ function blocks(nodes: JSONContent[]): RootContent[] {
           type: 'tableCell', children: phrasing(cell.content?.[0]?.content ?? []),
         })) })) }];
       case 'mediaFigure':
-      case 'missingImage': return attrs.src ? [{ type: 'paragraph', children: [{ type: 'image', url: attrs.src, alt: attrs.alt, title: attrs.caption }] }] : [];
+      case 'missingImage': {
+        if (!attrs.src) return [];
+        const image = { type: 'image' as const, url: attrs.src, alt: attrs.alt, title: attrs.captionStyle === 'title' ? attrs.caption : null };
+        return attrs.captionStyle === 'emphasis' && attrs.caption?.trim()
+          ? [{ type: 'paragraph', children: [image, { type: 'text', value: '\n' }, { type: 'emphasis', children: [{ type: 'text', value: attrs.caption }] }] }]
+          : [{ type: 'paragraph', children: [image] }];
+      }
       case 'gameEmbed': return [{ type: 'html', value: attrs.source }];
       case 'rawMarkdown': return [{ type: 'html', value: content.map(child => child.text).join('') }];
       default: throw new Error(`无法保存编辑器节点：${node.type}`);
@@ -156,5 +192,28 @@ function blocks(nodes: JSONContent[]): RootContent[] {
 }
 
 export function editorToMarkdown(document: JSONContent) {
-  return toMarkdown({ type: 'root', children: blocks(document.content ?? []) }, { extensions: [gfmToMarkdown({ tablePipeAlign: false })], fences: true });
+  const children: RootContent[] = [];
+  let media: JSONContent[] = [];
+  const flushMedia = () => {
+    if (!media.length) return;
+    const content = media.flatMap((node, index) => {
+      const attrs = node.attrs ?? {};
+      const image = { type: 'image' as const, url: attrs.src, alt: attrs.alt, title: attrs.captionStyle === 'title' ? attrs.caption : null };
+      const caption = attrs.captionStyle === 'emphasis' && attrs.caption?.trim()
+        ? [{ type: 'text' as const, value: '\n' }, { type: 'emphasis' as const, children: [{ type: 'text' as const, value: attrs.caption }] }]
+        : [];
+      return [...(index ? [{ type: 'text' as const, value: '\n' }] : []), image, ...caption];
+    });
+    children.push({ type: 'paragraph', children: content });
+    media = [];
+  };
+  for (const node of document.content ?? []) {
+    if (node.type === 'mediaFigure' || node.type === 'missingImage') {
+      if (media.length && !node.attrs?.compactBefore) flushMedia();
+      media.push(node);
+    }
+    else { flushMedia(); children.push(...blocks([node])); }
+  }
+  flushMedia();
+  return toMarkdown({ type: 'root', children }, { extensions: [gfmToMarkdown({ tablePipeAlign: false })], fences: true });
 }

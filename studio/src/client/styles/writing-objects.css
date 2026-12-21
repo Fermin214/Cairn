@@ -11,6 +11,7 @@
 .writing-object-input, .note-composer-input { inline-size: 100%; min-inline-size: 0; padding: 4px 0; border: 0;
   border-block-end: 1px solid var(--ink-ghost); background: transparent; outline: none; }
 :is(.writing-object-input, .note-composer-input):focus { border-block-end-color: var(--accent); }
+:is(.writing-object-input, .note-composer-input):focus-visible { outline: none; }
 .writing-object-input { font: var(--text-ui)/1.5 var(--font-sans); }
 .note-composer-input { field-sizing: content; min-block-size: 3lh; max-block-size: min(50vh, 440px); overflow-y: auto; resize: none; font: var(--text-body)/1.8 var(--font-content); }
 .game-writing-card { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 12px;

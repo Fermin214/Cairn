@@ -25,6 +25,34 @@ export function mediaFigures({ media, assetPaths, games = [], locale = 'zh', all
       const node = parent.children[index];
       if (node.type !== 'element') continue;
       if (node.tagName === 'p' && node.children.length > 1) {
+        const groups: ElementContent[][] = [];
+        let cursor = 0;
+        let validMediaGroups = true;
+        let promotedCaption = false;
+        while (cursor < node.children.length) {
+          const current = node.children[cursor];
+          if (current.type === 'text' && /^[\r\n\t ]+$/.test(current.value)) { cursor++; continue; }
+          const image = node.children[cursor];
+          if (image.type !== 'element' || image.tagName !== 'img' || !localFile(String(image.properties.src))) { validMediaGroups = false; break; }
+          cursor++;
+          const separator = node.children[cursor];
+          if ((separator?.type === 'element' && separator.tagName === 'br') || (separator?.type === 'text' && /^[\r\n\t ]+$/.test(separator.value) && /\r?\n/.test(separator.value))) {
+            const emphasis = node.children[cursor + 1];
+            if (emphasis?.type === 'element' && emphasis.tagName === 'em' && !image.properties.title && emphasis.children.every(child => child.type === 'text')) {
+              const caption = emphasis.children.map(child => child.type === 'text' ? child.value : '').join('').trim();
+              if (!caption) { validMediaGroups = false; break; }
+              image.properties.title = caption;
+              promotedCaption = true;
+              cursor += 2;
+            } else cursor++;
+          }
+          groups.push([image]);
+        }
+        if (validMediaGroups && groups.length && (groups.length > 1 || promotedCaption)) {
+          parent.children.splice(index, 1, ...groups.map(group => element('p', {}, group)));
+          index--;
+          continue;
+        }
         const images = node.children.filter(child => child.type !== 'text' || child.value.trim());
         if (images.length && images.every(child => child.type === 'element' && child.tagName === 'img' && localFile(String(child.properties.src)))) {
           parent.children.splice(index, 1, ...images.map(img => element('p', {}, [img])));

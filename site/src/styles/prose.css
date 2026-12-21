@@ -81,10 +81,6 @@
   content: "· · ·";
 }
 
-.reading-page .prose figcaption {
-  text-align: start;
-}
-
 .prose h2 {
   font-family: var(--font-content);
   font-size: var(--text-section);
@@ -175,6 +171,7 @@
   font-size: var(--text-ui);
   color: var(--ink-faint);
   text-align: center;
+  text-wrap: balance;
 }
 
 .missing-media { padding: 2px 6px; border-radius: var(--radius-xs); background: var(--surface); color: var(--ink-muted); font-size: var(--text-ui); }

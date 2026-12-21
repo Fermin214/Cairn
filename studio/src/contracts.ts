@@ -125,6 +125,7 @@ export interface Overview {
 export interface PublicationPlan {
   target?: PublishTarget;
   last?: Pick<PublicationReceipt, 'accountId' | 'worker' | 'url' | 'defaultUrl' | 'publishedAt' | 'versionId'>;
+  accountName?: string;
   url?: string;
   defaultUrl: boolean;
   contentDigest: string;
