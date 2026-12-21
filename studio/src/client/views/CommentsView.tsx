@@ -48,9 +48,11 @@ export function CommentsView() {
     if (operation === 'remove' && !await confirm('删除评论？', '删除')) return;
     setBusy(true);
     try {
-      const response = await api<{ notificationFailed?: boolean }>(`/comments/${comment.id}${operation === 'remove' ? '' : '/' + operation}`, operation === 'remove' ? 'DELETE' : 'POST',
+      const response = await api<Pick<ManagedComment, 'notification'>>(`/comments/${comment.id}${operation === 'remove' ? '' : '/' + operation}`, operation === 'remove' ? 'DELETE' : 'POST',
         operation === 'reply' ? { body: reply?.body } : undefined, false, workspace);
-      if (response.notificationFailed) notify('邮件通知未发送，可在评论中重试', true);
+      if (response.notification === 'retry') notify('邮件通知未发送，可在评论中重试', true);
+      if (response.notification === 'unknown') notify('邮件投递结果未知，可在评论中重试确认', true);
+      if (response.notification === 'expired') notify('邮件投递结果未知，重试期限已过', true);
       setReply(undefined); reload();
     } catch (failure) { notify((failure as Error).message, true); }
     finally { setBusy(false); }
@@ -80,7 +82,9 @@ export function CommentsView() {
               target="_blank" rel="noreferrer">{comment.title}</a> : <span className="meta">{comment.title}</span>}
             <p>{comment.replyToName && <span className="meta">回复 {comment.replyToName} · </span>}{comment.body}</p>
             <div className="actions">
-              {comment.notificationFailed && <Button className="text-button" disabled={busy} onClick={() => void act(comment, 'retry')}>重试邮件通知</Button>}
+              {comment.notification === 'expired' && <span className="meta">邮件投递结果未知，重试期限已过</span>}
+              {(comment.notification === 'retry' || comment.notification === 'unknown') &&
+                <Button className="text-button" disabled={busy} onClick={() => void act(comment, 'retry')}>重试邮件通知</Button>}
               {comment.status === 'pending' && <Button className="text-button" disabled={busy} onClick={() => void act(comment, 'approve')}>通过</Button>}
               <Button className="text-button" disabled={busy || comment.status === 'pending'} onClick={() => setReply({ id: comment.id, body: '' })}>回复</Button>
               <Button className="text-button" disabled={busy} onClick={() => void act(comment, 'remove')}>删除</Button>

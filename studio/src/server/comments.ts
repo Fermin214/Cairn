@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { localize, siteAuthor } from '@cairn/shared';
-import { notifyComment } from '@cairn/comments-worker/notification';
+import { notificationRetryWindow, notifyComment } from '@cairn/comments-worker/notification';
 import { deleteThread, schemaVersion } from '@cairn/comments-worker/schema';
 import type { ManagedComments } from '../contracts.ts';
 import type { CloudflareClient, D1Statement } from './cloudflare.ts';
@@ -48,20 +48,22 @@ export class CommentsManagement {
     const { receipt, query } = await this.database();
     const [time, id] = cursor?.split('_') ?? [];
     const rows = await query<{ id: string; name: string; body: string; threadId: string; pageKey: string; status: string;
-      createdAt: number; avatarEtag: string | null; userId: string; isOwner: number; parentId?: string; replyToName?: string; notificationFailed: number }>(
+      createdAt: number; avatarEtag: string | null; userId: string; isOwner: number; parentId?: string; replyToName?: string; notification: ManagedComments['comments'][number]['notification'] }>(
       `SELECT c.id,c.author_name AS name,c.body,c.thread_id AS threadId,c.page_key AS pageKey,c.status,c.created_at AS createdAt,
-      u.avatar_etag AS avatarEtag,c.user_id AS userId,c.is_owner AS isOwner,c.parent_id AS parentId,c.reply_to_name AS replyToName, (c.notified=0 AND c.notify_attempt<>0 AND c.notify_attempt<?) AS notificationFailed
+      u.avatar_etag AS avatarEtag,c.user_id AS userId,c.is_owner AS isOwner,c.parent_id AS parentId,c.reply_to_name AS replyToName,
+      CASE WHEN c.notified=0 AND c.notify_attempt<>0 AND c.notify_attempt<? THEN
+        CASE WHEN c.notify_started<=? THEN 'expired' WHEN c.notify_payload IS NOT NULL THEN 'unknown' ELSE 'retry' END END AS notification
       FROM comments c JOIN users u ON u.id=c.user_id WHERE c.status<>'deleted' AND (?='all' OR c.status='pending')
       AND ${eligible} AND (c.created_at<? OR (c.created_at=? AND c.id<?)) ORDER BY c.created_at DESC,c.id DESC LIMIT 31`,
-      [Date.now() - 30000, status, Number(time) || Date.now() + 1, Number(time) || Date.now() + 1, id ?? '',], true);
+      [Date.now() - 30000, Date.now() - notificationRetryWindow, status, Number(time) || Date.now() + 1, Number(time) || Date.now() + 1, id ?? ''], true);
     const more = rows.length > 30;
     if (more) rows.pop();
     const end = rows.at(-1);
     const articles = new Map(this.store.list('articles').map(entry => ['article:' + (entry.data.commentThread ?? entry.data.slug), entry]));
-    return { comments: rows.map(({ avatarEtag, userId, isOwner, notificationFailed, ...row }) => {
+    return { comments: rows.map(({ avatarEtag, userId, isOwner, notification, ...row }) => {
       const article = articles.get(row.threadId);
       return { ...row, title: row.threadId === 'page:about' ? '关于' : article ? localize(article.data.title, 'zh') : row.pageKey,
-        pageKey: receipt.commentPaths?.[row.threadId], isOwner: !!isOwner, notificationFailed: !!notificationFailed,
+        pageKey: receipt.commentPaths?.[row.threadId], isOwner: !!isOwner, notification: notification ?? undefined,
         avatar: avatarEtag ? new URL(`/api/comments/avatar/${userId}?v=${avatarEtag}`, receipt.url).href : undefined };
     }), nextCursor: more && end ? `${end.createdAt}_${end.id}` : null };
   }
@@ -97,6 +99,6 @@ export class CommentsManagement {
     const c = readSettings(this.store.root).comments;
     const state = await notifyComment(query, this.fetcher, { apiKey: c?.resendApiKey, from: c?.resendFrom,
       ownerEmail: c?.ownerEmail, siteName: this.store.site().name, url: receipt.url }, id, thread => receipt.commentPaths?.[thread]);
-    return { ok: true, notificationFailed: state === 'retry' };
+    return { ok: true, notification: state };
   }
 }

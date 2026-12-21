@@ -213,33 +213,42 @@ async function checkCommentAndGameFixtures() {
       let allowGuest = true;
       let viewer: { id: string; name: string; isOwner: boolean; notifyEmail: string } | null = null;
       let readingComments: Comment[] = [];
-      let pausePage: Promise<void> | undefined, pausePost: Promise<void> | undefined;
+      let pausePage: Promise<void> | undefined, pausePost: Promise<void> | undefined, pauseDelete: Promise<void> | undefined;
+      let losePostResponse = false;
+      const postedNonces = new Map<string, Comment>();
       await page.route('**/api/comments?*', async route => {
         const query = new URL(route.request().url()).searchParams;
         const list = query.get('thread') === 'page:about' ? comments : readingComments;
         const cursor = Number(query.get('cursor'));
+        const limit = Number(query.get('limit')) || 30;
         const offset = cursor ? list.findIndex(comment => Number(comment.id) > cursor) : 0;
-        const page = offset < 0 ? [] : list.slice(offset, offset + 30);
+        const page = offset < 0 ? [] : list.slice(offset, offset + limit);
         const result = { config: { allowGuest, moderateGuest: false, providers: ['google','github','steam'] }, viewer,
           comments: page.map(comment => ({ ...comment, canDelete: !!viewer })),
-          total: list.length, nextCursor: list.length > offset + 30 ? page.at(-1)?.id ?? null : null };
+          total: list.length, nextCursor: list.length > offset + limit ? page.at(-1)?.id ?? null : null };
         if (cursor && pausePage) await pausePage;
-        await route.fulfill({ json: result }).catch(error => { if (!cursor) throw error; });
+        await route.fulfill({ json: result }).catch(error => { if (!cursor && limit !== 1) throw error; });
       });
       await page.route('**/api/comments', async route => {
-        const { name, body, replyToId } = route.request().postDataJSON();
+        const { name, body, replyToId, clientNonce } = route.request().postDataJSON();
+        const existing = postedNonces.get(clientNonce);
+        if (existing) return route.fulfill({ json: { status: 'approved', comment: existing } });
         const comment = { id: String(Number(readingComments.at(-1)?.id ?? 99) + 1), name: viewer?.name ?? name, body, isOwner: false, canDelete: !!viewer,
           createdAt: Date.now(), parentId: replyToId, replyToName: replyToId ? readingComments[0].name : undefined };
-        if (pausePost) await pausePost;
         readingComments.push(comment);
+        postedNonces.set(clientNonce, comment);
+        if (pausePost) await pausePost;
+        if (losePostResponse) { losePostResponse = false; return route.fulfill({ status: 201, body: '' }); }
         return route.fulfill({ json: { status: 'approved', comment } });
       });
       await page.route('**/api/comments/me', route => {
         viewer = { ...viewer!, name: route.request().postDataJSON().name }; return route.fulfill({ json: { viewer } });
       });
       await page.route('**/api/comments/logout', route => { viewer = null; return route.fulfill({ json: { ok: true } }); });
-      await page.route('**/api/comments/100', route => {
-        readingComments = readingComments.filter(comment => comment.id !== '100' && comment.parentId !== '100');
+      await page.route(/\/api\/comments\/10[01]$/, async route => {
+        const id = route.request().url().split('/').at(-1);
+        readingComments = readingComments.filter(comment => comment.id !== id && comment.parentId !== id);
+        if (pauseDelete) await pauseDelete;
         return route.fulfill({ json: { ok: true } });
       });
       await page.route('**/api/comments/auth/github?*', route => {
@@ -266,7 +275,7 @@ async function checkCommentAndGameFixtures() {
       assert(await submit.isDisabled());
       await name.fill('游客'); await email.fill('guest@example.com'); await input.fill('游客直接留言');
       await submit.click(); await section.getByText('游客直接留言', { exact: true }).waitFor();
-      assert.equal(await count.innerText(), '1');
+      await count.filter({ hasText: /^1$/ }).waitFor();
       if (!mobile && colorScheme === 'light') {
         await section.getByRole('button', { name: '回复', exact: true }).click();
         await input.fill('登录后再发送');
@@ -329,6 +338,47 @@ async function checkCommentAndGameFixtures() {
           assert.equal(await section.getByRole('button', { name: '删除' }).count(), 0);
           assert.equal(await section.getByText('分页时发布', { exact: true }).count(), 1);
           assert.equal(await section.getByText('评论 0', { exact: true }).count(), 0);
+
+          readingComments = Array.from({ length: 65 }, (_, index) => ({ ...comments[2], id: String(index + 100), body: '评论 ' + index }));
+          await page.reload(); await section.scrollIntoViewIfNeeded();
+          await quick.getByRole('button', { name: 'GitHub' }).click();
+          await quick.getByRole('button', { name: '平台访客' }).waitFor();
+          async function holdWrite(method: 'POST' | 'DELETE', click: () => Promise<void>) {
+            const { promise, resolve } = Promise.withResolvers<void>();
+            if (method === 'POST') pausePost = promise; else pauseDelete = promise;
+            const path = method === 'POST' ? '/api/comments' : '/api/comments/101';
+            const started = page.waitForRequest(request => request.method() === method && new URL(request.url()).pathname === path);
+            await click(); await started;
+            return () => { resolve(); pausePost = pauseDelete = undefined; };
+          }
+          await input.fill('在第三页的新评论');
+          const finishPost = await holdWrite('POST', () => submit.click());
+          await more.click();
+          await count.filter({ hasText: /^66$/ }).waitFor();
+          finishPost();
+          await section.getByText('在第三页的新评论', { exact: true }).waitFor();
+          assert.equal(await count.innerText(), '66');
+          assert.equal(await section.getByText('评论 59', { exact: true }).count(), 1);
+
+          page.once('dialog', dialog => dialog.accept());
+          const finishDelete = await holdWrite('DELETE', () => section.locator('[data-comment-id="101"]').getByRole('button', { name: '删除' }).click());
+          await more.click();
+          await count.filter({ hasText: /^65$/ }).waitFor();
+          finishDelete();
+          await section.getByText('评论 1', { exact: true }).waitFor({ state: 'detached' });
+          assert.equal(await count.innerText(), '65');
+          assert.equal(await section.getByText('评论 64', { exact: true }).count(), 1);
+
+          losePostResponse = true;
+          await input.fill('已入库但响应丢失');
+          await submit.click();
+          await section.getByText('发送失败，请重试', { exact: true }).waitFor();
+          assert.equal(await input.inputValue(), '已入库但响应丢失');
+          await input.fill('修改后重新发送');
+          await submit.click();
+          await section.getByText('修改后重新发送', { exact: true }).waitFor();
+          await count.filter({ hasText: /^67$/ }).waitFor();
+          assert.deepEqual(readingComments.slice(-2).map(comment => comment.body), ['已入库但响应丢失', '修改后重新发送']);
         }
       }
       if (commentsOnly) { await page.context().close(); continue; }

@@ -39,7 +39,7 @@ export function mountComments() {
   const send = select<HTMLButtonElement>('.comments-send'), notice = select('.comments-notice'), reply = select('.comments-reply'), count = select('.comments-count');
   const presets = JSON.parse(section.dataset.avatars!) as string[];
   let data: CommentPage, replyTo: Pick<Comment, 'id' | 'name'> | undefined, pageRequest: AbortController | undefined;
-  let submitting = false, nonce = crypto.randomUUID(), widget: string | undefined;
+  let submitting = false, submission: { snapshot: string; nonce: string } | undefined, widget: string | undefined;
   let turnstileToken = '', verification: Turnstile | undefined;
   const draftKey = `cairn-comment-draft:${threadId}`;
   const request = async <T>(path = '', method = 'GET', payload?: unknown, requestSignal = signal) => {
@@ -68,7 +68,7 @@ export function mountComments() {
     return img;
   };
   const saveDraft = () => {
-    try { sessionStorage.setItem(draftKey, JSON.stringify({ body: body.value, replyTo: replyTo && { id: replyTo.id, name: replyTo.name }, nonce })); } catch {}
+    try { sessionStorage.setItem(draftKey, JSON.stringify({ body: body.value, replyTo: replyTo && { id: replyTo.id, name: replyTo.name } })); } catch {}
   };
   const providerButton = (provider: Provider, labeled: boolean) => {
     const node = button(labeled ? providerName[provider] : '', () => {
@@ -177,20 +177,21 @@ export function mountComments() {
         try {
           await request('/' + encodeURIComponent(comment.id), 'DELETE');
           if (signal.aborted) return;
-          cancelPage();
           const remaining = data.comments.filter(row => row.id !== comment.id && row.parentId !== comment.id);
           if (replyTo && (replyTo.id === comment.id || data.comments.some(row => row.id === replyTo?.id && row.parentId === comment.id))) startReply();
-          data.total -= data.comments.length - remaining.length;
           data.comments = remaining; renderComments();
+          void load('total');
         } catch { if (!signal.aborted) message(t('删除失败', 'Could not delete')); }
       }));
       main.append(head, text, actions); row.append(picture(comment.id, comment.avatar, comment.isOwner), main);
       if (comment.parentId) roots.get(comment.parentId)?.append(row);
       else { const root = element('div', 'comments-thread'); root.append(row); list.append(root); roots.set(comment.id, root); }
     }
-    count.hidden = !data.total; count.textContent = String(data.total); more.hidden = !data.nextCursor;
+    renderCount(); more.hidden = !data.nextCursor;
   }
-  async function load(append = false) {
+  function renderCount() { count.hidden = !data.total; count.textContent = String(data.total); }
+  async function load(mode: 'first' | 'more' | 'total' = 'first') {
+    const append = mode === 'more';
     if (append && (pageRequest || !data.nextCursor)) return;
     cancelPage();
     const current = pageRequest = new AbortController();
@@ -199,8 +200,10 @@ export function mountComments() {
     try {
       const query = new URLSearchParams({ thread: threadId });
       if (append) query.set('cursor', data.nextCursor!);
+      if (mode === 'total') query.set('limit', '1');
       const next = await request<CommentPage>('?' + query, 'GET', undefined, readSignal);
       if (readSignal.aborted || !section.isConnected || section.dataset.thread !== threadId) return;
+      if (mode === 'total') { data.total = next.total; renderCount(); return; }
       if (append) {
         const unseen = new Set(next.comments.map(comment => comment.id));
         const changedViewer = data.viewer?.id !== next.viewer?.id || data.viewer?.isOwner !== next.viewer?.isOwner;
@@ -213,7 +216,7 @@ export function mountComments() {
         try {
           const draft = JSON.parse(sessionStorage.getItem(draftKey) ?? 'null');
           if (draft) {
-            body.value = draft.body ?? ''; nonce = draft.nonce || crypto.randomUUID();
+            body.value = draft.body ?? '';
             if (draft.replyTo?.id && draft.replyTo?.name) startReply(draft.replyTo);
             sessionStorage.removeItem(draftKey); updateSend();
           }
@@ -224,25 +227,27 @@ export function mountComments() {
     finally { if (pageRequest === current) { pageRequest = undefined; more.disabled = false; } }
   }
   body.addEventListener('input', updateSend, { signal });
-  more.addEventListener('click', () => void load(true), { signal });
+  more.addEventListener('click', () => void load('more'), { signal });
+  const draftPayload = () => ({ threadId, pageKey, body: body.value, name: name.value, email: email.value, replyToId: replyTo?.id });
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (submitting) return;
     submitting = true; updateSend(); message('');
-    const submittedBody = body.value, submittedReply = replyTo;
+    const payload = draftPayload();
+    const snapshot = JSON.stringify([data.viewer?.id, payload]);
+    if (submission?.snapshot !== snapshot) submission = { snapshot, nonce: crypto.randomUUID() };
     try {
-      const result = await request<{ status: string; comment: Comment }>('', 'POST', { threadId, pageKey, body: submittedBody,
-        name: name.value, email: email.value, replyToId: submittedReply?.id, clientNonce: nonce, turnstileToken });
+      const result = await request<{ status: string; comment: Comment }>('', 'POST', { ...payload, clientNonce: submission.nonce, turnstileToken });
       if (signal.aborted) return;
-      nonce = crypto.randomUUID();
-      if (body.value === submittedBody && replyTo === submittedReply) { body.value = ''; startReply(); }
-      cancelPage();
+      submission = undefined;
+      if (snapshot === JSON.stringify([data.viewer?.id, draftPayload()])) { body.value = ''; startReply(); }
       if (result.status === 'approved' && !data.comments.some(comment => comment.id === result.comment.id) &&
         (!result.comment.parentId || data.comments.some(comment => comment.id === result.comment.parentId))) {
         data.comments.push({ ...result.comment, canDelete: !!data.viewer && result.comment.canDelete });
-        data.total++; renderComments();
+        renderComments();
       }
       if (result.status === 'pending') message(t('留言已提交，等待审核', 'Comment submitted for review.'));
+      if (result.status === 'approved') void load('total');
     } catch (error) {
       if (signal.aborted) return;
       if ((error as { status?: number }).status === 401) {

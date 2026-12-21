@@ -98,7 +98,7 @@ export type ClientSettingsPatch = Partial<Omit<ClientSettings, 'comments'>> & { 
 export interface ManagedComment {
   id: string; name: string; body: string; threadId: string; title: string; pageKey?: string; status: string;
   createdAt: number; avatar?: string; isOwner: boolean; parentId?: string; replyToName?: string;
-  notificationFailed?: boolean;
+  notification?: 'retry' | 'unknown' | 'expired';
 }
 export interface ManagedComments { comments: ManagedComment[]; nextCursor: string | null; }
 

@@ -131,6 +131,14 @@ async function login(provider: keyof typeof providers) {
 }
 
 describe('worker runtime with assets and D1', () => {
+  it('rejects duplicate OpenID fields before contacting Steam', async () => {
+    const { path, nonce } = await startLogin('steam');
+    const before = outbound.length;
+    const response = await request(path + '&openid.mode=id_res', 'GET', undefined, nonce);
+    expect(response.headers.get('location')).toBe(origin + '/en/about/?from=test&commentLogin=failed#comments');
+    expect(response.headers.getSetCookie().some(value => value.startsWith('cairn_comment_session='))).toBe(false);
+    expect(outbound).toHaveLength(before);
+  });
   it('serves static assets without invoking the API and routes both API paths', async () => {
     expect(await (await mf.dispatchFetch(origin)).text()).toBe('static asset');
     expect(await (await mf.dispatchFetch(origin + '/missing/')).text()).toBe('static missing');

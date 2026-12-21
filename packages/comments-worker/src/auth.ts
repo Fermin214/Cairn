@@ -70,7 +70,13 @@ export async function auth(request: Request, env: Env, config: RuntimeConfig, pr
   try {
     let profile: { uid: string; name: string; email?: string; avatar?: string };
     if (provider === 'steam') {
-      const get = (key: string) => url.searchParams.get('openid.' + key);
+      const values = new URLSearchParams();
+      for (const [key, value] of url.searchParams) {
+        if (!key.startsWith('openid.')) continue;
+        if (values.has(key)) throw new Error('Duplicate OpenID field');
+        values.set(key, value);
+      }
+      const get = (key: string) => values.get('openid.' + key);
       const claimed = get('claimed_id');
       const uid = claimed?.match(/^https:\/\/steamcommunity\.com\/openid\/id\/(\d{17})$/)?.[1];
       const signed = get('signed')?.split(',') ?? [];
@@ -79,8 +85,8 @@ export async function auth(request: Request, env: Env, config: RuntimeConfig, pr
         !['op_endpoint', 'claimed_id', 'identity', 'return_to', 'response_nonce', 'assoc_handle'].every(key => signed.includes(key))) {
         throw new Error('Invalid OpenID response');
       }
-      const values = Object.fromEntries([...url.searchParams].filter(([key]) => key.startsWith('openid.')));
-      const checked = await fetch(steamEndpoint, { ...form({ ...values, 'openid.mode': 'check_authentication' }), signal: AbortSignal.timeout(10000) });
+      values.set('openid.mode', 'check_authentication');
+      const checked = await fetch(steamEndpoint, { ...form(Object.fromEntries(values)), signal: AbortSignal.timeout(10000) });
       if (!checked.ok || !(await checked.text()).split(/\r?\n/).includes('is_valid:true')) throw new Error('Invalid OpenID signature');
       const data = await json<{ response: { players: { steamid: string; personaname: string; avatarmedium?: string; avatarfull?: string }[] } }>(
         endpoint('https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/', { key: env.STEAM_API_KEY!, steamids: uid }));

@@ -1,4 +1,4 @@
-export const schemaVersion = 2;
+export const schemaVersion = 3;
 export const migrations = [
   [
     'CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
@@ -25,6 +25,11 @@ export const migrations = [
     'CREATE INDEX IF NOT EXISTS idx_rate_limits_expires ON rate_limits(expires_at)',
   ],
   ['ALTER TABLE comments ADD COLUMN notify_attempt INTEGER NOT NULL DEFAULT 0'],
+  [
+    'ALTER TABLE comments ADD COLUMN notify_payload TEXT',
+    'ALTER TABLE comments ADD COLUMN notify_started INTEGER',
+    'UPDATE comments SET notify_started=0 WHERE notified=0 AND notify_attempt<>0',
+  ],
 ];
 
 export const visibleComment = "c.status='approved' AND (c.parent_id IS NULL OR EXISTS (SELECT 1 FROM comments root WHERE root.id=c.parent_id AND root.status='approved'))";
