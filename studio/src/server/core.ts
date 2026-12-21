@@ -7,7 +7,7 @@ import { localMediaPath } from '@cairn/shared/node';
 import { sessionSchema } from '@cairn/shared/operations';
 import type { Entry, MediaImportResult, Overview, PublishProgress, WorkspaceEvent } from '../contracts.ts';
 import { canonicalJson, homeFields, setHomeField } from '../home-fields.ts';
-import { assertInsideRoot, hash, StudioError, withEditLock } from './fs-utils.ts';
+import { assertInsideRoot, hash, readText, StudioError, withEditLock } from './fs-utils.ts';
 import { dismissedMoeriseIds, prepareMoerise, moeriseNotes, translate } from './external.ts';
 import { integrations, sitePulse, testIntegration } from './insights.ts';
 import { settingsSchema } from '../contracts.ts';
@@ -19,7 +19,7 @@ import { readPreferences, savePreferences } from './preferences.ts';
 import { CloudflareClient } from './cloudflare.ts';
 import type { Connection } from './connection.ts';
 import { appearance, colorsFromHero, saveAppearance, validateThemeFile } from './appearance.ts';
-import { linkedWorks, overview, siteStatus } from './overview.ts';
+import { linkedWorkDetails, linkedWorks, overview, siteStatus } from './overview.ts';
 import { readTarget, studioKeyForRoute } from './selection.ts';
 import { validationMessage } from './validation.ts';
 import { Preview } from './preview.ts';
@@ -27,7 +27,7 @@ import { executePublish, planPublish, preparePublish, publishInput, validate } f
 import { appearanceInput, batchItems, gameAddInput, gameUpdateInput, importSelection, mediaBatchItem, mediaFileInput, notePaths, nowAddInput,
   preferencesInput, publishTarget, renameInput, reorderInput, revisionSchema, saveSchema, siteUpdateInput } from './operation-inputs.ts';
 import { publishLog } from './publish-log.ts';
-import { ContentStore, kinds } from './store.ts';
+import { ContentStore, contentPath, kinds } from './store.ts';
 import { isExampleWorkspace } from './workspace-paths.ts';
 import type { FfmpegState } from './ffmpeg.ts';
 
@@ -294,23 +294,53 @@ export class CairnCore {
     return { results };
   }
 
-  async delete(kindValue: string, key: string, originWindow?: string) {
+  async delete(kindValue: string, key: string, originWindow?: string, unlink = false) {
     const { store } = this;
     const kind = z.enum(['articles', 'gallery', 'games', 'notes']).parse(kindValue);
+    const changedKinds = new Set<WorkspaceEvent['kind']>([kind]);
     await withEditLock(store.root, () => {
       const entry = store.get(kind, key);
       if (!entry) throw new StudioError(404, '找不到内容');
-      const references = linkedWorks(store, entry);
-      if (references.length) throw new StudioError(409, `仍被这些位置引用，请先处理引用：${references.join('、')}`);
+      const details = linkedWorkDetails(store, entry);
+      if (details.blocking.length || (details.unlinkable.length && !(unlink && kind === 'articles'))) {
+        const references = linkedWorks(store, entry);
+        throw new StudioError(409, `仍被这些位置引用，请先处理引用：${references.join('、')}`, 'referenced', details);
+      }
       if (entry.kind === 'notes' && entry.data.sourceId) {
         const sourceIds = new Set(dismissedMoeriseIds(store));
         sourceIds.add(entry.data.sourceId);
         store.writeJson('.cairn/moerise-dismissed.json', { sourceIds: [...sourceIds] });
       }
-      store.moveToTrash(kind, key);
+      const changedFiles = new Map<string, string>();
+      try {
+        if (details.unlinkable.length) {
+          const now = store.get('now', 'index');
+          if (now?.data.some(item => item.postId === entry.data.id)) {
+            const data = now.data.map(item => item.postId === entry.data.id ? { ...item, postId: undefined } : item);
+            const file = contentPath('now', 'index');
+            const previous = readText(store.path(file))!;
+            store.save('now', 'index', { data, baseRevision: now.revision });
+            changedFiles.set(file, previous);
+            changedKinds.add('now');
+          }
+          for (const game of store.list('games')) if (game.data.postId === entry.data.id) {
+            const file = contentPath('games', game.key);
+            const previous = readText(store.path(file))!;
+            store.save('games', game.key, { data: { ...game.data, postId: undefined }, baseRevision: game.revision });
+            changedFiles.set(file, previous);
+            changedKinds.add('games');
+          }
+        }
+        store.moveToTrash(kind, key);
+      } catch (error) {
+        for (const [file, previous] of changedFiles) store.writeText(file, previous);
+        throw error;
+      }
     });
-    await this.notifyChange(kind, key, undefined, originWindow);
-    return { removed: true };
+    for (const changedKind of changedKinds) await this.notifyChange(changedKind, changedKind === kind ? key : undefined, undefined,
+      changedKind === kind ? originWindow : undefined);
+    const unlinked = [...changedKinds].filter(changedKind => changedKind !== kind);
+    return unlinked.length ? { removed: true, unlinked } : { removed: true };
   }
 
   async reorder(kindValue: string, body: unknown) {

@@ -754,12 +754,18 @@ button .hero-portrait-wrap { display: block; }
 
 .game-title {
   font-family: var(--font-content);
-  font-size: var(--text-body);
+  font-size: var(--text-ui);
   font-weight: var(--serif-title);
   letter-spacing: 0.015em;
   color: var(--ink);
   line-height: 1.4;
   transition: color 0.18s ease;
+}
+
+.game-title[data-game-excerpt="1"] {
+  display: block;
+  max-block-size: 1lh;
+  overflow: hidden;
 }
 
 .game-note {

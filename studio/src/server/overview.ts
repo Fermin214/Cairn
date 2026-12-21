@@ -28,14 +28,20 @@ function contentCounts(entries: Entry[]) {
   };
 }
 
-export function linkedWorks(store: ContentStore, entry: Entry) {
-  const uses: string[] = [];
+export function linkedWorkDetails(store: ContentStore, entry: Entry, readable = true) {
+  const unlinkable: string[] = [];
+  const blocking: string[] = [];
+  const title = (value: { zh?: string; en?: string }, fallback: string) => value.zh?.trim() || value.en?.trim() || fallback;
   if (entry.kind === 'games' || entry.kind === 'articles') {
     for (const item of store.get('now', 'index')?.data ?? []) {
-      if ((entry.kind === 'games' ? item.gameId : item.postId) === entry.data.id) uses.push(`首页近况 ${item.id}`);
+      if ((entry.kind === 'games' ? item.gameId : item.postId) !== entry.data.id) continue;
+      const references = entry.kind === 'articles' ? unlinkable : blocking;
+      references.push(readable ? `首页近况「${title(item.text, item.id)}」` : `首页近况 ${item.id}`);
     }
     if (entry.kind === 'articles') {
-      for (const { key, data } of store.list('games')) if (data.postId === entry.data.id) uses.push(`游戏 ${key}`);
+      for (const { key, data } of store.list('games')) if (data.postId === entry.data.id) {
+        unlinkable.push(readable ? `游戏「${title(data.title, data.id)}」` : `游戏 ${key}`);
+      }
     }
   }
   if (entry.kind === 'games') {
@@ -43,7 +49,7 @@ export function linkedWorks(store: ContentStore, entry: Entry) {
       if (!item) continue;
       const body = item.kind === 'notes' ? item.data.text : item.body;
       if (Object.values(body ?? {}).some(text => markdownGameReferences(markdownBody(text)).some(game => game.gameId === entry.data.id))) {
-        uses.push(`${item.kind}/${item.key}`);
+        blocking.push(`${item.kind}/${item.key}`);
       }
     }
   }
@@ -56,17 +62,22 @@ export function linkedWorks(store: ContentStore, entry: Entry) {
       const routeEntry = parsePublicRoute(url.pathname).entry;
       return routeEntry?.kind === entry.kind && routeEntry.slug === entry.data.slug;
     };
-    for (const link of [...site.social, ...site.footer]) if (linksTo(link.url)) uses.push('首页外链');
+    for (const link of [...site.social, ...site.footer]) if (linksTo(link.url)) blocking.push('首页外链');
     for (const item of [...store.list('articles'), ...store.list('gallery'), store.get('about', 'index'), store.get('projects', 'index'), ...store.list('notes')]) {
       if (!item || (item.kind === entry.kind && item.key === entry.key)) continue;
       if (Object.values((item.kind === 'notes' ? item.data.text : item.body) ?? {}).some(body => {
         let found = false;
         visit(parseMarkdown(body), ['link', 'definition'], node => { if ((node.type === 'link' || node.type === 'definition') && linksTo(node.url)) found = true; });
         return found;
-      })) uses.push(`${item.kind}/${item.key}`);
+      })) blocking.push(`${item.kind}/${item.key}`);
     }
   }
-  return uses;
+  return { unlinkable, blocking };
+}
+
+export function linkedWorks(store: ContentStore, entry: Entry) {
+  const { unlinkable, blocking } = linkedWorkDetails(store, entry, false);
+  return [...unlinkable, ...blocking];
 }
 
 function health(store: ContentStore) {

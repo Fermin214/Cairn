@@ -343,7 +343,7 @@ export function homePreview(browser: Browser) {
     await checkLayout(mobile, '390-home-closed');
     await homePanel(mobile, '首页近况');
     await capture(mobile, '390-home');
-    await field(mobile, '链接到').first().click();
+    await button(mobile, '链接到').first().click();
     await checkLayout(mobile, '390-home-target-picker');
     await mobile.keyboard.press('Escape');
     await view(mobile, 'home');
@@ -393,8 +393,12 @@ export function homePreview(browser: Browser) {
           const row = shot.locator('.now-edit-row').last();
           const invalid = shot.getByText('请填写近况正文，或移除这条近况。');
           assert.equal(await invalid.count(), 0);
-          const link = field(row, '链接到');
-          await link.selectOption({ index: 1 });
+          const link = button(row, '链接到');
+          await link.click();
+          const picker = shot.getByRole('dialog', { name: '链接到' });
+          const search = field(picker, '搜索链接到');
+          await search.press('ArrowDown');
+          await search.press('Enter');
           await invalid.scrollIntoViewIfNeeded();
           await checkLayout(shot, `${tag}-unsaved-now`);
           await button(row, '移除近况').click();

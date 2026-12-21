@@ -49,7 +49,7 @@ const selection = editable({ kind: 'games', id: game.id });
           {note && <p class="game-note" id={noteId} data-game-excerpt={featured ? 6 : 2}><a href={cardUrl} {...trigger}>{notePreview}</a></p>}
         </div>}
       </> : <>
-        <CoverLink class="game-title" href={cardUrl} {...trigger}>{title}</CoverLink>
+        <CoverLink class="game-title" href={cardUrl} title={title} data-game-excerpt="1" {...trigger}>{title}</CoverLink>
         {note && <p class="game-note" id={noteId} data-game-excerpt="2"><a href={cardUrl} {...trigger}>{notePreview}</a></p>}
       </>}
     </div>

@@ -10,6 +10,7 @@ import { Button, Localized, newKey, Select, showText, TextField } from '../compo
 import { SortableList } from '../components/SortableList.tsx';
 import { formatIntroSelection, isFooterRowEmpty, isNowRowIncomplete, isSocialRowEmpty, normalizeFooterRow, normalizeSocialRow } from './home-helpers.ts';
 import type { useHomeRows } from './home-helpers.ts';
+import { EntityPicker } from '../components/EntityPicker.tsx';
 
 const platforms = new Map(socialIcons);
 
@@ -191,12 +192,12 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
         }}><Trash2 size={17} /></Button>
         {isNowRowIncomplete(item, savedNowIds) && <p className="field-error" role="alert">请填写近况正文，或移除这条近况。</p>}
         <div className="now-options">
-          <Select label="链接到" inline value={item.postId ? `post/${item.postId}` : item.gameId ? `game/${item.gameId}` : ''}
+          <EntityPicker label="链接到" value={item.postId ? `post/${item.postId}` : item.gameId ? `game/${item.gameId}` : ''}
             onChange={target => {
               const [kind, id] = target.split('/');
               setItem(item.id, { postId: kind === 'post' ? id : undefined, gameId: kind === 'game' ? id : undefined });
-            }} options={[['', '无'], ...(articles ?? []).map(({ data: post }) => [`post/${post.id}`, showText(post.title) || '未命名文章'] as const),
-              ...(games ?? []).map(({ data: game }) => [`game/${game.id}`, showText(game.title)] as const)]} />
+            }} options={[...(articles ?? []).map(({ data: post }) => ({ value: `post/${post.id}`, label: showText(post.title) || '未命名文章', searchText: Object.values(post.title).join(' ') })),
+              ...(games ?? []).map(({ data: game }) => ({ value: `game/${game.id}`, label: showText(game.title) || '未命名游戏', searchText: Object.values(game.title).join(' ') }))]} />
         </div>
       </div>} />
     </div>

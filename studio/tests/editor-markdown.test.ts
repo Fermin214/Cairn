@@ -31,6 +31,31 @@ describe('所见即所得 Markdown 边界', () => {
     expect(editorToMarkdown(document.toJSON())).toBe(source);
   });
 
+  it('图片与斜体图注双向往返，连续图片保持为媒体节点', () => {
+    const schema = getSchema(markdownExtensions);
+    const source = '![](img.jpg)\n*图注*\n![](a.jpg)\n![](b.jpg)\n*另一条图注*';
+    const document = schema.nodeFromJSON(markdownToEditor(source));
+    expect(document.toJSON().content?.map((node: { type?: string }) => node.type)).toEqual(['mediaFigure', 'mediaFigure', 'mediaFigure']);
+    expect(document.firstChild?.attrs).toMatchObject({ caption: '图注', captionStyle: 'emphasis' });
+    expect(document.lastChild?.attrs).toMatchObject({ caption: '另一条图注', captionStyle: 'emphasis' });
+    expect(editorToMarkdown(document.toJSON()).trimEnd()).toBe(source);
+    const edited = document.toJSON();
+    edited.content[0].attrs.caption = '新图注';
+    expect(editorToMarkdown(edited)).toContain('![](img.jpg)\n*新图注*');
+    edited.content[0].attrs.caption = '';
+    expect(editorToMarkdown(edited)).not.toContain('*新图注*');
+  });
+
+  it('不把独立斜体段、同行斜体或已有 title 误当图注', () => {
+    const schema = getSchema(markdownExtensions);
+    expect(markdownToEditor('![](img.jpg)\n\n*独立斜体段*').content?.map(node => node.type)).toEqual(['mediaFigure', 'paragraph']);
+    expect(markdownToEditor('![](img.jpg) *同行斜体*').content?.[0].type).toBe('rawMarkdown');
+    const titled = schema.nodeFromJSON(markdownToEditor('![](img.jpg "title")\n*文字*'));
+    expect(editorToMarkdown(titled.toJSON()).trimEnd()).toBe('![](img.jpg "title")\n*文字*');
+    const missing = markdownToEditor('![](cairn-missing:missing.jpg)\n*缺失图注*');
+    expect(missing.content?.[0]).toMatchObject({ type: 'missingImage', attrs: { caption: '缺失图注', captionStyle: 'emphasis' } });
+  });
+
   it('剪贴板中的引用式游戏卡片不依赖目标正文的定义', () => {
     const source = '[纸上游戏][game]\n\n[game]: /en/games#game-pine \'「好玩」 "再玩一次"\'';
     const schema = getSchema(markdownExtensions);

@@ -91,8 +91,10 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
     const changes = new Set<WorkspaceEvent['kind']>();
     let timer: ReturnType<typeof setTimeout>;
     const watcher = watch(target.root, { recursive: true }, (_event, filename) => {
-      const file = filename?.replaceAll('\\', '/');
+      const file = typeof filename === 'string' ? filename.replaceAll('\\', '/') : undefined;
+      if (!file || !target.isManagedFile(file)) return;
       if (target.ownWrite(file)) return;
+      if (target.sameAsCached(file)) return;
       const kind = target.invalidate(file);
       if (!kind) return;
       changes.add(kind);
@@ -170,6 +172,7 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
     if (message) return reply.code(400).send({ message });
     return reply.code((error as { statusCode?: number }).statusCode ?? 500)
       .send({ message: error instanceof Error ? error.message : '操作失败', code: error instanceof StudioError ? error.code : undefined,
+        ...(error instanceof StudioError && error.code === 'referenced' ? { unlinkable: error.unlinkable ?? [], blocking: error.blocking ?? [] } : {}),
         ...(error instanceof PublishCheckError && { plan: error.plan }) });
   });
   await app.register(multipart, { limits: { fileSize: 256 * 1024 * 1024, files: 1000 } });
@@ -227,8 +230,8 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
   app.post('/api/now/add', assistant, request => core.addNow(request.body));
   app.post('/api/games/add', assistant, request => core.writeGames('add', request.body));
   app.post('/api/games/update', assistant, request => core.writeGames('update', request.body));
-  app.delete<{ Params: { kind: string; key: string }; Querystring: { window?: string } }>('/api/entities/:kind/:key', assistant, request =>
-    core.delete(request.params.kind, request.params.key, windows.has(request.query.window ?? '') ? request.query.window : undefined));
+  app.delete<{ Params: { kind: string; key: string }; Querystring: { window?: string; unlink?: string } }>('/api/entities/:kind/:key', assistant, request =>
+    core.delete(request.params.kind, request.params.key, windows.has(request.query.window ?? '') ? request.query.window : undefined, request.query.unlink === '1'));
   app.get('/api/trash', () => core.trash());
   app.post<{ Params: { id: string } }>('/api/trash/:id/restore', request => core.restoreTrash(request.params.id));
   app.delete('/api/trash', () => core.clearTrash());

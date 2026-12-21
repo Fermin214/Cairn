@@ -246,6 +246,7 @@ export function useAutosave<K extends Kind>({
     let active = true;
     const unsubscribe = subscribeWorkspace(async event => {
       if (event.kind !== 'workspace' && (event.kind !== initial.kind || event.key && event.key !== diskEntry.current.key)) return;
+      if (event.originWindow === windowId && event.key && !event.revision) return;
       if (event.revision && event.revision === diskEntry.current.revision) return;
       if (!diskEntry.current.saved && !diskEntry.current.revision) return;
       await autosave.pending();

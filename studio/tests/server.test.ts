@@ -26,7 +26,7 @@ import { MediaLibrary, mediaFile } from '../src/server/media.ts';
 import { ObsidianMigration } from '../src/server/migration.ts';
 import { overviewStats } from '../src/server/insights.ts';
 import { overview } from '../src/server/overview.ts';
-import { describeChange, validate } from '../src/server/publish.ts';
+import { describeChange, preparePublish, validate } from '../src/server/publish.ts';
 import { Preview } from '../src/server/preview.ts';
 import { publishError } from '../src/server/publish-log.ts';
 import { ContentStore } from '../src/server/store.ts';
@@ -67,6 +67,25 @@ function draftArticle(id: string, body: string) {
 }
 
 describe('本机 API 与内容文件', () => {
+  it('preparePublish 优先带回账号名称缓存，账号列表失败不阻塞准备发布', async () => {
+    const target = { accountId: '0123456789abcdef0123456789abcdef', worker: 'cairn-site' };
+    const inspectWorker = vi.fn().mockResolvedValue(undefined);
+    const cachedCloud = {
+      cachedAccountName: vi.fn().mockReturnValue('缓存账号'), cacheActive: () => true,
+      listAccounts: vi.fn().mockRejectedValue(new Error('network')), inspectWorker,
+    };
+    const cached = await preparePublish(store, target, cachedCloud as never);
+    expect(cached.accountName).toBe('缓存账号');
+    expect(cachedCloud.listAccounts).not.toHaveBeenCalled();
+
+    const staleCloud = {
+      cachedAccountName: vi.fn().mockReturnValue(undefined), cacheActive: () => true,
+      listAccounts: vi.fn().mockRejectedValue(new Error('network')), inspectWorker,
+    };
+    const prepared = await preparePublish(store, target, staleCloud as never);
+    expect(prepared.accountName).toBeUndefined();
+    expect(prepared.verification).toMatchObject({ state: 'new' });
+  });
   it('切站和新工作台直接复用进程级 FFmpeg 探测结果', async () => {
     const detected = detectFfmpeg();
     expect(detectFfmpeg()).toBe(detected);
@@ -453,10 +472,14 @@ describe('本机 API 与内容文件', () => {
       const connection = connectionFor(store)!;
       const remove = () => callApi(connection, 'DELETE', `/api/entities/articles/${target.key}`);
       await expect(remove()).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('首页近况 linked-now、articles/linking-work') });
+      const unlink = () => callApi(connection, 'DELETE', `/api/entities/articles/${target.key}?unlink=1`);
+      await expect(unlink()).rejects.toMatchObject({ statusCode: 409 });
+      expect(store.get('now', 'index')!.data.at(-1)?.postId).toBe(target.key);
       expect(store.get('articles', target.key)).toBeDefined();
       await callApi(connection, 'PUT', `/api/entities/articles/${source.key}`, { data: source.data, body: { zh: '已移除链接' } });
-      await callApi(connection, 'PUT', '/api/entities/now/index', { data: previousNow });
-      expect(await remove()).toEqual({ removed: true });
+      expect(await unlink()).toEqual({ removed: true, unlinked: ['now'] });
+      expect(store.get('now', 'index')!.data.at(-1)).toMatchObject({ id: 'linked-now' });
+      expect(store.get('now', 'index')!.data.at(-1)?.postId).toBeUndefined();
       expect(store.get('articles', target.key)).toBeUndefined();
     } finally { await app.close(); }
   });

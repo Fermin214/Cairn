@@ -530,6 +530,17 @@ try {
     await code.getByRole('button', { name: '已复制' }).waitFor();
     assert.match(await page.evaluate(() => navigator.clipboard.readText()), /resolveTranslation/);
     if (colorScheme === 'light') await capture(page, '1920-dark-code-copy');
+    const tocLinks = page.locator('.side-toc .toc-item-btn');
+    for (const index of [0, 2]) {
+      await page.locator('.side-toc').hover();
+      const link = tocLinks.nth(index);
+      await link.click();
+      assert.equal(new URL(page.url()).hash, await link.getAttribute('href'));
+    }
+    await page.goBack();
+    await page.waitForURL('/writing/');
+    await page.getByRole('link', { name: /为什么我重新搭了/ }).click();
+    await page.waitForURL(routes.reading);
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await page.waitForFunction(() => !document.body.hasAttribute('data-header-hidden'));
     await page.locator('#themeToggle').click();

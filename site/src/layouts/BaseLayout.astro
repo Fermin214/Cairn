@@ -160,7 +160,7 @@ const main = await Astro.slots.render('default');
       </div>
     </footer>
     {studioCanvas && <StudioCanvas />}
-    {!!currentRequest().gameNotes?.size && <GameNoteDialog locale={locale} route={route} />}
+    {(route === 'games' || !!currentRequest().gameNotes?.size) && <GameNoteDialog locale={locale} route={route} />}
     {previewMode && <EditSelection locale={locale} route={route} studioCanvas={studioCanvas} enabled={editSelection} />}
   </body>
 </html>

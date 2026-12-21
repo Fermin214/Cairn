@@ -56,7 +56,8 @@ export function notesGames(browser: Browser) {
       ['加粗', '删除线', '链接', '引用', '无序列表']);
     assert.equal(await button(composer, '从媒体库选择').locator('.lucide-images').count(), 1);
     const noteBody = field(composer, '动态内容');
-    await noteBody.focus();
+    await noteBody.click();
+    assert.equal(await noteBody.evaluate(element => getComputedStyle(element).outlineStyle), 'none');
     await button(composer, '插入游戏卡片').click();
     const gamePicker = composer.getByRole('dialog', { name: '插入游戏卡片' });
     await gamePicker.waitFor();
@@ -98,6 +99,18 @@ export function notesGames(browser: Browser) {
     await field(game, '名称').fill('星际拓荒测试');
     await button(game, 'EN').click();
     await field(game, '名称').fill('Outer Wilds');
+    const related = button(game, '关联玩后感');
+    await related.click();
+    const picker = page.getByRole('dialog', { name: '关联玩后感' });
+    const search = field(picker, '搜索关联玩后感');
+    await search.fill('quiet web');
+    await search.press('ArrowDown');
+    await search.press('Enter');
+    await picker.waitFor({ state: 'hidden' });
+    assert.equal(await related.innerText(), '在安静的网页里慢慢阅读');
+    await related.click();
+    await button(picker, '无').click();
+    assert.equal(await related.innerText(), '无');
     await game.locator('.cover-frame').dispatchEvent('drop', { dataTransfer: await uploadEvent(page, picture, '松枝.jpg') });
     await game.locator('.cover-frame img').waitFor();
     await game.locator('.cover-frame').hover();

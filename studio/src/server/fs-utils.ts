@@ -7,10 +7,14 @@ import { z } from 'zod';
 export class StudioError extends Error {
   readonly statusCode: number;
   readonly code?: string;
-  constructor(statusCode: number, message: string, code?: string) {
+  readonly unlinkable?: string[];
+  readonly blocking?: string[];
+  constructor(statusCode: number, message: string, code?: string, details?: { unlinkable?: string[]; blocking?: string[] }) {
     super(message);
     this.statusCode = statusCode;
     this.code = code;
+    this.unlinkable = details?.unlinkable;
+    this.blocking = details?.blocking;
   }
 }
 

@@ -131,7 +131,7 @@ function AlbumWriting({ initial, site, albums, media, onFirstSave }: {
       })}</ul>
     </section>
     {saved && <div className="inspector-footer"><DeleteButton title={showText(data.title) || '未命名影集'} published={data.status === 'published'} disabled={action.busy}
-      remove={() => { void action.remove(lastSaved()!, () => { discard(); back(); }); }} /></div>}
+      remove={onReferenced => action.remove(lastSaved()!, () => { discard(); back(); }, onReferenced)} /></div>}
   </>;
   return <>
     <WritingPaper composition={composition} ref={paper} album summary label={label} back={back} uploads={uploads} save={save} reload={reload} conflict={conflict} overwrite={overwrite}

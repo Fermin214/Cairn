@@ -70,15 +70,10 @@
   margin-bottom: 0;
 }
 
-.reading-page .prose hr {
-  margin: 2em 0;
+.prose hr {
+  margin: 2.2em 0;
   border: 0;
-  text-align: center;
-  color: var(--ink-faint);
-}
-
-.reading-page .prose hr::after {
-  content: "· · ·";
+  border-top: 1px solid var(--ink-ghost);
 }
 
 .prose h2 {

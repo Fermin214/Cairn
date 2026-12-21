@@ -35,10 +35,42 @@ export function settingsPublish(browser: Browser) {
       await page.locator('.creation-rhythm > span').last().hover();
       await capture(page, `1920-${colorScheme}-overview`);
       if (colorScheme === 'dark') {
+        const warm = observe(page.waitForResponse('**/api/publish/warm'));
+        await button(page, '发布').hover();
+        assert((await warm).ok());
+        await page.evaluate(() => {
+          const sample: { height: number; text: string }[] = [];
+          Object.assign(window, { publishFrames: sample });
+          function measure() {
+            const dialog = document.querySelector<HTMLDialogElement>('dialog[open]');
+            if (dialog) sample.push({ height: dialog.getBoundingClientRect().height, text: dialog.innerText });
+            requestAnimationFrame(measure);
+          }
+          requestAnimationFrame(measure);
+        });
         await button(page, '发布').click();
         const dialog = page.getByRole('dialog');
         await button(dialog.locator('.modal-footer'), '确认发布').hover();
         await checkLayout(page, '1920-dark-publish-dialog');
+        const frames = () => page.evaluate(() => (window as unknown as { publishFrames: { height: number; text: string }[] }).publishFrames);
+        const hot = await frames();
+        assert.match(hot[0].text, /测试账号/);
+        assert.match(hot[0].text, /确认发布/);
+        assert.equal(new Set(hot.map(frame => frame.height)).size, 1);
+        await button(dialog, '关闭').click();
+        const beforeSlow = (await frames()).length;
+        await page.route('**/api/publish/confirm', async route => {
+          const response = await route.fetch();
+          await new Promise(resolve => setTimeout(resolve, 450));
+          await route.fulfill({ response });
+        }, { times: 1 });
+        await button(page, '发布').click();
+        await dialog.getByRole('status').filter({ hasText: '正在检查线上状态' }).waitFor();
+        await dialog.getByText(/测试账号/).waitFor();
+        await button(dialog, '确认发布').hover();
+        const slow = (await frames()).slice(beforeSlow);
+        assert(slow.some(frame => frame.text.includes('正在检查线上状态')));
+        assert.equal(new Set(slow.map(frame => frame.height)).size, 1);
         await button(dialog, '关闭').click();
       }
       await page.context().close();

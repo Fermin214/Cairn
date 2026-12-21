@@ -107,8 +107,7 @@
 .editor-media { position: relative; }
 .editor-media-image { transition: outline-color .18s ease; }
 .editor-media:has(.editor-media-image:focus-within), .editor-media:has(.editor-caption:focus), .editor-media:has(.image-resize-handle:focus) { outline: 1px solid var(--accent); outline-offset: 3px; }
-.editor-media:not(.is-selected) .image-resize-handle { opacity: 0; pointer-events: none; }
-.editor-media.is-selected .image-resize-handle, .editor-media:focus-within .image-resize-handle { opacity: 1; }
+.editor-media:not(.is-selected) .image-resize-handle { visibility: hidden; }
 .editor-caption-add { position: absolute; inset-inline-end: 8px; inset-block-end: 8px; padding: 3px 8px; border: 1px solid color-mix(in srgb, var(--paper) 70%, var(--border));
   border-radius: var(--radius-xs); background: color-mix(in srgb, var(--paper) 86%, transparent); color: var(--ink-muted); font: var(--text-meta)/1.4 var(--font-sans); }
 .image-resize-handle { position: absolute; inset-inline-end: 4px; inset-block-start: 50%; transform: translateY(-50%);

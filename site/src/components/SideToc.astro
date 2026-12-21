@@ -73,6 +73,20 @@ const visible = headings.filter(heading => heading.depth === 2 || heading.depth 
     window.addEventListener('hashchange', sync, { signal });
   }
 
+  function jump(link: HTMLAnchorElement, heading: HTMLElement | null, event: MouseEvent, close?: () => void) {
+    if (!heading || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    close?.();
+    history.replaceState(history.state, '', link.hash);
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView();
+    sync();
+  }
+
+  links.forEach((link, index) => link.addEventListener('click', event => {
+    jump(link, headings[index], event, undefined);
+  }, { signal }));
+
   const dialog = document.querySelector<HTMLDialogElement>('.reading-toc-dialog');
   if (dialog) {
     for (const button of document.querySelectorAll('.reading-toc-toggle')) {
@@ -80,13 +94,7 @@ const visible = headings.filter(heading => heading.depth === 2 || heading.depth 
     }
     dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); }, { signal });
     mobileLinks.forEach((link, index) => link.addEventListener('click', event => {
-      const heading = headings[index];
-      if (!heading || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      event.preventDefault();
-      dialog.close();
-      if (location.hash !== link.hash) location.hash = link.hash;
-      heading.focus({ preventScroll: true });
-      heading.scrollIntoView();
+      jump(link, headings[index], event, () => dialog.close());
     }, { signal }));
   }
   return () => scope.abort();

@@ -70,9 +70,8 @@ function ArticleEditor({ initial, site, articles, onFirstSave }: {
       onChange={file => update({ cover: file ? bundleMediaPath(file) : undefined })} trackUpload={uploads.track} />
     <SlugField collection="writing" value={data.slug} previous={lastSaved()?.data.slug} onChange={slug => update({ slug })} rename={rename} />
     {site.data.showReadTime && <small className="meta read-estimate">预计阅读 {minutes} 分钟（按字数自动估算）</small>}
-    {saved && <div className="inspector-footer"><DeleteButton title={showText(data.title) || '未命名文章'} published={data.status === 'published'} disabled={action.busy} remove={async () => {
-      void action.remove(lastSaved()!, () => { discard(); back(); });
-    }} /></div>}
+    {saved && <div className="inspector-footer"><DeleteButton title={showText(data.title) || '未命名文章'} published={data.status === 'published'} disabled={action.busy}
+      remove={(onReferenced, unlink) => action.remove(lastSaved()!, () => { discard(); back(); }, onReferenced, unlink)} /></div>}
   </Language.Provider>;
 
   return <>

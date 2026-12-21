@@ -288,6 +288,7 @@ dialog .toast { position: sticky; margin-top: 12px; inset: auto 0 0; max-width: 
   .field > select::picker-icon { flex: none; color: var(--ink-muted); }
   .field option { white-space: normal; overflow-wrap: anywhere; padding: 7px 9px; }
   .field option:is(:hover, :focus-visible) { background: var(--accent-soft); }
+  .field option:focus-visible { outline: none; }
 }
 
 .cover-field[data-ratio="portrait"] { max-inline-size: 142px; }

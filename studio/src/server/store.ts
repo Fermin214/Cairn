@@ -38,6 +38,7 @@ export class ContentStore {
   private keys = new Map<Collection, string[]>();
   private derived = new Map<string, { value: unknown } | { error: unknown }>();
   private written = new Map<string, { mtime: number | undefined }>();
+  private snapshots = new Map<string, { mtimeMs: number; size: number; revision: string }>();
   private mediaHashes?: Record<string, { mtimeMs: number; size: number; sha256: string }>;
 
   constructor(root: string, cached = false) { this.root = root; this.cached = cached; }
@@ -111,7 +112,7 @@ export class ContentStore {
   }
 
   invalidate(file?: string, draft?: string): WorkspaceEvent['kind'] | undefined {
-    if (!this.cached || file?.endsWith('.tmp')) return;
+    if (!this.cached || file !== undefined && !this.isManagedFile(file)) return;
     const [top, name] = file?.split('/') ?? [];
     if (file === '.cairn/preferences.md') return 'preferences';
     if (file === '.cairn/publication.json') {
@@ -123,6 +124,7 @@ export class ContentStore {
     if (!top) {
       this.entries.clear();
       this.keys.clear();
+      this.snapshots.clear();
     } else if (collections.some(collection => collection === top)) {
       const collection = top as Collection;
       if (name) this.entries.delete(`${collection}/${isWritingCollection(collection) ? name : name.replace(/\.json$/, '')}`);
@@ -140,6 +142,39 @@ export class ContentStore {
     else if (top === 'assets') kind = 'media';
     this.invalidateDerived(draft);
     return kind;
+  }
+
+  isManagedFile(file: string) {
+    const normalized = file.replaceAll('\\', '/');
+    if (normalized.endsWith('.tmp') || /(?:^|\/)(?:desktop\.ini|thumbs\.db)(?:\/|$)/i.test(normalized)) return false;
+    if (['site.json', 'now.json', 'theme.json', 'theme.css', 'redirects.json', '.cairn/preferences.md', '.cairn/publication.json'].includes(normalized)) return true;
+    return /^(?:pages\/(?:about|projects)|articles|gallery|games|notes|media|assets)(?:\/|$)/.test(normalized);
+  }
+
+  sameAsCached(file: string) {
+    if (!this.cached || !this.isManagedFile(file)) return false;
+    const normalized = file.replaceAll('\\', '/');
+    const snapshot = this.snapshots.get(normalized);
+    const stat = statSync(this.path(normalized), { throwIfNoEntry: false });
+    if (!snapshot || !stat?.isFile() || snapshot.mtimeMs !== stat.mtimeMs || snapshot.size !== stat.size) return false;
+    const target = this.entryForFile(normalized);
+    if (!target) return true;
+    try {
+      const current = this.read(target.kind, target.key);
+      return current?.revision === snapshot.revision;
+    } catch { return false; }
+  }
+
+  private entryForFile(file: string): { kind: Kind; key: string } | undefined {
+    if (file === 'site.json') return { kind: 'site', key: 'index' };
+    if (file === 'now.json') return { kind: 'now', key: 'index' };
+    if (file.startsWith('pages/about/')) return { kind: 'about', key: 'index' };
+    if (file.startsWith('pages/projects/')) return { kind: 'projects', key: 'index' };
+    const match = file.match(/^(articles|gallery|games|notes|media)\/([^/]+)/);
+    if (!match) return undefined;
+    const [, collection, rawKey] = match;
+    if (!collection || !rawKey) return undefined;
+    return { kind: collection as Kind, key: collection === 'articles' || collection === 'gallery' ? rawKey : rawKey.replace(/\.json$/, '') };
   }
 
   writeJson(file: string, value: unknown) {
@@ -177,7 +212,14 @@ export class ContentStore {
   get<K extends Kind>(kind: K, key: string): Entry<K> | undefined {
     const id = `${kind}/${kind === 'site' || kind === 'now' ? 'index' : key}`;
     if (!this.cached) return this.read(kind, key);
-    if (!this.entries.has(id)) this.entries.set(id, this.read(kind, key));
+    if (!this.entries.has(id)) {
+      const entry = this.read(kind, key);
+      this.entries.set(id, entry);
+      if (entry) for (const file of this.files(kind, key)) {
+        const stat = statSync(this.path(file), { throwIfNoEntry: false });
+        if (stat?.isFile()) this.snapshots.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, revision: entry.revision ?? '' });
+      }
+    }
     return this.entries.get(id) as Entry<K> | undefined;
   }
 

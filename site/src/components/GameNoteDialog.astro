@@ -8,7 +8,7 @@ import Icon from './Icon.astro';
 
 const { locale, route } = Astro.props as { locale: Locale; route: string };
 const { content, gameNotes } = currentRequest();
-const notes = [...gameNotes!].flatMap(([key, { id, locale }]) => {
+const notes = [...(gameNotes ?? [])].flatMap(([key, { id, locale }]) => {
   const game = content.games.find(item => item.id === id);
   if (!game) return [];
   const title = localize(game.title, locale);
