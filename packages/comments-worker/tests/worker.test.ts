@@ -98,8 +98,8 @@ function request(path = '', method = 'GET', body?: unknown, cookie?: string, hea
 }
 const thread = '?thread=page%3Aabout';
 const guest = { threadId: 'page:about', pageKey: '/about/', name: 'Guest', email: 'guest@example.test', body: 'Hello', turnstileToken: 'valid', clientNonce: 'guest-1' };
-async function startLogin(provider: keyof typeof providers, returnTo = '/en/about/?from=test') {
-  const response = await request(`/auth/${provider}?${new URLSearchParams({ returnTo })}`);
+async function startLogin(provider: keyof typeof providers, returnTo = '/en/about/?from=test', popup = false) {
+  const response = await request(`/auth/${provider}?${new URLSearchParams({ returnTo, ...(popup && { popup: '1' }) })}`);
   expect(response.status).toBe(302);
   const destination = new URL(response.headers.get('location')!);
   const state = provider === 'steam' ? new URL(destination.searchParams.get('openid.return_to')!).searchParams.get('state')! : destination.searchParams.get('state')!;
@@ -131,6 +131,30 @@ async function login(provider: keyof typeof providers) {
 }
 
 describe('worker runtime with assets and D1', () => {
+  it('notifies the opener on successful and failed popup callbacks', async () => {
+    for (const provider of ['github', 'steam'] as const) {
+      const { path, nonce } = await startLogin(provider, '/en/about/?from=test', true);
+      const result = await request(path, 'GET', undefined, nonce);
+      expect(result.status).toBe(200);
+      expect(result.headers.get('cache-control')).toBe('private, no-store');
+      expect(result.headers.get('content-type')).toContain('text/html');
+      expect(result.headers.getSetCookie().find(value => value.startsWith('cairn_comment_session='))).toContain('HttpOnly');
+      const html = await result.text();
+      expect(html).toContain('cairn-comment-auth');
+      expect(html).toContain('new BroadcastChannel(type)');
+      expect(html).toContain('postMessage({ type, ok: true }, location.origin)');
+      expect(html).toContain('window.close()');
+      expect(html).toContain(origin + '/en/about/?from=test#comments');
+    }
+    const { path, nonce } = await startLogin('github', 'https://elsewhere.example/', true);
+    const response = await request(path.replace('&code=fixture', ''), 'GET', undefined, nonce);
+    expect(response.status).toBe(200);
+    expect(response.headers.getSetCookie()).toHaveLength(1);
+    const html = await response.text();
+    expect(html).toContain('postMessage({ type, ok: false }, location.origin)');
+    expect(html).toContain(origin + '/?commentLogin=failed#comments');
+    expect(html).not.toContain('elsewhere.example');
+  });
   it('rejects duplicate OpenID fields before contacting Steam', async () => {
     const { path, nonce } = await startLogin('steam');
     const before = outbound.length;
@@ -179,6 +203,14 @@ describe('worker runtime with assets and D1', () => {
       expect(new Uint8Array(await avatar.arrayBuffer())).toEqual(png);
       expect(avatar.headers.get('x-content-type-options')).toBe('nosniff');
       expect((await mf.dispatchFetch(origin + page.viewer.avatar, { headers: { 'If-None-Match': avatar.headers.get('etag')! } })).status).toBe(304);
+      const payload = { threadId: guest.threadId, pageKey: guest.pageKey, body: 'Signed in', clientNonce: 'avatar-' + provider };
+      const posted = await request('', 'POST', payload, cookie, { 'CF-Connecting-IP': '192.0.2.1' });
+      expect(posted.status).toBe(201);
+      const result = await posted.json();
+      expect(result).toMatchObject({ comment: { avatar: page.viewer.avatar } });
+      const retry = await request('', 'POST', payload, cookie);
+      expect(retry.status).toBe(200);
+      expect(await retry.json()).toEqual(result);
       if (provider === 'github') {
         expect((await request('/me', 'PATCH', { name: 'Custom' }, cookie)).status).toBe(200);
         const nextCookie = await login(provider);

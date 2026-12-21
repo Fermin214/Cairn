@@ -94,8 +94,12 @@ export function settingsPublish(browser: Browser) {
     const bilingual = field(page, '启用英文版（双语站）');
     assert.equal(await domain.getAttribute('placeholder'), '选填，留空则使用 Cloudflare 默认地址');
     assert(await hint.isHidden());
-    const trash = page.locator('.paper-section').filter({ has: page.getByRole('heading', { name: '回收站', exact: true }) });
-    assert.equal(await button(trash, '查看').evaluate(element => getComputedStyle(element).borderWidth), '0px');
+    const workspace = page.locator('.settings-stack > .paper-section').filter({ has: page.getByRole('heading', { name: '工作区', exact: true }) });
+    const workspaceLabels = workspace.locator('.path-label > span:first-child');
+    await workspace.getByText('个人偏好', { exact: true }).waitFor();
+    assert.deepEqual(await workspaceLabels.allTextContents(), ['内容文件夹', 'Obsidian 仓库目录', '个人偏好', '回收站']);
+    assert.deepEqual(await workspaceLabels.evaluateAll(labels => labels.map(label => getComputedStyle(label).fontSize)), Array(4).fill('17px'));
+    assert.equal(await button(workspace, '查看').evaluate(element => getComputedStyle(element).borderWidth), '0px');
     await capture(page, '1440-settings');
     const bilingualY = (await bilingual.boundingBox())!.y;
     await domain.focus();
@@ -172,6 +176,14 @@ export function settingsPublish(browser: Browser) {
       assert(await button(service(title), '保存').isDisabled());
       await field(service(title), '启用此服务').check();
     }
+    const comments = service('站点评论');
+    const checks = await comments.getByRole('checkbox').evaluateAll(boxes => boxes.map(box => box.getBoundingClientRect().y));
+    assert.equal(checks.length, 3);
+    assert.equal(new Set(checks).size, 1);
+    assert.deepEqual(await comments.locator('summary > span:first-child, h3').evaluateAll(headings => headings.map(heading => getComputedStyle(heading).fontSize)), ['17px', '15px', '15px']);
+    assert.equal(await comments.getByPlaceholder('选填', { exact: true }).count(), 0);
+    assert.equal(await field(comments, '站长标识').getAttribute('placeholder'), '作者');
+    await field(comments, '站长标识').fill(' 松间主人 ');
     await field(page, '站长邮箱').fill('owner@example.test');
     await field(page, 'Resend API Key').fill('fixture-resend');
     await field(page, '发件邮箱').fill('sender@example.test');
@@ -207,6 +219,14 @@ export function settingsPublish(browser: Browser) {
       await button(service(title), '保存').click();
       await service(title).getByText('已保存', { exact: true }).waitFor();
     }
+    assert.equal(store.site().comments?.ownerLabel, '松间主人');
+    assert.equal(await field(comments, '站长标识').inputValue(), '松间主人');
+    assert.equal(await field(comments, 'Resend API Key').getAttribute('placeholder'), '已配置');
+    const resend = comments.locator('.comment-secret').filter({ has: page.getByLabel('Resend API Key', { exact: true }) });
+    await button(resend, '清除').click();
+    assert.equal(await field(resend, 'Resend API Key').getAttribute('placeholder'), '已清除');
+    await button(comments, '还原').click();
+    assert.equal(await field(resend, 'Resend API Key').getAttribute('placeholder'), '已配置');
     assert.equal(await field(page, '模型名称').inputValue(), 'fixture-model');
     releaseTest();
     await translation.getByText('正在测试…', { exact: true }).waitFor({ state: 'hidden' });
@@ -242,7 +262,7 @@ export function settingsPublish(browser: Browser) {
     await analytics.locator('summary').click();
     await field(page, 'Umami 访问令牌').scrollIntoViewIfNeeded();
     await capture(page, '1440-settings-services');
-    await page.getByText('本机路径', { exact: true }).scrollIntoViewIfNeeded();
+    await workspace.getByRole('heading', { name: '工作区' }).scrollIntoViewIfNeeded();
     await checkLayout(page, '1440-settings-paths');
     await service('英文翻译服务').locator('summary').click();
     await field(page, '翻译密钥').fill('unapplied-fixture-key');
@@ -463,7 +483,7 @@ export function settingsPublish(browser: Browser) {
     const mobileDomain = field(mobile, '站点公开网址');
     assert.equal(await mobileDomain.getAttribute('placeholder'), `选填，留空则使用 ${url}`);
     await capture(mobile, '390-settings');
-    const mobileChecks = mobile.locator('.setting-checks');
+    const mobileChecks = mobile.locator('.settings-stack > .form-stack > .setting-checks');
     const mobileChecksY = (await mobileChecks.boundingBox())!.y;
     await mobileDomain.focus();
     const mobileHint = await mobile.locator('#site-url-hint').boundingBox();

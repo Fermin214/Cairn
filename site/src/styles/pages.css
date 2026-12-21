@@ -1697,6 +1697,7 @@ html:has(.paper-dialog:modal) {
   .clip-controls :is(button, a) { width: 28px; }
 }
 
+html:has(#comments:target) { scroll-behavior: auto; }
 .comments-section [hidden] { display: none !important; }
 .comments-section { scroll-margin-top: 88px; }
 .comments-content { font: var(--text-ui)/1.6 var(--font-sans); color: var(--ink-secondary); }
@@ -1710,9 +1711,11 @@ html:has(.paper-dialog:modal) {
 .comments-section :is(input, textarea) { width: 100%; background: transparent; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; padding: 12px 2px 5px; color: var(--ink); font: var(--text-ui)/1.6 var(--font-sans); outline: none; }
 .comments-section :is(input, textarea):focus { border-bottom-color: var(--accent); box-shadow: 0 1px var(--accent); }
 .comments-section :is(input, textarea)::placeholder { color: var(--ink-faint); }
-.comments-form textarea { resize: vertical; min-height: 82px; }
-.comments-actions { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
-.comments-send, .comments-login button, .comments-more { background: var(--paper); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--ink-secondary); padding: 7px 16px; font: 500 var(--text-ui) var(--font-sans); }
+.comments-form textarea { resize: none; max-height: 240px; overflow-y: auto; scrollbar-width: thin; }
+.comments-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.comments-buttons { display: flex; gap: 8px; margin-inline-start: auto; }
+.comments-send, .comments-section .comments-cancel, .comments-login button, .comments-more { background: var(--paper); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--ink-secondary); padding: 7px 16px; font: 500 var(--text-ui) var(--font-sans); }
+.comments-section .comments-cancel:is(:hover, :focus-visible) { color: var(--ink); border-color: var(--ink-faint); }
 .comments-send.ready { border-color: var(--accent); background: var(--accent); color: var(--bg); }
 .comments-send:disabled { opacity: .68; }
 .comments-login { background: var(--paper); border: 1px solid var(--border); border-radius: var(--radius-sm); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px; }
@@ -1720,7 +1723,7 @@ html:has(.paper-dialog:modal) {
 .comments-login button { display: inline-flex; align-items: center; gap: 6px; }
 .comments-name-popover { position: absolute; inset: calc(100% + 6px) 0 auto auto; z-index: 2; width: min(280px, 85vw); background: var(--paper); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-soft); padding: 16px; color: var(--ink); }
 .comments-name-popover .comments-actions { margin-top: 12px; }
-.comments-name-popover .comments-send { height: auto; padding: 7px 16px; }
+.comments-name-popover .comments-buttons button { height: auto; padding: 7px 16px; }
 .comments-name-popover p { margin-top: 10px; overflow-wrap: anywhere; }
 .comments-list:not(:empty) { margin-top: 32px; }
 .comments-thread + .comments-thread { border-top: 1px solid var(--ink-ghost); }
@@ -1731,12 +1734,13 @@ html:has(.paper-dialog:modal) {
 .comments-row-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
 .comments-row-head strong { font-weight: 500; color: var(--ink); overflow-wrap: anywhere; }
 .comments-row-head time { margin-left: auto; }
-.comments-owner { color: var(--accent); }
+.comments-owner { background: var(--accent-soft); color: var(--accent); font-size: var(--text-badge); line-height: 1.5; padding: 1px 7px; border-radius: 4px; font-weight: 500; }
 .comments-body { white-space: pre-wrap; overflow-wrap: anywhere; margin-block: 5px; line-height: 1.78; }
-.comments-row-actions button, .comments-reply button { color: var(--ink-muted); padding: 3px 8px 3px 0; min-height: 30px; }
-.comments-row-actions button:hover, .comments-reply button:hover { color: var(--accent); }
-.comments-reply { display: flex; align-items: center; gap: 10px; color: var(--ink-muted); }
+.comments-row-actions button { color: var(--ink-muted); padding: 3px 8px 3px 0; min-height: 30px; }
+.comments-row-actions button:hover { color: var(--accent); }
+.comments-reply { margin-block-start: 8px; }
 .comments-notice { margin-top: 10px; color: var(--ink-muted); }
+.comments-turnstile { min-width: 0; max-width: 100%; }
 .comments-turnstile:empty { display: none; }
 .comments-more { display: block; margin: 12px auto 0; }
 @media (max-width: 640px) {

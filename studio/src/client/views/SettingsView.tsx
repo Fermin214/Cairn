@@ -37,16 +37,17 @@ function servicePatch(service: Service, site: Site, local: ClientSettings) {
   };
 }
 
-function ServiceSection({ title, enabled, active, busy, onChange, children, actions }: {
-  title: string; enabled: boolean; active: boolean; busy: boolean; onChange(enabled: boolean): void; children: ReactNode; actions: ReactNode;
+function ServiceSection({ title, enabled, active, busy, onChange, extraChecks, children, actions }: {
+  title: string; enabled: boolean; active: boolean; busy: boolean; onChange(enabled: boolean): void; extraChecks?: ReactNode; children: ReactNode; actions: ReactNode;
 }) {
+  const check = <Check label="启用此服务" value={enabled} disabled={busy} onChange={onChange} />;
   return <details className="service-section">
     <summary className="service-head">
       <span>{title}</span>
       <span className="text-button service-expand">{active ? '管理' : '配置'}</span><span className="text-button service-collapse">收起</span>
     </summary>
     <div className="form-stack service-fields">
-      <Check label="启用此服务" value={enabled} disabled={busy} onChange={onChange} />
+      {extraChecks ? <div className="actions setting-checks">{check}{extraChecks}</div> : check}
       {children}
       {actions}
     </div>
@@ -58,14 +59,14 @@ function CommentsSettings({ site, local, url, onSaved }: {
 }) {
   const { confirm, notify } = useStudio();
   const defaults = { enabled: false, allowGuest: true, moderateGuest: false };
-  const [draft, setDraft] = useState(site.comments ?? defaults);
+  const [draft, setDraft] = useState<NonNullable<Site['comments']>>(site.comments ?? defaults);
   const [fields, setFields] = useState<CommentsSettingsPatch>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<Message>();
   const dirty = canonicalJson(draft) !== canonicalJson(site.comments ?? defaults) || Object.keys(fields).length > 0;
   useEffect(() => { if (!dirty) setDraft(site.comments ?? defaults); }, [site.comments]);
   useNavigationGuard(async leaving => !busy && (!dirty || leaving && await confirm('评论设置尚未保存', '放弃并离开')));
-  const update = (patch: Partial<typeof defaults>) => { setDraft(current => ({ ...current, ...patch })); setMessage(undefined); };
+  const update = (patch: Partial<typeof draft>) => { setDraft(current => ({ ...current, ...patch })); setMessage(undefined); };
   const setField = (key: keyof CommentsSettingsPatch, value: string | null) => {
     setMessage(undefined); setFields(current => ({ ...current, [key]: value }));
   };
@@ -78,25 +79,28 @@ function CommentsSettings({ site, local, url, onSaved }: {
     } catch (error) { setMessage({ text: (error as Error).message, error: true }); }
     finally { setBusy(false); }
   };
-  const publicField = (key: 'ownerEmail' | 'googleClientId' | 'githubClientId' | 'turnstileSiteKey' | 'resendFrom', label: string, placeholder = '选填') =>
+  const publicField = (key: 'ownerEmail' | 'googleClientId' | 'githubClientId' | 'turnstileSiteKey' | 'resendFrom', label: string, placeholder?: string) =>
     <TextField label={label} value={fields[key] ?? local?.[key]} placeholder={placeholder} onChange={value => setField(key, value)} />;
   const secret = (key: typeof commentSecretFields[number], label: string) =>
     <div className="comment-secret"><TextField label={label} type="password" autoComplete="new-password" value={fields[key] ?? ''}
-      placeholder={fields[key] === null ? '已清除' : local?.configured[key] ? '已配置' : '选填'} onChange={value => {
+      placeholder={fields[key] === null ? '已清除' : local?.configured[key] ? '已配置' : undefined} onChange={value => {
         if (value.trim()) setField(key, value);
         else setFields(current => { const next = { ...current }; delete next[key]; return next; });
       }} />
       {(local?.configured[key] || fields[key]) && fields[key] !== null && <Button className="text-button" onClick={() => setField(key, null)}>清除</Button>}</div>;
   const callback = (provider: 'google' | 'github') => url && URL.canParse(url) ? new URL(`/api/comments/auth/${provider}/callback`, url).href : '';
   return <ServiceSection title="站点评论" enabled={draft.enabled} active={!!site.comments?.enabled} busy={busy}
-    onChange={enabled => update({ enabled })} actions={<div className="actions service-actions">
+    onChange={enabled => update({ enabled })} extraChecks={<>
+      <Check label="允许游客免登录留言" disabled={busy} value={draft.allowGuest} onChange={allowGuest => update({ allowGuest })} />
+      {draft.allowGuest && <Check label="游客留言先审后发" disabled={busy} value={draft.moderateGuest} onChange={moderateGuest => update({ moderateGuest })} />}
+    </>} actions={<div className="actions service-actions">
       <Button primary disabled={!dirty || busy} onClick={() => void save()}>保存</Button><Button disabled={!dirty || busy} onClick={reset}>还原</Button>
       {message && <span className="meta" role={message.error ? 'alert' : 'status'}>{message.text}</span>}
     </div>}>
-    <Check label="允许游客免登录留言" value={draft.allowGuest} onChange={allowGuest => update({ allowGuest })} />
-    {draft.allowGuest && <Check label="游客留言先审后发" value={draft.moderateGuest} onChange={moderateGuest => update({ moderateGuest })} />}
-    {publicField('ownerEmail', '站长邮箱')}
-    <h3>社交登录</h3>
+    <div className="columns">{publicField('ownerEmail', '站长邮箱')}
+      <TextField label="站长标识" value={draft.ownerLabel} placeholder="作者" maxLength={20} onChange={ownerLabel => update({ ownerLabel })} />
+    </div>
+    <h3 className="service-group-title">社交登录</h3>
     {(['google', 'github'] as const).map(provider => <div className="form-stack" key={provider}>
       <div className="split comment-provider"><strong>{provider === 'google' ? 'Google' : 'GitHub'}</strong>
         {callback(provider) && <div className="actions"><span className="meta">{callback(provider)}</span>
@@ -104,25 +108,27 @@ function CommentsSettings({ site, local, url, onSaved }: {
       <div className="columns">{publicField(provider === 'google' ? 'googleClientId' : 'githubClientId', 'Client ID')}
         {secret(provider === 'google' ? 'googleSecret' : 'githubSecret', 'Client Secret')}</div>
     </div>)}
-    <strong>Steam</strong>{secret('steamApiKey', 'Web API Key')}
-    <h3>防垃圾与邮件通知</h3>
+    <div className="form-stack"><strong className="comment-provider">Steam</strong>{secret('steamApiKey', 'Web API Key')}</div>
+    <h3 className="service-group-title">防垃圾与邮件通知</h3>
     <div className="columns">{publicField('turnstileSiteKey', 'Turnstile Site Key')}{secret('turnstileSecret', 'Turnstile Secret Key')}</div>
     <div className="columns">{secret('resendApiKey', 'Resend API Key')}{publicField('resendFrom', '发件邮箱', 'noreply@你的域名')}</div>
   </ServiceSection>;
 }
 
-function WorkspacePaths({ open, obsidian, onObsidian }: { open(): void; obsidian?: string; onObsidian?(value?: string): void }) {
+function WorkspaceSettings({ open, obsidian, onObsidian, hasSite }: { open(): void; hasSite: boolean; obsidian?: string; onObsidian?(value?: string): void }) {
   const { overview } = useStudio();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState('');
   return <section className="paper-section">
-    <h2>本机路径</h2>
+    <h2>工作区</h2>
     <div className="path-item">
       <div className="path-label"><span>内容文件夹</span><span className="path-name meta" title={overview?.contentDirectory}>{directoryName(overview?.contentDirectory)}</span></div>
       <Button className="text-button" aria-label="切换内容文件夹" onClick={open}>切换</Button></div>
     {onObsidian && <div className="path-item">
       <div className="path-label"><span>Obsidian 仓库目录</span><span className="path-name meta" title={obsidian}>{directoryName(obsidian)}</span></div>
       <Button className="text-button" aria-label="修改 Obsidian 仓库目录" onClick={() => { setValue(obsidian ?? ''); setEditing(true); }}>{obsidian ? '切换' : '选择'}</Button></div>}
+    {onObsidian && <PreferencesSettings />}
+    {hasSite && <TrashRow />}
     {editing && <Modal title="Obsidian 仓库目录" close={() => setEditing(false)}>
       <DirectoryField label="路径" value={value} onChange={setValue} autoFocus />
       <div className="actions modal-actions"><Button onClick={() => setEditing(false)}>取消</Button>
@@ -368,8 +374,7 @@ function SettingsEditor({ initial, initialLocal, updateSite, openWorkspace }: {
           </div>
         </ServiceSection>
       </section>
-      <PreferencesSettings />
-      <WorkspacePaths open={async () => { if (await flushEdits(true)) openWorkspace(); }} obsidian={config.obsidianDirectory}
+      <WorkspaceSettings hasSite open={async () => { if (await flushEdits(true)) openWorkspace(); }} obsidian={config.obsidianDirectory}
         onObsidian={obsidianDirectory => { void api<ClientSettings>('/settings/obsidian', 'PUT', { obsidianDirectory: obsidianDirectory ?? '' }).then(local => {
           setConfig(previous => ({ ...previous, obsidianDirectory: local.obsidianDirectory }));
           setBase(previous => ({ ...previous, local: { ...previous.local, obsidianDirectory: local.obsidianDirectory } }));
@@ -390,17 +395,17 @@ function PreferencesSettings() {
   const [open, setOpen] = useState(false);
   useNavigationGuard(async leaving => draft === undefined || leaving && await confirm('偏好尚未保存', '放弃并离开'));
   if (!state) return null;
-  return <section className="paper-section form-stack" data-preferences-section>
-    <div className="split"><div className="actions"><h2>个人偏好</h2>{state.rules.length > 0 && <span className="meta">已记录 {state.rules.length} 条</span>}</div>
+  return <div data-preferences-section>
+    <div className="path-item"><div className="path-label"><span>个人偏好</span>{state.rules.length > 0 && <span className="meta">已记录 {state.rules.length} 条</span>}</div>
       <Button className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起' : '展开'}</Button></div>
-    {open && <><TextField label="偏好原文 (.cairn/preferences.md)" lines={1} value={draft ?? state.raw} onChange={setDraft} />
+    {open && <div className="form-stack"><TextField label="偏好原文 (.cairn/preferences.md)" lines={1} value={draft ?? state.raw} onChange={setDraft} />
     <div className="actions"><Button primary disabled={busy || draft === undefined || overview?.usingExampleContent} onClick={async () => {
       setBusy(true);
       try { await api('/preferences', 'PUT', { raw: draft }); setDraft(undefined); refresh(); }
       catch (error) { notify((error as Error).message, true); }
       finally { setBusy(false); }
-    }}>保存</Button></div></>}
-  </section>;
+    }}>保存</Button></div></div>}
+  </div>;
 }
 
 export function SettingsView() {
@@ -411,17 +416,16 @@ export function SettingsView() {
   return <>
     {site && settings ? <SettingsEditor initial={site} initialLocal={settings} updateSite={setSite} openWorkspace={open} /> : <section className="settings-stack">
       <Header title="设置" />
-      <WorkspacePaths open={open} />
+      <WorkspaceSettings open={open} hasSite={!!site} />
     </section>}
     {workspace && <WorkspaceDialog title="切换内容文件夹" close={() => setWorkspace(false)} />}
-    {site && <TrashSection />}
   </>;
 }
 
-function TrashSection() {
+function TrashRow() {
   const [open, setOpen] = useState(false);
-  return <section className="paper-section split"><h2>回收站</h2><Button className="text-button" onClick={() => setOpen(true)}>查看</Button>
-    {open && <TrashDialog close={() => setOpen(false)} />}</section>;
+  return <div className="path-item"><div className="path-label"><span>回收站</span></div><Button className="text-button" onClick={() => setOpen(true)}>查看</Button>
+    {open && <TrashDialog close={() => setOpen(false)} />}</div>;
 }
 
 function TrashDialog({ close }: { close(): void }) {

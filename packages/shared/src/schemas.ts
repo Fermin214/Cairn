@@ -91,7 +91,8 @@ export const siteSchema = z.object({
     url,
   })).default([]),
   footer: z.array(z.object({ label: text, url })).default([]),
-  comments: z.object({ enabled: z.boolean().default(false), allowGuest: z.boolean().default(true), moderateGuest: z.boolean().default(false) }).strict().optional(),
+  comments: z.object({ enabled: z.boolean().default(false), allowGuest: z.boolean().default(true), moderateGuest: z.boolean().default(false),
+    ownerLabel: z.string().trim().max(20).optional() }).strict().optional(),
   umami: z.object({ enabled: z.boolean(), mode: z.enum(['cloud', 'self-hosted']),
     websiteId: z.string().trim().optional(), scriptUrl: z.string().trim().optional() })
     .superRefine((value, ctx) => {

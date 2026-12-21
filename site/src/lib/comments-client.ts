@@ -3,7 +3,7 @@ import { commentAvatar, replaceAvatar } from './comment-avatar.ts';
 import { oauthIconPaths } from './comment-icons.ts';
 
 type Turnstile = {
-  render(node: HTMLElement, options: { sitekey: string; action: string; callback(token: string): void; 'expired-callback'(): void; theme: string }): string;
+  render(node: HTMLElement, options: { sitekey: string; action: string; callback(token: string): void; 'expired-callback'(): void; theme: string; appearance: 'interaction-only'; size: 'normal' | 'compact' }): string;
   reset(id: string): void; remove(id: string): void;
 };
 let turnstileScript: Promise<Turnstile> | undefined;
@@ -24,6 +24,14 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text =
   node.textContent = text;
   return node;
 }
+function composer(form: HTMLFormElement) {
+  return {
+    form, body: form.querySelector('textarea')!, send: form.querySelector<HTMLButtonElement>('.comments-send')!,
+    guest: form.querySelector<HTMLElement>('.comments-guest')!, name: form.querySelector<HTMLInputElement>('input[name=name]')!,
+    email: form.querySelector<HTMLInputElement>('input[name=email]')!, slot: form.querySelector<HTMLElement>('.comments-turnstile')!,
+    submission: undefined as { snapshot: string; nonce: string } | undefined,
+  };
+}
 
 export function mountComments() {
   const found = document.querySelector<HTMLElement>('.comments-section');
@@ -33,14 +41,19 @@ export function mountComments() {
   const threadId = section.dataset.thread!, pageKey = section.dataset.page!, locale = section.dataset.locale;
   const t = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const select = <T extends HTMLElement>(selector: string) => section.querySelector<T>(selector)!;
-  const content = select('.comments-content'), auth = select('.comments-auth-quick'), form = select<HTMLFormElement>('.comments-form');
-  const guest = select('.comments-guest'), login = select('.comments-login'), list = select('.comments-list'), more = select<HTMLButtonElement>('.comments-more');
-  const name = select<HTMLInputElement>('input[name=name]'), email = select<HTMLInputElement>('input[name=email]'), body = select<HTMLTextAreaElement>('textarea');
-  const send = select<HTMLButtonElement>('.comments-send'), notice = select('.comments-notice'), reply = select('.comments-reply'), count = select('.comments-count');
+  const content = select('.comments-content'), auth = select('.comments-auth-quick'), main = composer(select<HTMLFormElement>('.comments-form'));
+  const inline = composer(main.form.cloneNode(true) as HTMLFormElement);
+  inline.form.classList.add('comments-reply');
+  const replyLabel = element('p', 'comments-meta');
+  inline.form.prepend(replyLabel);
+  const login = select('.comments-login'), list = select('.comments-list'), more = select<HTMLButtonElement>('.comments-more');
+  const notice = select('.comments-notice'), count = select('.comments-count');
   const presets = JSON.parse(section.dataset.avatars!) as string[];
   let data: CommentPage, replyTo: Pick<Comment, 'id' | 'name'> | undefined, pageRequest: AbortController | undefined;
-  let submitting = false, submission: { snapshot: string; nonce: string } | undefined, widget: string | undefined;
-  let turnstileToken = '', verification: Turnstile | undefined;
+  let submitting = false;
+  let verification: { editor: typeof main; token: string; widget?: string; api?: Turnstile } | undefined;
+  let popup: Window | null = null;
+  const authChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('cairn-comment-auth') : undefined;
   const draftKey = `cairn-comment-draft:${threadId}`;
   const request = async <T>(path = '', method = 'GET', payload?: unknown, requestSignal = signal) => {
     const response = await fetch('/api/comments' + path, { method, signal: requestSignal, credentials: 'same-origin',
@@ -50,9 +63,17 @@ export function mountComments() {
   };
   const message = (text: string) => { notice.textContent = text; notice.hidden = !text; };
   const cancelPage = () => { pageRequest?.abort(); pageRequest = undefined; more.disabled = false; };
+  const needsVerification = () => !data.viewer && data.config.allowGuest && !!data.config.turnstileSiteKey;
   const updateSend = () => {
-    send.disabled = !body.value.trim() || submitting || !!data?.config.turnstileSiteKey && !data.viewer && !turnstileToken;
-    send.classList.toggle('ready', !!body.value.trim());
+    for (const editor of [main, inline]) {
+      const ready = !!editor.body.value.trim();
+      editor.send.disabled = !ready || submitting || needsVerification() && !(verification?.editor === editor && verification.token);
+      editor.send.classList.toggle('ready', ready);
+    }
+  };
+  const resize = ({ body }: typeof main) => {
+    body.style.height = '';
+    if (body.value && !body.closest('[hidden]')) body.style.height = Math.min(240, body.scrollHeight + 1) + 'px';
   };
   const button = (label: string, action: () => void, cls = '') => {
     const node = element('button', cls, label);
@@ -68,12 +89,19 @@ export function mountComments() {
     return img;
   };
   const saveDraft = () => {
-    try { sessionStorage.setItem(draftKey, JSON.stringify({ body: body.value, replyTo: replyTo && { id: replyTo.id, name: replyTo.name } })); } catch {}
+    try {
+      sessionStorage.setItem(draftKey, JSON.stringify({ body: main.body.value, replyBody: inline.body.value,
+        replyTo, name: main.name.value, email: main.email.value }));
+    } catch {}
   };
   const providerButton = (provider: Provider, labeled: boolean) => {
     const node = button(labeled ? providerName[provider] : '', () => {
-      saveDraft();
-      window.location.assign(`/api/comments/auth/${provider}?${new URLSearchParams({ returnTo: location.pathname + location.search })}`);
+      const path = '/api/comments/auth/' + provider;
+      const query = new URLSearchParams({ returnTo: location.pathname + location.search });
+      const left = Math.round(window.screenX + (window.outerWidth - 520) / 2);
+      const top = Math.round(window.screenY + (window.outerHeight - 640) / 2);
+      popup = window.open(path + '?' + query + '&popup=1', 'cairn-comment-auth', 'popup,width=520,height=640,left=' + left + ',top=' + top);
+      if (!popup) { saveDraft(); location.assign(path + '?' + query); }
     });
     node.setAttribute('aria-label', providerName[provider]);
     node.title = providerName[provider];
@@ -92,9 +120,10 @@ export function mountComments() {
     const field = element('input'); field.value = viewer.name; field.maxLength = 40; field.required = true;
     label.append(field); popover.append(label);
     if (viewer.notifyEmail) popover.append(element('p', 'comments-meta', t('回复通知：', 'Reply notifications: ') + viewer.notifyEmail));
-    const actions = element('div', 'comments-actions');
+    const actions = element('div', 'comments-actions'), buttons = element('div', 'comments-buttons');
     const save = element('button', 'comments-send ready', t('保存', 'Save')); save.type = 'submit';
-    actions.append(button(t('取消', 'Cancel'), () => popover.remove()), save); popover.append(actions);
+    buttons.append(button(t('取消', 'Cancel'), () => popover.remove(), 'comments-cancel'), save);
+    actions.append(buttons); popover.append(actions);
     popover.addEventListener('submit', async event => {
       event.preventDefault(); save.disabled = true;
       try {
@@ -107,8 +136,12 @@ export function mountComments() {
   function renderAuth() {
     auth.replaceChildren(); login.replaceChildren();
     const { viewer, config } = data;
-    guest.hidden = !!viewer || !config.allowGuest; name.required = !guest.hidden;
-    form.hidden = !viewer && !config.allowGuest;
+    for (const editor of [main, inline]) {
+      editor.guest.hidden = !!viewer || !config.allowGuest;
+      editor.name.required = !editor.guest.hidden;
+      editor.form.hidden = !viewer && !config.allowGuest;
+      resize(editor);
+    }
     login.hidden = !!viewer || config.allowGuest;
     if (viewer) {
       const identity = button(viewer.name, () => namePopover(viewer), 'comments-identity');
@@ -128,33 +161,72 @@ export function mountComments() {
     } else {
       login.append(element('span', '', t('登录后留下你的想法', 'Sign in to leave a thought')), ...config.providers.map(provider => providerButton(provider, true)));
     }
-    if (widget && (viewer || !config.turnstileSiteKey)) { verification?.remove(widget); widget = undefined; turnstileToken = ''; }
-    if (!viewer && config.allowGuest && config.turnstileSiteKey && !widget) {
-      void turnstile().then(api => {
-        if (signal.aborted || data.viewer || widget) return;
-        verification = api;
-        widget = api.render(select('.comments-turnstile'), { sitekey: config.turnstileSiteKey!, action: 'comment',
-          theme: document.documentElement.dataset.theme ?? 'auto', callback(token) { turnstileToken = token; updateSend(); },
-          'expired-callback'() { resetVerification(); } });
-      }).catch(() => { if (!signal.aborted) message(t('验证暂时不可用', 'Verification unavailable')); });
-    }
+    if (!needsVerification()) removeVerification();
     updateSend();
   }
-  function resetVerification() {
-    turnstileToken = '';
-    if (widget) verification?.reset(widget);
-    updateSend();
+  function removeVerification() {
+    const current = verification;
+    verification = undefined;
+    if (current?.widget !== undefined) current.api!.remove(current.widget);
   }
-  function startReply(comment?: Pick<Comment, 'id' | 'name'>) {
-    replyTo = comment; reply.hidden = !comment; reply.replaceChildren();
-    if (comment) {
-      reply.append(element('span', '', t('回复 ', 'Reply to ') + comment.name), button(t('取消', 'Cancel'), () => startReply()));
-      if (!form.hidden) { form.scrollIntoView({ block: 'center' }); body.focus({ preventScroll: true }); }
-      else login.scrollIntoView({ block: 'center' });
+  function verify(editor: typeof main) {
+    if (!needsVerification() || verification?.editor === editor) return;
+    removeVerification();
+    const current: NonNullable<typeof verification> = { editor, token: '' };
+    verification = current;
+    updateSend();
+    void turnstile().then(api => {
+      if (verification !== current || signal.aborted) return;
+      current.api = api;
+      current.widget = api.render(editor.slot, { sitekey: data.config.turnstileSiteKey!, action: 'comment',
+        theme: document.documentElement.dataset.theme ?? 'auto', appearance: 'interaction-only', size: editor.form.clientWidth < 300 ? 'compact' : 'normal',
+        callback(token) { if (verification === current) { current.token = token; updateSend(); } },
+        'expired-callback'() {
+          if (verification !== current) return;
+          current.token = '';
+          if (current.widget !== undefined) api.reset(current.widget);
+          updateSend();
+        },
+      });
+    }).catch(() => {
+      if (verification !== current || signal.aborted) return;
+      removeVerification(); message(t('验证暂时不可用', 'Verification unavailable'));
+    });
+  }
+  function attachReply() {
+    const row = replyTo && list.querySelector('[data-comment-id="' + CSS.escape(replyTo.id) + '"]');
+    if (row && !inline.form.hidden) {
+      row.querySelector('.comments-row-main')!.append(inline.form);
+      resize(inline);
+    } else inline.form.remove();
+  }
+  function startReply(comment: Comment) {
+    if (replyTo?.id !== comment.id && verification?.editor === inline) removeVerification();
+    replyTo = { id: comment.id, name: comment.name };
+    replyLabel.textContent = t('回复 ', 'Reply to ') + comment.name;
+    if (inline.form.hidden) {
+      login.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      login.querySelector('button')?.focus({ preventScroll: true });
+    } else {
+      attachReply();
+      inline.body.focus({ preventScroll: true });
+      inline.body.scrollIntoView({ block: 'nearest', behavior: 'instant' });
     }
+  }
+  function closeReply(restoreFocus = false) {
+    const trigger = inline.form.parentElement?.querySelector<HTMLButtonElement>('.comments-row-actions button');
+    if (verification?.editor === inline) removeVerification();
+    replyTo = undefined;
+    inline.body.value = '';
+    inline.submission = undefined;
+    inline.form.remove();
+    if (restoreFocus) trigger?.focus({ preventScroll: true });
   }
   function renderComments() {
-    list.replaceChildren();
+    const focus = inline.form.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined;
+    const verifyingReply = verification?.editor === inline;
+    if (verifyingReply) removeVerification();
+    const fragment = document.createDocumentFragment();
     const roots = new Map<string, HTMLElement>();
     const ordered = data.comments.slice().sort((a, b) => Number(!!a.parentId) - Number(!!b.parentId) || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
     for (const comment of ordered) {
@@ -163,7 +235,7 @@ export function mountComments() {
       const main = element('div', 'comments-row-main');
       const head = element('div', 'comments-row-head');
       head.append(element('strong', '', comment.name));
-      if (comment.isOwner) head.append(element('span', 'comments-owner', t('站长', 'Author')));
+      if (comment.isOwner) head.append(element('span', 'comments-owner', section.dataset.ownerLabel || t('作者', 'Author')));
       const time = element('time', 'comments-meta', new Date(comment.createdAt).toLocaleDateString(locale === 'zh' ? 'zh-CN' : 'en', { year: 'numeric', month: 'short', day: 'numeric' }));
       time.dateTime = new Date(comment.createdAt).toISOString();
       head.append(time);
@@ -178,19 +250,25 @@ export function mountComments() {
           await request('/' + encodeURIComponent(comment.id), 'DELETE');
           if (signal.aborted) return;
           const remaining = data.comments.filter(row => row.id !== comment.id && row.parentId !== comment.id);
-          if (replyTo && (replyTo.id === comment.id || data.comments.some(row => row.id === replyTo?.id && row.parentId === comment.id))) startReply();
+          if (replyTo && !remaining.some(row => row.id === replyTo?.id)) closeReply();
           data.comments = remaining; renderComments();
           void load('total');
         } catch { if (!signal.aborted) message(t('删除失败', 'Could not delete')); }
       }));
       main.append(head, text, actions); row.append(picture(comment.id, comment.avatar, comment.isOwner), main);
       if (comment.parentId) roots.get(comment.parentId)?.append(row);
-      else { const root = element('div', 'comments-thread'); root.append(row); list.append(root); roots.set(comment.id, root); }
+      else { const root = element('div', 'comments-thread'); root.append(row); fragment.append(root); roots.set(comment.id, root); }
+    }
+    list.replaceChildren(fragment);
+    attachReply();
+    if (inline.form.isConnected) {
+      if (verifyingReply) verify(inline);
+      focus?.focus({ preventScroll: true });
     }
     renderCount(); more.hidden = !data.nextCursor;
   }
   function renderCount() { count.hidden = !data.total; count.textContent = String(data.total); }
-  async function load(mode: 'first' | 'more' | 'total' = 'first') {
+  async function load(mode: 'first' | 'more' | 'total' | 'auth' = 'first') {
     const append = mode === 'more';
     if (append && (pageRequest || !data.nextCursor)) return;
     cancelPage();
@@ -201,23 +279,36 @@ export function mountComments() {
       const query = new URLSearchParams({ thread: threadId });
       if (append) query.set('cursor', data.nextCursor!);
       if (mode === 'total') query.set('limit', '1');
+      if (mode === 'auth' && data.comments.some(comment => !comment.parentId)) {
+        query.set('limit', String(data.comments.filter(comment => !comment.parentId).length));
+      }
       const next = await request<CommentPage>('?' + query, 'GET', undefined, readSignal);
       if (readSignal.aborted || !section.isConnected || section.dataset.thread !== threadId) return;
       if (mode === 'total') { data.total = next.total; renderCount(); return; }
-      if (append) {
+      if (append || mode === 'auth' && data.comments.filter(comment => !comment.parentId).length > 100) {
         const unseen = new Set(next.comments.map(comment => comment.id));
         const changedViewer = data.viewer?.id !== next.viewer?.id || data.viewer?.isOwner !== next.viewer?.isOwner;
         next.comments = [...data.comments.filter(comment => !unseen.has(comment.id)).map(comment =>
           changedViewer ? { ...comment, canDelete: !!next.viewer?.isOwner } : comment), ...next.comments];
+        if (!append) next.nextCursor = data.nextCursor;
       }
       const firstLoad = !data;
+      const y = window.scrollY;
       data = next; content.hidden = false; renderAuth(); renderComments();
+      if (mode === 'auth') window.scrollTo({ top: y, behavior: 'instant' });
       if (firstLoad) {
         try {
           const draft = JSON.parse(sessionStorage.getItem(draftKey) ?? 'null');
           if (draft) {
-            body.value = draft.body ?? '';
-            if (draft.replyTo?.id && draft.replyTo?.name) startReply(draft.replyTo);
+            main.body.value = draft.body ?? ''; inline.body.value = draft.replyBody ?? '';
+            main.name.value = inline.name.value = draft.name ?? '';
+            main.email.value = inline.email.value = draft.email ?? '';
+            if (draft.replyTo?.id && draft.replyTo?.name) {
+              replyTo = draft.replyTo;
+              replyLabel.textContent = t('回复 ', 'Reply to ') + draft.replyTo.name;
+              attachReply();
+            }
+            resize(main);
             sessionStorage.removeItem(draftKey); updateSend();
           }
         } catch {}
@@ -226,21 +317,49 @@ export function mountComments() {
     } catch { if (!readSignal.aborted) { if (!data) select('.comments-offline').hidden = false; else message(t('加载失败', 'Could not load comments')); } }
     finally { if (pageRequest === current) { pageRequest = undefined; more.disabled = false; } }
   }
-  body.addEventListener('input', updateSend, { signal });
+  function loginResult(result: { ok?: unknown } | null) {
+    if (!popup || typeof result?.ok !== 'boolean') return;
+    popup = null;
+    if (result.ok) { message(''); void load('auth'); }
+    else message(t('登录失败，请重试', 'Sign-in failed. Try again.'));
+  }
+  authChannel?.addEventListener('message', event => loginResult(event.data), { signal });
+  window.addEventListener('message', event => {
+    if (event.origin === location.origin && event.source === popup && event.data?.type === 'cairn-comment-auth') loginResult(event.data);
+  }, { signal });
+  inline.form.querySelector('.comments-buttons')!.prepend(button(t('取消', 'Cancel'), () => closeReply(true), 'comments-cancel'));
+  inline.form.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.preventDefault(); closeReply(true); }
+  }, { signal });
+  for (const editor of [main, inline]) {
+    editor.name.addEventListener('input', () => { (editor === main ? inline : main).name.value = editor.name.value; }, { signal });
+    editor.email.addEventListener('input', () => { (editor === main ? inline : main).email.value = editor.email.value; }, { signal });
+    editor.body.addEventListener('focus', () => verify(editor), { signal });
+    editor.body.addEventListener('input', () => { resize(editor); verify(editor); updateSend(); }, { signal });
+    editor.form.addEventListener('submit', event => { event.preventDefault(); void submit(editor); }, { signal });
+  }
   more.addEventListener('click', () => void load('more'), { signal });
-  const draftPayload = () => ({ threadId, pageKey, body: body.value, name: name.value, email: email.value, replyToId: replyTo?.id });
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
-    if (submitting) return;
+  const draftPayload = (editor: typeof main) => ({ threadId, pageKey, body: editor.body.value,
+    name: editor.name.value, email: editor.email.value, replyToId: editor === inline ? replyTo?.id : undefined });
+  async function submit(editor: typeof main) {
+    if (editor.send.disabled || editor === inline && !replyTo) return;
     submitting = true; updateSend(); message('');
-    const payload = draftPayload();
+    const payload = draftPayload(editor);
     const snapshot = JSON.stringify([data.viewer?.id, payload]);
-    if (submission?.snapshot !== snapshot) submission = { snapshot, nonce: crypto.randomUUID() };
+    const submission = editor.submission?.snapshot === snapshot ? editor.submission : { snapshot, nonce: crypto.randomUUID() };
+    editor.submission = submission;
+    const currentVerification = verification?.editor === editor ? verification : undefined;
     try {
-      const result = await request<{ status: string; comment: Comment }>('', 'POST', { ...payload, clientNonce: submission.nonce, turnstileToken });
+      const result = await request<{ status: string; comment: Comment }>('', 'POST', { ...payload, clientNonce: submission.nonce, turnstileToken: currentVerification?.token });
       if (signal.aborted) return;
-      submission = undefined;
-      if (snapshot === JSON.stringify([data.viewer?.id, draftPayload()])) { body.value = ''; startReply(); }
+      if (editor.submission === submission) {
+        editor.submission = undefined;
+        if (snapshot === JSON.stringify([data.viewer?.id, draftPayload(editor)])) {
+          editor.body.value = ''; resize(editor);
+          if (editor === inline) closeReply();
+          else if (verification === currentVerification) removeVerification();
+        }
+      }
       if (result.status === 'approved' && !data.comments.some(comment => comment.id === result.comment.id) &&
         (!result.comment.parentId || data.comments.some(comment => comment.id === result.comment.parentId))) {
         data.comments.push({ ...result.comment, canDelete: !!data.viewer && result.comment.canDelete });
@@ -257,11 +376,20 @@ export function mountComments() {
           : t('登录已失效，请重新登录后发送', 'Sign in again to post.'));
       } else message(t('发送失败，请重试', 'Could not send. Try again.'));
     }
-    finally { submitting = false; resetVerification(); }
-  }, { signal });
+    finally {
+      submitting = false;
+      if (!signal.aborted) {
+        if (currentVerification && verification === currentVerification) {
+          currentVerification.token = '';
+          if (currentVerification.widget !== undefined) currentVerification.api!.reset(currentVerification.widget);
+        }
+        updateSend();
+      }
+    }
+  }
   const observer = new IntersectionObserver(entries => {
     if (entries.some(entry => entry.isIntersecting)) { observer.disconnect(); void load(); }
   }, { rootMargin: '240px' });
   observer.observe(section);
-  return () => { observer.disconnect(); controller.abort(); if (widget) verification?.remove(widget); };
+  return () => { observer.disconnect(); controller.abort(); authChannel?.close(); removeVerification(); };
 }

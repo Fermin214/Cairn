@@ -5,7 +5,7 @@ import { exampleContentDirectory, loadContent } from '@cairn/shared/node';
 import { themeCss } from '@cairn/shared';
 import type { Comment } from '@cairn/comments-worker/types';
 import { chromium } from 'playwright';
-import type { BrowserContextOptions, Page } from 'playwright';
+import type { BrowserContextOptions, Page, Route } from 'playwright';
 import { engineClientDirectory, ensureSiteEngine } from '../engine.ts';
 import { lookup } from 'mrmime';
 const commentsOnly = process.argv.includes('--comments');
@@ -62,7 +62,7 @@ const routes = {
 
 async function checkCommentAndGameFixtures() {
   const content = loadContent(exampleContentDirectory);
-  content.site.comments = { enabled: true, allowGuest: true, moderateGuest: false };
+  content.site.comments = { enabled: true, allowGuest: true, moderateGuest: false, ownerLabel: '松间作者' };
   const fullNote = '每一次推开新区域的大门都像初见。'.repeat(12);
   content.games.find(game => game.id === 'g-elden-ring')!.note.zh = fullNote;
   const longNote = content.notes.find(note => note.id === '2026-11-29')!;
@@ -210,7 +210,11 @@ async function checkCommentAndGameFixtures() {
         const result = await render(new Request(new URL('/assets/pine.jpg', baseURL)), options);
         return route.fulfill({ body: Buffer.from(await result.arrayBuffer()), contentType: 'image/jpeg' });
       });
-      let allowGuest = true;
+      let allowGuest = true, turnstileRequests = 0, viaOpener = false;
+      await page.context().route('https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', route => {
+        turnstileRequests++;
+        return route.fulfill({ contentType: 'text/javascript', body: "window.turnstile = { render(slot, options) { const button = document.createElement(\"button\"); button.type = \"button\"; button.textContent = \"完成验证\"; button.dataset.appearance = options.appearance; button.onclick = () => options.callback(\"fixture-token\"); slot.append(button); this.button = button; return \"widget\"; }, remove() { this.button.remove(); }, reset() {} };" });
+      });
       let viewer: { id: string; name: string; isOwner: boolean; notifyEmail: string } | null = null;
       let readingComments: Comment[] = [];
       let pausePage: Promise<void> | undefined, pausePost: Promise<void> | undefined, pauseDelete: Promise<void> | undefined;
@@ -223,7 +227,7 @@ async function checkCommentAndGameFixtures() {
         const limit = Number(query.get('limit')) || 30;
         const offset = cursor ? list.findIndex(comment => Number(comment.id) > cursor) : 0;
         const page = offset < 0 ? [] : list.slice(offset, offset + limit);
-        const result = { config: { allowGuest, moderateGuest: false, providers: ['google','github','steam'] }, viewer,
+        const result = { config: { allowGuest, moderateGuest: false, providers: ['google','github','steam'], turnstileSiteKey: 'fixture' }, viewer,
           comments: page.map(comment => ({ ...comment, canDelete: !!viewer })),
           total: list.length, nextCursor: list.length > offset + limit ? page.at(-1)?.id ?? null : null };
         if (cursor && pausePage) await pausePage;
@@ -251,16 +255,28 @@ async function checkCommentAndGameFixtures() {
         if (pauseDelete) await pauseDelete;
         return route.fulfill({ json: { ok: true } });
       });
-      await page.route('**/api/comments/auth/github?*', route => {
+      const githubAuth = (route: Route) => {
         viewer = { id: 'fixture', name: '平台访客', isOwner: false, notifyEmail: 'platform@example.com' };
-        return route.fulfill({ contentType: 'text/html', body: `<script>location.replace(${JSON.stringify(routes.reading + '#comments')})</script>` });
-      });
+        const popup = new URL(route.request().url()).searchParams.get('popup') === '1';
+        const script = !popup ? 'location.replace(' + JSON.stringify(routes.reading + '#comments') + ')' : viaOpener
+          ? 'opener.postMessage({type:"cairn-comment-auth",ok:true},location.origin);window.close()'
+          : 'new BroadcastChannel("cairn-comment-auth").postMessage({ok:true});window.close()';
+        return route.fulfill({ contentType: 'text/html', body: '<script>' + script + '</script>' });
+      };
+      await page.context().route('**/api/comments/auth/github?*', githubAuth);
+      await page.route('**/api/comments/auth/github?*', githubAuth);
       assert.equal((await page.goto(routes.about))?.status(), 200);
       const section = page.locator('.comments-section'), count = section.locator('.comments-count'), quick = section.locator('.comments-auth-quick');
-      const submit = section.getByRole('button', { name: '发送', exact: true });
+      const main = section.locator('.comments-content > .comments-form');
+      const reply = section.locator('.comments-reply');
+      const submit = main.getByRole('button', { name: '发送', exact: true });
       await section.scrollIntoViewIfNeeded(); await submit.waitFor();
       assert.equal(await count.innerText(), String(comments.length));
       assert.equal(await quick.getByRole('button').count(), 3);
+      const badge = section.locator('.comments-owner');
+      assert.equal(await badge.innerText(), '松间作者');
+      assert(await badge.evaluate(node => getComputedStyle(node).backgroundColor !== 'rgba(0, 0, 0, 0)' && getComputedStyle(node).fontSize === '12px'));
+      assert.equal(turnstileRequests, 0);
       const avatars = section.locator('.comments-row .comments-avatar');
       await page.waitForFunction(count => [...document.querySelectorAll<HTMLImageElement>('.comments-row .comments-avatar')].length === count &&
         [...document.querySelectorAll<HTMLImageElement>('.comments-row .comments-avatar')].every(image => image.complete && image.naturalWidth > 0), comments.length);
@@ -268,26 +284,83 @@ async function checkCommentAndGameFixtures() {
       await page.waitForFunction(() => document.querySelectorAll('.comments-row .comments-avatar')[1]?.getAttribute('src')?.includes('/api/comments/avatar/fixture'));
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await capture(page, `${label}-comments`);
+      if (commentsOnly) {
+        const rows = section.locator('.comments-row');
+        for (const i of [0, 2]) {
+          await rows.nth(i).getByRole('button', { name: '回复', exact: true }).click();
+          assert.equal(await reply.count(), 1);
+          assert.equal(await rows.nth(i).locator('.comments-reply').count(), 1);
+        }
+        await reply.getByRole('button', { name: '取消' }).click();
+        await reply.waitFor({ state: 'detached' });
+      }
+      const requestsBeforeReading = turnstileRequests;
       await page.goto(routes.reading); await section.scrollIntoViewIfNeeded(); await submit.waitFor();
+      assert.equal(turnstileRequests, requestsBeforeReading);
       assert(await count.isHidden());
-      const name = section.getByPlaceholder('昵称', { exact: true }), email = section.getByPlaceholder('邮箱（接收回复，不公开）', { exact: true });
-      const input = section.locator('textarea');
+      const name = main.getByPlaceholder('昵称', { exact: true }), email = main.getByPlaceholder('邮箱（接收回复，不公开）', { exact: true });
+      const input = main.locator('textarea');
       assert(await submit.isDisabled());
+      const singleLine = (await input.boundingBox())!.height;
+      assert(Math.abs(singleLine - (await name.boundingBox())!.height) < 2);
+      assert.equal(await input.evaluate(node => getComputedStyle(node).resize), 'none');
+      await input.fill('第一行\n第二行');
+      assert((await input.boundingBox())!.height > singleLine);
+      await input.fill('增高\n'.repeat(30));
+      assert.equal((await input.boundingBox())!.height, 240);
       await name.fill('游客'); await email.fill('guest@example.com'); await input.fill('游客直接留言');
+      const verify = main.getByRole('button', { name: '完成验证' });
+      await verify.waitFor();
+      assert.equal(turnstileRequests, requestsBeforeReading + 1);
+      assert(await submit.isDisabled());
+      assert.equal(await verify.getAttribute('data-appearance'), 'interaction-only');
+      assert((await verify.boundingBox())!.x < (await submit.boundingBox())!.x);
+      await verify.click();
       await submit.click(); await section.getByText('游客直接留言', { exact: true }).waitFor();
       await count.filter({ hasText: /^1$/ }).waitFor();
+      await verify.waitFor({ state: 'detached' });
+      assert.equal((await input.boundingBox())!.height, singleLine);
       if (!mobile && colorScheme === 'light') {
-        await section.getByRole('button', { name: '回复', exact: true }).click();
-        await input.fill('登录后再发送');
-        await quick.getByRole('button', { name: 'GitHub' }).click();
+        const text = reply.locator('textarea');
+        const row = section.locator('[data-comment-id="100"]');
+        const replyButton = row.getByRole('button', { name: '回复', exact: true });
+        await replyButton.click();
+        assert.equal(await row.locator('.comments-reply').count(), 1);
+        assert.equal(await reply.getByPlaceholder('昵称', { exact: true }).inputValue(), '游客');
+        await reply.getByPlaceholder('昵称', { exact: true }).fill('新游客');
+        assert.equal(await name.inputValue(), '新游客');
+        await reply.getByRole('button', { name: '完成验证' }).waitFor();
+        await text.press('Escape');
+        await reply.waitFor({ state: 'detached' });
+        assert(await replyButton.evaluate(node => node === document.activeElement));
+        await input.fill('主框草稿');
+        await replyButton.click();
+        await text.fill('登录后再发送');
+        const buttons = async (container: typeof reply, primary: string) => {
+          const cancel = container.getByRole('button', { name: '取消' });
+          assert(await cancel.evaluate(node => getComputedStyle(node).borderWidth === '1px' && getComputedStyle(node).backgroundColor !== 'rgba(0, 0, 0, 0)'));
+          assert.equal((await cancel.boundingBox())!.height, (await container.getByRole('button', { name: primary }).boundingBox())!.height);
+        };
+        await buttons(reply, '发送');
+        const signIn = quick.getByRole('button', { name: 'GitHub' });
+        await signIn.scrollIntoViewIfNeeded();
+        const url = page.url(), scroll = await page.evaluate(() => scrollY);
+        const loginPopup = page.waitForEvent('popup');
+        await signIn.click(); await loginPopup;
         await quick.getByRole('button', { name: '平台访客' }).waitFor();
-        assert.equal(await input.inputValue(), '登录后再发送');
+        assert.equal(page.url(), url);
+        assert.equal(await page.evaluate(() => scrollY), scroll);
+        assert.equal(await input.inputValue(), '主框草稿');
+        assert.equal(await text.inputValue(), '登录后再发送');
         assert(await name.isHidden());
+        assert(await reply.getByPlaceholder('昵称', { exact: true }).isHidden());
         await quick.getByRole('button', { name: '平台访客' }).click();
         const popup = section.locator('.comments-name-popover');
+        await buttons(popup, '保存');
         await popup.locator('input').fill('新昵称'); await popup.getByRole('button', { name: '保存' }).click();
         await quick.getByRole('button', { name: '新昵称' }).waitFor();
-        await submit.click(); await section.getByText('登录后再发送', { exact: false }).waitFor();
+        await reply.getByRole('button', { name: '发送' }).click(); await section.getByText('登录后再发送', { exact: false }).waitFor();
+        await reply.waitFor({ state: 'detached' });
         assert.equal(await section.locator('.comments-child').count(), 1);
         page.once('dialog', dialog => dialog.accept());
         await section.locator('.comments-row').first().getByRole('button', { name: '删除' }).click();
@@ -298,6 +371,34 @@ async function checkCommentAndGameFixtures() {
         assert(await name.isHidden()); assert.equal(await quick.getByRole('button').count(), 0);
         allowGuest = true;
         if (commentsOnly) {
+          readingComments = [{ ...comments[2], id: '100' }];
+          allowGuest = false;
+          await page.reload(); await section.scrollIntoViewIfNeeded();
+          await row.getByRole('button', { name: '回复', exact: true }).click();
+          assert.equal(await reply.count(), 0);
+          const requiredLogin = section.locator('.comments-login').getByRole('button', { name: 'GitHub' });
+          await requiredLogin.click();
+          await row.locator('.comments-reply textarea').waitFor();
+          await reply.getByRole('button', { name: '取消' }).click();
+          await quick.getByRole('button', { name: '退出' }).click();
+          await requiredLogin.waitFor();
+
+          allowGuest = true;
+          await page.reload(); await section.scrollIntoViewIfNeeded();
+          await input.fill('弹窗被拦时保留主框草稿');
+          await row.getByRole('button', { name: '回复', exact: true }).click();
+          await text.fill('弹窗被拦时保留回复草稿');
+          await page.evaluate(() => { window.open = () => null; });
+          await quick.getByRole('button', { name: 'GitHub' }).click();
+          await page.waitForURL('**/#comments');
+          await quick.getByRole('button', { name: '平台访客' }).waitFor();
+          assert.equal(await input.inputValue(), '弹窗被拦时保留主框草稿');
+          assert.equal(await row.locator('.comments-reply textarea').inputValue(), '弹窗被拦时保留回复草稿');
+          assert.equal(await page.locator('html').evaluate(node => getComputedStyle(node).scrollBehavior), 'auto');
+          await quick.getByRole('button', { name: '退出' }).click();
+          await name.waitFor();
+
+          viaOpener = true;
           readingComments = Array.from({ length: 35 }, (_, index) => ({ ...comments[2], id: String(index + 100), body: '评论 ' + index }));
           await page.goto(routes.reading);
           await section.scrollIntoViewIfNeeded();

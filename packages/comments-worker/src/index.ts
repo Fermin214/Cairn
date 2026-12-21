@@ -188,11 +188,11 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext, respons
       .bind(id, threadId, pageKey, rootId, replyId, replyName, author.id, name, viewer?.isOwner ? 1 : 0, body, status, nonce, ip, now, replyId, replyId).first<Row>();
     if (!row) {
       const existing = nonce && await db.prepare('SELECT * FROM comments WHERE user_id=? AND client_nonce=?').bind(author.id, nonce).first<Row>();
-      if (existing) return posted(existing, 200);
+      if (existing) return posted({ ...existing, avatar_etag: author.avatar_etag ?? undefined }, 200);
       return json({ message: 'Comment unavailable' }, 409);
     }
     if (!active && email && !author.avatar_etag) ctx.waitUntil(guestAvatar(env, author.id, email));
-    return posted(row, 201);
+    return posted({ ...row, avatar_etag: author.avatar_etag ?? undefined }, 201);
   }
   return json({ message: 'Not found' }, 404);
 }

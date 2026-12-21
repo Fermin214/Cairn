@@ -39,7 +39,7 @@ export async function auth(request: Request, env: Env, config: RuntimeConfig, pr
   const db = env.COMMENTS_DB;
   if (!callback) {
     const state = random(), nonce = random(), verifier = random(), now = Date.now();
-    const returnTo = returnUrl(url.searchParams.get('returnTo') ?? '/', origin).href;
+    const returnTo = (url.searchParams.get('popup') === '1' ? 'popup:' : '') + returnUrl(url.searchParams.get('returnTo') ?? '/', origin).href;
     await db.batch([
       db.prepare('DELETE FROM oauth_states WHERE expires_at<=?').bind(now),
       db.prepare('INSERT INTO oauth_states VALUES (?,?,?,?,?,?)').bind(state, provider, returnTo, await hash(nonce), verifier, now + 600000),
@@ -63,10 +63,12 @@ export async function auth(request: Request, env: Env, config: RuntimeConfig, pr
   const saved = await db.prepare('DELETE FROM oauth_states WHERE state=? AND provider=? AND nonce_hash=? AND expires_at>? RETURNING return_to,code_verifier')
     .bind(state, provider, await hash(nonce), Date.now()).first<{ return_to: string; code_verifier: string }>();
   if (!saved) return new Response('Invalid state', { status: 400 });
-  const destination = returnUrl(saved.return_to, origin);
+  const popup = saved.return_to.startsWith('popup:');
+  const destination = returnUrl(popup ? saved.return_to.slice('popup:'.length) : saved.return_to, origin);
   destination.searchParams.delete('commentLogin');
   destination.hash = 'comments';
   const cookies = [oauthCookie(state, '', 0)];
+  let ok = false;
   try {
     let profile: { uid: string; name: string; email?: string; avatar?: string };
     if (provider === 'steam') {
@@ -133,8 +135,19 @@ export async function auth(request: Request, env: Env, config: RuntimeConfig, pr
       db.prepare('INSERT INTO sessions VALUES (?,?,?,?)').bind(await hash(token), user.id, now + 2592000000, now),
     ]);
     cookies.push(cookieValue(sessionCookie, token, '/api/comments', 2592000));
+    ok = true;
   } catch {
     destination.searchParams.set('commentLogin', 'failed');
   }
-  return redirect(returnUrl(destination.href, origin).href, cookies);
+  if (!popup) return redirect(destination.href, cookies);
+  const headers = new Headers({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store' });
+  for (const value of cookies) headers.append('Set-Cookie', value);
+  return new Response(
+    '<!doctype html><meta charset="utf-8"><title>Cairn</title><script>' +
+    'const type = "cairn-comment-auth";' +
+    'try { const channel = new BroadcastChannel(type); channel.postMessage({ ok: ' + ok + ' }); channel.close(); } catch {}' +
+    'try { window.opener?.postMessage({ type, ok: ' + ok + ' }, location.origin); } catch {}' +
+    'window.close();' +
+    'setTimeout(() => location.replace(' + JSON.stringify(destination.href).replaceAll('<', '\u003c') + '), 250);' +
+    '</script>', { headers });
 }

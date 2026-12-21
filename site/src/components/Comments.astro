@@ -16,7 +16,7 @@ const t = copy(locale);
 const avatar = imageFor(site.avatarMediaId);
 ---
 {!previewMode && site.comments?.enabled && <section id="comments" class="comments-section" aria-labelledby="comments-title"
-  data-thread={threadId} data-page={pageKey} data-locale={locale} data-owner-avatar={avatar && mediaUrl(avatar)}
+  data-thread={threadId} data-page={pageKey} data-locale={locale} data-owner-avatar={avatar && mediaUrl(avatar)} data-owner-label={site.comments.ownerLabel || ''}
   data-avatars={JSON.stringify([cat, bird, shiba, fox, squirrel, deer])}>
   <div class="comments-head">
     <div class="comments-head-left"><h2 class="comments-title" id="comments-title">{guestbook ? t.guestbookTitle : t.commentsTitle}</h2>
@@ -30,10 +30,8 @@ const avatar = imageFor(site.avatarMediaId);
         <input name="name" aria-label={translated(locale, '昵称', 'Name')} placeholder={translated(locale, '昵称', 'Name')} maxlength="40" />
         <input name="email" type="email" aria-label={translated(locale, '邮箱（接收回复，不公开）', 'Email (for replies, private)')} placeholder={translated(locale, '邮箱（接收回复，不公开）', 'Email (for replies, private)')} maxlength="254" />
       </div>
-      <div class="comments-reply" hidden></div>
-      <textarea name="body" aria-label={t.commentPlaceholder} placeholder={guestbook ? t.guestbookPlaceholder : t.commentPlaceholder} maxlength="4000" required rows="3"></textarea>
-      <div class="comments-turnstile"></div>
-      <div class="comments-actions"><button class="comments-send" type="submit" disabled>{t.commentSubmit}</button></div>
+      <textarea name="body" aria-label={t.commentPlaceholder} placeholder={guestbook ? t.guestbookPlaceholder : t.commentPlaceholder} maxlength="4000" required rows="1"></textarea>
+      <div class="comments-actions"><div class="comments-turnstile"></div><div class="comments-buttons"><button class="comments-send" type="submit" disabled>{t.commentSubmit}</button></div></div>
     </form>
     <p class="comments-notice" role="status" hidden></p>
     <div class="comments-list"></div>

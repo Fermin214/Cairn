@@ -760,7 +760,8 @@ export function articles(browser: Browser) {
     assert.equal(store.get('now', 'index')!.data.find(item => item.id === 'linked-article')!.postId, undefined);
     await importedRow.waitFor({ state: 'hidden' });
     await view(page, 'settings');
-    await button(page.locator('section').filter({ has: page.getByRole('heading', { name: '回收站', exact: true }) }), '查看').click();
+    const workspace = page.locator('.settings-stack > section').filter({ has: page.getByRole('heading', { name: '工作区', exact: true }) });
+    await button(workspace.locator('.path-item').filter({ hasText: '回收站' }), '查看').click();
     const trash = page.getByRole('dialog', { name: '回收站' });
     const trashedArticle = trash.getByRole('listitem').filter({ hasText: '散步手记' });
     await trashedArticle.waitFor();
