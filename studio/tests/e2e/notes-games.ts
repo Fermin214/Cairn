@@ -108,6 +108,11 @@ export function notesGames(browser: Browser) {
     await picker.waitFor({ state: 'hidden' });
     assert.equal(await related.innerText(), '在安静的网页里慢慢阅读');
     await related.click();
+    await picker.getByRole('button', { name: '在安静的网页里慢慢阅读', exact: true, pressed: true }).waitFor();
+    assert.match(await related.evaluate(element => getComputedStyle(element).justifyContent), /^(?:(?:flex|flow)-)?start$/);
+    assert(await picker.locator('.entity-picker-item').evaluateAll(items => items.every(item =>
+      /^(?:(?:flex|flow)-)?start$/.test(getComputedStyle(item).justifyContent) && getComputedStyle(item).textAlign === 'start')));
+    await capture(page, '1440-light-games-picker');
     await search.fill('无匹配的文章标题');
     await search.press('Enter');
     assert(await picker.isVisible());

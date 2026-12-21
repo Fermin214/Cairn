@@ -343,7 +343,11 @@ export function homePreview(browser: Browser) {
     await checkLayout(mobile, '390-home-closed');
     await homePanel(mobile, '首页近况');
     await capture(mobile, '390-home');
-    await button(mobile, '链接到').first().click();
+    const target = button(mobile, '链接到').first();
+    await target.click();
+    const noTarget = button(mobile.getByRole('dialog', { name: '链接到' }), '无');
+    assert.match(await target.evaluate(element => getComputedStyle(element).justifyContent), /^(?:(?:flex|flow)-)?start$/);
+    assert.match(await noTarget.evaluate(element => getComputedStyle(element).justifyContent), /^(?:(?:flex|flow)-)?start$/);
     await checkLayout(mobile, '390-home-target-picker');
     await mobile.keyboard.press('Escape');
     await view(mobile, 'home');

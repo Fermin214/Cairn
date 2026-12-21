@@ -9,7 +9,7 @@
 .game-picker-item > :first-child { min-inline-size: 0; overflow-wrap: anywhere; }
 .game-picker-item > .meta { flex: none; font-variant-numeric: tabular-nums; }
 .entity-picker-field { position: relative; }
-.entity-picker-trigger { justify-content: space-between; min-inline-size: 0; text-align: start; }
+.entity-picker-field > .entity-picker-trigger { justify-content: flex-start; min-inline-size: 0; text-align: start; }
 .entity-picker-trigger > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .entity-picker { inline-size: min(360px, calc(100vi - 24px)); max-block-size: min(320px, calc(100dvb - 24px)); overflow-y: auto;
   padding: 6px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--paper); color: var(--ink); box-shadow: var(--shadow-soft); }
@@ -17,7 +17,7 @@
 @supports (position-area: block-end) {
   .entity-picker { inset: auto; margin: 6px 0; position-area: block-end span-inline-end; position-try-fallbacks: flip-inline, flip-block, flip-inline flip-block; }
 }
-.entity-picker-item { justify-content: flex-start; text-align: start; white-space: normal; color: var(--ink-secondary); }
+.entity-picker .entity-picker-item { justify-content: flex-start; text-align: start; white-space: normal; color: var(--ink-secondary); }
 .entity-picker-item[data-active="true"], .entity-picker-item[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
 .entity-picker-item > :first-child { min-inline-size: 0; overflow-wrap: anywhere; }
 .writing-object-input, .note-composer-input { inline-size: 100%; min-inline-size: 0; padding: 4px 0; border: 0;

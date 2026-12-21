@@ -125,6 +125,8 @@ export function articles(browser: Browser) {
         await caption.fill(longCaption);
         assert(await caption.evaluate(element => element.scrollWidth <= element.clientWidth &&
           element.clientHeight > parseFloat(getComputedStyle(element).lineHeight)));
+        await caption.scrollIntoViewIfNeeded();
+        await capture(page, '1920-dark-editor-long-caption');
         await caption.press('Enter');
         await caption.waitFor({ state: 'hidden' });
         await savedCaption;
@@ -749,6 +751,7 @@ export function articles(browser: Browser) {
     await button(deleteDialog, '删除').click();
     await deleteDialog.getByText('游戏「星际拓荒」', { exact: true }).waitFor();
     await deleteDialog.getByText('首页近况「正在读散步手记」', { exact: true }).waitFor();
+    await capture(page, '1440-article-delete-unlink');
     const unlinked = observe(page.waitForResponse(response => response.request().method() === 'DELETE' && response.url().includes('unlink=1')));
     await button(deleteDialog, '解除关联并移入回收站').click();
     assert.deepEqual(await (await unlinked).json(), { removed: true, unlinked: ['now', 'games'] });

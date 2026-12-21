@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import { Button } from './ui.tsx';
+import '../styles/writing-objects.css';
 
 export interface EntityPickerOption {
   value: string;
