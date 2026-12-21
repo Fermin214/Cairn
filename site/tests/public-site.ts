@@ -224,14 +224,18 @@ async function checkCommentAndGameFixtures() {
             button.type = 'button'; button.textContent = '完成验证'; button.dataset.appearance = options.appearance;
             button.onclick = () => options.callback('fixture-token');
             window.fixtureVerificationError = options['error-callback'];
-            slot.append(button); this.button = button; return 'widget';
-          }, remove() { this.button.remove(); }, reset() {}
+            slot.append(button); this.button = button; this.callback = options.callback; return 'widget';
+          }, remove() { this.button.remove(); }, reset() {
+            if (window.autoVerifyOnReset) setTimeout(this.callback, 0, 'fixture-token');
+          }
         };` });
       });
       let viewer: { id: string; name: string; isOwner: boolean; notifyEmail: string } | null = null;
       let readingComments: Comment[] = [];
       let pausePage: Promise<void> | undefined, pausePost: Promise<void> | undefined, pauseDelete: Promise<void> | undefined;
       let pauseAuthRead: Promise<void> | undefined, pausePopup: Promise<void> | undefined;
+      let pauseWrite: Promise<void> | undefined, beforeLogin: (() => void) | undefined;
+      let authReadStarted: (() => void) | undefined;
       let losePostResponse = false, postStatus: number | undefined, pendingPost = false;
       const postedNonces = new Map<string, Comment>();
       await page.route('**/api/comments?*', async route => {
@@ -239,13 +243,18 @@ async function checkCommentAndGameFixtures() {
         const list = query.get('thread') === 'page:about' ? comments : readingComments;
         const cursor = Number(query.get('cursor'));
         const limit = Number(query.get('limit')) || 30;
-        const offset = cursor ? list.findIndex(comment => Number(comment.id) > cursor) : 0;
-        const page = offset < 0 ? [] : list.slice(offset, offset + limit);
+        const roots = list.filter(comment => !comment.parentId);
+        const offset = cursor ? roots.findIndex(comment => Number(comment.id) > cursor) : 0;
+        const pageRoots = offset < 0 ? [] : roots.slice(offset, offset + limit);
+        const page = pageRoots.flatMap(root => [root, ...list.filter(comment => comment.parentId === root.id)]);
         const result = { config: { allowGuest, moderateGuest: false, providers: ['google','github','steam'], turnstileSiteKey: 'fixture' }, viewer,
           comments: page.map(comment => ({ ...comment, canDelete: !!viewer })),
-          total: list.length, nextCursor: list.length > offset + limit ? page.at(-1)?.id ?? null : null };
+          total: list.length, nextCursor: roots.length > offset + limit ? pageRoots.at(-1)?.id ?? null : null };
         if (cursor && pausePage) await pausePage;
-        if (!cursor && limit !== 1 && viewer && pauseAuthRead) await pauseAuthRead;
+        if (!cursor && limit !== 1 && viewer && pauseAuthRead) {
+          authReadStarted?.(); authReadStarted = undefined;
+          await pauseAuthRead;
+        }
         await route.fulfill({ json: result }).catch(error => { if (!cursor && limit !== 1) throw error; });
       });
       await page.route('**/api/comments', async route => {
@@ -259,6 +268,7 @@ async function checkCommentAndGameFixtures() {
         const comment = { id: String(Number(readingComments.at(-1)?.id ?? 99) + 1), name: viewer?.name ?? name, body, isOwner: false, canDelete: !!viewer,
           createdAt: Date.now(), parentId: replyToId, replyToName: replyToId ? readingComments[0].name : undefined };
         if (pendingPost) return route.fulfill({ json: { status: 'pending', comment } });
+        if (pauseWrite) await pauseWrite;
         readingComments.push(comment);
         postedNonces.set(clientNonce, comment);
         if (pausePost) await pausePost;
@@ -271,12 +281,14 @@ async function checkCommentAndGameFixtures() {
       await page.route('**/api/comments/logout', route => { viewer = null; return route.fulfill({ json: { ok: true } }); });
       await page.route(/\/api\/comments\/10[01]$/, async route => {
         const id = route.request().url().split('/').at(-1);
+        if (pauseWrite) await pauseWrite;
         readingComments = readingComments.filter(comment => comment.id !== id && comment.parentId !== id);
         if (pauseDelete) await pauseDelete;
         return route.fulfill({ json: { ok: true } });
       });
       const githubAuth = async (route: Route) => {
         if (pausePopup) await pausePopup;
+        beforeLogin?.(); beforeLogin = undefined;
         viewer = { id: 'fixture', name: '平台访客', isOwner: false, notifyEmail: 'platform@example.com' };
         const query = new URL(route.request().url()).searchParams;
         const popup = query.get('popup') === '1';
@@ -290,7 +302,7 @@ async function checkCommentAndGameFixtures() {
       await page.route('**/api/comments/auth/github?*', githubAuth);
       assert.equal((await page.goto(routes.about))?.status(), 200);
       const section = page.locator('.comments-section'), count = section.locator('.comments-count'), quick = section.locator('.comments-auth-quick');
-      const main = section.locator('.comments-content > .comments-form');
+      const main = section.locator('.comments-content > .comments-form:not(.comments-reply)');
       const reply = section.locator('.comments-reply');
       const submit = main.getByRole('button', { name: '发送', exact: true });
       await section.scrollIntoViewIfNeeded(); await submit.waitFor();
@@ -427,21 +439,24 @@ async function checkCommentAndGameFixtures() {
           await reply.getByRole('button', { name: '取消' }).click();
 
           await input.fill('弹窗被拦时保留主框草稿');
-          await laterRow.getByRole('button', { name: '回复', exact: true }).click();
+          const restoredRow = section.locator('[data-comment-id="224"]');
+          await restoredRow.getByRole('button', { name: '回复', exact: true }).click();
           await text.fill('弹窗被拦时保留回复草稿');
+          beforeLogin = () => readingComments.unshift({ ...comments[2], id: '99', body: '登录期间批准的旧评论', createdAt: comments[2].createdAt - 1 });
           await page.evaluate(() => { window.open = () => null; });
           await quick.getByRole('button', { name: 'GitHub' }).click();
           await page.waitForURL('**/#comments');
           await quick.getByRole('button', { name: '平台访客' }).waitFor();
           assert.equal(await input.inputValue(), '弹窗被拦时保留主框草稿');
-          assert.equal(await laterRow.locator('.comments-reply textarea').inputValue(), '弹窗被拦时保留回复草稿');
+          assert.equal(await restoredRow.locator('.comments-reply textarea').inputValue(), '弹窗被拦时保留回复草稿');
           assert.equal(await section.getByText('评论 124', { exact: true }).count(), 1);
+          assert.equal(await section.getByText('登录期间批准的旧评论', { exact: true }).count(), 1);
           assert.equal(await page.locator('html').evaluate(node => getComputedStyle(node).scrollBehavior), 'auto');
 
           viewer = null; postStatus = 401;
           await replySend.click();
           await name.waitFor();
-          const localStatus = laterRow.getByRole('status');
+          const localStatus = restoredRow.getByRole('status');
           await localStatus.filter({ hasText: '登录已失效' }).waitFor();
           assert.equal(await text.inputValue(), '弹窗被拦时保留回复草稿');
           await page.evaluate(() => Object.assign(window, { failVerification: true }));
@@ -455,20 +470,31 @@ async function checkCommentAndGameFixtures() {
           assert(await replySend.isDisabled());
           await replyVerify.click();
           postStatus = 500;
+          await page.evaluate(() => Object.assign(window, { autoVerifyOnReset: true }));
           await replySend.click();
+          await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('.comments-reply .comments-send')?.disabled === false);
           await localStatus.filter({ hasText: '发送失败，请重试' }).waitFor();
           assert.equal(await text.inputValue(), '验证后重试');
           postStatus = undefined; pendingPost = true;
-          await replyVerify.click();
           await replySend.click();
           await reply.waitFor({ state: 'detached' });
           await localStatus.filter({ hasText: '留言已提交，等待审核' }).waitFor();
           pendingPost = false;
 
+          await input.fill('主框发送失败后自动验证');
+          await verify.click();
+          postStatus = 500;
+          await submit.click();
+          await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('.comments-content > .comments-form:not(.comments-reply) .comments-send')?.disabled === false);
+          await section.locator('.comments-content > .comments-notice').filter({ hasText: '发送失败，请重试' }).waitFor();
+          assert.equal(await input.inputValue(), '主框发送失败后自动验证');
+          postStatus = undefined;
+          await page.evaluate(() => Object.assign(window, { autoVerifyOnReset: false }));
+
           const waitingPost = Promise.withResolvers<void>();
           const waitingPopup = Promise.withResolvers<void>();
           const waitingAuth = Promise.withResolvers<void>();
-          pausePost = waitingPost.promise; pausePopup = waitingPopup.promise; pauseAuthRead = waitingAuth.promise;
+          pauseWrite = waitingPost.promise; pausePopup = waitingPopup.promise; pauseAuthRead = waitingAuth.promise;
           await input.fill('发表期间完成登录');
           await verify.click();
           const guestPost = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/comments'));
@@ -482,10 +508,11 @@ async function checkCommentAndGameFixtures() {
             channel.postMessage({ attempt: crypto.randomUUID(), ok: false });
             channel.close();
           });
-          const authRead = page.waitForRequest(request => request.url().includes('/api/comments?thread=') && !request.url().includes('cursor='));
+          const authRead = Promise.withResolvers<void>();
+          authReadStarted = authRead.resolve;
           waitingPopup.resolve(); pausePopup = undefined;
-          await authRead;
-          waitingPost.resolve(); pausePost = undefined;
+          await authRead.promise;
+          waitingPost.resolve(); pauseWrite = undefined;
           await section.getByText('发表期间完成登录', { exact: true }).waitFor();
           waitingAuth.resolve(); pauseAuthRead = undefined;
           await quick.getByRole('button', { name: '平台访客' }).waitFor();
@@ -493,7 +520,7 @@ async function checkCommentAndGameFixtures() {
           assert.equal(await section.getByText('发表期间完成登录', { exact: true }).count(), 1);
 
           const waitingDelete = Promise.withResolvers<void>();
-          pauseDelete = waitingDelete.promise;
+          pauseWrite = waitingDelete.promise;
           page.once('dialog', dialog => dialog.accept());
           const deleting = page.waitForRequest(request => request.method() === 'DELETE' && request.url().endsWith('/101'));
           await section.locator('[data-comment-id="101"]').getByRole('button', { name: '删除' }).click();
@@ -501,15 +528,58 @@ async function checkCommentAndGameFixtures() {
           await quick.getByRole('button', { name: '退出' }).click(); await name.waitFor();
           const waitingDeleteAuth = Promise.withResolvers<void>();
           pauseAuthRead = waitingDeleteAuth.promise;
-          const deleteAuthRead = page.waitForRequest(request => request.url().includes('/api/comments?thread=') && !request.url().includes('cursor=') && !request.url().includes('limit=1&'));
+          const deleteAuthRead = Promise.withResolvers<void>();
+          authReadStarted = deleteAuthRead.resolve;
           await quick.getByRole('button', { name: 'GitHub' }).click();
-          await deleteAuthRead;
-          waitingDelete.resolve(); pauseDelete = undefined;
+          await deleteAuthRead.promise;
+          waitingDelete.resolve(); pauseWrite = undefined;
           await section.getByText('评论 1', { exact: true }).waitFor({ state: 'detached' });
           waitingDeleteAuth.resolve(); pauseAuthRead = undefined;
           await quick.getByRole('button', { name: '平台访客' }).waitFor();
-          await count.filter({ hasText: /^125$/ }).waitFor();
+          await count.filter({ hasText: /^126$/ }).waitFor();
           assert.equal(await section.getByText('评论 1', { exact: true }).count(), 0);
+          await quick.getByRole('button', { name: '退出' }).click(); await name.waitFor();
+
+          readingComments = [];
+          await page.goto(routes.reading); await section.scrollIntoViewIfNeeded();
+          await quick.getByRole('button', { name: 'GitHub' }).waitFor();
+          assert(await count.isHidden());
+          readingComments = Array.from({ length: 35 }, (_, index) => ({ ...comments[2], id: String(index + 100), body: '外部评论 ' + index }));
+          await quick.getByRole('button', { name: 'GitHub' }).click();
+          await quick.getByRole('button', { name: '平台访客' }).waitFor();
+          assert.equal(await count.innerText(), '35');
+          await section.getByText('外部评论 0', { exact: true }).waitFor();
+          await more.click(); await section.getByText('外部评论 34', { exact: true }).waitFor();
+          await quick.getByRole('button', { name: '退出' }).click(); await name.waitFor();
+          readingComments = readingComments.filter(comment => comment.id !== '100');
+          readingComments.push({ ...comments[2], id: '135', parentId: '101', body: '其他访客的新回复' });
+          await quick.getByRole('button', { name: 'GitHub' }).click();
+          await quick.getByRole('button', { name: '平台访客' }).waitFor();
+          await section.getByText('其他访客的新回复', { exact: true }).waitFor();
+          assert.equal(await section.getByText('外部评论 0', { exact: true }).count(), 0);
+          await quick.getByRole('button', { name: '退出' }).click(); await name.waitFor();
+
+          await input.fill('原主框草稿');
+          await section.locator('[data-comment-id="134"]').getByRole('button', { name: '回复', exact: true }).click();
+          await text.fill('原回复对象被删时保留的草稿');
+          beforeLogin = () => { readingComments = readingComments.filter(comment => comment.id !== '134'); };
+          await page.evaluate(() => { window.open = () => null; });
+          await quick.getByRole('button', { name: 'GitHub' }).click();
+          await page.waitForURL('**/#comments');
+          await quick.getByRole('button', { name: '平台访客' }).waitFor();
+          await reply.getByRole('status').filter({ hasText: '原回复对象已不可用' }).waitFor();
+          assert.equal(await input.inputValue(), '原主框草稿');
+          assert.equal(await text.inputValue(), '原回复对象被删时保留的草稿');
+          assert(await replySend.isDisabled());
+          await text.fill('补充原回复草稿');
+          await page.reload(); await section.scrollIntoViewIfNeeded();
+          await reply.getByRole('status').filter({ hasText: '原回复对象已不可用' }).waitFor();
+          assert.equal(await text.inputValue(), '补充原回复草稿');
+          await section.locator('[data-comment-id="101"]').getByRole('button', { name: '回复', exact: true }).click();
+          assert.equal(await section.locator('[data-comment-id="101"] .comments-reply textarea').inputValue(), '补充原回复草稿');
+          assert(await replySend.isEnabled());
+          assert.equal(await input.inputValue(), '原主框草稿');
+          await reply.getByRole('button', { name: '取消' }).click();
           await quick.getByRole('button', { name: '退出' }).click(); await name.waitFor();
 
           viaOpener = true;

@@ -65,7 +65,8 @@ export function mountComments() {
     if (!response.ok) throw Object.assign(new Error(t('操作失败，请重试', 'Could not complete. Try again.')), { status: response.status });
     return await response.json() as T;
   };
-  const message = (text: string, replyId?: string) => {
+  const verificationUnavailable = t('验证暂时不可用', 'Verification unavailable');
+  const message = (text: string, replyId?: string, previousText?: string) => {
     const row = replyId ? rows.get(replyId)?.querySelector('.comments-row-main') : undefined;
     if (replyId && !row) return;
     let status = row ? row.querySelector<HTMLElement>('.comments-notice') : notice;
@@ -74,14 +75,15 @@ export function mountComments() {
       status.setAttribute('role', 'status');
       row.append(status);
     }
-    if (status) { status.textContent = text; status.hidden = !text; }
+    if (status && (previousText === undefined || status.textContent === previousText)) { status.textContent = text; status.hidden = !text; }
   };
   const cancelPage = () => { pageRequest?.abort(); pageRequest = undefined; more.disabled = false; };
   const needsVerification = () => !data.viewer && data.config.allowGuest && !!data.config.turnstileSiteKey;
   const updateSend = () => {
     for (const editor of [main, inline]) {
       const ready = !!editor.body.value.trim();
-      editor.send.disabled = !ready || submitting || needsVerification() && !(verification?.editor === editor && verification.token);
+      editor.send.disabled = !ready || submitting || editor === inline && (!replyTo || !rows.has(replyTo.id)) ||
+        needsVerification() && !(verification?.editor === editor && verification.token);
       editor.send.classList.toggle('ready', ready);
     }
   };
@@ -191,7 +193,7 @@ export function mountComments() {
     if (current?.widget !== undefined) current.api!.remove(current.widget);
   }
   function verify(editor: typeof main) {
-    if (!needsVerification() || verification?.editor === editor) return;
+    if (!needsVerification() || verification?.editor === editor || editor === inline && (!replyTo || !rows.has(replyTo.id))) return;
     removeVerification();
     const current: NonNullable<typeof verification> = { editor, token: '' };
     const replyId = editor === inline ? replyTo?.id : undefined;
@@ -206,7 +208,7 @@ export function mountComments() {
           if (verification !== current) return;
           current.token = token;
           updateSend();
-          message('', replyId);
+          message('', replyId, verificationUnavailable);
         },
         'expired-callback'() {
           if (verification !== current) return;
@@ -218,33 +220,43 @@ export function mountComments() {
           if (verification !== current) return;
           current.token = '';
           updateSend();
-          message(t('验证暂时不可用', 'Verification unavailable'), replyId);
+          message(verificationUnavailable, replyId);
         },
       });
     }).catch(() => {
       if (verification !== current || signal.aborted) return;
-      removeVerification(); message(t('验证暂时不可用', 'Verification unavailable'), replyId);
+      removeVerification(); message(verificationUnavailable, replyId);
     });
   }
   function attachReply() {
     const target = replyTo && rows.get(replyTo.id)?.querySelector('.comments-row-main');
-    if (target && !inline.form.hidden) {
-      if (inline.form.parentElement !== target) {
-        target.insertBefore(inline.form, target.querySelector('.comments-notice'));
-        resize(inline);
+    if (replyTo && !inline.form.hidden) {
+      if (target) {
+        replyLabel.textContent = t('回复 ', 'Reply to ') + replyTo.name;
+        replyLabel.removeAttribute('role');
+        if (inline.form.parentElement !== target) target.insertBefore(inline.form, target.querySelector('.comments-notice'));
+        if (restoringReply) clearDraft();
+      } else {
+        if (verification?.editor === inline) removeVerification();
+        replyLabel.textContent = t('原回复对象已不可用，草稿已保留。请选择其他评论继续回复。', 'The original comment is unavailable. Your draft is saved. Choose another comment to reply to.');
+        replyLabel.setAttribute('role', 'status');
+        if (inline.form.parentElement !== content) content.insertBefore(inline.form, list);
+        restoringReply = true;
+        saveDraft();
       }
+      resize(inline);
     } else {
       if (verification?.editor === inline) removeVerification();
       inline.form.remove();
     }
-    if (inline.form.isConnected && restoringReply) clearDraft();
+    updateSend();
   }
   function startReply(comment: Comment) {
-    if (restoringReply && replyTo?.id !== comment.id) { clearDraft(); inline.body.value = ''; }
     if (replyTo?.id !== comment.id && verification?.editor === inline) removeVerification();
     replyTo = { id: comment.id, name: comment.name };
     replyLabel.textContent = t('回复 ', 'Reply to ') + comment.name;
     if (inline.form.hidden) {
+      if (restoringReply) saveDraft();
       login.scrollIntoView({ block: 'nearest', behavior: 'instant' });
       login.querySelector('button')?.focus({ preventScroll: true });
     } else {
@@ -350,6 +362,7 @@ export function mountComments() {
       if (mode === 'first') {
         try { draft = JSON.parse(sessionStorage.getItem(draftKey) ?? 'null'); } catch {}
       }
+      const beforeAuth = mode === 'auth' ? new Set(data.comments.map(comment => comment.id)) : undefined;
       const loadedRoots = mode === 'auth' ? data.comments.filter(comment => !comment.parentId).length : draft?.roots ?? 0;
       const query = new URLSearchParams({ thread: threadId });
       if (append) query.set('cursor', data.nextCursor!);
@@ -357,12 +370,15 @@ export function mountComments() {
       if (loadedRoots > 30) query.set('limit', String(Math.min(100, loadedRoots)));
       const next = await request<CommentPage>('?' + query, 'GET', undefined, readSignal);
       let roots = next.comments.filter(comment => !comment.parentId).length;
-      while (next.nextCursor && roots < loadedRoots) {
+      while (next.nextCursor) {
+        const targetId = (mode === 'auth' ? replyTo : draft?.replyTo)?.id;
+        if (roots >= loadedRoots && (!targetId || next.comments.some(comment => comment.id === targetId))) break;
         query.set('cursor', next.nextCursor);
-        query.set('limit', String(Math.min(100, loadedRoots - roots)));
+        query.set('limit', String(roots < loadedRoots ? Math.min(100, loadedRoots - roots) : 30));
         const page = await request<CommentPage>('?' + query, 'GET', undefined, readSignal);
         next.comments.push(...page.comments);
         next.nextCursor = page.nextCursor;
+        next.total = page.total;
         roots += page.comments.filter(comment => !comment.parentId).length;
       }
       if (readSignal.aborted || !section.isConnected || section.dataset.thread !== threadId) return;
@@ -372,10 +388,16 @@ export function mountComments() {
         const changedViewer = data.viewer?.id !== next.viewer?.id || data.viewer?.isOwner !== next.viewer?.isOwner;
         next.comments = [...data.comments.filter(comment => !seen.has(comment.id)).map(comment =>
           changedViewer ? { ...comment, canDelete: !!next.viewer?.isOwner } : comment), ...next.comments];
-      } else if (mode === 'auth') {
-        const refreshed = new Map(next.comments.map(comment => [comment.id, comment]));
-        next.comments = data.comments.map(comment => refreshed.get(comment.id) ?? { ...comment, canDelete: !!next.viewer?.isOwner });
-        next.nextCursor = data.nextCursor;
+      } else if (beforeAuth) {
+        const currentIds = new Set(data.comments.map(comment => comment.id));
+        const removed = new Set([...beforeAuth].filter(id => !currentIds.has(id)));
+        next.comments = next.comments.filter(comment => !removed.has(comment.id));
+        const received = new Set(next.comments.map(comment => comment.id));
+        const changedViewer = data.viewer?.id !== next.viewer?.id || data.viewer?.isOwner !== next.viewer?.isOwner;
+        next.comments.push(...data.comments.filter(comment => !beforeAuth.has(comment.id) && !received.has(comment.id)).map(comment =>
+          changedViewer ? { ...comment, canDelete: !!next.viewer?.isOwner } : comment));
+        const visible = new Set(next.comments.map(comment => comment.id));
+        next.comments = next.comments.filter(comment => !comment.parentId || visible.has(comment.parentId));
       }
       const y = window.scrollY;
       if (draft) {
@@ -412,10 +434,10 @@ export function mountComments() {
     if (event.key === 'Escape') { event.preventDefault(); closeReply(true); }
   }, { signal });
   for (const editor of [main, inline]) {
-    editor.name.addEventListener('input', () => { (editor === main ? inline : main).name.value = editor.name.value; }, { signal });
-    editor.email.addEventListener('input', () => { (editor === main ? inline : main).email.value = editor.email.value; }, { signal });
+    editor.name.addEventListener('input', () => { (editor === main ? inline : main).name.value = editor.name.value; if (restoringReply) saveDraft(); }, { signal });
+    editor.email.addEventListener('input', () => { (editor === main ? inline : main).email.value = editor.email.value; if (restoringReply) saveDraft(); }, { signal });
     editor.body.addEventListener('focus', () => verify(editor), { signal });
-    editor.body.addEventListener('input', () => { resize(editor); verify(editor); updateSend(); }, { signal });
+    editor.body.addEventListener('input', () => { resize(editor); verify(editor); updateSend(); if (restoringReply) saveDraft(); }, { signal });
     editor.form.addEventListener('submit', event => { event.preventDefault(); void submit(editor); }, { signal });
   }
   more.addEventListener('click', () => void load('more'), { signal });
@@ -445,6 +467,7 @@ export function mountComments() {
         data.comments.push({ ...result.comment, canDelete: !!data.viewer && result.comment.canDelete });
         renderComments();
       }
+      if (restoringReply) saveDraft();
       if (result.status === 'pending') message(t('留言已提交，等待审核', 'Comment submitted for review.'), payload.replyToId);
       if (result.status === 'approved') void reconcileTotal();
     } catch (error) {
