@@ -514,7 +514,8 @@ try {
       return Math.abs(parseFloat(getComputedStyle(link, '::after').width) - link.getBoundingClientRect().width) < 1;
     });
     await page.mouse.move(0, 0);
-    assert.equal(await page.locator('.reading-col article > *').count(), 2);
+    assert.deepEqual(await page.locator('.reading-col > article > :not(script)').evaluateAll(nodes => nodes.map(node => node.className)),
+      ['article-header', 'prose']);
     await page.locator('.side-toc').hover();
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.toc-panel')!).opacity === '1');
     await capture(page, `1920-${nextTheme}-reading-toc`);
