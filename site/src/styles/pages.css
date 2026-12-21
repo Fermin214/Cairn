@@ -1745,7 +1745,7 @@ html:has(#comments:target) { scroll-behavior: auto; }
 .comments-more { display: block; margin: 12px auto 0; }
 @media (max-width: 640px) {
   .comments-section :is(button, input) { min-height: 36px; }
-  .comments-guest { gap: 10px; }
+  .comments-guest { grid-template-columns: 1fr; gap: 10px; }
   .comments-child { margin-left: 32px; }
   .comments-row-head time { font-size: var(--text-small, var(--text-ui)); }
 }
