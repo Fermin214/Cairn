@@ -8,7 +8,7 @@ import { button, checkLayout, drag, examples, field, mockFetch, observe, put, up
 
 export function notesGames(browser: Browser) {
   return withSuite(browser, 'notes-games', { settings: { moerise: { enabled: true, baseUrl: 'https://moerise.test', token: 'fixture-token', tag: '公开' },
-    translation: { enabled: true, baseUrl: 'http://127.0.0.1:3000/v1', apiKey: '', model: 'fixture-model' } }, fetcher: mockFetch }, async ({ atomicWriteFile, capture, directory, open, picture, store }) => {
+    translation: { enabled: true, baseUrl: 'http://127.0.0.1:3000/v1', apiKey: '', model: 'fixture-model' } }, fetcher: mockFetch }, async ({ app, atomicWriteFile, capture, directory, open, picture, sameOrigin, store }) => {
     const frontmatter = '---\ntags: [观测]\n---\n';
     const aboutPath = join(directory, 'pages/about');
     const aboutChinese = await readFile(join(aboutPath, 'index.md'), 'utf8');
@@ -104,12 +104,17 @@ export function notesGames(browser: Browser) {
     const picker = page.getByRole('dialog', { name: '关联玩后感' });
     const search = field(picker, '搜索关联玩后感');
     await search.fill('quiet web');
-    await search.press('ArrowDown');
     await search.press('Enter');
     await picker.waitFor({ state: 'hidden' });
     assert.equal(await related.innerText(), '在安静的网页里慢慢阅读');
     await related.click();
-    await button(picker, '无').click();
+    await search.fill('无匹配的文章标题');
+    await search.press('Enter');
+    assert(await picker.isVisible());
+    assert.equal(await related.innerText(), '在安静的网页里慢慢阅读');
+    await search.press('ArrowDown');
+    await search.press('Enter');
+    await picker.waitFor({ state: 'hidden' });
     assert.equal(await related.innerText(), '无');
     await game.locator('.cover-frame').dispatchEvent('drop', { dataTransfer: await uploadEvent(page, picture, '松枝.jpg') });
     await game.locator('.cover-frame img').waitFor();
@@ -498,5 +503,42 @@ export function notesGames(browser: Browser) {
     await mobile.getByText(`${notesBeforeReload.length - 1} 条`, { exact: true }).waitFor();
     assert.equal((await readdir(join(directory, 'notes'))).length, notesBeforeReload.length - 1);
     await mobile.context().close();
+
+    const fullTitle = 'A Long Title To Measure With Two Different Fonts On The Games Page';
+    for (const game of store.list('games')) {
+      const fontFixture = game.key === 'g-outer-wilds';
+      await atomicWriteFile(store.path('games/' + game.key + '.json'), JSON.stringify({ ...game.data, note: {},
+        ...(fontFixture ? { title: { en: fullTitle }, goty: false } : {}) }));
+    }
+    const preview = await app.inject({ method: 'POST', url: '/api/preview', headers: sameOrigin, payload: { route: '/games/' } });
+    assert.equal(preview.statusCode, 200, preview.body);
+    const games = await open({ viewport: { width: 1440, height: 900 } });
+    const font = await readFile(new URL(import.meta.resolve('@fontsource/inter/files/inter-latin-400-normal.woff2')));
+    let releaseFont!: () => void;
+    const heldFont = new Promise<void>(resolve => { releaseFont = resolve; });
+    await games.route('**/title-fixture.woff2', async route => {
+      await heldFont;
+      await route.fulfill({ contentType: 'font/woff2', body: font });
+    });
+    await games.route('**/games/', async route => {
+      const response = await route.fetch();
+      const html = (await response.text()).replace('</head>', '<style>' +
+        '@font-face{font-family:TitleFixture;src:url(/title-fixture.woff2);font-display:swap;size-adjust:60%}' +
+        '#game-g-outer-wilds .game-title{font-family:TitleFixture,monospace}' + '</style></head>');
+      await route.fulfill({ response, body: html });
+    });
+    let fallbackLength: number;
+    try {
+      await games.goto(preview.json().url, { waitUntil: 'domcontentloaded' });
+      const title = games.locator('#game-g-outer-wilds[data-note-ready] .game-title');
+      const fallback = await title.innerText();
+      assert(fallback.length > 0 && fallback.length < fullTitle.length && fullTitle.startsWith(fallback));
+      fallbackLength = fallback.length;
+    } finally { releaseFont(); }
+    await games.waitForFunction(({ fullTitle, fallbackLength }) => {
+      const title = document.querySelector<HTMLElement>('#game-g-outer-wilds .game-title')!;
+      const text = title.textContent!;
+      return text.length > fallbackLength && fullTitle.startsWith(text) && title.scrollHeight <= title.clientHeight + 1;
+    }, { fullTitle, fallbackLength });
   });
 }

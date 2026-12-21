@@ -8,7 +8,7 @@ import { frameFor, sectionLabel, sectionTitle } from '../lib/content.ts';
 import { currentRequest } from '../lib/request.ts';
 import { renderNoteMarkdown } from '../lib/markdown.ts';
 import { href, translated } from '../lib/i18n.ts';
-import { notesPageSize, notesRoute } from '../lib/routes.ts';
+import { notesPageSize, notesRoute } from '@cairn/shared/routes';
 const { content, page } = currentRequest();
 const { locale } = Astro.props as { locale: Locale };
 const number = page?.notesPage ?? 1;

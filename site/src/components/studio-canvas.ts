@@ -22,20 +22,6 @@ export function initStudioCanvas() {
     sessionStorage.setItem('cairn-canvas-open', '1');
     localStorage.setItem('cairn-theme', initialTheme);
   }
-  const scrollKey = 'cairn-canvas-scroll';
-  const position = sessionStorage.getItem(scrollKey);
-  if (position) {
-    sessionStorage.removeItem(scrollKey);
-    try {
-      const { path, y } = JSON.parse(position);
-      if (path === location.pathname) document.fonts.ready.then(() => scrollTo(0, y));
-    } catch {}
-  }
-  const hashScroll = Number(new URLSearchParams(location.hash.slice(1)).get('cairn-scroll'));
-  if (Number.isFinite(hashScroll) && hashScroll > 0) {
-    history.replaceState(null, '', location.pathname + location.search);
-    document.fonts.ready.then(() => requestAnimationFrame(() => scrollTo(0, hashScroll)));
-  }
   const decorateLink = (link: HTMLAnchorElement) => {
     const url = new URL(link.href);
     if (url.origin === location.origin && !/\.[a-z0-9]+$/i.test(url.pathname)) {
@@ -207,12 +193,20 @@ export function initStudioCanvas() {
   }
   let copyDraft: Extract<StudioToCanvasMessage, { type: 'cairn:sync-copy' }> | undefined;
 
-  const loadDocument = async (href: string, mode: 'push' | 'pop' | 'refresh', y = 0) => {
+  const loadDocument = async (href: string, mode: 'push' | 'pop' | 'refresh', y?: number) => {
     const id = ++navId;
     activeAbort?.abort();
     pendingCommit = undefined;
     navigating = true;
     const controller = activeAbort = new AbortController();
+    const initialY = scrollY;
+    const restore = new AbortController();
+    if (y !== undefined) {
+      const cancel = () => restore.abort();
+      controller.signal.addEventListener('abort', cancel, { once: true });
+      for (const type of ['wheel', 'touchstart', 'keydown'] as const) window.addEventListener(type, cancel, { passive: true, signal: restore.signal });
+      window.addEventListener('scroll', () => { if (scrollY !== initialY) cancel(); }, { passive: true, signal: restore.signal });
+    }
     const response = await fetch(href, { signal: controller.signal });
     if (!response.ok) throw new Error(`页面加载失败：${response.status}`);
     const html = await response.text();
@@ -247,6 +241,8 @@ export function initStudioCanvas() {
     if (id !== navId || controller.signal.aborted) return;
     const commit = () => {
       if (id !== navId || controller.signal.aborted) return;
+      const top = mode === 'refresh' || restore.signal.aborted || y !== undefined && scrollY !== initialY ? scrollY : y;
+      restore.abort();
       if (mode === 'push') {
         history.replaceState({ ...history.state, cairnScroll: scrollY }, '');
         history.pushState({}, '', url.href);
@@ -280,7 +276,7 @@ export function initStudioCanvas() {
       setupInlineFields();
       if (copyDraft?.locale === locale) for (const [key, copy] of Object.entries(copyDraft.values)) fieldState.get(key)?.(copy);
       setupPencils();
-      if (y) scrollTo({ top: y, behavior: 'instant' });
+      if (top !== undefined) scrollTo({ top, behavior: 'instant' });
       else if (url.hash && !url.hash.startsWith('#cairn-scroll=')) {
         try { document.getElementById(decodeURIComponent(url.hash.slice(1)))?.scrollIntoView({ behavior: 'instant' }); } catch {}
       } else scrollTo({ top: 0, behavior: 'instant' });
@@ -311,7 +307,7 @@ export function initStudioCanvas() {
       return;
     }
     reloadPending = false;
-    navigate(location.href, 'refresh', scrollY);
+    navigate(location.href, 'refresh');
   }
 
   document.addEventListener('click', event => {
@@ -340,7 +336,7 @@ export function initStudioCanvas() {
     const data = event.data;
     if (data.type === 'cairn:navigate') {
       const target = URL.parse(data.url);
-      if (target?.origin === location.origin) navigate(target.href, 'push', Number(new URLSearchParams(target.hash.slice(1)).get('cairn-scroll')) || 0);
+      if (target?.origin === location.origin) navigate(target.href, 'push', Number(new URLSearchParams(target.hash.slice(1)).get('cairn-scroll')) || undefined);
     } else if (data.type === 'cairn:pause') {
       document.querySelectorAll('video').forEach(video => video.pause());
       appearanceDraft = undefined;

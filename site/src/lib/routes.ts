@@ -2,14 +2,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DraftEntry, Locale, SiteContent } from '@cairn/shared';
 import { SECTIONS, SLUG_PATTERN } from '@cairn/shared';
-import { parsePublicRoute } from '@cairn/shared/routes';
+import { notesPageSize, notesRoute, parsePublicRoute } from '@cairn/shared/routes';
 import { href } from './i18n.ts';
 
 export type Page = { route: string; view: string; locale: Locale; path: string;
   post?: SiteContent['articles'][number]; album?: SiteContent['gallery'][number]; notesPage?: number };
-
-export const notesPageSize = 30;
-export const notesRoute = (page: number) => page === 1 ? 'notes' : `notes/page/${page}`;
 
 function* pageRoutes(content: SiteContent): Generator<Omit<Page, 'locale' | 'path'>> {
   yield { route: '', view: 'home' };

@@ -86,6 +86,8 @@ const notes = [...(gameNotes ?? [])].flatMap(([key, { id, locale }]) => {
       pending.add(node);
       if (!frame) frame = requestAnimationFrame(flush);
     };
+    const measureWithLoadedFonts = () => visible.forEach(schedule);
+    document.fonts.addEventListener('loadingdone', measureWithLoadedFonts);
     const observer = new ResizeObserver(entries => entries.forEach(({ target }) => schedule(target as HTMLElement)));
     const viewport = new IntersectionObserver(entries => entries.forEach(entry => {
       const node = entry.target as HTMLElement;
@@ -135,6 +137,7 @@ const notes = [...(gameNotes ?? [])].flatMap(([key, { id, locale }]) => {
     return () => {
       dialog?.removeEventListener('click', closeOnBackdrop);
       body.removeEventListener('click', openNote);
+      document.fonts.removeEventListener('loadingdone', measureWithLoadedFonts);
       observer.disconnect();
       viewport.disconnect();
       if (frame) cancelAnimationFrame(frame);

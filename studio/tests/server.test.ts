@@ -1,5 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import * as fs from 'node:fs';
 import { get as httpGet } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -31,6 +32,8 @@ import { Preview } from '../src/server/preview.ts';
 import { publishError } from '../src/server/publish-log.ts';
 import { ContentStore } from '../src/server/store.ts';
 import { inspectWorkspace, pickDirectory, saveWorkspaceDirectory } from '../src/server/workspace.ts';
+
+vi.mock('node:fs', { spy: true });
 
 const examples = join(repositoryRoot, 'examples', 'content');
 const r2: NonNullable<LocalSettings['r2']> = {
@@ -235,6 +238,36 @@ describe('本机 API 与内容文件', () => {
       expect(await site()).toMatchObject({ data: { name: '外部编辑后的站名' } });
       expect(await fetch(`${address}/api/overview`).then(response => response.json())).toMatchObject({ siteName: '外部编辑后的站名' });
     } finally { list.mockRestore(); controller.abort(); await app.close(); }
+  });
+
+  it('文件监听仅报告受管文件及目录的实际变化', () => {
+    const watched = new ContentStore(directory, true);
+    const bundle = 'articles/quiet-web-reading';
+    writeFileSync(store.path('theme.css'), '');
+    writeJson(store.path('theme.json'), {});
+    writeJson(store.path('redirects.json'), {});
+    watched.startWatching();
+    writeFileSync(store.path(bundle + '/README.txt'), '本地维护说明');
+    for (const file of [bundle + '/README.txt', bundle, bundle + '/index.md', 'articles', 'assets', 'assets/pine.jpg', 'theme.json', 'theme.css', 'redirects.json']) {
+      expect(watched.externalChanges(file), file).toEqual([]);
+    }
+    const newest = new Date();
+    utimesSync(store.path(bundle + '/index.md'), newest, newest);
+    expect(watched.externalChanges(bundle + '/index.md')).toEqual([]);
+    watched.writeText('theme.css', '/* 工作台写入 */');
+    expect(watched.externalChanges('theme.css')).toEqual([]);
+    for (const [file, kind] of [['theme.json', 'theme'], ['theme.css', 'theme'], ['redirects.json', 'workspace'], ['assets/pine.jpg', 'media']]) {
+      fs.appendFileSync(store.path(file), '\n');
+      expect(watched.externalChanges(file)).toEqual([kind]);
+      expect(watched.externalChanges(file)).toEqual([]);
+    }
+    fs.renameSync(store.path(bundle), store.path('local-backup'));
+    expect(watched.externalChanges('articles')).toContain('articles');
+    expect(watched.get('articles', 'quiet-web-reading')).toBeUndefined();
+    fs.renameSync(store.path('local-backup'), store.path(bundle));
+    expect(watched.externalChanges(bundle)).toContain('articles');
+    expect(watched.get('articles', 'quiet-web-reading')).toBeDefined();
+    expect(watched.externalChanges('articles')).toEqual([]);
   });
 
   it('编辑窗口事件连接断开后从活跃窗口列表移除', async () => {
@@ -482,6 +515,80 @@ describe('本机 API 与内容文件', () => {
       expect(store.get('now', 'index')!.data.at(-1)?.postId).toBeUndefined();
       expect(store.get('articles', target.key)).toBeUndefined();
     } finally { await app.close(); }
+  });
+
+  it.each(['首页介绍', '同级文章', '动态分页'])('删文时阻止 %s 留下失效链接', async source => {
+    const target = draftArticle('linked-work', '作品正文');
+    const game = store.list('games')[0];
+    store.save('games', game.key, { data: { ...game.data, postId: target.key } });
+    let blocking: string;
+    if (source === '首页介绍') {
+      store.save('site', 'index', { data: { ...store.site(), description: { zh: '[作品](/writing/linked-work/#section)' } } });
+      blocking = source;
+    } else if (source === '同级文章') {
+      const article = draftArticle('linking-work', '[作品][ref]\n\n[ref]: ../linked-work/');
+      blocking = 'articles/' + article.key;
+    } else {
+      for (let index = 0; index < 30; index++) {
+        const id = 'new-note-' + index;
+        store.save('notes', id, { data: { id, text: { zh: '稍后的动态' }, date: '2026-12-20' } });
+      }
+      store.save('notes', 'older-note', { data: { id: 'older-note', text: { zh: '[作品](../../../writing/linked-work/)' }, date: '2020-01-01' } });
+      blocking = 'notes/older-note';
+    }
+    const app = await createApp({ directory, ffmpeg: false });
+    try {
+      const response = await app.inject({ method: 'DELETE', url: '/api/entities/articles/linked-work?unlink=1', headers: workspaceHeaders() });
+      expect(response.statusCode).toBe(409);
+      expect(response.json()).toMatchObject({ code: 'referenced', blocking: [blocking] });
+      expect(store.get('articles', target.key)).toBeDefined();
+      expect(store.get('games', game.key)?.data.postId).toBe(target.key);
+    } finally { await app.close(); }
+  });
+
+  it('删文后拒绝旧表单写入失效的游戏和首页近况关联', async () => {
+    const target = draftArticle('deleted-before-save', '作品正文');
+    const game = store.list('games')[0];
+    const now = store.get('now', 'index')!;
+    const app = await createApp({ directory, ffmpeg: false });
+    try {
+      const headers = workspaceHeaders();
+      await app.inject({ url: '/api/overview' });
+      const deleted = await app.inject({ method: 'DELETE', url: '/api/entities/articles/' + target.key, headers });
+      expect(deleted.statusCode).toBe(200);
+      for (const [entry, data] of [[game, { ...game.data, postId: target.key }],
+        [now, [...now.data, { id: 'late-now', text: { zh: '正在写' }, postId: target.key }]]] as const) {
+        const file = store.path(store.files(entry.kind, entry.key)[0]);
+        const original = readFileSync(file, 'utf8');
+        const result = await app.inject({ method: 'PUT', url: '/api/entities/' + entry.kind + '/' + entry.key,
+          headers, payload: { data, baseRevision: entry.revision } });
+        expect(result.statusCode).toBe(404);
+        expect(result.json().message).toBe('关联文章不存在');
+        expect(readFileSync(file, 'utf8')).toBe(original);
+      }
+      expect(loadContent(directory, { preview: true }).articles.some(article => article.id === target.key)).toBe(false);
+    } finally { await app.close(); }
+  });
+
+  it('移动文章失败时清除回收站残项并回滚已解除的关联', async () => {
+    const entry = draftArticle('locked-work', '正文');
+    const game = store.list('games')[0];
+    store.save('games', game.key, { data: { ...game.data, postId: entry.key } });
+    store.save('now', 'index', { data: [...store.get('now', 'index')!.data, { id: 'locked-now', text: { zh: '最近在写' }, postId: entry.key }] });
+    const files = [store.files('games', game.key)[0], 'now.json', ...store.files('articles', entry.key).filter(file => existsSync(store.path(file)))];
+    const originals = files.map(file => readFileSync(store.path(file), 'utf8'));
+    const core = new CairnCore(directory, { ffmpeg: false });
+    const { renameSync: rename } = await vi.importActual<typeof fs>('node:fs');
+    const spy = vi.mocked(fs.renameSync).mockImplementation((from, to) => {
+      if (from === store.path('articles/locked-work')) throw Object.assign(new Error('目录被占用'), { code: 'EBUSY' });
+      rename(from, to);
+    });
+    try {
+      await expect(core.delete('articles', entry.key, undefined, true)).rejects.toMatchObject({ code: 'EBUSY' });
+      expect(files.map(file => readFileSync(store.path(file), 'utf8'))).toEqual(originals);
+      expect(core.trash()).toEqual([]);
+      expect(fs.readdirSync(store.path('.cairn/trash'))).toEqual([]);
+    } finally { spy.mockRestore(); await core.close(); }
   });
 
   it('从示例初始化空白站、保留环境配置并热切换内容和媒体库', async () => {

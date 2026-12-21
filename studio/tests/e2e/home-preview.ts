@@ -627,6 +627,30 @@ export function canvasNavigation(browser: Browser) {
     } finally { release(); }
     await page.unrouteAll({ behavior: 'wait' });
     assert.equal(new URL(frame.url()).pathname, '/en/games/');
+    // Keep the refresh pending while the author scrolls the existing document.
+    let refreshing!: () => void;
+    const refreshStarted = new Promise<void>(resolve => { refreshing = resolve; });
+    let finishRefresh!: () => void;
+    const pendingRefresh = new Promise<void>(resolve => { finishRefresh = resolve; });
+    await page.route(url => url.pathname === '/en/games/' && url.searchParams.has('cairn-studio'), async route => {
+      refreshing();
+      await pendingRefresh;
+      await route.continue().catch(() => {});
+    });
+    const previousBody = (await frame.locator('body').elementHandle())!;
+    const oldScroll = await frame.evaluate(() => {
+      scrollTo({ top: 200, behavior: 'instant' });
+      window.dispatchEvent(new Event('cairn:content-changed'));
+      return scrollY;
+    });
+    try {
+      await refreshStarted;
+      assert(oldScroll > 0);
+      await frame.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+    } finally { finishRefresh(); }
+    await frame.waitForFunction(body => !body.isConnected, previousBody);
+    assert.equal(await frame.evaluate(() => scrollY), 0);
+    await page.unrouteAll({ behavior: 'wait' });
     await frame.locator('a.brand-btn').click();
     await canvas(page).getByRole('textbox', { name: 'Greeting' }).waitFor();
     await page.locator('nav a[href="#notes"]').click();

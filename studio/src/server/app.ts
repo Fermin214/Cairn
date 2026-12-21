@@ -90,14 +90,13 @@ export async function createApp(options: Omit<CoreOptions, 'ffmpeg' | 'changed'>
     target.cached = true;
     const changes = new Set<WorkspaceEvent['kind']>();
     let timer: ReturnType<typeof setTimeout>;
+    target.startWatching();
     const watcher = watch(target.root, { recursive: true }, (_event, filename) => {
       const file = typeof filename === 'string' ? filename.replaceAll('\\', '/') : undefined;
-      if (!file || !target.isManagedFile(file)) return;
-      if (target.ownWrite(file)) return;
-      if (target.sameAsCached(file)) return;
-      const kind = target.invalidate(file);
-      if (!kind) return;
-      changes.add(kind);
+      if (!file) return;
+      const kinds = target.externalChanges(file);
+      if (!kinds.length) return;
+      for (const kind of kinds) changes.add(kind);
       clearTimeout(timer);
       timer = setTimeout(() => {
         for (const kind of changes) broadcast({ kind, source: 'external' });

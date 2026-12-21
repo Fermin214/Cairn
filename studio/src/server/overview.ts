@@ -1,9 +1,10 @@
 import { existsSync, statSync } from 'node:fs';
 import { visit } from 'unist-util-visit';
-import { artalkBaseUrl, artalkEnabled, collections, parseMarkdown, umamiEnabled, writingPages } from '@cairn/shared';
+import { artalkBaseUrl, artalkEnabled, collections, localize, parseIntroMarkdown, parseMarkdown, resolveTranslation, umamiEnabled, writingPages } from '@cairn/shared';
 import type { Collection } from '@cairn/shared';
 import { markdownGameReferences } from '@cairn/shared/markdown';
-import { parsePublicRoute } from '@cairn/shared/routes';
+import { compareNotes } from '@cairn/shared/node';
+import { notesPageSize, notesRoute, parsePublicRoute } from '@cairn/shared/routes';
 import type { Entry, Overview, PendingChange } from '../contracts.ts';
 import { hash } from './fs-utils.ts';
 import { overviewStats } from './insights.ts';
@@ -56,18 +57,32 @@ export function linkedWorkDetails(store: ContentStore, entry: Entry, readable = 
   if (entry.kind === 'articles' || entry.kind === 'gallery') {
     const site = store.site();
     const base = new URL(site.url || 'http://cairn.local');
-    const linksTo = (target: string) => {
-      const url = URL.parse(target, base);
+    const linksTo = (target: string, path = '/') => {
+      const url = URL.parse(target, new URL(path, base));
       if (url?.origin !== base.origin) return false;
       const routeEntry = parsePublicRoute(url.pathname).entry;
       return routeEntry?.kind === entry.kind && routeEntry.slug === entry.data.slug;
     };
+    const languages = site.bilingual ? ['zh', 'en'] as const : ['zh'] as const;
+    let introLink = false;
+    for (const locale of languages) parseIntroMarkdown(localize(site.description, locale), url => {
+      if (linksTo(url)) introLink = true;
+    });
+    if (introLink) blocking.push('首页介绍');
     for (const link of [...site.social, ...site.footer]) if (linksTo(link.url)) blocking.push('首页外链');
-    for (const item of [...store.list('articles'), ...store.list('gallery'), store.get('about', 'index'), store.get('projects', 'index'), ...store.list('notes')]) {
+    const notes = store.list('notes');
+    const noteRoutes = new Map(notes.filter(item => item.data.status === 'published').sort((a, b) => compareNotes(a.data, b.data))
+      .map((item, index) => [item.key, notesRoute(1 + Math.floor(index / notesPageSize))]));
+    for (const item of [...store.list('articles'), ...store.list('gallery'), store.get('about', 'index'), store.get('projects', 'index'), ...notes]) {
       if (!item || (item.kind === entry.kind && item.key === entry.key)) continue;
-      if (Object.values((item.kind === 'notes' ? item.data.text : item.body) ?? {}).some(body => {
+      const route = item.kind === 'articles' ? `writing/${item.data.slug}`
+        : item.kind === 'gallery' ? `gallery/${item.data.slug}`
+        : item.kind === 'notes' ? noteRoutes.get(item.key) ?? 'notes' : item.kind;
+      if (languages.some(locale => {
+        const path = `/${locale === 'en' ? 'en/' : ''}${route}/`;
+        const body = item.kind === 'notes' ? localize(item.data.text, locale) : resolveTranslation(item.body ?? {}, locale).body;
         let found = false;
-        visit(parseMarkdown(body), ['link', 'definition'], node => { if ((node.type === 'link' || node.type === 'definition') && linksTo(node.url)) found = true; });
+        visit(parseMarkdown(body), ['link', 'definition'], node => { if ((node.type === 'link' || node.type === 'definition') && linksTo(node.url, path)) found = true; });
         return found;
       })) blocking.push(`${item.kind}/${item.key}`);
     }

@@ -237,7 +237,6 @@ export class CairnCore {
       const idToReport = match?.id ?? key;
       if (!match) {
         if (fields.gameId && !current.get('games', fields.gameId)) throw new StudioError(404, '关联游戏不存在');
-        if (fields.postId && !current.get('articles', fields.postId)) throw new StudioError(404, '关联文章不存在');
         store.save('now', 'index', { data: [...existing, { ...fields, id: key }] });
       }
       const visible = fields.status === 'published';
@@ -281,7 +280,6 @@ export class CairnCore {
           const cover = store.get('media', data.coverMediaId)?.data;
           if (!cover || cover.kind === 'video') throw new StudioError(404, '关联封面图片不存在');
         }
-        if (data.postId && data.postId !== entry?.data.postId && !store.get('articles', data.postId)) throw new StudioError(404, '关联文章不存在');
         const saved = store.save('games', id, { data, baseRevision });
         changed = true;
         return { index, id, status: 'saved', revision: saved.revision };
