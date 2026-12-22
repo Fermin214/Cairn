@@ -885,11 +885,13 @@ try {
     await page.waitForURL('/writing/');
     await page.getByRole('link', { name: /为什么我重新搭了/ }).click();
     await page.waitForURL(routes.reading);
+    await back.focus();
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await page.waitForFunction(() => !document.body.hasAttribute('data-header-hidden'));
     await page.evaluate(() => window.scrollTo({ top: 320, behavior: 'instant' }));
     await page.waitForFunction(() => document.querySelector('.site-header')!.getBoundingClientRect().bottom < 1);
     await page.keyboard.press('Shift+Tab');
+    assert.equal(await page.locator('#langToggle').evaluate(node => node === document.activeElement), true);
     await page.waitForFunction(() => document.querySelector('.site-header')!.getBoundingClientRect().top >= -1);
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await page.locator('#langToggle').click();
@@ -932,7 +934,7 @@ try {
     await page.waitForURL(url => url.pathname === routes.games);
 
     await visit(page, routes.gallery);
-    assert.equal(await page.locator('.album-grid').evaluate(node => getComputedStyle(node).gridTemplateColumns), '408px 408px');
+    assert.equal(await page.locator('.album-grid').evaluate(node => getComputedStyle(node).gridTemplateColumns), '428px 428px');
     for (const image of [...(await page.locator('.stream-card img').all()).slice(0, 6),
       ...(await page.locator('.album-grid-item:not([hidden]) img').all()).slice(0, 4)]) {
       assert.equal(await image.getAttribute('loading'), null);
