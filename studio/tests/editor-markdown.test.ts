@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { getSchema } from '@tiptap/core';
 import { describe, expect, it } from 'vitest';
-import { formatGameEmbedMarkdown, markdownGameReferences, parseMarkdown, parseMarkdownFile } from '@cairn/shared/markdown';
+import { parseMarkdown, parseMarkdownFile } from '@cairn/shared/markdown';
 import { markdownExtensions } from '../src/client/components/MarkdownEditor.tsx';
 import { editorToMarkdown, markdownToEditor } from '../src/client/components/editor-markdown.ts';
 
@@ -56,28 +56,22 @@ describe('所见即所得 Markdown 边界', () => {
     expect(missing.content?.[0]).toMatchObject({ type: 'missingImage', attrs: { caption: '缺失图注', captionStyle: 'emphasis' } });
   });
 
-  it('剪贴板中的引用式游戏卡片不依赖目标正文的定义', () => {
-    const source = '[纸上游戏][game]\n\n[game]: /en/games#game-pine \'「好玩」 "再玩一次"\'';
-    const schema = getSchema(markdownExtensions);
-    const document = schema.nodeFromJSON(markdownToEditor(source));
-    const output = schema.nodes.gameEmbed.spec.toDOM!(document.firstChild!);
-    const copied = Array.isArray(output) ? String(output[2]) : '';
-    const expected = [{ gameId: 'pine', locale: 'en', title: '纸上游戏', customNote: '「好玩」 "再玩一次"', reference: false }];
-    expect(markdownGameReferences(copied)).toMatchObject(expected);
-    expect(markdownGameReferences(`${copied}\n\n[game]: /games#game-other`)).toMatchObject(expected);
-    expect(editorToMarkdown(document.toJSON()).trimEnd()).toBe(source);
+  it('旧游戏链接按普通链接往返，引用式保留源码', () => {
+    const source = '[松林](./games#game-pine "短评")\n\n[纸上游戏][game]\n\n[game]: /en/games#game-pine';
+    const document = markdownToEditor(source);
+    expect(document.content?.[0]).toMatchObject({ type: 'paragraph', content: [{ marks: [{ type: 'link', attrs: { href: './games#game-pine', title: '短评' } }] }] });
+    expect(editorToMarkdown(document).trimEnd()).toBe(source);
   });
 
   it('修改真实文章的一段时保留围栏元数据、富对象和原样源码', () => {
     const { body } = parseMarkdownFile(readFileSync(new URL('../../examples/content/articles/rebuilding-cairn-site/index.md', import.meta.url), 'utf8'));
-    const customNote = '「重读」时说 "值得一试" \\ again ';
-    const game = formatGameEmbedMarkdown({ id: 'g-pine', title: { zh: '松林 [重制版]' } }, { locale: 'zh', bilingual: false, customNote });
+    const game = '[松林](games#game-g-pine "短评")';
     const raw = [
       '![引用图片][pine]', '[![带链接图片](pine.jpg "图注")](https://example.com)',
       '正文 ![行内图片](pine.jpg) 与脚注[^note]。', '<section>\n原始 HTML\n</section>',
       '- [x] 保留任务\n- [ ] 下一步', '[pine]: <pine.jpg> "引用图注"', '[^note]: 纸上笔记。',
       '> [引用\n> 游戏](/games#game-g-pine "引用短评")',
-      '**[普通游戏链接](/games#game-g-pine)**',
+      '[**普通游戏链接**](/games#game-g-pine)',
     ];
     const source = [body, '原来的一段。', ...raw, '| 左 | 右 |\n| :--- | ---: |\n| 明 | **暗** |', game, '[引用游戏][related]',
       '[related]: /en/games#game-g-pine "On paper"'].join('\n\n');
@@ -93,9 +87,6 @@ describe('所见即所得 Markdown 边界', () => {
     expect(saved).toContain('```ts title="site/src/views/Reading.astro"');
     for (const block of raw) expect(saved).toContain(block);
     expect(saved).toContain('[引用游戏][related]');
-    expect(markdownGameReferences(saved)).toMatchObject([
-      { title: '引用\n游戏', customNote: '引用短评' }, { title: '松林 [重制版]', customNote }, { locale: 'en', customNote: 'On paper' },
-    ]);
     expect(parseMarkdown(saved).children.find(node => node.type === 'table' && node.align?.[0] === 'left')).toMatchObject({ align: ['left', 'right'] });
     expect(schema.nodeFromJSON(markdownToEditor(saved)).toJSON()).toEqual(schema.nodeFromJSON(markdownToEditor(source.replace('原来的一段。', '修改的一段。'))).toJSON());
   });

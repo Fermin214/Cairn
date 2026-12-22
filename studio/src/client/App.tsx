@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from 'react';
-import { BookOpen, Camera, FileText, Folder, Gamepad2, House, LayoutDashboard, Menu, MessageSquare, Moon, Settings2, Square, Sun, Sprout, X } from 'lucide-react';
+import { BookOpen, Camera, FileText, Folder, Gamepad2, House, LayoutDashboard, Menu, MessageSquare, Settings2, Square, Sprout, X } from 'lucide-react';
 import type { EditTarget } from '@cairn/shared/operations';
 import { SECTIONS } from '@cairn/shared/sections';
 import { mapPreviewToStudioHash, studioHashForTarget } from '@cairn/shared/routes';
@@ -9,6 +9,7 @@ import type { Overview } from '../contracts.ts';
 import { api, bindWorkspace, mediaUrl, subscribeWorkspace, windowId } from './api.ts';
 import { clearWorkspaceData, hasEntityRevision, invalidateData, preloadData, runNavigationGuards, seedOverviewData, Studio } from './context.ts';
 import type { SwitchHint } from './context.ts';
+import { CommentsCache, commentsCacheKey, useCommentsCache } from './comments-cache.ts';
 import { Button, Modal } from './components/ui.tsx';
 import { OverviewView } from './views/OverviewView.tsx';
 import { HomeView } from './views/HomeView.tsx';
@@ -37,9 +38,6 @@ const groups = [
 ] as const;
 const items = [...groups[0], ...groups[1], ...groups[2], ...groups[3]];
 
-const initialTheme = () => localStorage.getItem('cairn-studio-theme') === 'dark' ? 'dark'
-  : localStorage.getItem('cairn-studio-theme') === 'light' ? 'light'
-    : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 
 type Notice = { message: string; error: boolean };
 type UndoAction = { undo: () => void; commit?: () => void };
@@ -90,24 +88,19 @@ export function App() {
     return data;
   });
   const view = section === 'comments' && !overview?.commentsEnabled ? 'overview' : items.find(item => item.id === section)?.id ?? 'overview';
-  const [pendingComments, setPendingComments] = useState(0);
+  const commentsKey = commentsCacheKey(overview);
+  const commentCache = useCommentsCache(useMemo(() => new CommentsCache(overview?.workspaceId ?? '', commentsKey), [commentsKey]));
+  useLayoutEffect(() => { commentCache.active = true; return () => commentCache.dispose(); }, [commentCache]);
+  const pendingComments = commentCache.pending ?? 0;
   const bootstrapped = useRef(!!overview);
   const [revision, setRevision] = useState(0);
-  useEffect(() => {
-    let active = true;
-    setPendingComments(0);
-    if (overview?.commentsEnabled) void api<{ pending: number }>('/comments/summary').then(value => {
-      if (active) setPendingComments(value.pending);
-    }).catch(() => {});
-    return () => { active = false; };
-  }, [overview?.workspaceId, overview?.commentsEnabled, revision]);
+  useEffect(() => { if (view !== 'comments') commentCache.summary(); }, [commentCache, view, commentCache.generation]);
   useEffect(() => {
     if (overview && section === 'comments' && !overview.commentsEnabled) {
       history.replaceState(null, '', '#overview'); setRoute('overview');
     }
   }, [overview, section]);
   const [drawer, setDrawer] = useState(false);
-  const [theme, setTheme] = useState(initialTheme);
   const guards = useRef(new Set<(leaving: boolean) => Promise<boolean>>());
   const [sectionDraft, setSectionDraft] = useState<Overview['sections']>();
   const guardNavigation = useCallback((handler: (leaving: boolean) => Promise<boolean>) => {
@@ -256,10 +249,6 @@ export function App() {
   }, [route]);
   useEffect(() => { window.scrollTo(0, 0); }, [route]);
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    localStorage.setItem('cairn-studio-theme', theme);
-  }, [theme]);
-  useEffect(() => {
     if (!notice || notice.error) return;
     const timer = setTimeout(() => setNotice(undefined), 4200);
     return () => clearTimeout(timer);
@@ -324,14 +313,12 @@ export function App() {
           <Button className="preview-button" disabled={previewBusy || !overview || !!overview.siteMissing} onClick={() => void controlPreview()}>
             {previewBusy ? '正在启动…' : overview?.previewUrl ? '打开预览' : '本地预览'}</Button>
           {overview?.previewUrl && <Button className="icon-button" aria-label="停止预览" onClick={() => void controlPreview(true)} disabled={previewBusy}><Square size={15} /></Button>}
-          <Button className="icon-button" aria-label={theme === 'dark' ? '切换浅色主题' : '切换深色主题'}
-            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</Button>
         </div>
       </div>
     </>;
   }
 
-  return <Studio.Provider value={{ overview, bilingual, entryKey, revision, switchHint, clearSwitchHint, guardNavigation, flushEdits, setSectionDraft, setSavedBilingual,
+  return <Studio.Provider value={{ overview, commentCache, bilingual, entryKey, revision, switchHint, clearSwitchHint, guardNavigation, flushEdits, setSectionDraft, setSavedBilingual,
     refresh, confirm, reloadWorkspace, navigate, notify, notifyUndo }}>
     <aside className="sidebar">{navigation()}</aside>
     <header className="mobile-bar"><Button className="icon-button" aria-label="打开导航" aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={22} /></Button>
@@ -344,7 +331,7 @@ export function App() {
     <main className="workspace" id="workspace">
       <Suspense fallback={<p className="meta">正在读取</p>}>{overview ? <>
         {!overview.siteMissing && <HomeView key={overview.workspaceId} active={view === 'home'} />}
-        {(overview.siteMissing || view !== 'home') && <ActiveView key={`${overview.workspaceId}:${section === 'articles' || section === 'gallery' ? section : routePath}`} />}
+        {(overview.siteMissing || view !== 'home') && <ActiveView key={`${view === 'comments' ? commentsKey : overview.workspaceId}:${section === 'articles' || section === 'gallery' ? section : routePath}`} />}
       </> : <p className="meta">正在读取</p>}</Suspense>
     </main>
     {(undoNotice || toast) && <div className="toast-stack" role="region" aria-label="提示">

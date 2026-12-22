@@ -113,7 +113,7 @@ describe('public content', () => {
       renderMarkdown('## 松间\n\n```ts title="pine.ts"\nconst pine = true;\n```\n\n```unknown\n<script>&\n```\n\n![石阶](../../assets/alley.jpg)', 'zh'));
     expect(result.metadata.headings).toMatchObject([{ depth: 2, text: '松间' }]);
     expect(result.code).toContain('<figure class="code-block"><figcaption><span>pine.ts</span><button type="button" class="code-copy-btn"');
-    expect(result.code).toContain('--shiki-light:#2F5E4E;--shiki-dark:#7EB09B');
+    expect(result.code).toContain('--shiki-light:#2F5E4E');
     expect(result.code).toMatch(/<pre><code class="language-unknown">&#x3C;script>&#x26;\n<\/code><\/pre>/);
     expect(result.code).toContain('/assets/alley.jpg');
   });
@@ -139,7 +139,7 @@ describe('public content', () => {
       ({ note: await renderNoteMarkdown(body, 'zh'), article: await renderMarkdown(body.replace('../assets/alley.jpg', '/assets/alley.jpg'), 'zh'),
         sameNote: await renderNoteMarkdown('第一行\n第二行', 'zh'), sameArticle: await renderMarkdown('第一行\n第二行', 'zh') }));
     expect(result.note.code).toContain('<strong>松间</strong><br');
-    for (const fragment of ['<del>取消</del>', '<em>斜体</em>', '<code>代码</code>', '<blockquote>', '<ul>', 'href="https://example.com"', 'game-embed-card', '&#x3C;em>', '&#x3C;script>']) {
+    for (const fragment of ['<del>取消</del>', '<em>斜体</em>', '<code>代码</code>', '<blockquote>', '<ul>', 'href="https://example.com"', 'href="/games#game-' + game.id + '"', '&#x3C;em>', '&#x3C;script>']) {
       expect(result.note.code).toContain(fragment);
     }
     expect(result.note.trailingMedia).toContain('/assets/alley.jpg');
@@ -164,17 +164,18 @@ describe('public content', () => {
     expect(result.trailingMedia.indexOf('https://example.com/last.jpg')).toBeGreaterThan(result.trailingMedia.indexOf('/assets/alley.jpg'));
   });
 
-  it('collects only standalone game references for each page even on a Markdown cache hit', async () => {
+  it('renders legacy game links as ordinary links even on a Markdown cache hit', async () => {
     const content = loadContent(demo);
     const game = content.games.find(item => item.id === 'g-elden-ring')!;
-    const body = `[引文][game]\n\n[重复](/games#game-${game.id})\n\n[English](/en/games#game-${game.id})\n\n行内 [游戏](/games#game-${game.id})\n\n\`\`\`md\n[代码](/games#game-${game.id})\n\`\`\`\n\n[game]: /games#game-${game.id} "自定义短评"`;
+    const body = `[引文][game]\n\n[重复](./games#game-${game.id})\n\n[English](/en/games#game-${game.id})\n\n行内 [游戏](/games#game-${game.id})\n\n\`\`\`md\n[代码](/games#game-${game.id})\n\`\`\`\n\n[game]: /games#game-${game.id} "自定义短评"`;
     const options = { content, siteUrl: content.site.url, previewMode: false, studioCanvas: false };
     const first = await siteRequest.run({ ...options }, () => renderMarkdown(body, 'zh'));
     await siteRequest.run({ ...options }, async () => {
       expect(currentRequest().gameNotes).toBeUndefined();
       expect(await renderMarkdown(body, 'zh')).toBe(first);
-      expect([...currentRequest().gameNotes!.keys()]).toEqual([`${game.id}:zh`, `${game.id}:en`]);
-      expect(first.code.match(/class="game-embed-card"/g)).toHaveLength(3);
+      expect(currentRequest().gameNotes).toBeUndefined();
+      expect(first.code).not.toContain('game-embed-card');
+      expect(first.code).toContain(`href="/games/#game-${game.id}"`);
       expect(first.code).toContain('自定义短评');
       expect(first.code).not.toContain('elden-ring-reflection');
       expect(gameArticleUrl(game.postId, 'zh', 'games')).toBe('/writing/elden-ring-reflection/?from=games');
@@ -232,17 +233,17 @@ describe('public content', () => {
 
   it('loads the bilingual demo and rejects malformed article metadata', () => {
     const content = loadContent(demo);
-    expect(content.density).toBe('comfortable');
     expect(content.sections).toEqual({ writing: true, games: true, gallery: true, notes: true, projects: true, about: true });
     expect(content.articles.every(article => article.body.zh && article.body.en)).toBe(true);
     expect(articleSchema.safeParse({ ...content.articles[0], date: '2026-02-31' }).success).toBe(false);
   });
 
-  it('loads compact density separately from theme colors', () => {
+  it('ignores legacy density and dark-only colors', () => {
     const directory = blankSite();
-    write(['theme.json'], { version: 1, density: 'compact' });
+    write(['theme.json'], { version: 1, density: 'compact', colors: { dark: { bg: '#181E1A' } } });
     const content = loadContent(directory);
-    expect(content.density).toBe('compact');
+    expect(content.appearance).toContain('--bg:#F6F4EF');
+    expect(content.appearance).not.toContain('181E1A');
     expect(content.appearance).not.toContain('.home-hero');
   });
 

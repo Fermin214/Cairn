@@ -24,28 +24,10 @@
 
     --font-serif: "Newsreader Variable", "Noto Serif SC Variable", "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
     --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --font-mono: "JetBrains Mono", "PingFang SC", "Microsoft YaHei", ui-monospace, SFMono-Regular, Menlo, monospace;
     --font-content: var(--font-serif);
     --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
     color-scheme: light;
   }
 
-  [data-theme="dark"] {
-    --bg: #181E1A;
-    --paper: color-mix(in srgb, var(--bg) 82%, var(--ink) 6%);
-    color-scheme: dark;
-    --surface: #212924;
-    --surface-hover: #28322C;
-    --border: #2E3932;
-    --ink: #E7E4DC;
-    --ink-secondary: #C5C8C1;
-    --ink-muted: #A6B0A9;
-    --ink-faint: #8C968F;
-    --ink-ghost: rgba(231, 228, 220, 0.09);
-    --accent: var(--accent-on-dark);
-    --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
-    --accent-border: color-mix(in srgb, var(--accent) 32%, transparent);
-    --shadow-soft: 0 12px 32px rgba(0, 0, 0, 0.35);
-    --lightbox-bg: rgba(13, 17, 14, 0.985);
-  }
 }

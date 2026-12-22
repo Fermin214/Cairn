@@ -6,15 +6,14 @@ import type { HomeCopyKey } from '@cairn/shared/frame-messages';
 import type { Entry } from '../../contracts.ts';
 import { newKey, optionalText } from '../components/ui.tsx';
 
-type RowKind = 'social' | 'footer' | 'whispers';
-const rowPrefixes = { social: 'soc', footer: 'ftr', whispers: 'wsp' };
+type RowKind = 'social' | 'footer';
+const rowPrefixes = { social: 'soc', footer: 'ftr' };
 type RowMeta = { [Key in RowKind]: { id: string; saved?: Site[Key][number] }[] };
 
 function homeRowMeta(data: Site): RowMeta {
   return {
     social: data.social.map(saved => ({ id: newKey(rowPrefixes.social), saved })),
     footer: data.footer.map(saved => ({ id: newKey(rowPrefixes.footer), saved })),
-    whispers: data.whispers.map(saved => ({ id: newKey(rowPrefixes.whispers), saved })),
   };
 }
 
@@ -89,7 +88,7 @@ export function prepareNow(entry: Entry<'now'>, previous: Entry<'now'>): Entry<'
   };
 }
 
-function prepareHome(entry: Entry<'site'>, previous: Entry<'site'>, { social: socialMeta, footer: footerMeta, whispers: whisperMeta }: RowMeta): Entry<'site'> {
+function prepareHome(entry: Entry<'site'>, previous: Entry<'site'>, { social: socialMeta, footer: footerMeta }: RowMeta): Entry<'site'> {
   const { data } = entry;
   const copy = { ...data.copy };
   for (const key of HOME_COPY_FIELDS) copy[key] = optionalText(copy[key]);
@@ -121,18 +120,6 @@ function prepareHome(entry: Entry<'site'>, previous: Entry<'site'>, { social: so
     }
   });
 
-  const whispers: Site['whispers'] = [];
-  data.whispers.forEach((item, index) => {
-    const meta = whisperMeta[index];
-    const valid = optionalText(item);
-    if (valid) {
-      if (meta) meta.saved = valid;
-      whispers.push(valid);
-    } else if (meta?.saved) {
-      whispers.push(meta.saved);
-    }
-  });
-
   const sections = data.sections ? Object.fromEntries(
     Object.entries(data.sections).map(([key, value]) => [
       key,
@@ -151,14 +138,13 @@ function prepareHome(entry: Entry<'site'>, previous: Entry<'site'>, { social: so
       greeting: optionalText(data.greeting) ?? {},
       description: optionalText(data.description) ?? {},
       email: emailValid ? rawEmail : previous.data.email,
-      whispers,
       social,
       footer,
     },
   };
 }
 
-function invalidHome(entry: Entry<'site'>, { social: socialMeta, footer: footerMeta, whispers: whisperMeta }: RowMeta) {
+function invalidHome(entry: Entry<'site'>, { social: socialMeta, footer: footerMeta }: RowMeta) {
   const fields = new Set<string>();
   const { data } = entry;
   if (!data.name.trim()) fields.add('name');
@@ -174,9 +160,5 @@ function invalidHome(entry: Entry<'site'>, { social: socialMeta, footer: footerM
     if (!meta?.saved && isFooterRowEmpty(link)) return false;
     return !normalizeFooterRow(link);
   })) fields.add('footer');
-  if (data.whispers.some((item, index) => {
-    const meta = whisperMeta[index];
-    return !!meta?.saved && !optionalText(item);
-  })) fields.add('whispers');
   return fields;
 }

@@ -25,7 +25,6 @@ export const homeFields = [
   'hero',
   'copyright',
   'home',
-  'whispers',
   'email',
   'social',
   'footer',
@@ -93,10 +92,6 @@ export function setHomeField(site: Site, field: HomeField, value: unknown) {
     node = node[key] as Record<string, unknown>;
   }
   node[leaf] = value;
-  if (field === 'hero' && value && typeof value === 'object' && !Array.isArray(value)) {
-    const hero = value as Record<string, unknown>;
-    if (!hero.light && !hero.dark) delete node[leaf];
-  }
   if (field === 'copyright' && value && typeof value === 'object' && !Array.isArray(value)) {
     const copyright = value as Record<string, unknown>;
     if (copyright.hidden !== true && !copyright.startYear) delete node[leaf];

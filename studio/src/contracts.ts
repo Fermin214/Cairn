@@ -100,7 +100,7 @@ export interface ManagedComment {
   createdAt: number; avatar?: string; isOwner: boolean; parentId?: string; replyToName?: string;
   notification?: 'retry' | 'unknown' | 'expired';
 }
-export interface ManagedComments { comments: ManagedComment[]; nextCursor: string | null; }
+export interface ManagedComments { pending: number; comments: ManagedComment[]; nextCursor: string | null; }
 
 
 export interface PendingChange { kind: Kind | 'file'; key: string; label: string; deleted?: boolean; thumbnail?: string }

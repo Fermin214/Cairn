@@ -304,7 +304,7 @@ export function loadContent(directory = contentDirectory(), { draft, preview = f
   const cssPath = join(directory, 'theme.css');
   const appearance = themeCss(theme) + (theme.customCss !== false && existsSync(cssPath) ? safeThemeCss(readFileSync(cssPath, 'utf8')) : '');
   return {
-    appearance, density: theme.density ?? 'comfortable', directory, site, about, now: visibleNow, articles: articleDocuments.map(articleView).sort(byDate),
+    appearance, directory, site, about, now: visibleNow, articles: articleDocuments.map(articleView).sort(byDate),
     games: visibleGames.sort(compareGames),
     gallery: albumDocuments.map(albumView).sort(byOrder),
     ...drafts,

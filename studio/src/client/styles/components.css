@@ -85,7 +85,7 @@
   border-block-end: 1px solid var(--ink-ghost);
   border-radius: 0;
 }
-:is(.now-edit-row .field > :is(input, select), .whisper-row .field > input, .link-edit-row .field > :is(input, select)) {
+:is(.now-edit-row .field > :is(input, select), .link-edit-row .field > :is(input, select)) {
   border-block-end-color: transparent;
 }
 :is(.field > :is(input, select), .prefixed-input, .article-search input):hover {
@@ -237,9 +237,8 @@ dialog .toast { position: sticky; margin-top: 12px; inset: auto 0 0; max-width: 
 .inline-select label { white-space: nowrap; }
 .inline-select select { min-height: 32px; text-overflow: ellipsis; white-space: nowrap; max-inline-size: 340px; padding-block: 3px; }
 .link-edit-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.4fr) auto; align-items: end; gap: 8px; }
-.link-edit-row + .link-edit-row, .whisper-row + .whisper-row { border-block-start: 1px solid var(--ink-ghost); padding-block-start: 7px; }
+.link-edit-row + .link-edit-row { border-block-start: 1px solid var(--ink-ghost); padding-block-start: 7px; }
 .social-edit-row { grid-template-columns: auto minmax(110px, .8fr) minmax(0, 2.4fr) auto; }
-.hero-fields { display: grid; grid-template-columns: minmax(0, 1fr); min-inline-size: 0; gap: 8px; }
 .home-copy { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .settings-stack > .page-head { margin-block-end: 0; }
 .home-copy input::placeholder { color: var(--ink-faint); }
@@ -253,7 +252,6 @@ dialog .toast { position: sticky; margin-top: 12px; inset: auto 0 0; max-width: 
   white-space: nowrap; font-size: var(--text-meta); font-variant-numeric: tabular-nums;
   color: var(--ink-secondary); background: var(--btn-bg); border: 1px solid var(--btn-border);
   border-radius: var(--radius-sm); box-shadow: 0 2px 8px rgba(34, 39, 36, 0.08); }
-[data-theme="dark"] .month-tooltip { box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28); }
 .creation-rhythm > span:nth-child(n + 7) .month-tooltip { left: auto; right: 0; }
 .creation-rhythm > span:is(:hover, :focus) .month-tooltip { display: block; }
 .health-issues ul { margin-block-start: 6px; padding-inline-start: 18px; color: var(--ink-secondary); }
@@ -290,7 +288,6 @@ dialog .toast { position: sticky; margin-top: 12px; inset: auto 0 0; max-width: 
 
 .cover-field[data-ratio="portrait"] { max-inline-size: 142px; }
 .cover-field[data-ratio="square"] { max-inline-size: 124px; }
-.hero-fields .cover-field[data-ratio="square"] { max-inline-size: 212px; }
 .cover-frame { position: relative; min-inline-size: 0; aspect-ratio: 16 / 10; border-radius: var(--radius-md); background: var(--surface); }
 [data-ratio="portrait"] .cover-frame { aspect-ratio: 2 / 3; }
 :is([data-ratio="portrait"] .cover-select:has(.media-thumb), [data-ratio="auto"] .cover-select > .media-thumb)::after {
@@ -354,7 +351,6 @@ dialog .toast { position: sticky; margin-top: 12px; inset: auto 0 0; max-width: 
 .date-days > button[aria-pressed="true"], .date-grid > button[aria-pressed="true"] { background: var(--accent); color: var(--bg); }
 .date-days > button[aria-current="date"][aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--bg); }
 .date-today { justify-self: end; }
-.whisper-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .link-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--form-field-gap); }
 .link-group + .link-group { margin-block-start: 5px; }
 .social-edit-row[data-custom] { grid-template-columns: auto minmax(110px, .8fr) minmax(0, 1fr) minmax(0, 2fr) auto; }
@@ -391,7 +387,7 @@ dialog .toast { position: sticky; margin-top: 12px; inset: auto 0 0; max-width: 
 }
 .site-url-field:focus-within:not(:has([aria-invalid="true"])) > #site-url-hint { display: block; }
 .path-label { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; min-inline-size: 0; }
-.path-name { overflow-wrap: anywhere; font-family: var(--font-mono); }
+.path-name { overflow-wrap: anywhere; font-family: var(--font-sans); color: var(--ink-muted); }
 .path-item > .text-button { flex: none; }
 .directory-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
 .directory-field .button { min-block-size: 39px; }
@@ -407,7 +403,7 @@ dialog .toast { position: sticky; margin-top: 12px; inset: auto 0 0; max-width: 
 .home-block-row { padding-block: 8px; }
 .field-error { color: var(--ink); white-space: pre-line; }
 
-.hero-fields input[type="range"] { accent-color: var(--accent); }
+.focal-sliders input[type="range"] { accent-color: var(--accent); }
 
 
 .import-rows { margin-block: 8px; }

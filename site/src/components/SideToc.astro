@@ -89,6 +89,8 @@ const visible = headings.filter(heading => heading.depth === 2 || heading.depth 
 
   const dialog = document.querySelector<HTMLDialogElement>('.reading-toc-dialog');
   if (dialog) {
+    const desktop = matchMedia('(min-width: 1180px)');
+    desktop.addEventListener('change', () => { if (desktop.matches && dialog.open) dialog.close(); }, { signal });
     for (const button of document.querySelectorAll('.reading-toc-toggle')) {
       button.addEventListener('click', () => dialog.showModal(), { signal });
     }
@@ -97,6 +99,6 @@ const visible = headings.filter(heading => heading.depth === 2 || heading.depth 
       jump(link, headings[index], event, () => dialog.close());
     }, { signal }));
   }
-  return () => scope.abort();
+  return () => { scope.abort(); if (dialog?.open) dialog.close(); };
   });
 </script>

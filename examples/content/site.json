@@ -11,21 +11,9 @@
   },
   "email": "hello@cairn.example",
   "avatarMediaId": "pine",
-  "hero": { "light": { "mediaId": "pine" } },
-  "whispers": [
-    {
-      "zh": "今天也要记得存档。",
-      "en": "Remember to save your game today."
-    },
-    {
-      "zh": "慢慢写，不赶进度。",
-      "en": "No rush—write when there’s something to say."
-    },
-    {
-      "zh": "看到这句说明你点到了彩蛋。",
-      "en": "You found the little easter egg."
-    }
-  ],
+  "hero": {
+    "mediaId": "pine"
+  },
   "social": [
     {
       "icon": "zhihu",

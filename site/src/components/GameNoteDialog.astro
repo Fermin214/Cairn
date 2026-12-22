@@ -47,10 +47,6 @@ const notes = [...(gameNotes ?? [])].flatMap(([key, { id, locale }]) => {
     }>;
     const dialog = document.querySelector<HTMLDialogElement>('.game-note-dialog');
     const key = (link: HTMLAnchorElement) => `${link.dataset.gameId}:${link.dataset.gameLocale}`;
-    for (const link of document.querySelectorAll<HTMLAnchorElement>('a.game-embed-card[data-game-id]')) {
-      const note = notes[key(link)];
-      if (note && !note.note && note.article) link.href = note.article;
-    }
     const excerpts = new Map<HTMLElement, { text: string; lines: number }>();
     const visible = new Set<HTMLElement>();
     const pending = new Set<HTMLElement>();
@@ -96,7 +92,7 @@ const notes = [...(gameNotes ?? [])].flatMap(([key, { id, locale }]) => {
         schedule(node);
       } else visible.delete(node);
     }), { rootMargin: '200px' });
-    for (const node of document.querySelectorAll<HTMLElement>('[data-game-excerpt], .game-embed-meta')) {
+    for (const node of document.querySelectorAll<HTMLElement>('[data-game-excerpt]')) {
       const text = node.dataset.fullNote ?? node.textContent ?? '';
       node.dataset.fullNote = text;
       excerpts.set(node, { text, lines: Number(node.dataset.gameExcerpt ?? 2) });

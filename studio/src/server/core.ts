@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
 import { z } from 'zod';
-import { collections, gameSchema, mediaReferenceFile, operationId, siteSchema, themeModes } from '@cairn/shared';
+import { collections, gameSchema, heroImage, mediaReferenceFile, operationId, siteSchema } from '@cairn/shared';
 import type { Site } from '@cairn/shared';
 import { localMediaPath } from '@cairn/shared/node';
 import { sessionSchema } from '@cairn/shared/operations';
@@ -220,7 +220,7 @@ export class CairnCore {
       changes: z.array(z.strictObject({ field: z.enum(homeFields), value: z.json() })), baseRevision: revisionSchema.optional(),
     }).parse(body);
     const saved = await withEditLock(store.root, () => this.patchSite(site => {
-      for (const { field, value } of changes) setHomeField(site, field, value);
+      for (const { field, value } of changes) setHomeField(site, field, field === 'hero' ? heroImage.nullable().parse(value) : value);
       return site;
     }, baseRevision));
     const copyOnly = changes.every(({ field }) => /^(?:author|greeting|description|copy|sections\.[^.]+\.title\.)/.test(field));
@@ -679,7 +679,7 @@ export class CairnCore {
     const saved = await withEditLock(store.root, () => {
       const current = appearance(store);
       const theme = { ...current.theme };
-      for (const key of ['colors', 'density', 'customCss'] as const) {
+      for (const key of ['colors', 'customCss'] as const) {
         if (input[key] === null) delete theme[key];
         else if (input[key] !== undefined) Object.assign(theme, { [key]: input[key] });
       }
@@ -689,15 +689,14 @@ export class CairnCore {
     return saved;
   }
 
-  sampleColors(body: unknown) {
+  sampleColors(_body: unknown) {
     const { store } = this;
-    const { mode } = z.object({ mode: z.enum(themeModes) }).parse(body);
     const site = store.site();
-    const id = (site.hero?.[mode] ?? site.hero?.[mode === 'light' ? 'dark' : 'light'])?.mediaId;
+    const id = site.hero?.mediaId ?? site.avatarMediaId;
     const media = id && store.get('media', id)?.data;
     const file = media && localMediaPath(store.root, media);
-    if (!file || !existsSync(file)) throw new StudioError(400, '请先选择一张本地主图');
-    return colorsFromHero(file, mode);
+    if (!file || !existsSync(file)) throw new StudioError(400, '请先选择一张本地主图或头像');
+    return colorsFromHero(file);
   }
 
   publishPlan(body?: unknown) {
@@ -725,7 +724,7 @@ export class CairnCore {
         return result;
       })
       .catch(error => {
-        if (error instanceof StudioError && (error.code === 'publish_subdomain' || error.code === 'publish_backfill')) void this.notifyChange().catch(onError);
+        void this.notifyChange().catch(onError);
         throw error;
       })
       .finally(() => { this.publishing = undefined; this.cloudflare.invalidateAuth(); });

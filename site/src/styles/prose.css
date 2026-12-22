@@ -140,25 +140,6 @@
     margin-inline: auto;
   }
 }
-.prose .game-embed-card {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 8px;
-  margin: 24px 0;
-  border: 1px solid color-mix(in srgb, var(--ink) 11%, transparent);
-  border-radius: var(--radius-md);
-  background: var(--paper);
-  color: var(--ink);
-  text-decoration: none;
-}
-.prose .game-embed-card:hover { color: var(--accent); }
-.game-embed-cover { width: 44px; height: 66px; flex-shrink: 0; overflow: hidden; border-radius: var(--radius-sm); }
-.game-embed-cover img { width: 100%; height: 100%; object-fit: cover; }
-.game-embed-cover .game-cover-typo { font-size: var(--text-section); background: var(--bg); }
-.game-embed-copy { min-width: 0; display: grid; gap: 4px; }
-.game-embed-title { font-family: var(--font-content); font-size: var(--text-reading); font-weight: var(--serif-title); }
-.game-embed-meta { font: var(--text-ui)/1.5 var(--font-sans); color: var(--ink-faint); overflow: hidden; overflow-wrap: anywhere; max-block-size: 2lh; }
 
 .prose :is(figcaption, .inline-media-caption) {
   font-family: var(--font-sans);
@@ -391,8 +372,6 @@ p.missing-media { padding: 12px; text-align: center; }
 }
 .code-block pre code { font: inherit; color: inherit; background: none; padding: 0; }
 .code-block .shiki code span { color: var(--shiki-light); font-style: var(--shiki-light-font-style); }
-[data-theme="dark"] .code-block pre { color: var(--shiki-dark, var(--ink)); }
-[data-theme="dark"] .code-block .shiki code span { color: var(--shiki-dark); font-style: var(--shiki-dark-font-style); }
 .about-prose table { width: 100%; border-collapse: collapse; margin: 18px 0 12px; border-top: 1px solid var(--ink-ghost); }
 .prose thead:has(th):not(:has(th:not(:empty))) { display: none; }
 .about-prose td, .about-prose th { padding: 14px 0; border-bottom: 1px solid var(--ink-ghost); font-size: var(--text-ui); }
@@ -401,3 +380,5 @@ p.missing-media { padding: 12px; text-align: center; }
 .article-title, .prose { overflow-wrap: anywhere; }
 
 .prose > :first-child { margin-top: 0; }
+
+.prose :is(.media-figure > figcaption, .inline-media-caption) { font-family: var(--font-content); color: var(--ink-muted); }

@@ -2,7 +2,6 @@ import { existsSync, statSync } from 'node:fs';
 import { visit } from 'unist-util-visit';
 import { collections, localize, parseIntroMarkdown, parseMarkdown, resolveTranslation, umamiEnabled, writingPages } from '@cairn/shared';
 import type { Collection } from '@cairn/shared';
-import { markdownGameReferences } from '@cairn/shared/markdown';
 import { compareNotes } from '@cairn/shared/node';
 import { notesPageSize, notesRoute, parsePublicRoute } from '@cairn/shared/routes';
 import type { Entry, Overview, PendingChange } from '../contracts.ts';
@@ -42,15 +41,6 @@ export function linkedWorkDetails(store: ContentStore, entry: Entry, readable = 
     if (entry.kind === 'articles') {
       for (const { key, data } of store.list('games')) if (data.postId === entry.data.id) {
         unlinkable.push(readable ? `游戏「${title(data.title, data.id)}」` : `游戏 ${key}`);
-      }
-    }
-  }
-  if (entry.kind === 'games') {
-    for (const item of [...store.list('articles'), ...store.list('gallery'), store.get('about', 'index'), store.get('projects', 'index'), ...store.list('notes')]) {
-      if (!item) continue;
-      const body = item.kind === 'notes' ? item.data.text : item.body;
-      if (Object.values(body ?? {}).some(text => markdownGameReferences(markdownBody(text)).some(game => game.gameId === entry.data.id))) {
-        blocking.push(`${item.kind}/${item.key}`);
       }
     }
   }
@@ -192,8 +182,7 @@ export function overview(store: ContentStore, id: string, example: boolean, ffmp
         || !!site.email?.trim()
         || site.social.length > 0
         || !!site.avatarMediaId
-        || !!site.hero?.light?.mediaId
-        || !!site.hero?.dark?.mediaId
+        || !!site.hero?.mediaId
       )
     );
     const hasContent = (

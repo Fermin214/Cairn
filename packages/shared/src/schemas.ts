@@ -28,7 +28,7 @@ const sectionShape = Object.fromEntries(Object.values(SECTIONS).map(({ key, mova
   key, (movable ? movableSectionOptions : sectionOptions).optional(),
 ])) as { [Key in Section]: z.ZodOptional<typeof SECTIONS[Key]['movable'] extends true ? typeof movableSectionOptions : typeof sectionOptions> };
 const homeBlock = z.object({ key: z.enum(homeContentBlocks), limit: z.number().int().min(1).max(20).optional() });
-const heroImage = z.object({ mediaId: id, x: z.number().min(0).max(100).default(50), y: z.number().min(0).max(100).default(50) });
+export const heroImage = z.strictObject({ mediaId: id, x: z.number().min(0).max(100).default(50), y: z.number().min(0).max(100).default(50) });
 
 export function resolveHomeConfig(site: Pick<Site, 'home' | 'sections'>) {
   const defaults = homeContentBlocks.map(key => ({ key, limit: SECTIONS[key].defaultHomeLimit }));
@@ -65,13 +65,17 @@ export const siteSchema = z.object({
   description: translations.default({}).describe('首页介绍，按换行分段，支持 **加粗**、~~删除线~~ 和 [文字](链接)。'),
   email: z.email().optional(),
   avatarMediaId: id.optional(),
-  hero: z.object({ light: heroImage.optional(), dark: heroImage.optional() }).optional(),
+  hero: z.preprocess(value => {
+    if (!value || typeof value !== 'object' || Array.isArray(value) || 'mediaId' in value) return value;
+    if ('light' in value || 'dark' in value) return ('light' in value ? value.light : undefined) ?? ('dark' in value ? value.dark : undefined);
+    if (Object.keys(value).every(key => key === 'size')) return undefined;
+    return value;
+  }, heroImage.optional()),
   copyright: z.object({ hidden: z.boolean().optional(), startYear: z.number().int().min(1970).max(9999).optional() }).optional(),
   home: z.object({
     blocks: z.array(homeBlock)
       .refine(blocks => new Set(blocks.map(block => block.key)).size === blocks.length, '首页区块不能重复').optional(),
   }).optional(),
-  whispers: z.array(localized).default([]),
   articleCategories: z.array(albumCategory).min(1).refine(uniqueCategories, 'Category identifiers must be unique').prefault([
     { id: 'essay', label: { zh: '随笔', en: 'Essay' } },
     { id: 'game', label: { zh: '玩后感', en: 'Game Notes' } },

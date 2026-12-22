@@ -758,15 +758,16 @@ it('starts with a name-only card and resolves optional bilingual author credit',
   expect(siteAuthor(siteSchema.parse({ name: '松间', author: { zh: '松', en: 'Pine' } }), 'en')).toBe('Pine');
 });
 
-it('checks both color modes and builds two accessible OKLCH palettes from images', async () => {
+it('checks light palette and builds accessible OKLCH palettes from images', async () => {
   expect(validateTheme({ version: 1 }).issues).toEqual([]);
-  expect(validateTheme({ version: 1, colors: { dark: { 'ink-faint': 'rgb(255 255 255 / 10%)' } } }).issues)
-    .toEqual(expect.arrayContaining([expect.objectContaining({ mode: 'dark', use: 'ink-faint' })]));
+  expect(validateTheme({ version: 1, colors: { 'ink-faint': 'rgb(255 255 255 / 10%)' } }).issues)
+    .toEqual(expect.arrayContaining([expect.objectContaining({ use: 'ink-faint' })]));
   expect(contrast('#767676', '#ffffff')).toBeGreaterThan(4.5);
   expect(contrast('#777777', '#ffffff')).toBeLessThan(4.5);
-  const light = await colorsFromHero(join(exampleContentDirectory, 'assets/pine.jpg'), 'light');
-  const dark = await colorsFromHero(join(exampleContentDirectory, 'assets/outer-wilds.jpg'), 'dark');
-  expect(validateTheme({ version: 1, colors: { light, dark } }).issues).toEqual([]);
+  const light = await colorsFromHero(join(exampleContentDirectory, 'assets/pine.jpg'));
+  const dark = await colorsFromHero(join(exampleContentDirectory, 'assets/outer-wilds.jpg'));
+  expect(validateTheme({ version: 1, colors: light }).issues).toEqual([]);
+  expect(validateTheme({ version: 1, colors: dark }).issues).toEqual([]);
   expect(light.bg).not.toBe(dark.bg);
 });
 
@@ -1026,12 +1027,11 @@ it('Obsidian 导入自动生成日期短别名，支持手填改名并统一重�
 });
 
 it('合并重复前景对比度告警并应用首页布局配置', () => {
-  const merged = validateTheme({ version: 1, colors: { light: { accent: '#c9a96e' } } }).issues;
-  const accentIssues = merged.filter(issue => issue.mode === 'light' && issue.use === 'accent');
+  const merged = validateTheme({ version: 1, colors: { accent: '#c9a96e' } }).issues;
+  const accentIssues = merged.filter(issue => issue.use === 'accent');
   expect(accentIssues).toHaveLength(1);
   expect(accentIssues[0].backgrounds).toEqual(['背景', '辅助底色']);
-  const css = themeCss({ version: 1, density: 'compact' });
-  expect(css).toBe(themeCss({ version: 1, density: 'comfortable' }));
+  const css = themeCss({ version: 1 });
   expect(css).not.toContain('.main-wrap');
   const manual = siteSchema.parse({ name: '松间', home: { blocks: [{ key: 'gallery', limit: 3 }] } });
   expect(resolveHomeConfig(manual)).toEqual({ blocks: [{ key: 'gallery', limit: 3 }] });
@@ -1042,4 +1042,19 @@ it('合并重复前景对比度告警并应用首页布局配置', () => {
   expect(resolveHomeConfig(defaultSite)).toEqual({
     blocks: [{ key: 'writing', limit: 5 }, { key: 'games', limit: 4 }, { key: 'gallery', limit: 2 }],
   });
+});
+
+it('normalizes legacy site portraits and palettes while rejecting invalid new values', () => {
+  const image = { mediaId: 'pine', x: 0, y: 100 };
+  const other = { mediaId: 'alley', x: 50, y: 50 };
+  for (const hero of [undefined, {}, { size: 'large' }]) expect(siteSchema.parse({ name: '松间', hero }).hero).toBeUndefined();
+  for (const hero of [image, { light: image }, { dark: image }, { light: image, dark: other }]) {
+    expect(siteSchema.parse({ name: '松间', hero }).hero).toEqual(image);
+  }
+  expect(siteSchema.parse({ name: '松间', hero: { mediaId: 'pine' } }).hero).toEqual({ mediaId: 'pine', x: 50, y: 50 });
+  expect(siteSchema.safeParse({ name: '松间', hero: { mediaId: 'pine', x: -1 } }).success).toBe(false);
+  const light = validateTheme({ version: 1, colors: { light: { bg: '#FAF9F5' }, dark: { bg: '#181E1A' } } });
+  expect(light.colors.bg).toBe('#FAF9F5');
+  expect(validateTheme({ version: 1, colors: { dark: { bg: 'invalid' } } }).colors).toEqual(validateTheme({ version: 1 }).colors);
+  expect(() => validateTheme({ version: 1, colors: { light: { bg: 'invalid' } } })).toThrow();
 });

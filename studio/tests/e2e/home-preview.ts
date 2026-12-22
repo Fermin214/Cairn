@@ -48,6 +48,8 @@ export function homePreview(browser: Browser) {
         await checkLayout(shot, `${tag}-links`);
         await shot.getByRole('complementary', { name: '网站设计面板' }).getByRole('button', { name: '收起编辑栏' }).click();
         if (colorScheme === 'dark') {
+          const menu = canvas(shot).locator('.mobile-menu-btn');
+          if (await menu.isVisible()) await menu.click();
           await canvas(shot).locator('#langToggle').click();
           await canvas(shot).getByRole('textbox', { name: 'Greeting' }).waitFor();
           await checkLayout(shot, `${tag}-english`);
@@ -91,9 +93,10 @@ export function homePreview(browser: Browser) {
     assert.equal(await reopened.locator('.cairn-selection').count(), 0);
     await reopened.close();
     const stoppedPreview = observe(page.waitForResponse(response =>
-      response.url().endsWith('/api/preview') && response.request().method() === 'DELETE' && response.ok()));
+      response.url().endsWith('/api/preview') && response.request().method() === 'DELETE', { timeout: 30_000 }));
     await button(page, '停止预览').click();
-    await stoppedPreview;
+    const stoppedResponse = await stoppedPreview;
+    assert(stoppedResponse.ok(), await stoppedResponse.text());
 
     const patchCopy = async (changes: { field: string; value: string | null }[]) => {
       const response = await app.inject({ method: 'PATCH', url: '/api/home', headers: sameOrigin, payload: { changes } });
@@ -212,30 +215,27 @@ export function homePreview(browser: Browser) {
     await save;
     assert.deepEqual(store.site().footer, [...linksBefore.footer, newFooter]);
 
-    const whisperCount = await field(page, '耳语').count();
-    await button(page, '新增耳语').click();
-    await page.waitForTimeout(850);
-    assert.equal(await field(page, '耳语').count(), whisperCount + 1);
-    save = saveHome(page);
-    await field(page, '耳语').nth(whisperCount).fill('新耳语');
-    await save;
-    assert.deepEqual(store.site().whispers, [...linksBefore.whispers, { zh: '新耳语' }]);
     const previousHero = store.get('site', 'index')!;
     const siteFile = join(directory, 'site.json');
-    await atomicWriteFile(siteFile, JSON.stringify({ ...previousHero.data, hero: { ...previousHero.data.hero, light: { ...previousHero.data.hero!.light!, x: 20, y: 80 } } }));
+    await atomicWriteFile(siteFile, JSON.stringify({ ...previousHero.data, hero: { ...previousHero.data.hero!, x: 20, y: 80 } }));
     await view(page, 'home');
     await homePanel(page, '主图');
-    const hero = page.locator('.hero-fields .cover-frame').first();
+    const hero = page.locator('[data-anchor=hero] .cover-frame').nth(1);
     assert.equal(await page.getByLabel(/主图替代文字/).count(), 0);
     const savedHero = saveHome(page);
     await hero.dispatchEvent('drop', { dataTransfer: await uploadEvent(page, picture, '松枝.jpg') });
     await hero.locator('img[src^="/api/media/media-"]').waitFor();
     await hero.hover();
     await savedHero;
-    const newHero = store.get('site', 'index')?.data.hero?.light;
+    const newHero = store.get('site', 'index')?.data.hero;
     assert(newHero);
-    assert.notEqual(newHero.mediaId, previousHero.data.hero?.light?.mediaId);
+    assert.notEqual(newHero.mediaId, previousHero.data.hero?.mediaId);
     assert.deepEqual([newHero.x, newHero.y], [50, 50]);
+    const slider = page.locator('[data-anchor=hero] input[type=range]').first();
+    const focalSaved = saveHome(page);
+    await slider.press('Home');
+    await focalSaved;
+    assert.equal(store.site().hero?.x, 0);
     await capture(page, '1440-home');
     await homePanel(page, '首页组合');
     await page.getByRole('heading', { name: '首页区块标题' }).scrollIntoViewIfNeeded();
@@ -290,16 +290,7 @@ export function homePreview(browser: Browser) {
     assert.deepEqual(store.site().social, linksBefore.social);
     assert.deepEqual(store.site().footer, linksBefore.footer);
     await homePanel(page, '外观');
-    await page.getByRole('group', { name: '配色模式' }).getByRole('button', { name: '浅色' }).click();
-    const density = page.getByRole('group', { name: '疏密' });
-    const originalHero = await frame!.locator('.home-hero').evaluate(node => getComputedStyle(node).minHeight);
-    await button(density, '紧凑').click();
-    await frame!.waitForFunction(() => document.documentElement.dataset.density === 'compact');
-    assert.equal(await frame!.locator('.home-hero').evaluate(node => getComputedStyle(node).getPropertyValue('--home-hero-density').trim()), '.75');
-    await button(density, '舒展').click();
-    await frame!.waitForFunction(() => !document.documentElement.dataset.density);
-    assert.equal(await frame!.locator('.home-hero').evaluate(node => getComputedStyle(node).minHeight), originalHero);
-    await button(page, '从主图取色').click();
+    await button(page, '从图片取色').click();
     const sample = page.getByRole('region', { name: '主图取色预览' });
     await sample.locator('.sample-dot-item').first().waitFor();
     await button(sample, '取消').click();
@@ -368,8 +359,7 @@ export function homePreview(browser: Browser) {
     await mobile.context().close();
 
     const finalSite = store.site();
-    await atomicWriteFile(siteFile, JSON.stringify({ ...finalSite, hero: { ...finalSite.hero,
-      dark: { mediaId: 'observatory', x: 37, y: 65 } } }));
+    await atomicWriteFile(siteFile, JSON.stringify({ ...finalSite, hero: { mediaId: 'observatory', x: 37, y: 65 } }));
     const article = join(directory, 'articles', 'quiet-web-reading', 'index.md');
     const finalArticle = store.get('articles', 'quiet-web-reading')!;
     await atomicWriteFile(article, writeBundleFile(finalArticle.data, 'zh', `${finalArticle.body?.zh ?? ''}\n\n最后一段只准备中文。`, await readFile(article, 'utf8')));
@@ -388,7 +378,7 @@ export function homePreview(browser: Browser) {
           assert(frameWidth > 860, `1440 宽屏桌面画布不应被挤破 860 断点，实际 ${frameWidth}`);
         }
         await homePanel(shot, '主图');
-        const hero = shot.locator('.hero-fields').last();
+        const hero = shot.locator('[data-anchor=hero] .cover-frame').nth(1);
         await hero.scrollIntoViewIfNeeded();
         await checkLayout(shot, `${tag}-hero`);
         if (width === 390) {
@@ -409,7 +399,6 @@ export function homePreview(browser: Browser) {
           await invalid.waitFor({ state: 'hidden' });
         }
         await homePanel(shot, '外观');
-        await shot.getByRole('group', { name: '配色模式' }).getByRole('button', { name: colorScheme === 'dark' ? '深色' : '浅色' }).click();
         await shot.getByText('展开颜色明细', { exact: true }).click();
         await capture(shot, `${tag}-appearance`, width === 1440 && colorScheme === 'light');
         await shot.context().close();
@@ -665,21 +654,20 @@ export function canvasNavigation(browser: Browser) {
     assert(await element.evaluate(node => node.isConnected));
     assert.equal(await frame.locator('html').getAttribute('data-test-document'), 'retained');
     await homePanel(page, '外观');
-    const mode = (await frame.locator('html').getAttribute('data-theme')) === 'dark' ? 'dark' : 'light';
     await page.getByText('展开颜色明细', { exact: true }).click();
-    await field(page, '背景').fill('invalid');
+    await page.locator('input[name=背景]').fill('invalid');
     const invalid = page.getByText(/颜色值格式无效/);
     await invalid.waitFor();
     await page.locator('nav a[href="#notes"]').click();
     await page.waitForURL('**/#notes');
     const updated = await app.inject({ method: 'PATCH', url: '/api/appearance', headers: sameOrigin,
-      payload: { colors: { [mode]: { bg: '#fafafa' } } } });
+      payload: { colors: { bg: '#fafafa' } } });
     assert.equal(updated.statusCode, 200, updated.body);
     await page.locator('nav a[href="#home"]').click();
     await homePanel(page, '外观');
     await page.getByText('展开颜色明细', { exact: true }).click();
     await frame.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() === '#fafafa');
-    assert.equal(await field(page, '背景').inputValue(), '#fafafa');
+    assert.equal(await page.locator('input[name=背景]').inputValue(), '#fafafa');
     assert.equal(await invalid.count(), 0);
     await page.locator('nav a[href="#notes"]').click();
     await page.waitForURL('**/#notes');

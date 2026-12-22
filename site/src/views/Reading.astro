@@ -36,9 +36,6 @@ const tocLabel = translated(locale, '目录', 'Contents');
     <div class="reading-tools">
       <a class="back-btn" href={href(locale, 'writing')} data-game-href={linkedGame ? href(locale, 'games') : undefined}
         data-game-label={sectionLabel('games', locale)}>{sectionLabel('writing', locale)}</a>
-      {hasMobileToc && <button type="button" class="tool-btn reading-toc-toggle" aria-haspopup="dialog" aria-controls="reading-toc">
-        <Icon name="list" />{tocLabel}
-      </button>}
     </div>
     <article>
       <header class="article-header">
@@ -73,14 +70,15 @@ const tocLabel = translated(locale, '目录', 'Contents');
   if (back.dataset.gameHref && new URLSearchParams(location.search).get('from') === 'games') {
     back.href = back.dataset.gameHref;
     back.textContent = back.dataset.gameLabel!;
-    const writing = document.querySelector('.nav-link[aria-current="location"]');
-    const games = document.querySelector(`.nav-link[href="${back.dataset.gameHref}"]`);
-    writing?.removeAttribute('aria-current');
-    writing?.classList.remove('active');
-    games?.setAttribute('aria-current', 'location');
-    games?.classList.add('active');
-    const language = document.querySelector<HTMLAnchorElement>('#langToggle');
-    if (language) {
+    for (const writing of document.querySelectorAll('.nav-link[aria-current="location"]')) {
+      writing.removeAttribute('aria-current');
+      writing.classList.remove('active');
+    }
+    for (const games of document.querySelectorAll(`.nav-link[href="${back.dataset.gameHref}"]`)) {
+      games.setAttribute('aria-current', 'location');
+      games.classList.add('active');
+    }
+    for (const language of document.querySelectorAll<HTMLAnchorElement>('[data-language-toggle]')) {
       const target = new URL(language.href);
       target.searchParams.set('from', 'games');
       language.href = target.href;

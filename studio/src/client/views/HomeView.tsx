@@ -5,7 +5,6 @@ import { resolveHomeConfig } from '@cairn/shared/schemas';
 import { mapPreviewToStudioHash, parsePublicRoute } from '@cairn/shared/routes';
 import type { EditTarget } from '@cairn/shared/operations';
 import type { Locale, Section, Site } from '@cairn/shared';
-import type { ColorMode } from '@cairn/shared/theme';
 import type { CanvasToStudioMessage, DesignPanel, StudioToCanvasMessage } from '@cairn/shared/frame-messages';
 import type { Entry } from '../../contracts.ts';
 import { canonicalJson, homeFields, homeFieldValue } from '../../home-fields.ts';
@@ -125,7 +124,6 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
   const [showEmptyCard, setShowEmptyCard] = useState<boolean>(boot.showEmpty);
   const [device, setDevice] = useState<DeviceMode>('desktop');
   const [locale, setLocale] = useState<Locale>(() => bilingual ? initialHint?.locale ?? 'zh' : 'zh');
-  const [canvasTheme, setCanvasTheme] = useState<ColorMode>(() => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'));
   const initialRoute = useMemo(() => {
     if (hashTarget.panel === 'card' || cardCopyFields.includes(hashTarget.focus ?? '')) return '/';
     if (initialHint?.route !== undefined) return initialHint.route;
@@ -150,6 +148,7 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
   const inspectorRef = useRef<HTMLElement>(null);
   const pendingFocusField = useRef<string | undefined>(boot.focusField);
   const [pendingAnchor, scrollInspectorTo] = useState(boot.anchor);
+  const appearancePreview = useRef<string | undefined>(undefined);
   const packet = useRef<(event: MessageEvent<CanvasToStudioMessage>) => void>(() => {});
 
   function buildIframeUrl(base: string, routePath: string, lang: Locale, emptyFlag: boolean, scrollY?: number) {
@@ -159,7 +158,6 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
       : clean.replace(/^en(?:\/|$)/, '');
     const target = new URL(normalized, base);
     target.searchParams.set('cairn-studio', location.origin);
-    target.searchParams.set('cairn-theme', canvasTheme);
     if (emptyFlag) target.searchParams.set('cairn-empty', '1');
     if (scrollY && scrollY > 0) target.hash = `cairn-scroll=${Math.round(scrollY)}`;
     return target.href;
@@ -281,7 +279,7 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
     incomplete: entry => rows.invalid(entry).size > 0,
     onReload: ({ data }) => rows.reset(data),
     hasPending: ({ data }, { data: stored }) => data.social.length > stored.social.length
-      || data.footer.length > stored.footer.length || data.whispers.length > stored.whispers.length,
+      || data.footer.length > stored.footer.length,
   });
   const now = useAutosave({
     initial: initialNow,
@@ -354,11 +352,6 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
     }
   };
 
-  const switchCanvasTheme = (mode: ColorMode) => {
-    setCanvasTheme(mode);
-    postToCanvas({ type: 'cairn:set-theme', theme: mode });
-  };
-
   const syncInlineCopyToCanvas = (lang: Locale, route = canvasRoute) => {
     const other = lang === 'zh' ? 'en' : 'zh';
     const section = sectionFromCanvasRoute(route);
@@ -398,9 +391,10 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
         if (active) syncInlineCopyToCanvas(lang, message.route);
         try { sessionStorage.setItem(routeCacheKey(workspaceId), message.route); } catch {}
       }
-      if (message.theme === 'light' || message.theme === 'dark') setCanvasTheme(message.theme);
       if (!active) return;
       postToCanvas({ type: 'cairn:show-empty', showEmpty: showEmptyCard });
+      if (appearancePreview.current !== undefined) postToCanvas({ type: 'cairn:appearance', css: appearancePreview.current });
+      if (data.hero) postToCanvas({ type: 'cairn:hero-position', ...data.hero });
       if (pendingFocusField.current) {
         const field = pendingFocusField.current;
         pendingFocusField.current = undefined;
@@ -524,18 +518,18 @@ function HomeEditor({ initial, initialNow, active }: { initial: Entry<'site'>; i
 
             <HomeCardPanel hidden={panel !== 'card'} data={data} update={update} setSiteEntry={site.setEntry}
               invalid={invalid} locale={locale}
-              rows={rows.edit} postToCanvas={postToCanvas} setShowEmptyCard={setShowEmptyCard} trackUpload={uploads.track}
+              rows={rows.edit} postToCanvas={postToCanvas} canvasReady={canvasReady} setShowEmptyCard={setShowEmptyCard} trackUpload={uploads.track}
               nowEntry={now.entry} setNowEntry={now.setEntry} savedNowIds={savedNowIds} />
 
             <HomeStructurePanel hidden={panel !== 'structure'} data={data} update={update} setSiteEntry={site.setEntry}
               isHomePage={isHomePage} sectionContext={sectionContext} locale={locale} resolvedHome={resolvedHome} updateHomeConfig={updateHomeConfig} />
 
-            <HomeAppearancePanel hidden={panel !== 'appearance'} mode={canvasTheme} onModeChange={switchCanvasTheme}
-              hasHero={Boolean(data.hero?.light?.mediaId || data.hero?.dark?.mediaId)} onJumpToHero={() => {
+            <HomeAppearancePanel hidden={panel !== 'appearance'}
+              hasHero={Boolean(data.hero?.mediaId || data.avatarMediaId)} onJumpToHero={() => {
                 userChoosePanel('card');
                 scrollInspectorTo('hero');
               }}
-              ensureHeroSaved={() => save(false)} postToCanvas={postToCanvas} onStatusChange={setAppearanceStatus} canvasReady={canvasReady} />
+              ensureHeroSaved={() => save(false)} onPreview={css => { appearancePreview.current = css; postToCanvas({ type: 'cairn:appearance', css }); }} onStatusChange={setAppearanceStatus} canvasReady={canvasReady} />
           </div>
         </aside>}
       </div>

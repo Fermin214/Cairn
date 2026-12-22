@@ -1478,7 +1478,7 @@ describe('发布与内容仓边界', () => {
         method: 'PATCH',
         url: '/api/appearance',
         headers: workspaceHeaders(),
-        payload: { density: 'compact' },
+        payload: { colors: { bg: '#FAF9F5' } },
       });
       expect(patchTheme.statusCode).toBe(200);
       expect(readFileSync(store.path('theme.css'), 'utf8')).toContain('letter-spacing: 0.04em');
@@ -1487,9 +1487,22 @@ describe('发布与内容仓边界', () => {
         method: 'PATCH',
         url: '/api/home',
         headers: workspaceHeaders(),
-        payload: { changes: [{ field: 'hero', value: { dark: { mediaId: 'pine', x: 50, y: 50 }, light: { mediaId: 'pine', x: 50, y: 50 } } }] },
+        payload: { changes: [{ field: 'hero', value: { mediaId: 'pine', x: 0, y: 100 } }] },
       });
       expect(heroSet.statusCode).toBe(200);
+      expect(new ContentStore(directory).site().hero).toEqual({ mediaId: 'pine', x: 0, y: 100 });
+      const oldColors = await app.inject({ method: 'PATCH', url: '/api/appearance', headers: workspaceHeaders(),
+        payload: { colors: { dark: { bg: '#181E1A' } } } });
+      expect(oldColors.statusCode).toBe(400);
+      expect(JSON.parse(readFileSync(store.path('theme.json'), 'utf8')).colors).toEqual({ bg: '#FAF9F5' });
+      const oldHero = await app.inject({ method: 'PATCH', url: '/api/home', headers: workspaceHeaders(),
+        payload: { changes: [{ field: 'hero', value: { dark: { mediaId: 'pine' } } }] } });
+      expect(oldHero.statusCode).toBe(400);
+      expect(store.site().hero).toEqual({ mediaId: 'pine', x: 0, y: 100 });
+      const clear = await app.inject({ method: 'PATCH', url: '/api/home', headers: workspaceHeaders(),
+        payload: { changes: [{ field: 'hero', value: null }] } });
+      expect(clear.statusCode).toBe(200);
+      expect(new ContentStore(directory).site().hero).toBeUndefined();
 
       expect((await app.inject({
         method: 'PATCH',
@@ -1626,6 +1639,7 @@ it('isolates foreign D1 databases, migrates and manages comments through the Clo
   const foreign = randomUUID(), db = new DatabaseSync(':memory:');
   db.exec("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT); INSERT INTO meta VALUES ('site_id','foreign')");
   databases.set(foreign, { name: 'cairn-comments-fixture', db });
+  let d1Requests = 0;
   let denied = true;
   let failMarker = true;
   let loseCreationReceipt = false;
@@ -1642,6 +1656,7 @@ it('isolates foreign D1 databases, migrates and manages comments through the Clo
       }
       return respond([...databases].map(([uuid, { name }]) => ({ uuid, name })));
     }
+    d1Requests++;
     const database = databases.get(url.pathname.split('/').at(-2)!)!.db;
     const inputBody = JSON.parse(String(init?.body));
     const statements = inputBody.batch ?? [inputBody];
@@ -1703,7 +1718,9 @@ it('isolates foreign D1 databases, migrates and manages comments through the Clo
       .mockResolvedValueOnce(Response.json({}, { status: 429 }));
     const management = new CommentsManagement(store, cloud, send as typeof fetch);
     expect(await management.summary()).toEqual({ pending: 1 });
-    expect(await management.list({ status: 'pending' })).toMatchObject({ comments: [{ id: 'root', pageKey: '/writing/renamed/' }] });
+    d1Requests = 0;
+    expect(await management.list({ status: 'pending' })).toMatchObject({ pending: 1, comments: [{ id: 'root', pageKey: '/writing/renamed/' }] });
+    expect(d1Requests).toBe(1);
     expect(await management.approve('root')).toMatchObject({ ok: true, notification: 'retry' });
     expect(await management.list({})).toMatchObject({ comments: [{ id: 'root', status: 'approved', notification: 'retry' }] });
     await Promise.all([management.approve('root'), management.approve('root')]);
@@ -1730,6 +1747,22 @@ it('isolates foreign D1 databases, migrates and manages comments through the Clo
     await management.remove('root');
     expect(await management.list({})).toMatchObject({ comments: [] });
     expect(own.prepare("SELECT count(*) AS count FROM comments WHERE status='deleted'").get()).toMatchObject({ count: 2 });
+    own.exec("WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<31) INSERT INTO comments(id,thread_id,page_key,user_id,author_name,body,status,created_at) SELECT 'page-'||n,'article:original','/writing/original/', (SELECT id FROM users LIMIT 1),'访客','分页','pending',n FROM ids");
+    d1Requests = 0;
+    const firstPage = await management.list({});
+    expect(d1Requests).toBe(1);
+    expect(firstPage.comments).toHaveLength(30);
+    expect(firstPage.pending).toBe(31);
+    expect(firstPage.nextCursor).not.toBeNull();
+    const secondPage = await management.list({ cursor: firstPage.nextCursor });
+    expect(secondPage.comments).toHaveLength(1);
+    expect(secondPage.nextCursor).toBeNull();
+    expect(new Set([...firstPage.comments, ...secondPage.comments].map(row => row.id)).size).toBe(31);
+    own.exec("UPDATE meta SET value='foreign' WHERE key='site_id'");
+    await expect(management.list({})).rejects.toThrow('归属校验失败');
+    own.prepare("UPDATE meta SET value=? WHERE key='site_id'").run(fields.commentsSiteId);
+    own.exec("UPDATE meta SET value='0' WHERE key='schema_version'");
+    await expect(management.list({})).rejects.toThrow('版本不受支持');
     await expect(cloud.d1Query(target.accountId, fields.commentsDbId, [{ sql: 'invalid sql' }])).rejects.toThrow('D1 查询失败');
   } finally { for (const { db } of databases.values()) db.close(); }
 });

@@ -33,7 +33,7 @@ const server = createServer(async (request, response) => {
       createReadStream(path).on('error', () => response.destroy()).pipe(response);
       return;
     }
-    const result = await render(new Request(url), { content, siteUrl: url.origin, previewMode: false, studioCanvas: false });
+    const result = await render(new Request(url), { content, siteUrl: url.origin, previewMode: false, studioCanvas: url.searchParams.has('canvas') });
     response.writeHead(result.status, Object.fromEntries(result.headers));
     if (result.body) Readable.from(result.body).pipe(response);
     else response.end();
@@ -144,7 +144,7 @@ try {
     }
     const origin = `http://127.0.0.1:${address.port}`;
     content.site.comments = { enabled: true, allowGuest: true, moderateGuest: false };
-    content.site.hero = { light: { mediaId: 'pine', x: 50, y: 50 }, dark: { mediaId: 'alley', x: 50, y: 50 } };
+    content.site.hero = { mediaId: 'pine', x: 0, y: 100 };
     const dark = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
     let requests = 0;
     let hold: Promise<void> | undefined;
@@ -153,10 +153,21 @@ try {
       await hold;
       return route.fulfill({ json: { config: { allowGuest: true, moderateGuest: false, providers: [] }, viewer: null, comments: [], total: 0, nextCursor: null } }).catch(() => {});
     });
+    await dark.addInitScript(() => localStorage.setItem('cairn-theme', 'dark'));
     await dark.goto(`${origin}/`, { waitUntil: 'domcontentloaded' });
+    assert.equal(await dark.locator('html').getAttribute('data-theme'), 'light');
     const portrait = dark.locator('.hero-portrait');
+    const below = dark.locator('.home-below-fold');
+    assert.equal(await below.getAttribute('data-home-reveal'), 'armed');
+    assert.equal(await portrait.evaluate(node => getComputedStyle(node).objectPosition), '0% 100%');
+    assert(await portrait.evaluate(node => Math.abs(node.clientWidth - node.clientHeight) <= 1));
+    assert.equal(await dark.locator('.home-below-fold img:not([loading="lazy"])').count(), 0);
+    await dark.mouse.wheel(0, 1);
+    await dark.waitForFunction(() => document.querySelector('.home-below-fold')?.getAttribute('data-home-reveal') === 'revealed');
+    await dark.evaluate(() => scrollTo(0, 0));
+    assert.equal(await below.getAttribute('data-home-reveal'), 'revealed');
     const darkPortrait = await portrait.getAttribute('src');
-    assert(darkPortrait && darkPortrait.includes('alley'));
+    assert(darkPortrait && darkPortrait.includes('pine'));
     for (const attempt of [1, 2]) {
       await dark.locator('.site-header a[href="/writing/"]').click();
       await dark.locator(`.post-row[href="/writing/${article.slug}/"]`).click();
@@ -179,8 +190,38 @@ try {
       await dark.locator('.site-header a.brand-btn').click();
       await dark.waitForURL(`${origin}/`);
       await dark.waitForFunction(() => document.body.hasAttribute('data-test-hero'));
+      assert.equal(await below.getAttribute('data-home-reveal'), 'armed');
       assert.deepEqual(JSON.parse((await dark.locator('body').getAttribute('data-test-hero')) ?? 'null'), { src: darkPortrait, decoded: true });
     }
+    const mobile = await browser.newPage({ viewport: { width: 320, height: 844 }, hasTouch: true });
+    await mobile.goto(origin);
+    assert(await mobile.locator('.hero-portrait').evaluate(node => Math.abs(node.clientWidth - node.clientHeight) <= 1));
+    assert(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await mobile.locator('.mobile-menu-btn').click();
+    await mobile.locator('#mobile-menu[open]').waitFor();
+    await mobile.keyboard.press('Escape');
+    assert.equal(await mobile.locator('.mobile-menu-btn').evaluate(node => node === document.activeElement), true);
+    await mobile.locator('.mobile-menu-btn').click();
+    await mobile.setViewportSize({ width: 900, height: 844 });
+    await mobile.locator('#mobile-menu').waitFor({ state: 'hidden' });
+    await mobile.goto(`${origin}/writing/${article.slug}/`);
+    assert.equal(await mobile.locator('.reading-toc-toggle:visible').count(), 1);
+    await mobile.locator('.reading-toc-toggle').click();
+    const heading = mobile.locator('.reading-toc-dialog .toc-item-btn').first();
+    const fragment = await heading.getAttribute('href');
+    await heading.click();
+    assert.equal(await mobile.evaluate(() => location.hash), fragment);
+    assert.equal(await mobile.evaluate(() => document.activeElement?.id), decodeURIComponent(fragment!.slice(1)));
+    await mobile.close();
+    for (const options of [{ reducedMotion: 'reduce' as const }, { javaScriptEnabled: false }]) {
+      const visible = await browser.newPage(options);
+      await visible.goto(origin);
+      assert.equal(await visible.locator('.home-below-fold').getAttribute('data-home-reveal'), null);
+      await visible.close();
+    }
+    await dark.goto(`${origin}/?canvas=1`);
+    assert.equal(await dark.locator('.home-below-fold').getAttribute('data-home-reveal'), null);
+    await dark.goto(origin);
     let release!: () => void;
     hold = new Promise<void>(resolve => { release = resolve; });
     await dark.locator('.site-header a[href="/writing/"]').click();

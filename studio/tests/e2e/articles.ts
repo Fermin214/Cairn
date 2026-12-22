@@ -161,11 +161,6 @@ export function articles(browser: Browser) {
       await field(page, '正文').waitFor();
       await checkLayout(page, `1920-${colorScheme}-article-blank`);
       await field(page, '正文').focus();
-      await button(toolbar, '插入游戏卡片').click();
-      const gamePicker = toolbar.getByRole('dialog', { name: '插入游戏卡片' });
-      await gamePicker.waitFor();
-      await page.keyboard.press('Escape');
-      await gamePicker.waitFor({ state: 'hidden' });
       await page.context().close();
     }
     await atomicWriteFile(englishArticle, articleEnglishSource);
@@ -275,19 +270,7 @@ export function articles(browser: Browser) {
     const toolbar = page.getByRole('toolbar', { name: '正文格式' });
     assert.equal(await button(toolbar, '从媒体库选择').locator('.lucide-images').count(), 1);
     await body.press('Control+End');
-    await button(toolbar, '插入游戏卡片').click();
-    const gamePicker = toolbar.getByRole('dialog', { name: '插入游戏卡片' });
-    await gamePicker.waitFor();
-    await capture(page, '1440-article-game-picker');
-    await page.keyboard.press('Escape');
-    await gamePicker.waitFor({ state: 'hidden' });
-    await button(toolbar, '插入游戏卡片').click();
-    const gameSearch = field(gamePicker, '搜索游戏');
-    await gameSearch.fill('Elden Ring');
-    await gameSearch.press('ArrowDown');
-    await gameSearch.press('Enter');
-    await gamePicker.waitFor({ state: 'hidden' });
-    await field(body, '游戏卡片短评').fill('「纸上」的 "法环"');
+    assert.equal(await button(toolbar, '插入游戏卡片').count(), 0);
     await button(page, 'EN').click();
     const articleEnglish = field(page, 'English body');
     await articleEnglish.fill('A separate English manuscript.');
@@ -326,8 +309,6 @@ export function articles(browser: Browser) {
     await bilingualWrite;
     const draftPath = join(directory, 'articles', draft);
     const droppedMarkdown = await readFile(join(draftPath, 'index.md'), 'utf8');
-    assert.match(droppedMarkdown, /开始落笔。[\s\S]*中文对照补记。/);
-    assert.match(droppedMarkdown, /\/games#game-g-elden-ring "「纸上」的 \\"法环\\""/);
     assert.match(droppedMarkdown, /!\[\]\(\.\.\/\.\.\/assets\/media-[\da-f]+\.webp\)/);
     assert.doesNotMatch(droppedMarkdown, /观测站/);
     assert.doesNotMatch(await readFile(join(draftPath, 'index.md'), 'utf8'), /English/);
@@ -498,7 +479,7 @@ export function articles(browser: Browser) {
     assert.equal(await draftPreview.locator('.comments-section, [data-website-id]').count(), 0);
     await capture(draftPreview, '1440-review-missing-media');
     await draftPreview.setViewportSize({ width: 1920, height: 1080 });
-    await draftPreview.locator('#themeToggle').click();
+    assert.equal(await draftPreview.locator('html').getAttribute('data-theme'), 'light');
     await draftPreview.locator('#langToggle').click();
     await draftPreview.getByText('Media unavailable', { exact: true }).waitFor();
     await checkLayout(draftPreview, '1920-dark-review-missing-media');
