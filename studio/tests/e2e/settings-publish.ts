@@ -445,6 +445,22 @@ export function settingsPublish(browser: Browser) {
     await page.getByText('待审核留言', { exact: true }).waitFor();
     await button(page, '待审核').click();
     assert.equal(listRequests, 1);
+    await view(page, 'overview');
+    let releaseComments!: () => void;
+    const heldComments = new Promise<void>(resolve => { releaseComments = resolve; });
+    await page.route(url => url.pathname === '/api/comments', async route => {
+      await heldComments;
+      await route.continue();
+    }, { times: 1 });
+    const refreshed = observe(page.waitForResponse(response => new URL(response.url()).pathname === '/api/comments'));
+    try {
+      await view(page, 'comments');
+      await page.getByText('待审核留言', { exact: true }).waitFor();
+      await button(page, '待审核').click();
+      await page.getByText('待审核留言', { exact: true }).waitFor();
+    } finally { releaseComments(); }
+    assert((await refreshed).ok());
+    assert.equal(listRequests, 2);
     await button(page, '通过').click();
     await page.getByText('暂无评论', { exact: true }).waitFor();
     await button(page, '全部').click();

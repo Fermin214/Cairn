@@ -82,6 +82,7 @@ function Editor({
   const [validationError, setValidationError] = useState('');
   const [adjustHint, setAdjustHint] = useState('');
   const saved = useRef<Appearance>({ theme: initial.theme, css: initial.css });
+  const samplingVersion = useRef(0);
   const gestureBase = useRef<Appearance | undefined>(undefined);
   const latest = useRef(value);
   latest.current = value;
@@ -147,7 +148,11 @@ function Editor({
     void api<Appearance>('/appearance').then(next => {
       if (!isSameAppearance(latest.current, saved.current)) return;
       const fresh = { theme: next.theme, css: next.css };
+      samplingVersion.current++;
+      setSampling(false);
+      setSampled(undefined);
       saved.current = fresh;
+      latest.current = fresh;
       setValue(fresh);
       syncAppearance(fresh);
     }).catch(() => {});
@@ -214,12 +219,14 @@ function Editor({
   async function sampleFromHero() {
     setError('');
     setSampling(true);
+    const version = ++samplingVersion.current;
     try {
       if (ensureHeroSaved) {
         const ok = await ensureHeroSaved();
-        if (!ok) { setSampling(false); return; }
+        if (!ok || version !== samplingVersion.current) return;
       }
       const colors = await api<Partial<Record<ColorKey, string>>>('/appearance/sample', 'POST', {});
+      if (version !== samplingVersion.current) return;
       setSampled(colors);
       const previewNext: Appearance = {
         ...latest.current,
@@ -231,9 +238,9 @@ function Editor({
       const css = buildPreviewCss(previewNext);
       if (css !== undefined) onPreview?.(css);
     } catch (err) {
-      setError((err as Error).message);
+      if (version === samplingVersion.current) setError((err as Error).message);
     } finally {
-      setSampling(false);
+      if (version === samplingVersion.current) setSampling(false);
     }
   }
 

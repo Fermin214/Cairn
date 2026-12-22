@@ -13,6 +13,7 @@ import type { ContentStore } from './store.ts';
 
 const metaQuery = "SELECT key,value FROM meta WHERE key IN ('site_id','schema_version')";
 const eligible = "(c.parent_id IS NULL OR EXISTS (SELECT 1 FROM comments root WHERE root.id=c.parent_id AND root.status='approved'))";
+const totalsQuery = `SELECT count(*) AS total,count(CASE WHEN c.status='pending' THEN 1 END) AS pending FROM comments c WHERE c.status<>'deleted' AND ${eligible}`;
 const pendingQuery = `SELECT count(*) AS count FROM comments c WHERE status='pending' AND ${eligible}`;
 
 export class CommentsManagement {
@@ -58,7 +59,7 @@ export class CommentsManagement {
       if (!this.store.site().comments?.enabled) return { pending: 0 };
       const { results: [count] } = await this.read([{ sql: pendingQuery }]);
       return { pending: Number(count.results[0]?.count ?? 0) };
-    } catch { return { pending: 0 }; }
+    } catch { return {}; }
   }
 
   async list(input: unknown): Promise<ManagedComments> {
@@ -72,13 +73,13 @@ export class CommentsManagement {
         CASE WHEN c.notify_started<=? THEN 'expired' WHEN c.notify_payload IS NOT NULL THEN 'unknown' ELSE 'retry' END END AS notification
       FROM comments c JOIN users u ON u.id=c.user_id WHERE c.status<>'deleted' AND (?='all' OR c.status='pending')
       AND ${eligible} AND (c.created_at<? OR (c.created_at=? AND c.id<?)) ORDER BY c.created_at DESC,c.id DESC LIMIT 31`,
-      params: [Date.now() - 30000, Date.now() - notificationRetryWindow, status, Number(time) || Date.now() + 1, Number(time) || Date.now() + 1, id ?? ''] }, { sql: pendingQuery }]);
+      params: [Date.now() - 30000, Date.now() - notificationRetryWindow, status, Number(time) || Date.now() + 1, Number(time) || Date.now() + 1, id ?? ''] }, { sql: totalsQuery }]);
     const rows = list.results as unknown as Row[];
     const more = rows.length > 30;
     if (more) rows.pop();
     const end = rows.at(-1);
     const articles = new Map(this.store.list('articles').map(entry => ['article:' + (entry.data.commentThread ?? entry.data.slug), entry]));
-    return { pending: Number(count.results[0]?.count ?? 0), comments: rows.map(({ avatarEtag, userId, isOwner, notification, ...row }) => {
+    return { pending: Number(count.results[0]?.pending ?? 0), total: Number(count.results[0]?.total ?? 0), comments: rows.map(({ avatarEtag, userId, isOwner, notification, ...row }) => {
       const article = articles.get(row.threadId);
       return { ...row, title: row.threadId === 'page:about' ? '关于' : article ? localize(article.data.title, 'zh') : row.pageKey,
         pageKey: receipt.commentPaths?.[row.threadId], isOwner: !!isOwner, notification: notification ?? undefined,

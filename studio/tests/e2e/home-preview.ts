@@ -295,6 +295,17 @@ export function homePreview(browser: Browser) {
     await sample.locator('.sample-dot-item').first().waitFor();
     await button(sample, '取消').click();
     await sample.waitFor({ state: 'hidden' });
+    await button(page, '从图片取色').click();
+    await sample.locator('.sample-dot-item').first().waitFor();
+    const externalTheme = await app.inject({ method: 'PATCH', url: '/api/appearance', headers: sameOrigin,
+      payload: { colors: { bg: '#fafafa' } } });
+    assert.equal(externalTheme.statusCode, 200, externalTheme.body);
+    await sample.waitFor({ state: 'hidden' });
+    const appearanceFrame = await (await page.locator('iframe[title="网站编辑预览"]').elementHandle())!.contentFrame();
+    assert(appearanceFrame);
+    await appearanceFrame.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() === '#fafafa');
+    await Promise.all([appearanceFrame.waitForNavigation(), appearanceFrame.evaluate(() => { setTimeout(() => location.reload(), 0); })]);
+    await appearanceFrame.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() === '#fafafa');
     const publicContent = loadContent(directory);
     assert(publicContent.now.some(item => item.text.zh === '新增近况测试'));
     await canvas(page).locator('.nav-link[href*="/notes/"]').click();
@@ -427,6 +438,17 @@ export function homePreview(browser: Browser) {
       const barBox = await pv.locator('.cairn-selection').boundingBox();
       assert(barBox && barBox.y >= 0 && barBox.y + barBox.height <= viewport.height);
       if (label === '440-dark' || label === '1440-light') {
+        if (label === '440-dark') {
+          await pv.locator('#cairnPick').click();
+          await pv.locator('.mobile-menu-btn').click();
+          await pv.locator('#mobile-menu .nav-link').first().click();
+          await pv.locator('#mobile-menu').waitFor({ state: 'hidden' });
+          assert(await pv.locator('#cairnShare').evaluate(node => node === document.activeElement));
+          const delivered = observe(pv.waitForResponse(response => response.url().endsWith('/__cairn_selection') && !!response.request().postDataJSON()?.target));
+          await pv.locator('#cairnShare').click();
+          assert.equal((await delivered).request().postDataJSON().target.field, 'sections');
+          await pv.locator('#cairnShare').waitFor({ state: 'hidden' });
+        }
         await pv.locator('#cairnPick').click();
         await pv.locator('.hero-greeting').click();
         await pv.locator('#cairnShare').waitFor();

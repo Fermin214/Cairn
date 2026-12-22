@@ -161,7 +161,7 @@ const main = await Astro.slots.render('default');
     <dialog id="mobile-menu" class="paper-dialog mobile-menu" aria-label={translated(locale, '菜单', 'Menu')}>
       <div class="paper-dialog-content">
         <form method="dialog"><button class="paper-dialog-close" aria-label={translated(locale, '关闭', 'Close')}><Icon name="close" /></button></form>
-        <div class="mobile-menu-links"></div>
+        <div class="mobile-menu-links paper-dialog-scroll"></div>
       </div>
     </dialog>
     <main class="main-wrap">
@@ -254,7 +254,7 @@ const main = await Astro.slots.render('default');
     if (header) listeners.push(() => header.removeEventListener('click', onHeaderClick));
     const menu = document.querySelector<HTMLDialogElement>('#mobile-menu');
     const trigger = document.querySelector<HTMLButtonElement>('.mobile-menu-btn');
-    if (menu && trigger) {
+    if (header && menu && trigger && typeof menu.showModal === 'function') {
       const scope = new AbortController();
       const { signal } = scope;
       const mobile = matchMedia('(max-width: 680px)');
@@ -272,12 +272,14 @@ const main = await Astro.slots.render('default');
         }
         if (!mobile.matches && menu.open) menu.close();
       };
-      syncMenu();
       trigger.addEventListener('click', () => menu.showModal(), { signal });
       menu.addEventListener('click', event => {
+        onHeaderClick(event);
         if (event.target === menu || event.target instanceof Element && event.target.closest('a[href]')) menu.close();
       }, { signal });
       mobile.addEventListener('change', syncMenu, { signal });
+      syncMenu();
+      header.setAttribute('data-mobile-menu-ready', '');
       listeners.push(() => { scope.abort(); if (menu.open) menu.close(); });
     }
     const yearNode = document.querySelector<HTMLElement>('.footer-brand-year[data-build-year]');

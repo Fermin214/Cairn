@@ -730,8 +730,17 @@ async function checkHomeCover() {
   await page.setViewportSize({ width: 320, height: 844 });
   await page.goto('/');
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  content.site.sections = { ...content.site.sections, projects: { enabled: true, navPosition: 'header' }, about: { enabled: true, navPosition: 'header' } };
+  await page.setViewportSize({ width: 568, height: 320 });
+  await page.goto('/');
   await page.locator('.mobile-menu-btn').click();
-  await page.locator('#mobile-menu #langToggle').click();
+  const menu = page.locator('#mobile-menu');
+  assert.equal(await menu.locator('.nav-link').count(), 6);
+  const scroll = menu.locator('.paper-dialog-scroll');
+  assert(await scroll.evaluate(node => node.scrollHeight > node.clientHeight));
+  await menu.locator('#langToggle').scrollIntoViewIfNeeded();
+  assert(await scroll.evaluate(node => node.scrollTop > 0));
+  await menu.locator('#langToggle').click();
   await page.waitForURL('/en/');
   assert.equal(await page.locator('#langToggle').count(), 1);
   await page.setViewportSize({ width: 900, height: 844 });

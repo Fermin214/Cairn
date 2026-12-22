@@ -36,7 +36,10 @@ export function CommentsView() {
   const { data: result, error, request } = cache.result(status);
   const [busy, setBusy] = useState(false);
   const [reply, setReply] = useState<{ id: string; body: string }>();
+  useEffect(() => { void cache.load('all', { force: true }); }, [cache]);
   useEffect(() => { void cache.load(status); }, [cache, status, cache.generation]);
+  const needsData = !result && !request && !error;
+  useEffect(() => { if (needsData) void cache.load(status); }, [cache, status, needsData]);
   const reload = () => {
     cache.invalidate();
     void cache.load(status, { force: true });
@@ -64,7 +67,8 @@ export function CommentsView() {
       {(['all', 'pending'] as const).map(value => <button key={value} aria-pressed={status === value} disabled={busy}
         onClick={() => { setStatus(value); setReply(undefined); }}>{value === 'all' ? '全部' : '待审核'}</button>)}
     </div>
-    {error ? <p className="meta" role="status">{error}</p> : !result ? <p className="meta">正在读取</p> : !result.comments.length ? <p className="meta">暂无评论</p> :
+    {error && <p className="meta" role="status">{error}</p>}
+    {!result ? (error ? null : <p className="meta">正在读取</p>) : !result.comments.length ? <p className="meta">暂无评论</p> :
       <ul className="rows managed-comments">{result.comments.map(comment => <li key={comment.id}>
         <div className="managed-comment">
           <Avatar comment={comment} />

@@ -94,7 +94,7 @@ export function App() {
   const pendingComments = commentCache.pending ?? 0;
   const bootstrapped = useRef(!!overview);
   const [revision, setRevision] = useState(0);
-  useEffect(() => { if (view !== 'comments') commentCache.summary(); }, [commentCache, view, commentCache.generation]);
+  useEffect(() => { if (view !== 'comments') commentCache.summary(true); }, [commentCache, view, commentCache.generation]);
   useEffect(() => {
     if (overview && section === 'comments' && !overview.commentsEnabled) {
       history.replaceState(null, '', '#overview'); setRoute('overview');

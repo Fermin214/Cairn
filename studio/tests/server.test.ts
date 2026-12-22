@@ -1717,12 +1717,14 @@ it('isolates foreign D1 databases, migrates and manages comments through the Clo
     const send = vi.fn(async (_input: unknown, _init?: RequestInit) => Response.json({ id: 'email' }))
       .mockResolvedValueOnce(Response.json({}, { status: 429 }));
     const management = new CommentsManagement(store, cloud, send as typeof fetch);
+    d1Requests = 0;
     expect(await management.summary()).toEqual({ pending: 1 });
+    expect(d1Requests).toBe(1);
     d1Requests = 0;
     expect(await management.list({ status: 'pending' })).toMatchObject({ pending: 1, comments: [{ id: 'root', pageKey: '/writing/renamed/' }] });
     expect(d1Requests).toBe(1);
     expect(await management.approve('root')).toMatchObject({ ok: true, notification: 'retry' });
-    expect(await management.list({})).toMatchObject({ comments: [{ id: 'root', status: 'approved', notification: 'retry' }] });
+    expect(await management.list({})).toMatchObject({ pending: 0, total: 1, comments: [{ id: 'root', status: 'approved', notification: 'retry' }] });
     await Promise.all([management.approve('root'), management.approve('root')]);
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls[0][1]?.headers).toMatchObject({ 'Idempotency-Key': 'comment-root' });
@@ -1753,13 +1755,16 @@ it('isolates foreign D1 databases, migrates and manages comments through the Clo
     expect(d1Requests).toBe(1);
     expect(firstPage.comments).toHaveLength(30);
     expect(firstPage.pending).toBe(31);
+    expect(firstPage.total).toBe(31);
     expect(firstPage.nextCursor).not.toBeNull();
     const secondPage = await management.list({ cursor: firstPage.nextCursor });
     expect(secondPage.comments).toHaveLength(1);
+    expect(secondPage.total).toBe(31);
     expect(secondPage.nextCursor).toBeNull();
     expect(new Set([...firstPage.comments, ...secondPage.comments].map(row => row.id)).size).toBe(31);
     own.exec("UPDATE meta SET value='foreign' WHERE key='site_id'");
     await expect(management.list({})).rejects.toThrow('归属校验失败');
+    expect(await management.summary()).toEqual({});
     own.prepare("UPDATE meta SET value=? WHERE key='site_id'").run(fields.commentsSiteId);
     own.exec("UPDATE meta SET value='0' WHERE key='schema_version'");
     await expect(management.list({})).rejects.toThrow('版本不受支持');

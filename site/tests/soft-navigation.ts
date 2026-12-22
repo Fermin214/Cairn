@@ -213,10 +213,17 @@ try {
     assert.equal(await mobile.evaluate(() => location.hash), fragment);
     assert.equal(await mobile.evaluate(() => document.activeElement?.id), decodeURIComponent(fragment!.slice(1)));
     await mobile.close();
-    for (const options of [{ reducedMotion: 'reduce' as const }, { javaScriptEnabled: false }]) {
+    for (const options of [{ reducedMotion: 'reduce' as const }, { javaScriptEnabled: false, viewport: { width: 320, height: 844 } }]) {
       const visible = await browser.newPage(options);
       await visible.goto(origin);
       assert.equal(await visible.locator('.home-below-fold').getAttribute('data-home-reveal'), null);
+      if ('javaScriptEnabled' in options) {
+        await visible.locator('.site-header .nav-link[href="/writing/"]').click();
+        await visible.waitForURL('**/writing/');
+        await visible.locator('.site-header #langToggle').click();
+        await visible.waitForURL('**/en/writing/');
+        assert(await visible.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      }
       await visible.close();
     }
     await dark.goto(`${origin}/?canvas=1`);
