@@ -91,7 +91,13 @@ export function notesGames(browser: Browser) {
     assert.equal(await related.innerText(), '在安静的网页里慢慢阅读');
     await related.click();
     await picker.getByRole('button', { name: '在安静的网页里慢慢阅读', exact: true, pressed: true }).waitFor();
-    assert.match(await related.evaluate(element => getComputedStyle(element).justifyContent), /^(?:(?:flex|flow)-)?start$/);
+    assert.equal(await related.evaluate(element => getComputedStyle(element).justifyContent), 'space-between');
+    assert.equal(await related.locator('svg[aria-hidden="true"]').count(), 1);
+    assert(await related.evaluate(element => {
+      const style = getComputedStyle(element);
+      return style.borderTopWidth === '0px' && style.borderLeftWidth === '0px' && style.borderRightWidth === '0px'
+        && style.borderBottomWidth === '1px' && style.borderRadius === '0px' && style.backgroundColor === 'rgba(0, 0, 0, 0)';
+    }));
     assert(await picker.locator('.entity-picker-item').evaluateAll(items => items.every(item =>
       /^(?:(?:flex|flow)-)?start$/.test(getComputedStyle(item).justifyContent) && getComputedStyle(item).textAlign === 'start')));
     await capture(page, '1440-light-games-picker');

@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { Button } from './ui.tsx';
 import '../styles/writing-objects.css';
 
@@ -33,6 +34,7 @@ export function EntityPicker({ label, value, options, onChange }: {
     <Button id={id} className="entity-picker-trigger" aria-label={label} aria-haspopup="dialog" aria-expanded={open}
       popoverTarget={`picker-${id}`}>
       <span>{selected}</span>
+      <ChevronDown size={14} aria-hidden="true" />
     </Button>
     <div id={`picker-${id}`} ref={popover} className="entity-picker" popover="auto" role="dialog" aria-label={label}
       onToggle={event => {

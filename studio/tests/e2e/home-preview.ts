@@ -116,6 +116,10 @@ export function homePreview(browser: Browser) {
     await canvas(page).locator('#langToggle').click();
     await canvas(page).getByRole('textbox', { name: '开场' }).waitFor();
     await homePanel(page, '首页近况');
+    const introLink = button(page.getByRole('group', { name: '介绍格式' }), '链接');
+    assert.equal(await introLink.getAttribute('title'), '链接');
+    assert.equal(await introLink.locator('svg[aria-hidden="true"]').count(), 1);
+    assert.equal(await introLink.innerText(), '');
     const frame = await (await page.locator('iframe[title="网站编辑预览"]').elementHandle())!.contentFrame();
     const savedPulse = page.locator('.save-state[data-status="saved"]').filter({ hasText: /^已保存$/ });
     const waitForCopy = (fieldName: string, text: string | null) => observe(page.waitForResponse(response =>
@@ -187,6 +191,7 @@ export function homePreview(browser: Browser) {
     await save;
     assert.equal(store.get('now', 'index')?.data.find(item => item.text.zh === '新增近况测试')?.status, 'published');
     await homePanel(page, '联系与外链');
+    await page.getByRole('heading', { name: '联系与外链', exact: true }).waitFor();
     const linksBefore = store.site();
     const socialRows = page.locator('.social-edit-row');
     const linkCount = await socialRows.count();
@@ -348,7 +353,8 @@ export function homePreview(browser: Browser) {
     const target = button(mobile, '链接到').first();
     await target.click();
     const noTarget = button(mobile.getByRole('dialog', { name: '链接到' }), '无');
-    assert.match(await target.evaluate(element => getComputedStyle(element).justifyContent), /^(?:(?:flex|flow)-)?start$/);
+    assert.equal(await target.evaluate(element => getComputedStyle(element).justifyContent), 'space-between');
+    assert.equal(await target.locator('svg[aria-hidden="true"]').count(), 1);
     assert.match(await noTarget.evaluate(element => getComputedStyle(element).justifyContent), /^(?:(?:flex|flow)-)?start$/);
     await checkLayout(mobile, '390-home-target-picker');
     await mobile.keyboard.press('Escape');

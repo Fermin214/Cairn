@@ -716,6 +716,8 @@ async function checkHomeCover() {
   const axis = await page.locator('.hero-copy').boundingBox();
   const header = await page.locator('.brand-btn').boundingBox();
   assert(axis && header && Math.abs(axis.x - header.x) < 1);
+  assert(await page.locator('.nav-divider').isVisible());
+  assert.equal(await page.locator('.main-wrap').evaluate(node => getComputedStyle(node).width), '908px');
   assert.equal(await page.locator('.home-below-fold').getAttribute('data-home-reveal'), 'armed');
   await page.mouse.wheel(0, 80);
   await page.waitForFunction(() => document.querySelector('.home-below-fold')?.getAttribute('data-home-reveal') === 'revealed');
@@ -749,6 +751,41 @@ async function checkHomeCover() {
   await page.goto('/');
   assert.equal(await page.locator('.hero-portrait').count(), 0);
   assert.equal(await page.locator('.hero-avatar').count(), 1);
+  content.site.bilingual = false;
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  for (const path of [routes.home, routes.reading]) {
+    await page.goto(path);
+    await page.evaluate(() => document.fonts.ready);
+    assert(!await page.locator('.nav-divider').isVisible());
+    assert(!await page.locator('.nav-tools').isVisible());
+    assert(await page.locator('.nav-links .nav-link').last().evaluate(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const main = document.querySelector('.main-wrap')!;
+      const axisRight = main.getBoundingClientRect().right - parseFloat(getComputedStyle(main).paddingRight);
+      return Math.abs(range.getBoundingClientRect().right - axisRight) < 1;
+    }), '纯中文主导航末项文字应贴齐内容右轴');
+  }
+  await page.setViewportSize({ width: 1180, height: 900 });
+  assert(!await page.locator('.nav-divider').isVisible());
+  assert(!await page.locator('.nav-tools').isVisible());
+  await page.setViewportSize({ width: 1100, height: 900 });
+  assert(await page.locator('.nav-divider').isVisible());
+  await page.locator('.nav-tools .reading-toc-toggle').click();
+  await page.getByRole('dialog', { name: '目录' }).getByRole('button', { name: '关闭' }).click();
+  await page.setViewportSize({ width: 680, height: 900 });
+  assert(!await page.locator('.nav-divider').isVisible());
+  assert(await page.locator('.nav-tools .reading-toc-toggle').isVisible());
+  assert(await page.locator('.mobile-menu-btn').isVisible());
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await visit(page, routes.games);
+  assert(await page.locator('.goty-kicker').first().evaluate(node => Math.abs(parseFloat(getComputedStyle(node).fontSize) - 18) < 0.05));
+  await visit(page, routes.gallery);
+  assert.equal(await page.locator('.album-grid').evaluate(node => getComputedStyle(node).gridTemplateColumns), '418px 418px');
+  await visit(page, routes.album);
+  assert.equal((await page.locator('.photo-essay-prose > figure').first().boundingBox())!.width, 860);
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  assert.equal(await page.locator('.main-wrap').evaluate(node => getComputedStyle(node).width), '968px');
   await page.context().close();
   assert.deepEqual(errors, []);
 }
@@ -774,7 +811,7 @@ try {
             const { width, paddingLeft, paddingRight } = getComputedStyle(node);
             return { width, paddingLeft, paddingRight, x: node.getBoundingClientRect().x };
           });
-          assert.deepEqual({ ...stage, x: Math.abs(stage.x + 24 - x) < 1 }, { width: '928px', paddingLeft: '24px', paddingRight: '24px', x: true });
+          assert.deepEqual({ ...stage, x: Math.abs(stage.x + 24 - x) < 1 }, { width: '908px', paddingLeft: '24px', paddingRight: '24px', x: true });
         }
         if (name !== 'home') assert.equal(await page.locator('.nav-link.active').evaluate(node => getComputedStyle(node).fontWeight), '400');
       }
@@ -913,7 +950,7 @@ try {
         && Math.abs(cover.width - firstCard.width) < 0.5 && Math.abs(cover.right - firstCard.right) < 0.5
         && Math.abs(detail.left - secondCard.left) < 0.5
         && Math.abs((detail.top + detail.bottom) - (cover.top + cover.bottom)) <= 2
-        && kicker.fontSize === '18px' && kicker.fontFamily.includes('Noto Serif SC Variable')
+        && Math.abs(parseFloat(kicker.fontSize) - 18) < 0.05 && kicker.fontFamily.includes('Noto Serif SC Variable')
         && style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderTopWidth === '0px' && style.borderBottomWidth === '1px';
     }));
     assert.equal(await page.locator('.game-item .status-dot').count(), 0);
@@ -934,7 +971,7 @@ try {
     await page.waitForURL(url => url.pathname === routes.games);
 
     await visit(page, routes.gallery);
-    assert.equal(await page.locator('.album-grid').evaluate(node => getComputedStyle(node).gridTemplateColumns), '428px 428px');
+    assert.equal(await page.locator('.album-grid').evaluate(node => getComputedStyle(node).gridTemplateColumns), '418px 418px');
     for (const image of [...(await page.locator('.stream-card img').all()).slice(0, 6),
       ...(await page.locator('.album-grid-item:not([hidden]) img').all()).slice(0, 4)]) {
       assert.equal(await image.getAttribute('loading'), null);
@@ -956,7 +993,7 @@ try {
       page.locator('.photo-essay-col > header').boundingBox(), page.locator('.photo-essay-prose > p').first().boundingBox(),
       page.locator('.photo-essay-prose > figure').first().boundingBox(),
     ]);
-    assert(widePhoto!.width === 880 && paragraph!.width <= 640 && albumHead!.width <= 640);
+    assert(widePhoto!.width === 860 && paragraph!.width <= 640 && albumHead!.width <= 640);
     assert.equal(albumHead!.x + albumHead!.width / 2, widePhoto!.x + widePhoto!.width / 2);
     assert.equal(paragraph!.x + paragraph!.width / 2, widePhoto!.x + widePhoto!.width / 2);
     assert.equal(await page.locator('.photo-essay-prose figure').count(), 3);

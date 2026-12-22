@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { Link2, Trash2 } from 'lucide-react';
 import type { Locale, NowItem, Site } from '@cairn/shared';
 import type { StudioToCanvasMessage } from '@cairn/shared/frame-messages';
 import { socialIcons, socialIconPaths } from '@cairn/shared/icons';
@@ -97,7 +97,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
                   input.focus();
                   input.setSelectionRange(start, start + (selectUrl ? 'https://'.length : multiline ? formatted.length : text.length));
                 });
-              }}>{label}</Button>
+              }}>{label === '链接' ? <Link2 size={14} strokeWidth={1.75} aria-hidden="true" /> : label}</Button>
             ))}
           </div>
         </div>
@@ -160,7 +160,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
     </div>
 
     <div className="inspector-divider form-stack" data-anchor="links">
-      <h3>联系、外链与耳语</h3>
+      <h3>联系与外链</h3>
       <div className="link-group" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setTouchedEmail(true); }}>
         <TextField label="联系邮箱" type="email" value={data.email} onChange={email => update({ email: email || undefined })} />
         {touchedEmail && invalid.has('email') && <p className="field-error" role="alert">请输入有效的邮箱地址。</p>}

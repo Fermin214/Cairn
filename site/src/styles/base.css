@@ -1,8 +1,8 @@
 @layer base {
   :root {
-    --stage-width: clamp(880px, 41.5vw, 1020px);
-    --hero-portrait-size: clamp(300px, 14.2vw, 360px);
-    --hero-gap: clamp(52px, 3vw, 72px);
+    --stage-width: clamp(860px, 36.5vw, 920px);
+    --hero-portrait-size: clamp(300px, 13.5vw, 344px);
+    --hero-gap: clamp(48px, 2.6vw, 64px);
     --reading-width: 700px;
     --serif-hero: 450;
     --serif-sub: 470;
@@ -13,8 +13,8 @@
     --text-hero: clamp(2.65rem, 1.45rem + 1.05vw, 3.15rem);
     --text-page: 32px;
     --text-section: clamp(21.5px, 15px + 0.34vw, 24.5px);
-    --text-body: clamp(18px, 12px + 0.31vw, 20.5px);
-    --text-ui: clamp(14.5px, 10px + 0.24vw, 16.5px);
+    --text-body: clamp(18px, 14px + 0.21vw, 19.5px);
+    --text-ui: clamp(14.5px, 13px + 0.08vw, 15.2px);
     --text-badge: 12px;
     --text-article-title: 30px;
     --text-reading: 17.5px;

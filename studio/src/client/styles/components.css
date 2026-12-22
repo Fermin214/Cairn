@@ -98,8 +98,8 @@
 .article-search input { appearance: none; padding-inline-end: 38px; }
 .field > textarea { width: 100%; min-width: 0; resize: vertical; color: var(--ink); border: 1px solid var(--border); background: var(--bg); padding: 6px 9px; line-height: 1.5; border-radius: var(--radius-xs); }
 .field > textarea:focus { outline: none; border-color: var(--accent); }
-.intro-format { display: flex; gap: 4px; }
-.intro-format .text-button { min-height: 0; padding: 2px 5px; }
+.intro-format { display: flex; align-items: center; gap: 4px; }
+.intro-format .text-button { align-items: center; min-height: 0; padding: 2px 5px; }
 .intro-format button:first-child { font-weight: 700; }
 .intro-format button:nth-child(2) { text-decoration: line-through; }
 dialog.game-modal { width: min(640px, calc(100% - 28px)); }

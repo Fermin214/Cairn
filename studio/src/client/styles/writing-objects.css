@@ -1,8 +1,24 @@
 .editor-link { inline-size: min(280px, calc(100vi - 24px)); max-block-size: min(300px, calc(100dvb - 24px)); overflow-y: auto;
   padding: 6px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--paper); color: var(--ink); box-shadow: var(--shadow-soft); }
 .entity-picker-field { position: relative; }
-.entity-picker-field > .entity-picker-trigger { justify-content: flex-start; min-inline-size: 0; text-align: start; }
+.entity-picker-field > .button.entity-picker-trigger {
+  justify-content: space-between;
+  width: 100%;
+  min-inline-size: 0;
+  padding: 8px 0 4px;
+  border: 0;
+  border-block-end: 1px solid var(--ink-ghost);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: inherit;
+  text-align: start;
+}
+.now-edit-row .entity-picker-field > .entity-picker-trigger { border-block-end-color: transparent; }
+.entity-picker-field > .button.entity-picker-trigger:hover { background: transparent; color: var(--ink); border-block-end-color: var(--ink-faint); }
+.entity-picker-field > .button.entity-picker-trigger:is(:focus, [aria-expanded="true"]) { outline: none; border-block-end-color: var(--accent); }
 .entity-picker-trigger > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.entity-picker-trigger > svg { flex: none; color: var(--ink-muted); }
 .entity-picker { inline-size: min(360px, calc(100vi - 24px)); max-block-size: min(320px, calc(100dvb - 24px)); overflow-y: auto;
   padding: 6px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--paper); color: var(--ink); box-shadow: var(--shadow-soft); }
 .entity-picker:popover-open { display: grid; gap: 2px; }
