@@ -108,7 +108,7 @@ it('首页介绍点选直接读取并保留其他语言', async () => {
   await core.saveHome({ changes: [{ field: 'description.zh', value: '**松间一笔**\n新介绍' }] });
   expect(store.site().description).toEqual({ zh: '**松间一笔**\n新介绍', en: '**Among the pines**\n站点简介' });
   expect(store.site()).not.toHaveProperty('heroSize');
-  expect(store.site().hero).not.toHaveProperty('size');
+  expect(store.site().hero).toBeUndefined();
 });
 
 it('site update 合并顶层与双语字段，校验修订并清空指定值', async () => {

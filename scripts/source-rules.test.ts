@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { createSourceFile, forEachChild, isCallExpression, isExportDeclaration, isIdentifier, isImportDeclaration, isImportTypeNode, isLiteralTypeNode, isStringLiteralLike, ScriptTarget, SyntaxKind } from 'typescript';
 import type { Node } from 'typescript';
 import { describe, expect, it } from 'vitest';
-import { defaultColors, themeKeys, themeModes } from '@cairn/shared/theme';
+import { defaultColors, themeKeys } from '@cairn/shared/theme';
 
 const root = join(import.meta.dirname, '..');
 
@@ -57,7 +57,7 @@ describe('design system', () => {
   });
 
   it('uses type-scale tokens instead of pixel font sizes', () => {
-    expect(matches(styles, /font-size:\s*[\d.]+px/)).toEqual([]);
+    expect(matches(styles, /font-size:\s*(?:[\d.]+px|clamp\()/)).toEqual([]);
   });
 
   it('does not use text arrows in interface copy', () => {
@@ -125,16 +125,12 @@ describe('source boundaries', () => {
       expect(imports.filter(specifier => isBuiltin(specifier) || specifier.startsWith('node:') || specifier.includes('studio')), path).toEqual([]);
     }
   });
-  it('keeps shared theme defaults identical to the shared stylesheet in light and dark mode', () => {
+  it('keeps the shared light palette identical to the shared stylesheet', () => {
     const css = readFileSync(join(root, 'packages/shared/src/styles/tokens.css'), 'utf8');
-    const blocks = { light: /:root\s*\{([^}]+)\}/, dark: /\[data-theme="dark"\]\s*\{([^}]+)\}/ };
-    for (const mode of themeModes) {
-      const tokens = Object.fromEntries([...css.match(blocks[mode])![1].matchAll(/--([\w-]+):\s*([^;]+);/g)]
-        .map(([, key, value]) => [key, value.trim()]));
-      if (mode === 'light') expect(tokens['accent-on-dark']).toBe(defaultColors.dark.accent);
-      const expected = mode === 'dark' ? { ...defaultColors.dark, accent: 'var(--accent-on-dark)' } : defaultColors.light;
-      expect(Object.fromEntries(themeKeys.map(key => [key, tokens[key]])), mode).toEqual(expected);
-    }
+    const tokens = Object.fromEntries([...css.match(/:root\s*\{([^}]+)\}/)![1].matchAll(/--([\w-]+):\s*([^;]+);/g)]
+      .map(([, key, value]) => [key, value.trim()]));
+    expect(Object.fromEntries(themeKeys.map(key => [key, tokens[key]]))).toEqual(defaultColors);
+    expect(matches(styles, /data-theme="dark"|color-scheme:\s*dark/)).toEqual([]);
   });
 
   it('keeps the shared and Studio server import graphs acyclic', () => {

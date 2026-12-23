@@ -2,9 +2,6 @@ import { useRef } from 'react';
 import type { ReactNode } from 'react';
 import { Bold, Link, List, Quote, Strikethrough } from 'lucide-react';
 import type { Locale } from '@cairn/shared';
-import { formatGameEmbedMarkdown, markdownGameReferences } from '@cairn/shared/markdown';
-import { useEntries, useStudio } from '../context.ts';
-import { GamePickerPopover, GameWritingCard } from './GamePickerPopover.tsx';
 import { Button } from './ui.tsx';
 
 const formats = [
@@ -14,11 +11,9 @@ const formats = [
 
 export function NoteComposer({ value, locale, onChange, onAttachFiles, placeholder, footer }: {
   value: string; locale: Locale; onChange(text: string): void; onAttachFiles(files: File[]): void; placeholder?: string;
-  footer(gamePicker: ReactNode, formats: ReactNode): ReactNode;
+  footer(formats: ReactNode): ReactNode;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
-  const games = useEntries('games');
-  const { bilingual } = useStudio();
   const insert = (prefix: string, suffix: string, block = false) => {
     const element = input.current!;
     let { selectionStart: from, selectionEnd: to } = element;
@@ -37,15 +32,7 @@ export function NoteComposer({ value, locale, onChange, onAttachFiles, placehold
         if (!event.clipboardData.files.length) return;
         event.preventDefault(); onAttachFiles([...event.clipboardData.files]);
       }} />
-    {markdownGameReferences(value).map(({ gameId, position, title, locale: language, customNote }, index) => {
-      const game = games?.find(({ data }) => data.id === gameId)?.data;
-      const replace = (source: string) => onChange(value.slice(0, position!.start.offset) + source + value.slice(position!.end.offset));
-      return <GameWritingCard key={`${gameId}:${index}`} game={game} title={title} locale={language ?? locale} note={customNote}
-        change={customNote => replace(formatGameEmbedMarkdown({ id: gameId, title: { [language ?? locale]: title } }, { locale: language ?? locale, bilingual: !!language, customNote }))}
-        remove={() => replace('')} />;
-    })}
-    {footer(<GamePickerPopover locale={locale} select={game => insert(formatGameEmbedMarkdown(game, { locale, bilingual }), '\n', true)} />,
-      <div className="composer-formats" role="toolbar" aria-label="常用格式"><div>
+    {footer(<div className="composer-formats" role="toolbar" aria-label="常用格式"><div>
         {formats.map(([id, label, Icon, prefix, suffix]) => <Button key={id} className="text-button icon-button" data-format={id} aria-label={label} title={label}
           onMouseDown={event => event.preventDefault()} onClick={() => insert(prefix, suffix, !suffix)}><Icon size={17} aria-hidden="true" /></Button>)}
       </div></div>)}

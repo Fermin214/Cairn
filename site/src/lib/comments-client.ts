@@ -203,7 +203,7 @@ export function mountComments() {
       if (verification !== current || signal.aborted) return;
       current.api = api;
       current.widget = api.render(editor.slot, { sitekey: data.config.turnstileSiteKey!, action: 'comment',
-        theme: document.documentElement.dataset.theme ?? 'auto', appearance: 'interaction-only', size: editor.form.clientWidth < 300 ? 'compact' : 'normal',
+        theme: 'light', appearance: 'interaction-only', size: editor.form.clientWidth < 300 ? 'compact' : 'normal',
         callback(token) {
           if (verification !== current) return;
           current.token = token;

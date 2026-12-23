@@ -280,7 +280,7 @@ export class CloudflareClient {
       retry: readOnly, init: { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(statements.length === 1 ? statements[0] : { batch: statements }) },
     });
-    if (!Array.isArray(result) || !result.length || !result.every(row => row.success !== false)) throw new StudioError(502, 'D1 查询失败');
+    if (!Array.isArray(result) || result.length !== statements.length || !result.every(row => row.success !== false)) throw new StudioError(502, 'D1 查询失败');
     return result;
   }
 

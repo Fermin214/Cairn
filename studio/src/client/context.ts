@@ -4,12 +4,14 @@ import type { EditTarget } from '@cairn/shared/operations';
 import type { Locale } from '@cairn/shared';
 import type { Collection } from '@cairn/shared';
 import type { Entry, Overview, WorkspaceEvent } from '../contracts.ts';
+import type { CommentsCache } from './comments-cache.ts';
 import { api } from './api.ts';
 
 export type SwitchHint = { locale?: Locale; route?: string; scrollY?: number; selection?: EditTarget };
 
 export interface StudioContext {
   overview?: Overview;
+  commentCache: CommentsCache;
   bilingual: boolean;
   entryKey?: string;
   revision: number;

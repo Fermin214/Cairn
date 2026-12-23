@@ -81,23 +81,18 @@ const structured = page?.post ? { '@context': 'https://schema.org', '@type': 'Bl
 const main = await Astro.slots.render('default');
 ---
 <!doctype html>
-<html lang={lang} data-theme="light" data-density={content.density === 'compact' ? 'compact' : undefined}
+<html lang={lang} data-theme="light"
   data-client-router={!previewMode && !studioCanvas ? '1' : undefined}
   data-umami={!previewMode && analytics ? '' : undefined} class:list={{ 'cairn-canvas': studioCanvas }}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="light" />
     <script is:inline>
-      let theme;
-      try { theme = localStorage.getItem('cairn-theme'); } catch {}
       if (document.documentElement.classList.contains('cairn-canvas')) {
         const params = new URLSearchParams(location.search);
-        theme = params.get('cairn-theme') || theme;
         document.documentElement.classList.toggle('cairn-show-empty', params.get('cairn-empty') === '1');
       }
-      document.documentElement.dataset.theme = theme === 'light' || theme === 'dark'
-        ? theme : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     </script>
     <style id="cairn-appearance" is:inline set:html={content.appearance}></style>
     {studioCanvas && <style id="cairn-canvas-style" is:inline>
@@ -154,16 +149,21 @@ const main = await Astro.slots.render('default');
           <div class="nav-tools">
             {primaryNav.length > 0 && <span class="nav-divider" aria-hidden="true"></span>}
             <slot name="nav-tools" />
-            {site.bilingual && <a class="tool-btn" id="langToggle" href={alternatePath + draftLink} hreflang={alternate}
+            {site.bilingual && <a class="tool-btn" id="langToggle" data-language-toggle href={alternatePath + draftLink} hreflang={alternate}
               lang={alternate} aria-label={translated(locale, 'English', '中文')}>{translated(locale, 'EN', 'ZH')}</a>}
-            <button type="button" class="tool-btn" id="themeToggle" aria-label={translated(locale, '切换明暗主题', 'Toggle color theme')}>
-              <Icon name="sun" />
-              <Icon name="moon" />
+            <button type="button" class="tool-btn mobile-menu-btn" aria-haspopup="dialog" aria-controls="mobile-menu" aria-label={translated(locale, '菜单', 'Menu')}>
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 7h14M3 13h14" /></svg>
             </button>
           </div>
         </div>
       </div>
     </header>
+    <dialog id="mobile-menu" class="paper-dialog mobile-menu" aria-label={translated(locale, '菜单', 'Menu')}>
+      <div class="paper-dialog-content">
+        <form method="dialog"><button class="paper-dialog-close" aria-label={translated(locale, '关闭', 'Close')}><Icon name="close" /></button></form>
+        <div class="mobile-menu-links paper-dialog-scroll"></div>
+      </div>
+    </dialog>
     <main class="main-wrap">
       <Fragment set:html={main} />
     </main>
@@ -187,6 +187,37 @@ const main = await Astro.slots.render('default');
         </div>
       </div>
     </footer>
+    <script is:inline>
+      {
+        let scope;
+        const setup = () => {
+          const below = document.querySelector('.home-below-fold');
+          const motion = matchMedia('(prefers-reduced-motion: reduce)');
+          if (!below || below.dataset.homeReveal === 'revealed') return;
+          if (document.documentElement.classList.contains('cairn-canvas') || scrollY > 8 || location.hash || motion.matches) {
+            scope?.abort();
+            delete below.dataset.homeReveal;
+            return;
+          }
+          if (below.dataset.homeReveal === 'armed') return;
+          scope?.abort();
+          scope = new AbortController();
+          const { signal } = scope;
+          below.dataset.homeReveal = 'armed';
+          const reveal = () => { below.dataset.homeReveal = 'revealed'; scope.abort(); };
+          addEventListener('scroll', () => { if (scrollY > 8) reveal(); }, { passive: true, signal });
+          addEventListener('wheel', event => { if (event.deltaY > 0) reveal(); }, { passive: true, signal });
+          addEventListener('touchmove', reveal, { passive: true, signal });
+          addEventListener('keydown', event => { if (['PageDown', 'ArrowDown', ' '].includes(event.key)) reveal(); }, { signal });
+          addEventListener('hashchange', reveal, { signal });
+          below.addEventListener('focusin', reveal, { signal });
+          motion.addEventListener('change', reveal, { signal });
+        };
+        setup();
+        document.addEventListener('cairn:after-swap', setup);
+        document.addEventListener('astro:before-swap', () => scope?.abort());
+      }
+    </script>
     {studioCanvas && <StudioCanvas />}
     {(route === 'games' || !!currentRequest().gameNotes?.size) && <GameNoteDialog locale={locale} route={route} />}
     {previewMode && <EditSelection locale={locale} route={route} studioCanvas={studioCanvas} enabled={editSelection} />}
@@ -200,7 +231,6 @@ const main = await Astro.slots.render('default');
   installLifecycle();
 
   registerLifecycle(() => {
-    const root = document.documentElement;
     const listeners: Array<() => void> = [];
     for (const button of document.querySelectorAll<HTMLButtonElement>('.code-copy-btn')) {
       const label = button.textContent;
@@ -222,32 +252,36 @@ const main = await Astro.slots.render('default');
     };
     header?.addEventListener('click', onHeaderClick);
     if (header) listeners.push(() => header.removeEventListener('click', onHeaderClick));
-    const toggle = document.querySelector<HTMLButtonElement>('#themeToggle');
-    if (!toggle) return () => { for (const cleanup of listeners) cleanup(); };
-    const system = matchMedia('(prefers-color-scheme: dark)');
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-    const setTheme = (theme: string) => {
-      root.dataset.theme = theme;
-      toggle.setAttribute('aria-pressed', String(theme === 'dark'));
-    };
-    let chosen = false;
-    try { chosen = !!localStorage.getItem('cairn-theme'); } catch {}
-    setTheme(root.dataset.theme!);
-    const onSystem = () => { if (!chosen) setTheme(system.matches ? 'dark' : 'light'); };
-    let spinTimer: ReturnType<typeof setTimeout>;
-    const onToggle = () => {
-      const theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
-      chosen = true;
-      toggle.classList.add('theme-spin');
-      clearTimeout(spinTimer);
-      spinTimer = setTimeout(() => toggle.classList.remove('theme-spin'), 350);
-      try { localStorage.setItem('cairn-theme', theme); } catch {}
-      if (document.startViewTransition && !reduced.matches) document.startViewTransition(() => setTheme(theme));
-      else setTheme(theme);
-    };
-    system.addEventListener('change', onSystem);
-    toggle.addEventListener('click', onToggle);
-    listeners.push(() => { system.removeEventListener('change', onSystem); toggle.removeEventListener('click', onToggle); clearTimeout(spinTimer); });
+    const menu = document.querySelector<HTMLDialogElement>('#mobile-menu');
+    const trigger = document.querySelector<HTMLButtonElement>('.mobile-menu-btn');
+    if (header && menu && trigger && typeof menu.showModal === 'function') {
+      const scope = new AbortController();
+      const { signal } = scope;
+      const mobile = matchMedia('(max-width: 680px)');
+      const language = document.querySelector<HTMLAnchorElement>('#langToggle');
+      const nav = document.querySelector<HTMLElement>('.nav-links');
+      const links = menu.querySelector('.mobile-menu-links')!;
+      const tools = trigger.parentElement!;
+      const syncMenu = () => {
+        if (mobile.matches) {
+          if (nav) links.append(nav);
+          if (language) links.append(language);
+        } else {
+          if (nav) tools.before(nav);
+          if (language) trigger.before(language);
+        }
+        if (!mobile.matches && menu.open) menu.close();
+      };
+      trigger.addEventListener('click', () => menu.showModal(), { signal });
+      menu.addEventListener('click', event => {
+        onHeaderClick(event);
+        if (event.target === menu || event.target instanceof Element && event.target.closest('a[href]')) menu.close();
+      }, { signal });
+      mobile.addEventListener('change', syncMenu, { signal });
+      syncMenu();
+      header.setAttribute('data-mobile-menu-ready', '');
+      listeners.push(() => { scope.abort(); if (menu.open) menu.close(); });
+    }
     const yearNode = document.querySelector<HTMLElement>('.footer-brand-year[data-build-year]');
     if (yearNode && !yearNode.hidden) {
       const nowYear = new Date().getFullYear();

@@ -6,14 +6,13 @@ import StarterKit from '@tiptap/starter-kit';
 import Link from '@tiptap/extension-link';
 import Placeholder from '@tiptap/extension-placeholder';
 import { TableCell, TableHeader, TableKit } from '@tiptap/extension-table';
-import { bundleMediaPath, formatGameEmbedMarkdown, mediaReferenceFile, splitMarkdown, videoFilePath } from '@cairn/shared/markdown';
+import { bundleMediaPath, mediaReferenceFile, splitMarkdown, videoFilePath } from '@cairn/shared/markdown';
 import type { Media } from '@cairn/shared';
 import { assetUrl, importMedia, mediaImportMessage } from '../api.ts';
 import { useStudio } from '../context.ts';
 import { editorToMarkdown, markdownToEditor } from './editor-markdown.ts';
-import { GameEmbedNode, MediaFigureNode, MissingImageNode, RawMarkdownNode } from './EditorNodes.tsx';
+import { MediaFigureNode, MissingImageNode, RawMarkdownNode } from './EditorNodes.tsx';
 import { EditorToolbar } from './EditorFormat.tsx';
-import { GamePickerPopover } from './GamePickerPopover.tsx';
 import { imageFiles, mediaFiles } from './MediaPickerModal.tsx';
 
 export type MediaInsert = (items: Media[]) => void;
@@ -34,15 +33,14 @@ export const markdownExtensions = [
       { types: ['bulletList', 'orderedList', 'listItem'], attributes: { spread: { default: false, rendered: false } } },
     ],
   }),
-  MediaFigureNode, MissingImageNode, GameEmbedNode, RawMarkdownNode,
+  MediaFigureNode, MissingImageNode, RawMarkdownNode,
 ];
 
 export default function MarkdownEditor({ value, onChange, english, video, pickMedia, uploading, trackUpload, ref }: {
   value: string; onChange(value: string): void; english: boolean; video?: boolean; pickMedia(insert: MediaInsert): void;
   uploading: boolean; trackUpload(task: Promise<boolean>): void; ref?: Ref<EditorHandle>;
 }) {
-  const { notify, refresh, bilingual } = useStudio();
-  const locale = english ? 'en' : 'zh';
+  const { notify, refresh } = useStudio();
   const label = english ? 'English body' : '正文';
   const mediaLabel = video ? '插入图片或视频' : '插图';
   const { frontmatter, markdownText } = splitMarkdown(value);
@@ -54,12 +52,11 @@ export default function MarkdownEditor({ value, onChange, english, video, pickMe
   const replacementPosition = useRef<() => number | undefined>(undefined);
   const [sourceMode, setSourceMode] = useState(false);
   const editor = useEditor({
-    extensions: [...markdownExtensions.filter(extension => !['missingImage', 'gameEmbed'].includes(extension.name)),
+    extensions: [...markdownExtensions.filter(extension => !['missingImage'].includes(extension.name)),
       MissingImageNode.configure({
         pickReplacement: getPos => { replacementPosition.current = getPos; replacementInput.current?.click(); },
         replace: (instance, file, position) => upload(instance, [file], position, true),
       }),
-      GameEmbedNode.configure({ locale }),
       Placeholder.configure({ placeholder: english ? 'Start writing…' : '从这里开始写……', showOnlyCurrent: false })],
     content: markdownToEditor(markdownText),
     editorProps: {
@@ -176,11 +173,7 @@ export default function MarkdownEditor({ value, onChange, english, video, pickMe
     if (state?.slash && !dismissSlash && event.key === 'Escape') { event.stopPropagation(); setDismissSlash(true); }
   }}>
     {editor && <EditorToolbar editor={editor} label={english ? '英文格式' : '正文格式'} mediaLabel={mediaLabel} pick={pick}
-      chooseFromLibrary={() => pickMedia(addMedia)} sourceMode={sourceMode} toggleSource={() => setSourceMode(!sourceMode)} sourceDisabled={uploading} inTable={state?.inTable}
-      gamePicker={<GamePickerPopover locale={locale} select={game => {
-        insert(editor, markdownToEditor(formatGameEmbedMarkdown(game, { locale, bilingual })).content!);
-        editor.commands.focus('end');
-      }} />} />}
+      chooseFromLibrary={() => pickMedia(addMedia)} sourceMode={sourceMode} toggleSource={() => setSourceMode(!sourceMode)} sourceDisabled={uploading} inTable={state?.inTable} />}
     <input type="file" accept={video ? mediaFiles : imageFiles} ref={fileInput} hidden multiple onChange={event => {
       if (editor && !sourceMode) upload(editor, [...event.currentTarget.files ?? []]);
       event.currentTarget.value = '';

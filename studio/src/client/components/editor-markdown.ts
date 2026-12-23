@@ -1,4 +1,4 @@
-import { isGameEmbedParagraph, markdownDefinitions, missingImageName, parseMarkdown } from '@cairn/shared/markdown';
+import { missingImageName, parseMarkdown } from '@cairn/shared/markdown';
 import { gfmToMarkdown } from 'mdast-util-gfm';
 import { toMarkdown } from 'mdast-util-to-markdown';
 import type { PhrasingContent, RootContent, TableCell, TableRow } from 'mdast';
@@ -60,18 +60,11 @@ function mediaParagraph(nodes: PhrasingContent[]) {
 
 export function markdownToEditor(source: string): JSONContent {
   const tree = parseMarkdown(source);
-  const definitions = markdownDefinitions(tree);
   const raw = (node: RootContent) => source.slice(node.position!.start.offset, node.position!.end.offset);
 
   function convert(node: RootContent, nested = false): JSONContent | undefined {
     switch (node.type) {
       case 'paragraph': {
-        const game = isGameEmbedParagraph(node, definitions);
-        if (game) {
-          const markdown = raw(node);
-          if (nested && markdown.includes('\n')) return;
-          return { type: 'gameEmbed', attrs: { ...game, source: markdown } };
-        }
         const media = mediaParagraph(node.children);
         if (media) return media;
         const [image] = node.children;
@@ -80,7 +73,7 @@ export function markdownToEditor(source: string): JSONContent {
             attrs: { src: image.url, alt: image.alt ?? '', caption: image.title } };
         }
         const block = paragraph(node.children);
-        if (block && !isGameEmbedParagraph({ type: 'paragraph', children: phrasing(block.content) }, definitions)) return block;
+        if (block) return block;
         return;
       }
       case 'heading': {
@@ -184,7 +177,6 @@ function blocks(nodes: JSONContent[]): RootContent[] {
           ? [{ type: 'paragraph', children: [image, { type: 'text', value: '\n' }, { type: 'emphasis', children: [{ type: 'text', value: attrs.caption }] }] }]
           : [{ type: 'paragraph', children: [image] }];
       }
-      case 'gameEmbed': return [{ type: 'html', value: attrs.source }];
       case 'rawMarkdown': return [{ type: 'html', value: content.map(child => child.text).join('') }];
       default: throw new Error(`无法保存编辑器节点：${node.type}`);
     }

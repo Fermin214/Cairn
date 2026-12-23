@@ -1,16 +1,24 @@
-.game-picker, .editor-link { inline-size: min(280px, calc(100vi - 24px)); max-block-size: min(300px, calc(100dvb - 24px)); overflow-y: auto;
+.editor-link { inline-size: min(280px, calc(100vi - 24px)); max-block-size: min(300px, calc(100dvb - 24px)); overflow-y: auto;
   padding: 6px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--paper); color: var(--ink); box-shadow: var(--shadow-soft); }
-.game-picker:popover-open { display: grid; gap: 2px; }
-@supports (position-area: block-end) {
-  .game-picker { inset: auto; margin: 6px 0; position-area: block-end span-inline-end; position-try-fallbacks: flip-inline, flip-block, flip-inline flip-block; }
-}
-.game-picker .game-picker-item { justify-content: space-between; gap: 12px; text-align: start; white-space: normal; color: var(--ink-secondary); }
-.game-picker-item[data-active="true"] { color: var(--accent); background: var(--accent-soft); }
-.game-picker-item > :first-child { min-inline-size: 0; overflow-wrap: anywhere; }
-.game-picker-item > .meta { flex: none; font-variant-numeric: tabular-nums; }
 .entity-picker-field { position: relative; }
-.entity-picker-field > .entity-picker-trigger { justify-content: flex-start; min-inline-size: 0; text-align: start; }
+.entity-picker-field > .button.entity-picker-trigger {
+  justify-content: space-between;
+  width: 100%;
+  min-inline-size: 0;
+  padding: 8px 0 4px;
+  border: 0;
+  border-block-end: 1px solid var(--ink-ghost);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: inherit;
+  text-align: start;
+}
+.now-edit-row .entity-picker-field > .entity-picker-trigger { border-block-end-color: transparent; }
+.entity-picker-field > .button.entity-picker-trigger:hover { background: transparent; color: var(--ink); border-block-end-color: var(--ink-faint); }
+.entity-picker-field > .button.entity-picker-trigger:is(:focus, [aria-expanded="true"]) { outline: none; border-block-end-color: var(--accent); }
 .entity-picker-trigger > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.entity-picker-trigger > svg { flex: none; color: var(--ink-muted); }
 .entity-picker { inline-size: min(360px, calc(100vi - 24px)); max-block-size: min(320px, calc(100dvb - 24px)); overflow-y: auto;
   padding: 6px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--paper); color: var(--ink); box-shadow: var(--shadow-soft); }
 .entity-picker:popover-open { display: grid; gap: 2px; }
@@ -26,10 +34,3 @@
 :is(.writing-object-input, .note-composer-input):focus-visible { outline: none; }
 .writing-object-input { font: var(--text-ui)/1.5 var(--font-sans); }
 .note-composer-input { field-sizing: content; min-block-size: 3lh; max-block-size: min(50vh, 440px); overflow-y: auto; resize: none; font: var(--text-body)/1.8 var(--font-content); }
-.game-writing-card { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 12px;
-  margin-block: 8px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--paper); }
-.game-writing-cover { display: grid; place-items: center; aspect-ratio: 2 / 3; border-radius: var(--radius-xs); overflow: hidden;
-  background: var(--bg); font: 500 var(--text-section)/1 var(--font-content); }
-.game-writing-cover img { inline-size: 100%; block-size: 100%; object-fit: cover; }
-.game-writing-copy strong { font: 550 var(--text-body)/1.4 var(--font-content); }
-.game-writing-card > .button { align-self: start; }

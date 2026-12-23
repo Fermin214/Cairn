@@ -2,12 +2,10 @@ import { useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { Node, NodeViewWrapper, ReactNodeViewRenderer } from '@tiptap/react';
 import type { Editor, NodeViewProps } from '@tiptap/react';
-import { formatGameEmbedMarkdown, mediaReferenceFile, missingImageName, parseMediaAlt, videoFilePath } from '@cairn/shared/markdown';
+import { mediaReferenceFile, missingImageName, parseMediaAlt, videoFilePath } from '@cairn/shared/markdown';
 import type { Locale } from '@cairn/shared';
 import { assetUrl } from '../api.ts';
-import { useEntries } from '../context.ts';
 import { Button } from './ui.tsx';
-import { GameWritingCard } from './GamePickerPopover.tsx';
 
 function editorMediaUrl(src: string, clip: boolean) {
   const file = mediaReferenceFile(src);
@@ -111,18 +109,6 @@ function MissingImage({ node, editor, extension, getPos }: NodeViewProps) {
   </NodeViewWrapper>;
 }
 
-function GameEmbed({ node, extension, updateAttributes, deleteNode }: NodeViewProps) {
-  const { gameId, title, customNote, locale: language } = node.attrs;
-  const locale: Locale = language ?? extension.options.locale;
-  const game = useEntries('games')?.find(({ data }) => data.id === gameId)?.data;
-  return <NodeViewWrapper contentEditable={false}>
-    <GameWritingCard game={game} title={title} note={customNote} locale={locale} remove={deleteNode} change={note => {
-      updateAttributes({ customNote: note, reference: false, source: formatGameEmbedMarkdown({ id: gameId, title: { [locale]: title } },
-        { locale, bilingual: !!language, customNote: note }) });
-    }} />
-  </NodeViewWrapper>;
-}
-
 const mediaAttrs = () => ({ src: { default: '' }, alt: { default: '' }, caption: { default: null }, captionStyle: { default: 'title' }, compactBefore: { default: false }, preview: { default: null }, video: { default: false } });
 
 const readMedia = (element: HTMLElement) => ({
@@ -158,23 +144,6 @@ export const MissingImageNode = Node.create<{
   addNodeView: () => ReactNodeViewRenderer(MissingImage, { stopEvent: ({ event }) =>
     /^(dragover|drop)$/.test(event.type) || event.target instanceof Element && !!event.target.closest('button, input'),
   }),
-});
-
-export const GameEmbedNode = Node.create<{ locale: Locale }>({
-  name: 'gameEmbed', group: 'block', atom: true,
-  addAttributes: () => ({ gameId: { default: '' }, title: { default: '' }, customNote: { default: '' }, locale: { default: null },
-    source: { default: '' }, reference: { default: false } }),
-  parseHTML: () => [{ tag: 'div[data-cairn-game]', getAttrs: element => ({
-    gameId: element.getAttribute('data-cairn-game'), title: element.getAttribute('data-title'),
-    customNote: element.getAttribute('data-note'), locale: element.getAttribute('data-locale'), source: element.textContent,
-  }) }],
-  renderHTML: ({ node: { attrs } }) => {
-    const locale = attrs.locale ?? 'zh';
-    const source = attrs.reference ? formatGameEmbedMarkdown({ id: attrs.gameId, title: { [locale]: attrs.title } },
-      { locale, bilingual: locale === 'en', customNote: attrs.customNote }) : attrs.source;
-    return ['div', { 'data-cairn-game': attrs.gameId, 'data-title': attrs.title, 'data-note': attrs.customNote, 'data-locale': attrs.locale }, source];
-  },
-  addNodeView: () => ReactNodeViewRenderer(GameEmbed),
 });
 
 export const RawMarkdownNode = Node.create({

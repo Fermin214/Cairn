@@ -146,7 +146,7 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
         <NoteComposer key={entry.key} value={data.text[locale] ?? ''} locale={locale}
           onChange={text => update(note => ({ text: { ...note.text, [locale]: text } }))}
           placeholder={quick ? '写点此刻的想法……' : undefined} onAttachFiles={uploadFiles}
-          footer={(gamePicker, formats) => <>
+          footer={(formats) => <>
         <TranslateButton visible={locale === 'en'} text={data.text.zh} translation={data.text.en} onResult={en => update(note => ({ text: { ...note.text, en } }))} />
         {(frames.length > 0 || previews.length > 0) && <div className="composer-media">
           {frames.map((frame, index) => {
@@ -183,7 +183,6 @@ function NoteEditor({ initial, close, draftKey }: { initial: Entry<'notes'>; clo
           <div className="composer-media-tools">
             <Button className="text-button icon-button" title="上传图片或视频" aria-label="配图" onClick={() => fileInput.current?.click()} disabled={uploading || resolving}><ImagePlus size={17} aria-hidden="true" /></Button>
             <Button className="text-button icon-button" title="从媒体库选择" aria-label="从媒体库选择" onClick={() => setPicker(true)} disabled={uploading || resolving}><Images size={17} aria-hidden="true" /></Button>
-            {gamePicker}
           </div>
           <span className="composer-divider" aria-hidden="true" />
           {formats}

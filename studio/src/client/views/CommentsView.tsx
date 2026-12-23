@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { ManagedComment, ManagedComments } from '../../contracts.ts';
+import type { ManagedComment } from '../../contracts.ts';
+import { useCommentsCache } from '../comments-cache.ts';
 import { api, mediaUrl } from '../api.ts';
 import { useStudio } from '../context.ts';
 import { Button, Header, TextField } from '../components/ui.tsx';
@@ -28,42 +29,37 @@ function Avatar({ comment }: { comment: ManagedComment }) {
 }
 
 export function CommentsView() {
-  const { overview, notify, confirm, refresh } = useStudio();
+  const { overview, notify, confirm, commentCache } = useStudio();
+  const cache = useCommentsCache(commentCache);
   const workspace = overview?.workspaceId;
   const [status, setStatus] = useState<'all' | 'pending'>('all');
-  const [result, setResult] = useState<ManagedComments>();
-  const [error, setError] = useState('');
+  const { data: result, error, request } = cache.result(status);
   const [busy, setBusy] = useState(false);
   const [reply, setReply] = useState<{ id: string; body: string }>();
-  const [generation, setGeneration] = useState(0);
-  useEffect(() => {
-    let active = true;
-    setResult(undefined); setError('');
-    void api<ManagedComments>(`/comments?status=${status}`, 'GET', undefined, false, workspace)
-      .then(value => { if (active) setResult(value); }, failure => { if (active) setError(failure.message); });
-    return () => { active = false; };
-  }, [workspace, status, generation]);
-  const reload = () => { setGeneration(value => value + 1); refresh(); };
+  useEffect(() => { void cache.load('all', { force: true }); }, [cache]);
+  useEffect(() => { void cache.load(status); }, [cache, status, cache.generation]);
+  const needsData = !result && !request && !error;
+  useEffect(() => { if (needsData) void cache.load(status); }, [cache, status, needsData]);
+  const reload = () => {
+    cache.invalidate();
+    void cache.load(status, { force: true });
+  };
   async function act(comment: ManagedComment, operation: 'approve' | 'reply' | 'remove' | 'retry') {
     if (operation === 'remove' && !await confirm('删除评论？', '删除')) return;
+    if (!cache.active) return;
     setBusy(true);
+    cache.mutating = true;
+    cache.invalidate();
     try {
       const response = await api<Pick<ManagedComment, 'notification'>>(`/comments/${comment.id}${operation === 'remove' ? '' : '/' + operation}`, operation === 'remove' ? 'DELETE' : 'POST',
         operation === 'reply' ? { body: reply?.body } : undefined, false, workspace);
+      if (!cache.active) return;
       if (response.notification === 'retry') notify('邮件通知未发送，可在评论中重试', true);
       if (response.notification === 'unknown') notify('邮件投递结果未知，可在评论中重试确认', true);
       if (response.notification === 'expired') notify('邮件投递结果未知，重试期限已过', true);
-      setReply(undefined); reload();
-    } catch (failure) { notify((failure as Error).message, true); }
-    finally { setBusy(false); }
-  }
-  async function more() {
-    setBusy(true);
-    try {
-      const next = await api<ManagedComments>(`/comments?status=${status}&cursor=${encodeURIComponent(result!.nextCursor!)}`, 'GET', undefined, false, workspace);
-      setResult(current => current && { comments: [...current.comments, ...next.comments], nextCursor: next.nextCursor });
-    } catch (failure) { notify((failure as Error).message, true); }
-    finally { setBusy(false); }
+      setReply(undefined);
+    } catch (failure) { if (cache.active) notify((failure as Error).message, true); }
+    finally { if (cache.active) { cache.mutating = false; setBusy(false); reload(); } }
   }
   return <section>
     <Header title="评论" actions={<Button disabled={busy} onClick={reload}>刷新</Button>} />
@@ -71,7 +67,8 @@ export function CommentsView() {
       {(['all', 'pending'] as const).map(value => <button key={value} aria-pressed={status === value} disabled={busy}
         onClick={() => { setStatus(value); setReply(undefined); }}>{value === 'all' ? '全部' : '待审核'}</button>)}
     </div>
-    {error ? <p className="meta" role="status">{error}</p> : !result ? <p className="meta">正在读取</p> : !result.comments.length ? <p className="meta">暂无评论</p> :
+    {error && <p className="meta" role="status">{error}</p>}
+    {!result ? (error ? null : <p className="meta">正在读取</p>) : !result.comments.length ? <p className="meta">暂无评论</p> :
       <ul className="rows managed-comments">{result.comments.map(comment => <li key={comment.id}>
         <div className="managed-comment">
           <Avatar comment={comment} />
@@ -95,6 +92,6 @@ export function CommentsView() {
           </div>
         </div>
       </li>)}</ul>}
-    {result?.nextCursor && <Button disabled={busy} onClick={() => void more()}>加载更多</Button>}
+    {result?.nextCursor && <Button disabled={busy || !!request} onClick={() => void cache.load(status, { more: true })}>加载更多</Button>}
   </section>;
 }

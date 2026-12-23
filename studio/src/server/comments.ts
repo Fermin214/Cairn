@@ -11,7 +11,11 @@ import { readSettings } from './local-settings.ts';
 import { publicationReceipts } from './receipt.ts';
 import type { ContentStore } from './store.ts';
 
+const metaQuery = "SELECT key,value FROM meta WHERE key IN ('site_id','schema_version')";
 const eligible = "(c.parent_id IS NULL OR EXISTS (SELECT 1 FROM comments root WHERE root.id=c.parent_id AND root.status='approved'))";
+const totalsQuery = `SELECT count(*) AS total,count(CASE WHEN c.status='pending' THEN 1 END) AS pending FROM comments c WHERE c.status<>'deleted' AND ${eligible}`;
+const pendingQuery = `SELECT count(*) AS count FROM comments c WHERE status='pending' AND ${eligible}`;
+
 export class CommentsManagement {
   constructor(privateStore: ContentStore, client: CloudflareClient, fetcher = fetch) {
     this.store = privateStore;
@@ -22,13 +26,29 @@ export class CommentsManagement {
   private readonly cloud: CloudflareClient;
   private readonly fetcher: typeof fetch;
 
-  private async database() {
+  private receipt() {
+    if (!this.store.site().comments?.enabled) throw new StudioError(409, '评论未启用');
     const { lastTarget, targets } = publicationReceipts(this.store);
     const receipt = lastTarget && targets[lastTarget];
     if (!receipt || !receipt.commentsDbId || (receipt.commentsSchemaVersion ?? 0) < schemaVersion) throw new StudioError(409, '请先发布站点评论');
     const siteId = readSettings(this.store.root).commentsSiteId;
     if (siteId && receipt.commentsSiteId !== siteId) throw new StudioError(409, '评论数据库归属校验失败');
-    await verifyCommentsDatabase(this.cloud, receipt, receipt);
+    return receipt;
+  }
+
+  private async read(statements: D1Statement[]) {
+    const receipt = this.receipt();
+    const [meta, ...results] = await this.cloud.d1Query(receipt.accountId, receipt.commentsDbId!, [{ sql: metaQuery }, ...statements], true);
+    const values = Object.fromEntries(meta.results.map(row => [row.key, row.value]));
+    if (!receipt.commentsSiteId || values.site_id !== receipt.commentsSiteId) throw new StudioError(409, '评论数据库归属校验失败');
+    if (Number(values.schema_version) !== schemaVersion) throw new StudioError(409, '评论数据库版本不受支持');
+    return { receipt, results };
+  }
+
+  private async database() {
+    const receipt = this.receipt();
+    const meta = await verifyCommentsDatabase(this.cloud, receipt, receipt);
+    if (Number(meta?.schema_version) !== schemaVersion) throw new StudioError(409, '评论数据库版本不受支持');
     const query = <T = Record<string, unknown>>(sql: string, params: D1Statement['params'] = [], readOnly = false) =>
       this.cloud.d1Query<T>(receipt.accountId, receipt.commentsDbId!, [{ sql, params }], readOnly).then(results => results[0].results);
     return { receipt, query };
@@ -37,30 +57,29 @@ export class CommentsManagement {
   async summary() {
     try {
       if (!this.store.site().comments?.enabled) return { pending: 0 };
-      const { query } = await this.database();
-      const [row] = await query<{ count: number }>(`SELECT count(*) AS count FROM comments c WHERE status='pending' AND ${eligible}`, [], true);
-      return { pending: row?.count ?? 0 };
-    } catch { return { pending: 0 }; }
+      const { results: [count] } = await this.read([{ sql: pendingQuery }]);
+      return { pending: Number(count.results[0]?.count ?? 0) };
+    } catch { return {}; }
   }
 
   async list(input: unknown): Promise<ManagedComments> {
     const { status, cursor } = z.object({ status: z.enum(['all', 'pending']).default('all'), cursor: z.string().optional() }).parse(input);
-    const { receipt, query } = await this.database();
     const [time, id] = cursor?.split('_') ?? [];
-    const rows = await query<{ id: string; name: string; body: string; threadId: string; pageKey: string; status: string;
-      createdAt: number; avatarEtag: string | null; userId: string; isOwner: number; parentId?: string; replyToName?: string; notification: ManagedComments['comments'][number]['notification'] }>(
-      `SELECT c.id,c.author_name AS name,c.body,c.thread_id AS threadId,c.page_key AS pageKey,c.status,c.created_at AS createdAt,
+    type Row = { id: string; name: string; body: string; threadId: string; pageKey: string; status: string;
+      createdAt: number; avatarEtag: string | null; userId: string; isOwner: number; parentId?: string; replyToName?: string; notification: ManagedComments['comments'][number]['notification'] };
+    const { receipt, results: [list, count] } = await this.read([{ sql: `SELECT c.id,c.author_name AS name,c.body,c.thread_id AS threadId,c.page_key AS pageKey,c.status,c.created_at AS createdAt,
       u.avatar_etag AS avatarEtag,c.user_id AS userId,c.is_owner AS isOwner,c.parent_id AS parentId,c.reply_to_name AS replyToName,
       CASE WHEN c.notified=0 AND c.notify_attempt<>0 AND c.notify_attempt<? THEN
         CASE WHEN c.notify_started<=? THEN 'expired' WHEN c.notify_payload IS NOT NULL THEN 'unknown' ELSE 'retry' END END AS notification
       FROM comments c JOIN users u ON u.id=c.user_id WHERE c.status<>'deleted' AND (?='all' OR c.status='pending')
       AND ${eligible} AND (c.created_at<? OR (c.created_at=? AND c.id<?)) ORDER BY c.created_at DESC,c.id DESC LIMIT 31`,
-      [Date.now() - 30000, Date.now() - notificationRetryWindow, status, Number(time) || Date.now() + 1, Number(time) || Date.now() + 1, id ?? ''], true);
+      params: [Date.now() - 30000, Date.now() - notificationRetryWindow, status, Number(time) || Date.now() + 1, Number(time) || Date.now() + 1, id ?? ''] }, { sql: totalsQuery }]);
+    const rows = list.results as unknown as Row[];
     const more = rows.length > 30;
     if (more) rows.pop();
     const end = rows.at(-1);
     const articles = new Map(this.store.list('articles').map(entry => ['article:' + (entry.data.commentThread ?? entry.data.slug), entry]));
-    return { comments: rows.map(({ avatarEtag, userId, isOwner, notification, ...row }) => {
+    return { pending: Number(count.results[0]?.pending ?? 0), total: Number(count.results[0]?.total ?? 0), comments: rows.map(({ avatarEtag, userId, isOwner, notification, ...row }) => {
       const article = articles.get(row.threadId);
       return { ...row, title: row.threadId === 'page:about' ? '关于' : article ? localize(article.data.title, 'zh') : row.pageKey,
         pageKey: receipt.commentPaths?.[row.threadId], isOwner: !!isOwner, notification: notification ?? undefined,

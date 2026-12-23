@@ -30,7 +30,7 @@ export async function render(request: Request, options: RenderOptions, page?: Pa
     const target = publicRedirects(options.content).find(([from]) => from === url.pathname)?.[1];
     if (target) {
       const redirect = new URL(target, url);
-      for (const key of ['cairn-studio', 'cairn-theme', 'cairn-empty', 'cairn-session']) {
+      for (const key of ['cairn-studio', 'cairn-empty', 'cairn-session']) {
         const value = url.searchParams.get(key);
         if (value !== null) redirect.searchParams.set(key, value);
       }

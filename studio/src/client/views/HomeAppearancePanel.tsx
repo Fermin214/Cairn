@@ -1,7 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { adjustThemeContrast, defaultColors, safeThemeCss, themeCss, themeKeys, themeSchema, validateTheme } from '@cairn/shared/theme';
-import type { StudioToCanvasMessage } from '@cairn/shared/frame-messages';
-import type { ColorMode, Theme } from '@cairn/shared/theme';
+import type { Theme } from '@cairn/shared/theme';
 import { api, subscribeWorkspace } from '../api.ts';
 import { useData, useNavigationGuard, useStudio } from '../context.ts';
 import { Button, Check, TextField } from '../components/ui.tsx';
@@ -58,8 +57,6 @@ function contrastIssuesFor(theme: Theme) {
 
 function Editor({
   initial,
-  mode,
-  onModeChange,
   hasHero,
   onJumpToHero,
   ensureHeroSaved,
@@ -68,25 +65,24 @@ function Editor({
   canvasReady,
 }: {
   initial: Appearance;
-  mode: ColorMode;
-  onModeChange(mode: ColorMode): void;
   hasHero: boolean;
   onJumpToHero?(): void;
   ensureHeroSaved?(): Promise<boolean>;
-  onPreview?(css: string, density: NonNullable<Theme['density']>): void;
+  onPreview?(css: string): void;
   onStatusChange?(status: SaveStatus): void;
   canvasReady: number;
 }) {
   const { refresh } = useStudio();
   const [value, setValue] = useState<Appearance>({ theme: initial.theme, css: initial.css });
   const [undoStack, setUndoStack] = useState<Appearance[]>([]);
-  const [sampled, setSampled] = useState<{ mode: ColorMode; colors: Partial<Record<ColorKey, string>> }>();
+  const [sampled, setSampled] = useState<Partial<Record<ColorKey, string>>>();
   const [sampling, setSampling] = useState(false);
   const [status, setStatus] = useState<SaveStatus>('saved');
   const [error, setError] = useState('');
   const [validationError, setValidationError] = useState('');
   const [adjustHint, setAdjustHint] = useState('');
   const saved = useRef<Appearance>({ theme: initial.theme, css: initial.css });
+  const samplingVersion = useRef(0);
   const gestureBase = useRef<Appearance | undefined>(undefined);
   const latest = useRef(value);
   latest.current = value;
@@ -108,7 +104,7 @@ function Editor({
         return leaving;
       }
       const patch: Record<string, unknown> = {};
-      for (const key of ['colors', 'density', 'customCss'] as const) {
+      for (const key of ['colors', 'customCss'] as const) {
         if (JSON.stringify(snapshot.theme[key]) !== JSON.stringify(saved.current.theme[key])) {
           patch[key] = snapshot.theme[key] ?? null;
         }
@@ -141,10 +137,10 @@ function Editor({
 
   const syncAppearance = useEffectEvent((next: Appearance) => {
     const css = buildPreviewCss(next);
-    if (css !== undefined) onPreview?.(css, next.theme.density ?? 'comfortable');
+    if (css !== undefined) onPreview?.(css);
   });
   useEffect(() => {
-    if (canvasReady) syncAppearance(latest.current);
+    if (canvasReady) syncAppearance(sampled ? { ...latest.current, theme: { ...latest.current.theme, colors: { ...latest.current.theme.colors, ...sampled } } } : latest.current);
   }, [canvasReady]);
   useEffect(() => subscribeWorkspace(event => {
     if (event.kind !== 'theme') return;
@@ -152,7 +148,11 @@ function Editor({
     void api<Appearance>('/appearance').then(next => {
       if (!isSameAppearance(latest.current, saved.current)) return;
       const fresh = { theme: next.theme, css: next.css };
+      samplingVersion.current++;
+      setSampling(false);
+      setSampled(undefined);
       saved.current = fresh;
+      latest.current = fresh;
       setValue(fresh);
       syncAppearance(fresh);
     }).catch(() => {});
@@ -172,10 +172,10 @@ function Editor({
     setValidationError(issue);
     setStatus(issue ? 'error' : 'pending');
     const css = buildPreviewCss(next);
-    if (css !== undefined) onPreview?.(css, next.theme.density ?? 'comfortable');
+    if (css !== undefined) onPreview?.(css);
   }
 
-  function previewColorDrag(colorMode: ColorMode, key: ColorKey, color: string) {
+  function previewColorDrag(key: ColorKey, color: string) {
     if (!gestureBase.current) gestureBase.current = value;
     const next: Appearance = {
       ...value,
@@ -183,7 +183,7 @@ function Editor({
         ...value.theme,
         colors: {
           ...value.theme.colors,
-          [colorMode]: { ...value.theme.colors?.[colorMode], [key]: color },
+          [key]: color,
         },
       },
     };
@@ -194,7 +194,7 @@ function Editor({
     setValidationError(issue);
     setStatus(issue ? 'error' : 'pending');
     const css = buildPreviewCss(next);
-    if (css !== undefined) onPreview?.(css, next.theme.density ?? 'comfortable');
+    if (css !== undefined) onPreview?.(css);
   }
 
   function commitColorGesture() {
@@ -208,37 +208,39 @@ function Editor({
   const updateTheme = (patch: Partial<Theme>, recordUndo = true) =>
     applyChange({ ...value, theme: { ...value.theme, ...patch } }, recordUndo);
 
-  const setColorValue = (colorMode: ColorMode, key: ColorKey, color: string) =>
+  const setColorValue = (key: ColorKey, color: string) =>
     updateTheme({
       colors: {
         ...value.theme.colors,
-        [colorMode]: { ...value.theme.colors?.[colorMode], [key]: color },
+        [key]: color,
       },
     });
 
   async function sampleFromHero() {
     setError('');
     setSampling(true);
+    const version = ++samplingVersion.current;
     try {
       if (ensureHeroSaved) {
         const ok = await ensureHeroSaved();
-        if (!ok) { setSampling(false); return; }
+        if (!ok || version !== samplingVersion.current) return;
       }
-      const colors = await api<Partial<Record<ColorKey, string>>>('/appearance/sample', 'POST', { mode });
-      setSampled({ mode, colors });
+      const colors = await api<Partial<Record<ColorKey, string>>>('/appearance/sample', 'POST', {});
+      if (version !== samplingVersion.current) return;
+      setSampled(colors);
       const previewNext: Appearance = {
-        ...value,
+        ...latest.current,
         theme: {
-          ...value.theme,
-          colors: { ...value.theme.colors, [mode]: { ...value.theme.colors?.[mode], ...colors } },
+          ...latest.current.theme,
+          colors: { ...latest.current.theme.colors, ...colors },
         },
       };
       const css = buildPreviewCss(previewNext);
-      if (css !== undefined) onPreview?.(css, previewNext.theme.density ?? 'comfortable');
+      if (css !== undefined) onPreview?.(css);
     } catch (err) {
-      setError((err as Error).message);
+      if (version === samplingVersion.current) setError((err as Error).message);
     } finally {
-      setSampling(false);
+      if (version === samplingVersion.current) setSampling(false);
     }
   }
 
@@ -247,7 +249,7 @@ function Editor({
     updateTheme({
       colors: {
         ...value.theme.colors,
-        [sampled.mode]: { ...value.theme.colors?.[sampled.mode], ...sampled.colors },
+        ...sampled,
       },
     });
     setSampled(undefined);
@@ -256,7 +258,7 @@ function Editor({
   function cancelSampled() {
     setSampled(undefined);
     const css = buildPreviewCss(value);
-    if (css !== undefined) onPreview?.(css, value.theme.density ?? 'comfortable');
+    if (css !== undefined) onPreview?.(css);
   }
 
   function handleUndo() {
@@ -282,7 +284,7 @@ function Editor({
   }
 
   function handleAutoAdjustContrast() {
-    const { theme: adjusted, unresolvable } = adjustThemeContrast(value.theme, mode);
+    const { theme: adjusted, unresolvable } = adjustThemeContrast(value.theme);
     applyChange({ ...value, theme: adjusted }, true);
     if (unresolvable.length) {
       setAdjustHint('背景与纸面色明暗差距过大，部分文字色无法单独调至达标，可微调底色或直接保留当前配色。');
@@ -290,33 +292,23 @@ function Editor({
   }
 
   const contrastIssues = contrastIssuesFor(value.theme);
-  const currentModeIssues = contrastIssues.filter(issue => issue.mode === mode);
-  const currentColor = (key: ColorKey) => value.theme.colors?.[mode]?.[key] ?? defaultColors[mode][key];
-  const isDefaultAppearance = !value.theme.colors?.light && !value.theme.colors?.dark
-    && (!value.theme.density || value.theme.density === 'comfortable');
+  const currentColor = (key: ColorKey) => value.theme.colors?.[key] ?? defaultColors[key];
+  const isDefaultAppearance = !Object.keys(value.theme.colors ?? {}).length;
 
   return <section className="paper-section form-stack appearance-panel" aria-label="外观"
     onCompositionStart={autosave.composition.onCompositionStart}
     onCompositionEnd={() => { autosave.composition.onCompositionEnd(); void flush(); }}>
 
     <div className="appearance-group">
-      <div className="split">
-        <span className="field-label">配色模式</span>
-        <div className="segmented" role="group" aria-label="配色模式">
-          <button type="button" aria-pressed={mode === 'light'} onClick={() => { if (sampled) cancelSampled(); onModeChange('light'); }}>浅色</button>
-          <button type="button" aria-pressed={mode === 'dark'} onClick={() => { if (sampled) cancelSampled(); onModeChange('dark'); }}>深色</button>
-        </div>
-      </div>
-
       <div className="color-primary-grid">
         {primaryColors.map(({ key, label }) => {
           const val = currentColor(key);
           return <label key={key} className="color-swatch-card">
             <span className="color-swatch-box" style={{ background: val }}>
-              <input type="color" aria-label={`${mode === 'light' ? '浅色' : '深色'}${label}`}
-                value={hexForColorInput(val, defaultColors[mode][key])}
-                onInput={event => previewColorDrag(mode, key, (event.target as HTMLInputElement).value)}
-                onChange={event => { previewColorDrag(mode, key, event.target.value); commitColorGesture(); }} />
+              <input type="color" aria-label={label}
+                value={hexForColorInput(val, defaultColors[key])}
+                onInput={event => previewColorDrag(key, (event.target as HTMLInputElement).value)}
+                onChange={event => { previewColorDrag(key, event.target.value); commitColorGesture(); }} />
             </span>
             <span className="color-swatch-name">{label}</span>
           </label>;
@@ -326,19 +318,19 @@ function Editor({
       <div className="actions">
         {hasHero ? (
           <Button type="button" disabled={sampling} onClick={() => void sampleFromHero()}>
-            {sampling ? '正在取色…' : '从主图取色'}
+            {sampling ? '正在取色…' : '从图片取色'}
           </Button>
         ) : (
-          <Button type="button" className="text-button" onClick={() => onJumpToHero?.()}>先添加主图再取色</Button>
+          <Button type="button" className="text-button" onClick={() => onJumpToHero?.()}>先添加主图或头像再取色</Button>
         )}
       </div>
 
       {sampled && <div className="sample-preview-card form-stack" role="region" aria-label="主图取色预览">
         <div className="split">
-          <span>已预览{sampled.mode === 'light' ? '浅色' : '深色'}取色结果</span>
+          <span>已预览取色结果</span>
         </div>
         <div className="sample-dots">
-          {Object.entries(sampled.colors).map(([key, color]) => color && (
+          {Object.entries(sampled).map(([key, color]) => color && (
             <span key={key} className="sample-dot-item" title={`${colorLabels[key as ColorKey] ?? key} ${color}`}>
               <i style={{ background: color }} />
               <span>{colorLabels[key as ColorKey] ?? key}</span>
@@ -359,26 +351,16 @@ function Editor({
             return <div key={key} className="color-detail-row">
               <span className="color-swatch-mini" style={{ background: val }}>
                 <input type="color" aria-label={`选择${colorLabels[key]}色块`}
-                  value={hexForColorInput(val, defaultColors[mode][key])}
-                  onInput={event => previewColorDrag(mode, key, (event.target as HTMLInputElement).value)}
-                  onChange={event => { previewColorDrag(mode, key, event.target.value); commitColorGesture(); }} />
+                  value={hexForColorInput(val, defaultColors[key])}
+                  onInput={event => previewColorDrag(key, (event.target as HTMLInputElement).value)}
+                  onChange={event => { previewColorDrag(key, event.target.value); commitColorGesture(); }} />
               </span>
               <TextField label={colorLabels[key]} value={val}
-                onChange={color => setColorValue(mode, key, color)} />
+                onChange={color => setColorValue(key, color)} />
             </div>;
           })}
         </div>
       </details>
-    </div>
-
-    <div className="appearance-group form-stack">
-      <div className="split">
-        <span className="field-label">疏密</span>
-        <div className="segmented" role="group" aria-label="疏密">
-          <button type="button" aria-pressed={(value.theme.density ?? 'comfortable') === 'comfortable'} onClick={() => updateTheme({ density: 'comfortable' })}>舒展</button>
-          <button type="button" aria-pressed={value.theme.density === 'compact'} onClick={() => updateTheme({ density: 'compact' })}>紧凑</button>
-        </div>
-      </div>
     </div>
 
     {value.css.trim().length > 0 && <div className="appearance-group">
@@ -396,13 +378,13 @@ function Editor({
         <ul className="contrast-advisory-list">
           {contrastIssues.map((issue, idx) => {
             const surface = issue.backgrounds?.length ? `在${issue.backgrounds.join('、')}上` : '';
-            return <li key={`${issue.mode}:${issue.use}:${idx}`} className="meta">
-              {issue.mode === 'light' ? '浅色' : '深色'}「{colorLabels[issue.use as ColorKey] ?? issue.use}」{surface} {issue.ratio.toFixed(2)}:1（建议 {issue.suggestion}）
+            return <li key={`${issue.use}:${idx}`} className="meta">
+              「{colorLabels[issue.use as ColorKey] ?? issue.use}」{surface} {issue.ratio.toFixed(2)}:1（建议 {issue.suggestion}）
             </li>;
           })}
         </ul>
       </details>
-      {currentModeIssues.length > 0 && <div className="actions">
+      {contrastIssues.length > 0 && <div className="actions">
         <Button type="button" className="text-button" onClick={handleAutoAdjustContrast}>一键微调达标</Button>
       </div>}
       {adjustHint && <p className="meta" role="status">{adjustHint}</p>}
@@ -418,22 +400,18 @@ function Editor({
 
 export function HomeAppearancePanel({
   hidden,
-  mode = 'light',
-  onModeChange = () => {},
   hasHero = false,
   onJumpToHero,
   ensureHeroSaved,
-  postToCanvas,
+  onPreview,
   onStatusChange,
   canvasReady,
 }: {
   hidden: boolean;
-  mode?: ColorMode;
-  onModeChange?(mode: ColorMode): void;
   hasHero?: boolean;
   onJumpToHero?(): void;
   ensureHeroSaved?(): Promise<boolean>;
-  postToCanvas(message: StudioToCanvasMessage): void;
+  onPreview(css: string): void;
   onStatusChange?(status: SaveStatus): void;
   canvasReady: number;
 }) {
@@ -441,12 +419,10 @@ export function HomeAppearancePanel({
   return <div hidden={hidden}>{value && (
     <Editor
       initial={value}
-      mode={mode}
-      onModeChange={onModeChange}
       hasHero={hasHero}
       onJumpToHero={onJumpToHero}
       ensureHeroSaved={ensureHeroSaved}
-      onPreview={(css, density) => postToCanvas({ type: 'cairn:appearance', css, density })}
+      onPreview={onPreview}
       onStatusChange={onStatusChange}
       canvasReady={canvasReady}
     />

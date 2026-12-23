@@ -7,13 +7,13 @@ const fieldNames: Record<string, string> = {
   author: '作者署名', greeting: '开场', description: '介绍',
   copy: '页面文案', homeRecentWriting: '最近文章标题', homeRecentGames: '近期游戏标题',
   homeFeaturedAlbums: '精选影集标题',
-  hero: '昼夜主图',
+  hero: '首页主图',
   copyright: '页脚年份', startYear: '起始年份',
   home: '首页组合', blocks: '首页区块', limit: '展示数量',
   sections: '栏目设置', navPosition: '导航位置',
   email: '联系邮箱', title: '标题', subtitle: '副标题', note: '感想', gotyQuote: '年度寄语', label: '名称', text: '正文', body: '正文',
   slug: '自定义链接', category: '分类', articleCategories: '文章分类', albumCategories: '影集分类', date: '日期', year: '年份', playedAt: '游玩日期',
-  whispers: '耳语', social: '社交外链', footer: '页脚链接', icon: '平台', id: '条目标识',
+  social: '社交外链', footer: '页脚链接', icon: '平台', id: '条目标识',
   websiteId: 'Umami 网站标识', scriptUrl: '统计脚本地址', umamiToken: 'Umami 访问令牌', mode: '统计模式',
   worker: '站点标识', baseUrl: '服务地址', token: '访问令牌', tag: '导入标签',
   publicBaseUrl: '公开媒体域名', accountId: '账户标识', bucket: '存储桶', accessKeyId: '访问密钥标识', secretAccessKey: '访问密钥',
@@ -25,7 +25,6 @@ const fieldNames: Record<string, string> = {
 const indexedItemLabels: Record<string, string> = {
   social: '条社交外链',
   footer: '条页脚链接',
-  whispers: '条耳语',
   blocks: '个首页区块',
 };
 

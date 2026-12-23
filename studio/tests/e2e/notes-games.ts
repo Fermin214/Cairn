@@ -58,26 +58,8 @@ export function notesGames(browser: Browser) {
     const noteBody = field(composer, '动态内容');
     await noteBody.click();
     assert.equal(await noteBody.evaluate(element => getComputedStyle(element).outlineStyle), 'none');
-    await button(composer, '插入游戏卡片').click();
-    const gamePicker = composer.getByRole('dialog', { name: '插入游戏卡片' });
-    await gamePicker.waitFor();
-    await capture(page, '1440-notes-game-picker');
-    await page.keyboard.press('Escape');
-    await gamePicker.waitFor({ state: 'hidden' });
-    await button(composer, '插入游戏卡片').click();
-    const gameSearch = field(gamePicker, '搜索游戏');
-    await gameSearch.fill('Elden Ring');
-    await gameSearch.press('ArrowUp');
-    await gameSearch.press('Enter');
-    await gamePicker.waitFor({ state: 'hidden' });
-    await noteBody.evaluate(element => { if (!(element instanceof HTMLTextAreaElement)) throw new Error('动态内容不是原生输入框'); });
-    const shortReview = field(composer, '游戏卡片短评');
-    await shortReview.pressSequentially('On paper');
-    assert.match(await noteBody.inputValue(), /\/games#game-g-elden-ring "On paper"/);
-    await button(composer, '移除游戏卡片').click();
-    assert.equal((await noteBody.inputValue()).trim(), '');
-    await shortReview.waitFor({ state: 'hidden' });
-    await noteBody.fill('待清空的临时文字');
+    await noteBody.fill('[Elden Ring](/games#game-g-elden-ring)');
+    assert.equal(await noteBody.inputValue(), '[Elden Ring](/games#game-g-elden-ring)');
     await button(composer, '清空').click();
     assert.equal(await noteBody.inputValue(), '');
     await checkLayout(page, '1440-notes-ready');
@@ -109,7 +91,13 @@ export function notesGames(browser: Browser) {
     assert.equal(await related.innerText(), '在安静的网页里慢慢阅读');
     await related.click();
     await picker.getByRole('button', { name: '在安静的网页里慢慢阅读', exact: true, pressed: true }).waitFor();
-    assert.match(await related.evaluate(element => getComputedStyle(element).justifyContent), /^(?:(?:flex|flow)-)?start$/);
+    assert.equal(await related.evaluate(element => getComputedStyle(element).justifyContent), 'space-between');
+    assert.equal(await related.locator('svg[aria-hidden="true"]').count(), 1);
+    assert(await related.evaluate(element => {
+      const style = getComputedStyle(element);
+      return style.borderTopWidth === '0px' && style.borderLeftWidth === '0px' && style.borderRightWidth === '0px'
+        && style.borderBottomWidth === '1px' && style.borderRadius === '0px' && style.backgroundColor === 'rgba(0, 0, 0, 0)';
+    }));
     assert(await picker.locator('.entity-picker-item').evaluateAll(items => items.every(item =>
       /^(?:(?:flex|flow)-)?start$/.test(getComputedStyle(item).justifyContent) && getComputedStyle(item).textAlign === 'start')));
     await capture(page, '1440-light-games-picker');

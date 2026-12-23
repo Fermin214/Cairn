@@ -145,20 +145,20 @@ export function settingsPublish(browser: Browser) {
     assert.deepEqual(store.site().sections?.notes, { enabled: false });
     await button(page, '手机').click();
     await chineseHeader.getByRole('link', { name: '动态', exact: true }).waitFor({ state: 'detached' });
-    const { links, origin, centers } = await chineseHeader.evaluate(async header => {
+    const { origin, centers } = await chineseHeader.evaluate(async header => {
       await header.ownerDocument.fonts.ready;
-      const nav = [...header.querySelectorAll('.nav-link')];
       return {
-        links: nav.map(link => link.textContent?.trim()),
         origin: header.ownerDocument.location.origin,
-        centers: [header.querySelector('.brand-btn')!, ...nav].map(node => {
+        centers: [header.querySelector('.brand-btn')!, header.querySelector('.mobile-menu-btn')!].map(node => {
           const { y, height } = node.getBoundingClientRect();
           return Math.round(y + height / 2);
         }),
       };
     });
-    assert.deepEqual(links, ['文章', '游戏', '相册']);
-    assert(centers.every(center => center === centers[0]), '手机画布的站名与三个导航链接同排');
+    assert(centers.every(center => center === centers[0]), '手机画布的站名与菜单同排');
+    await preview.locator('.mobile-menu-btn').click();
+    assert.deepEqual(await preview.locator('#mobile-menu .nav-link').allTextContents(), ['文章', '游戏', '相册']);
+    await preview.locator('#mobile-menu .paper-dialog-close').click();
     const notesUrl = new URL('/notes/', origin).href;
     assert.equal((await page.request.get(notesUrl)).status(), 404);
     await button(page, '桌面').click();
@@ -434,9 +434,33 @@ export function settingsPublish(browser: Browser) {
     assert(!publicContent.articles.some(item => item.id === 'article-draft'));
     assert(!publicContent.gallery.some(item => item.id === 'album-draft'));
     await nav.getByRole('link', { name: /评论/ }).waitFor();
+    let listRequests = 0;
+    page.on('request', request => { if (new URL(request.url()).pathname === '/api/comments') listRequests++; });
     await view(page, 'comments');
+    await page.getByText('待审核留言', { exact: true }).waitFor();
+    assert.equal(listRequests, 1);
     await button(page, '待审核').click();
     await page.getByText('待审核留言', { exact: true }).waitFor();
+    await button(page, '全部').click();
+    await page.getByText('待审核留言', { exact: true }).waitFor();
+    await button(page, '待审核').click();
+    assert.equal(listRequests, 1);
+    await view(page, 'overview');
+    let releaseComments!: () => void;
+    const heldComments = new Promise<void>(resolve => { releaseComments = resolve; });
+    await page.route(url => url.pathname === '/api/comments', async route => {
+      await heldComments;
+      await route.continue();
+    }, { times: 1 });
+    const refreshed = observe(page.waitForResponse(response => new URL(response.url()).pathname === '/api/comments'));
+    try {
+      await view(page, 'comments');
+      await page.getByText('待审核留言', { exact: true }).waitFor();
+      await button(page, '待审核').click();
+      await page.getByText('待审核留言', { exact: true }).waitFor();
+    } finally { releaseComments(); }
+    assert((await refreshed).ok());
+    assert.equal(listRequests, 2);
     await button(page, '通过').click();
     await page.getByText('暂无评论', { exact: true }).waitFor();
     await button(page, '全部').click();

@@ -13,48 +13,10 @@ export function parseMarkdown(markdown: string) {
 
 type Markdown = string | ReturnType<typeof parseMarkdown>;
 
-export function parseGameEmbedLink(href: string, title?: string | null) {
-  const match = /^(?:\/(en\/)?|\.\/)?games\/?#game-([\w-]+)$/.exec(href);
-  if (match) return { gameId: match[2], locale: match[1] ? 'en' as const : undefined, customNote: title ?? '' };
-}
-
 export function markdownDefinitions(tree: Root) {
   const definitions = new Map<string, Definition>();
   visit(tree, 'definition', node => { if (!definitions.has(node.identifier)) definitions.set(node.identifier, node); });
   return definitions;
-}
-
-export function isGameEmbedParagraph(node: Nodes, definitions: ReadonlyMap<string, Definition>) {
-  if (node.type !== 'paragraph') return;
-  const children = node.children.filter(child => child.type !== 'text' || child.value.trim());
-  const [link] = children;
-  if (children.length !== 1 || (link.type !== 'link' && link.type !== 'linkReference')) return;
-  const target = link.type === 'link' ? link : definitions.get(link.identifier);
-  const game = target && parseGameEmbedLink(target.url, target.title);
-  if (!game || !target) return;
-  const parts: string[] = [];
-  visit(link, child => {
-    if (child.type === 'text' || child.type === 'inlineCode') parts.push(child.value);
-    if (child.type === 'image' || child.type === 'imageReference') parts.push(child.alt ?? '');
-  });
-  return { ...game, title: parts.join(''), position: node.position, href: target.url, reference: link.type === 'linkReference' };
-}
-
-export function formatGameEmbedMarkdown(game: Pick<Game, 'id' | 'title'>, { locale, bilingual, customNote }: { locale: Locale; bilingual: boolean; customNote?: string }) {
-  const title = localize(game.title, locale).replace(/[\\\[\]`*_<>~&]/g, '\\$&').replace(/\s+/g, ' ');
-  const note = customNote?.replace(/[\r\n]+/g, ' ').replace(/[\\"&]/g, '\\$&');
-  return `[${title}](${bilingual && locale === 'en' ? '/en' : ''}/games#game-${game.id}${note ? ` "${note}"` : ''})`;
-}
-
-export function markdownGameReferences(body: Markdown) {
-  const tree = typeof body === 'string' ? parseMarkdown(body) : body;
-  const definitions = markdownDefinitions(tree);
-  const references: NonNullable<ReturnType<typeof isGameEmbedParagraph>>[] = [];
-  visit(tree, 'paragraph', node => {
-    const game = isGameEmbedParagraph(node, definitions);
-    if (game) references.push(game);
-  });
-  return references;
 }
 
 export const bundleFiles = { zh: 'index.md', en: 'index.en.md' } as const;
@@ -255,14 +217,9 @@ export function markdownBodies(files: Partial<Record<Locale, string>> = {}) {
 export function markdownPlainText(body: Markdown) {
   const blocks: string[] = [];
   const tree = typeof body === 'string' ? parseMarkdown(body) : body;
-  const definitions = markdownDefinitions(tree);
   for (const block of tree.children) {
     const parts: string[] = [];
     visit(block, node => {
-      if (node.type === 'paragraph') {
-        const game = isGameEmbedParagraph(node, definitions);
-        if (game) { parts.push(' ', game.title, ' ', game.customNote, ' '); return SKIP; }
-      }
       if (node.type === 'text' || node.type === 'inlineCode') parts.push(node.value);
       if (node.type === 'break' || node.type === 'paragraph' || node.type === 'tableCell') parts.push(' ');
       if (node.type === 'image' || node.type === 'imageReference' || node.type === 'footnoteDefinition') return SKIP;

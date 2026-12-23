@@ -16,12 +16,6 @@ export function initStudioCanvas() {
   let committedUrl = new URL(location.href);
   type CanvasMessage<T = CanvasToStudioMessage> = T extends CanvasToStudioMessage ? Omit<T, 'navId'> : never;
   const send = (message: CanvasMessage) => parent.postMessage({ ...message, navId: committed }, origin);
-  const initialTheme = params.get('cairn-theme');
-  if (initialTheme && !sessionStorage.getItem('cairn-canvas-open')) {
-    root.dataset.theme = initialTheme;
-    sessionStorage.setItem('cairn-canvas-open', '1');
-    localStorage.setItem('cairn-theme', initialTheme);
-  }
   const decorateLink = (link: HTMLAnchorElement) => {
     const url = new URL(link.href);
     if (url.origin === location.origin && !/\.[a-z0-9]+$/i.test(url.pathname)) {
@@ -162,7 +156,7 @@ export function initStudioCanvas() {
     const portraitWrap = document.querySelector<HTMLElement>('.hero-portrait-wrap');
     if (portraitWrap) {
       portraitWrap.addEventListener('click', event => {
-        if (event.target instanceof Element && event.target.matches('img, .hero-portrait-hit')) {
+        if (event.target instanceof Element && event.target.matches('img')) {
           event.preventDefault();
           send({ type: 'cairn:panel', locale, panel: 'card', anchor: 'hero' });
         }
@@ -184,12 +178,10 @@ export function initStudioCanvas() {
   };
 
   let appearance = document.querySelector<HTMLStyleElement>('#cairn-appearance')!;
-  let savedAppearance = { css: appearance.textContent ?? '', density: root.dataset.density };
-  let appearanceDraft: { css: string; density?: string } | undefined;
-  function showAppearance(value: { css: string; density?: string }) {
+  let savedAppearance = { css: appearance.textContent ?? '' };
+  let appearanceDraft: { css: string } | undefined;
+  function showAppearance(value: { css: string }) {
     appearance.textContent = value.css;
-    if (value.density) root.dataset.density = value.density;
-    else delete root.dataset.density;
   }
   let copyDraft: Extract<StudioToCanvasMessage, { type: 'cairn:sync-copy' }> | undefined;
 
@@ -268,7 +260,7 @@ export function initStudioCanvas() {
       locale = root.lang === 'en' ? 'en' : 'zh';
       committedUrl = url;
       committed = id;
-      savedAppearance = { css: appearance.textContent ?? '', density: parsed.documentElement.dataset.density };
+      savedAppearance = { css: appearance.textContent ?? '' };
       showAppearance(appearanceDraft ?? savedAppearance);
       inputs.clear();
       fieldState.clear();
@@ -284,7 +276,7 @@ export function initStudioCanvas() {
       images.length = 0;
       navigating = false;
       activeAbort = undefined;
-      send({ type: 'cairn:ready', locale, route: location.pathname, theme: root.dataset.theme });
+      send({ type: 'cairn:ready', locale, route: location.pathname });
       if (reloadPending) reload();
     };
     if (protectedInput()) pendingCommit = commit;
@@ -343,14 +335,11 @@ export function initStudioCanvas() {
       copyDraft = undefined;
       showAppearance(savedAppearance);
     } else if (data.type === 'cairn:appearance' && typeof data.css === 'string') {
-      appearanceDraft = { css: data.css, density: data.density === 'compact' ? 'compact' : undefined };
+      appearanceDraft = { css: data.css };
       showAppearance(appearanceDraft);
     } else if (data.type === 'cairn:show-empty') {
       root.classList.toggle('cairn-show-empty', data.showEmpty);
       refreshLinks();
-    } else if (data.type === 'cairn:set-theme' && (data.theme === 'light' || data.theme === 'dark')) {
-      root.dataset.theme = data.theme;
-      try { localStorage.setItem('cairn-theme', data.theme); } catch {}
     } else if (data.type === 'cairn:focus-field' && typeof data.field === 'string') {
       const target = inputs.get(data.field);
       if (target) {
@@ -365,7 +354,7 @@ export function initStudioCanvas() {
       }
     } else if (data.type === 'cairn:hero-position' && typeof data.x === 'number' && typeof data.y === 'number') {
       const img = document.querySelector<HTMLImageElement>('.hero-portrait');
-      if (img) img.style.objectPosition = `${data.x}% ${data.y}%`;
+      if (img?.dataset.mediaId === data.mediaId) img.style.objectPosition = `${data.x}% ${data.y}%`;
     } else if (data.type === 'cairn:copyright' && data.copyright && typeof data.copyright === 'object') {
       const yearNode = document.querySelector<HTMLElement>('.footer-brand-year[data-cairn-copyright]');
       if (yearNode) {
@@ -391,5 +380,5 @@ export function initStudioCanvas() {
     navigate(location.href, 'pop', event.state?.cairnScroll);
   });
   addEventListener('cairn:content-changed', reload);
-  send({ type: 'cairn:ready', locale, route: location.pathname, theme: root.dataset.theme });
+  send({ type: 'cairn:ready', locale, route: location.pathname });
 }

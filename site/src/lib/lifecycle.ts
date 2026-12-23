@@ -31,16 +31,6 @@ async function withTimeout<T>(promise: Promise<T>, signal: AbortSignal, timeout 
 }
 
 export async function preparePage(next: Document, base: URL, signal: AbortSignal) {
-  const portrait = next.querySelector<HTMLElement>('.hero-portrait-wrap');
-  const hero = document.documentElement.dataset.theme === 'dark' ? portrait?.dataset.heroDark : portrait?.dataset.heroLight;
-  if (hero) {
-    try {
-      const source = JSON.parse(hero) as { src?: string; position?: string } | null;
-      const image = portrait?.querySelector<HTMLImageElement>('img');
-      if (image && source?.src) image.src = source.src;
-      if (image && source?.position) image.style.objectPosition = source.position;
-    } catch {}
-  }
   const sources = new Set([...next.querySelectorAll('img[src]:not([loading="lazy"]), video[poster]')]
     .filter(media => !media.closest('[hidden]'))
     .map(media => media.getAttribute(media.localName === 'video' ? 'poster' : 'src')!).filter(Boolean));
@@ -74,7 +64,6 @@ async function prepare(event: TransitionBeforePreparationEvent) {
     if (generation !== navigationGeneration) return;
     const next = event.newDocument;
     prepareReturnPosition(next, event.to.pathname);
-    next.documentElement.dataset.theme = document.documentElement.dataset.theme ?? 'light';
     next.documentElement.removeAttribute('data-header-hidden');
     const [images] = await Promise.all([preparePage(next, event.to, event.signal), prepareInteractions(next, event.to, event.signal)]);
     if (generation === navigationGeneration && !event.signal.aborted) retainedImages = images;

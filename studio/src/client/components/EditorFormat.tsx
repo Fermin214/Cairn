@@ -18,9 +18,9 @@ const formats = [
   ['分割线', Minus, (chain: ChainedCommands) => chain.setHorizontalRule(), 'horizontalRule'],
 ] as const;
 
-export function EditorToolbar({ editor, label, mediaLabel, pick, chooseFromLibrary, sourceMode, toggleSource, sourceDisabled, gamePicker, slash, inTable }: {
+export function EditorToolbar({ editor, label, mediaLabel, pick, chooseFromLibrary, sourceMode, toggleSource, sourceDisabled, slash, inTable }: {
   editor: Editor; label: string; mediaLabel: string; pick(): void; chooseFromLibrary?(): void; sourceMode?: boolean;
-  toggleSource?(): void; sourceDisabled?: boolean; gamePicker?: ReactNode; slash?: boolean; inTable?: boolean;
+  toggleSource?(): void; sourceDisabled?: boolean; slash?: boolean; inTable?: boolean;
 }) {
   const linkForm = useRef<HTMLDivElement>(null);
   const [url, setUrl] = useState('');
@@ -61,7 +61,6 @@ export function EditorToolbar({ editor, label, mediaLabel, pick, chooseFromLibra
       <div>{formats.slice(8).map(button)}
         <Button className="text-button icon-button" aria-label={mediaLabel} title={mediaLabel} onMouseDown={mouseDown} onClick={upload}><ImagePlus size={17} /></Button>
         <Button className="text-button icon-button" aria-label="从媒体库选择" title="从媒体库选择" onMouseDown={mouseDown} onClick={chooseFromLibrary}><Images size={17} /></Button>
-        {gamePicker}
       </div>
       {inTable && <div>
         <Button className="text-button" onMouseDown={mouseDown} onClick={() => chain().addRowAfter().run()}>插入行</Button>

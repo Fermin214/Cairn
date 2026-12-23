@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
-import { isGameEmbedParagraph, markdownDefinitions, markdownGameReferences, mediaReferences, parseMarkdown } from '@cairn/shared/markdown';
-import { resolveMedia } from '@cairn/shared';
+import { mediaReferences, parseMarkdown } from '@cairn/shared/markdown';
 import type { Locale } from '@cairn/shared';
 import type { Element, ElementData, Root as HtmlRoot } from 'hast';
 import type { Root, PhrasingContent } from 'mdast';
@@ -9,21 +8,10 @@ import { visit } from 'unist-util-visit';
 import { codeThemes } from './code-theme.ts';
 import { mediaUrl } from './content.ts';
 import { mediaFigures } from './media-figures.ts';
-import { collectGameNote, currentRequest } from './request.ts';
-import { translated } from './i18n.ts';
+import { currentRequest } from './request.ts';
+import { href, translated } from './i18n.ts';
 
 const trailingMediaMarker = '<!--cairn:trailing-media-->';
-
-function gameEmbeds() {
-  return (tree: Root) => {
-    const definitions = markdownDefinitions(tree);
-    visit(tree, 'paragraph', node => {
-      const game = isGameEmbedParagraph(node, definitions);
-      if (!game) return;
-      node.data = { ...node.data, hName: 'div', hProperties: { 'data-game-embed': true } };
-    });
-  };
-}
 
 function noteFormatting() {
   return (tree: Root) => {
@@ -85,21 +73,26 @@ function codeBlocks() {
   };
 }
 
-async function createRenderer(mode: 'article' | 'note') {
+async function createRenderer(mode: 'article' | 'note', locale: Locale) {
   const { createMarkdownProcessor } = await import('@astrojs/markdown-remark');
   return createMarkdownProcessor({
     syntaxHighlight: false, gfm: true, smartypants: true,
-    remarkPlugins: mode === 'note' ? [gameEmbeds, noteFormatting] : [gameEmbeds],
+    remarkPlugins: mode === 'note' ? [noteFormatting] : [],
     rehypePlugins: [codeBlocks, function figures() {
       return tree => {
         const { content, allowDraftRoute, page } = currentRequest();
+        visit(tree, 'element', node => {
+          if (node.tagName !== 'a' || typeof node.properties.href !== 'string') return;
+          const legacy = /^(?:\.\/)?games\/?(#game-[\w-]+)$/.exec(node.properties.href);
+          if (legacy) node.properties.href = href(page?.locale ?? locale, 'games') + legacy[1];
+        });
         if (mode === 'note') visit(tree, 'element', node => {
           if (node.tagName !== 'a' || typeof node.properties.href !== 'string') return;
           const url = URL.parse(node.properties.href, 'https://example.com');
           if (!url || !['http:', 'https:', 'mailto:'].includes(url.protocol)) delete node.properties.href;
         });
         mediaFigures({ media: content.media, assetPaths: new Map([...content.assetPaths, ...content.draftAssetPaths]),
-          games: content.games, locale: page?.locale, allowMissing: mode === 'note' || !!allowDraftRoute, mediaUrl,
+          allowMissing: mode === 'note' || !!allowDraftRoute, mediaUrl,
           showPhotoExif: content.site.showPhotoExif,
           docDir: mode === 'note' ? 'notes' : undefined })(tree);
         if (mode === 'note') {
@@ -125,8 +118,7 @@ async function createRenderer(mode: 'article' | 'note') {
   });
 }
 
-let renderer: ReturnType<typeof createRenderer> | undefined;
-let noteRenderer: ReturnType<typeof createRenderer> | undefined;
+const renderers = new Map<string, ReturnType<typeof createRenderer>>();
 type Rendered = Awaited<ReturnType<Awaited<ReturnType<typeof createRenderer>>['render']>>;
 const rendered = new Map<string, Promise<Rendered>>();
 
@@ -142,20 +134,16 @@ export function renderMarkdown(body: string, locale: Locale, mode: 'article' | '
   const mediaByFile = new Map(content.media.map(item => [item.file, item]));
   const tree = parseMarkdown(body);
   const refs = mediaReferences(null, [tree], mode === 'note' ? 'notes' : undefined, mediaById, mediaByFile, process.platform === 'win32');
-  const gameRefs = markdownGameReferences(tree);
-  const games = content.games.filter(game => gameRefs.some(ref => ref.gameId === game.id));
-  for (const ref of gameRefs) {
-    if (games.some(game => game.id === ref.gameId)) collectGameNote(ref.gameId, ref.locale ?? page?.locale ?? 'zh');
-  }
   const mediaSig = [allowDraftRoute, [...refs.ids].map(id => mediaById.get(id)), [...refs.files].map(file =>
-    [file, content.assetPaths.has(file), content.draftAssetPaths.has(file)]),
-    games.map(({ id, title, note, typoChar, coverMediaId }) => [id, title, note, typoChar, coverMediaId && resolveMedia(coverMediaId, mediaById)])];
+    [file, content.assetPaths.has(file), content.draftAssetPaths.has(file)])];
   const key = createHash('sha256').update(JSON.stringify({ body, locale, mode, pageLocale: page?.locale, mediaSig, previewMode,
     showPhotoExif: content.site.showPhotoExif })).digest('hex');
   let markup = rendered.get(key);
   if (markup) rendered.delete(key);
   else {
-    const processor = mode === 'note' ? (noteRenderer ??= createRenderer(mode)) : (renderer ??= createRenderer(mode));
+    const rendererKey = mode + ':' + locale;
+    const processor = renderers.get(rendererKey) ?? createRenderer(mode, locale);
+    renderers.set(rendererKey, processor);
     markup = processor.then(parser => parser.render(body));
     void markup.catch(() => { if (rendered.get(key) === markup) rendered.delete(key); });
   }

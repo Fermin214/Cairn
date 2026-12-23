@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { gameSchema, nowSchema, siteSchema } from '@cairn/shared/schemas';
+import { gameSchema, heroImage, nowSchema, siteSchema } from '@cairn/shared/schemas';
 import { SLUG_PATTERN } from '@cairn/shared/sections';
-import { themeSchema } from '@cairn/shared/theme';
+import { colorPatch, themeSchema } from '@cairn/shared/theme';
 
 export const revisionSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const bodySchema = z.object({ zh: z.string().optional(), en: z.string().optional() });
@@ -10,8 +10,7 @@ export const renameInput = z.object({ slug: z.string(), baseRevision: revisionSc
 export const reorderInput = z.array(z.string()).min(2);
 export const preferencesInput = z.strictObject({ raw: z.string().max(20_000) });
 export const appearanceInput = z.object({
-  colors: themeSchema.shape.colors.nullable().optional(),
-  density: themeSchema.shape.density.nullable().optional(),
+  colors: colorPatch.nullable().optional(),
   customCss: themeSchema.shape.customCss.nullable().optional(),
   css: z.string().optional(),
 });
@@ -73,13 +72,12 @@ const siteChanges = z.strictObject({
   url: siteFields.url.unwrap().nullable(),
   email: siteFields.email.nullable(),
   avatarMediaId: siteFields.avatarMediaId.nullable(),
-  hero: siteFields.hero.nullable(),
+  hero: heroImage.nullable(),
   copyright: siteFields.copyright.nullable(),
   home: siteFields.home.nullable(),
   sections: sectionsPatch.nullable(),
   copy: z.partialRecord(siteFields.copy.unwrap().keyof(), localizedPatch.nullable()).nullable(),
   comments: siteFields.comments.nullable(),
-  whispers: siteFields.whispers.unwrap(),
   articleCategories: siteFields.articleCategories.unwrap(),
   albumCategories: siteFields.albumCategories.unwrap(),
   social: siteFields.social.unwrap(),

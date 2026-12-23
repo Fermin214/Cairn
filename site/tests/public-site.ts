@@ -672,7 +672,7 @@ async function checkCommentAndGameFixtures() {
         const title = page.locator('.article-title');
         const titleLeft = (await title.boundingBox())!.x;
         const contents = page.getByRole('dialog', { name: '目录' });
-        await page.locator('.reading-tools .reading-toc-toggle').click();
+        await page.locator('.nav-tools .reading-toc-toggle').click();
         await contents.waitFor();
         assert.equal((await title.boundingBox())!.x, titleLeft);
         await contents.getByRole('button', { name: '关闭' }).click();
@@ -692,14 +692,116 @@ async function checkCommentAndGameFixtures() {
   }
 }
 
+async function checkHomeCover() {
+  const content = loadContent(exampleContentDirectory);
+  const { render } = await ensureSiteEngine();
+  const options = { content, siteUrl: baseURL, previewMode: false, studioCanvas: false };
+  const page = await open({ viewport: { width: 1920, height: 1080 }, colorScheme: 'dark' });
+  await page.route(baseURL + '/**', async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.startsWith('/_astro/')) {
+      const file = join(engineClientDirectory, '_astro', url.pathname.split('/').at(-1)!);
+      return route.fulfill({ body: await readFile(file), contentType: lookup(file) || 'application/octet-stream' });
+    }
+    const response = await render(new Request(url), options);
+    return route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
+  });
+  await page.addInitScript(() => localStorage.setItem('cairn-theme', 'dark'));
+  await page.goto('/');
+  await page.evaluate(() => document.fonts.ready);
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+  const hero = await page.locator('.home-hero').boundingBox();
+  const image = await page.locator('.hero-portrait').boundingBox();
+  assert(hero && image && Math.abs(image.width - image.height) < 1 && hero.height >= 864);
+  const axis = await page.locator('.hero-copy').boundingBox();
+  const header = await page.locator('.brand-btn').boundingBox();
+  assert(axis && header && Math.abs(axis.x - header.x) < 1);
+  assert(await page.locator('.nav-divider').isVisible());
+  assert.equal(await page.locator('.main-wrap').evaluate(node => getComputedStyle(node).width), '908px');
+  assert.equal(await page.locator('.home-below-fold').getAttribute('data-home-reveal'), 'armed');
+  await page.mouse.wheel(0, 80);
+  await page.waitForFunction(() => document.querySelector('.home-below-fold')?.getAttribute('data-home-reveal') === 'revealed');
+  await page.goto('/?hash-test=1#missing');
+  assert.equal(await page.locator('.home-below-fold').getAttribute('data-home-reveal'), null);
+  await page.goto('/');
+  await page.addStyleTag({ content: '.home-hero { min-height: 0; padding: 0; } .home-below-fold { height: 1px; overflow: hidden; }' });
+  assert(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight));
+  await page.mouse.wheel(0, 1);
+  await page.waitForFunction(() => document.querySelector('.home-below-fold')?.getAttribute('data-home-reveal') === 'revealed');
+  content.site.name = '松间漫步与山水之间的漫长生活记录';
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto('/');
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  content.site.sections = { ...content.site.sections, projects: { enabled: true, navPosition: 'header' }, about: { enabled: true, navPosition: 'header' } };
+  await page.setViewportSize({ width: 568, height: 320 });
+  await page.goto('/');
+  await page.locator('.mobile-menu-btn').click();
+  const menu = page.locator('#mobile-menu');
+  assert.equal(await menu.locator('.nav-link').count(), 6);
+  const scroll = menu.locator('.paper-dialog-scroll');
+  assert(await scroll.evaluate(node => node.scrollHeight > node.clientHeight));
+  await menu.locator('#langToggle').scrollIntoViewIfNeeded();
+  assert(await scroll.evaluate(node => node.scrollTop > 0));
+  await menu.locator('#langToggle').click();
+  await page.waitForURL('/en/');
+  assert.equal(await page.locator('#langToggle').count(), 1);
+  await page.setViewportSize({ width: 900, height: 844 });
+  await page.waitForFunction(() => !!document.querySelector('.site-header #langToggle'));
+  content.site.hero = undefined;
+  await page.goto('/');
+  assert.equal(await page.locator('.hero-portrait').count(), 0);
+  assert.equal(await page.locator('.hero-avatar').count(), 1);
+  content.site.bilingual = false;
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  for (const path of [routes.home, routes.reading]) {
+    await page.goto(path);
+    await page.evaluate(() => document.fonts.ready);
+    assert(!await page.locator('.nav-divider').isVisible());
+    assert(!await page.locator('.nav-tools').isVisible());
+    assert(await page.locator('.nav-links .nav-link').last().evaluate(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const main = document.querySelector('.main-wrap')!;
+      const axisRight = main.getBoundingClientRect().right - parseFloat(getComputedStyle(main).paddingRight);
+      return Math.abs(range.getBoundingClientRect().right - axisRight) < 1;
+    }), '纯中文主导航末项文字应贴齐内容右轴');
+  }
+  await page.setViewportSize({ width: 1180, height: 900 });
+  assert(!await page.locator('.nav-divider').isVisible());
+  assert(!await page.locator('.nav-tools').isVisible());
+  await page.setViewportSize({ width: 1100, height: 900 });
+  assert(await page.locator('.nav-divider').isVisible());
+  await page.locator('.nav-tools .reading-toc-toggle').click();
+  await page.getByRole('dialog', { name: '目录' }).getByRole('button', { name: '关闭' }).click();
+  await page.setViewportSize({ width: 680, height: 900 });
+  assert(!await page.locator('.nav-divider').isVisible());
+  assert(await page.locator('.nav-tools .reading-toc-toggle').isVisible());
+  assert(await page.locator('.mobile-menu-btn').isVisible());
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await visit(page, routes.games);
+  assert(await page.locator('.goty-kicker').first().evaluate(node => Math.abs(parseFloat(getComputedStyle(node).fontSize) - 18) < 0.05));
+  await visit(page, routes.gallery);
+  assert.equal(await page.locator('.album-grid').evaluate(node => getComputedStyle(node).gridTemplateColumns), '418px 418px');
+  await visit(page, routes.album);
+  assert.equal((await page.locator('.photo-essay-prose > figure').first().boundingBox())!.width, 860);
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  assert.equal(await page.locator('.main-wrap').evaluate(node => getComputedStyle(node).width), '968px');
+  await page.context().close();
+  assert.deepEqual(errors, []);
+}
+
 try {
+  if (process.argv.includes('--home-cover')) {
+    await checkHomeCover();
+    console.log('Public home cover passed.');
+  } else {
   if (!commentsOnly) {
   for (const colorScheme of ['light', 'dark'] as const) {
     const page = await open({ viewport: { width: 1920, height: 1080 }, colorScheme, permissions: ['clipboard-read', 'clipboard-write'] });
     let homeAxis = 0;
     for (const [name, path] of Object.entries(routes)) {
       await visit(page, path);
-      assert.equal(await page.locator('html').getAttribute('data-theme'), colorScheme);
+      assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
       if (['home', 'writing', 'games', 'gallery', 'notes'].includes(name)) {
         const { x } = (await page.locator('h1').boundingBox())!;
         if (name === 'home') homeAxis = x;
@@ -709,7 +811,7 @@ try {
             const { width, paddingLeft, paddingRight } = getComputedStyle(node);
             return { width, paddingLeft, paddingRight, x: node.getBoundingClientRect().x };
           });
-          assert.deepEqual({ ...stage, x: Math.abs(stage.x + 24 - x) < 1 }, { width: '888px', paddingLeft: '24px', paddingRight: '24px', x: true });
+          assert.deepEqual({ ...stage, x: Math.abs(stage.x + 24 - x) < 1 }, { width: '908px', paddingLeft: '24px', paddingRight: '24px', x: true });
         }
         if (name !== 'home') assert.equal(await page.locator('.nav-link.active').evaluate(node => getComputedStyle(node).fontWeight), '400');
       }
@@ -717,7 +819,7 @@ try {
     }
 
     await visit(page, '/');
-    assert.equal(await page.locator('.hero-greeting').evaluate(node => getComputedStyle(node).fontWeight), '460');
+    assert.equal(await page.locator('.hero-greeting').evaluate(node => getComputedStyle(node).fontWeight), '450');
     const portrait = page.locator('img.hero-portrait').first();
     assert.equal(await portrait.getAttribute('alt'), '');
     assert.equal(await page.locator('.now-signal-item:first-child .signal-dot').count(), 1);
@@ -735,16 +837,11 @@ try {
     assert.equal(await signal.getAttribute('href'), '/writing/outer-wilds-reflection/');
     assert.equal(await page.locator('.now-signal-item').first().innerText(), '最近在重玩《星际拓荒》');
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-    await page.locator('.hero-portrait-hit').click();
-    await page.locator('.pine-whisper.visible').waitFor();
-    await page.locator('.hero-socials [data-label="GitHub"]').hover();
-    await capture(page, `1920-${colorScheme}-home-hover-whisper`);
     await page.locator('#homeEmailBtn').click();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'hello@cairn.example');
     await page.locator('#emailInlineStatus.visible').waitFor();
     if (colorScheme === 'light') await capture(page, '1920-light-email-copied');
-    await page.locator('#themeToggle').click();
-    const nextTheme = colorScheme === 'light' ? 'dark' : 'light';
+    const nextTheme = 'light';
     await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, nextTheme);
     assert.equal(await portrait.getAttribute('alt'), '');
     await page.locator('#langToggle').click();
@@ -779,7 +876,7 @@ try {
       await document.fonts.ready;
       const { fontSize, fontFamily, fontWeight } = getComputedStyle(node);
       const fonts = [...document.fonts];
-      return node.clientWidth === 700 && fontSize === '17.5px' && fontWeight === '520'
+      return node.clientWidth === 700 && fontSize === '17.5px' && fontWeight === '490'
         && fontFamily.includes('Newsreader Variable') && fontFamily.includes('Noto Serif SC Variable') && !fontFamily.includes('Zhuque Fangsong')
         && fonts.some(font => font.family.includes('Inter') && font.status === 'loaded')
         && fonts.some(font => font.family.includes('Noto Serif SC Variable') && font.status === 'loaded')
@@ -825,15 +922,15 @@ try {
     await page.waitForURL('/writing/');
     await page.getByRole('link', { name: /为什么我重新搭了/ }).click();
     await page.waitForURL(routes.reading);
+    await back.focus();
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await page.waitForFunction(() => !document.body.hasAttribute('data-header-hidden'));
-    await page.locator('#themeToggle').click();
     await page.evaluate(() => window.scrollTo({ top: 320, behavior: 'instant' }));
     await page.waitForFunction(() => document.querySelector('.site-header')!.getBoundingClientRect().bottom < 1);
     await page.keyboard.press('Shift+Tab');
+    assert.equal(await page.locator('#langToggle').evaluate(node => node === document.activeElement), true);
     await page.waitForFunction(() => document.querySelector('.site-header')!.getBoundingClientRect().top >= -1);
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-    await page.locator('#themeToggle').click();
     await page.locator('#langToggle').click();
     await page.waitForURL(`/en${routes.reading}`);
 
@@ -853,7 +950,7 @@ try {
         && Math.abs(cover.width - firstCard.width) < 0.5 && Math.abs(cover.right - firstCard.right) < 0.5
         && Math.abs(detail.left - secondCard.left) < 0.5
         && Math.abs((detail.top + detail.bottom) - (cover.top + cover.bottom)) <= 2
-        && kicker.fontSize === '18px' && kicker.fontFamily.includes('Noto Serif SC Variable')
+        && Math.abs(parseFloat(kicker.fontSize) - 18) < 0.05 && kicker.fontFamily.includes('Noto Serif SC Variable')
         && style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderTopWidth === '0px' && style.borderBottomWidth === '1px';
     }));
     assert.equal(await page.locator('.game-item .status-dot').count(), 0);
@@ -874,7 +971,7 @@ try {
     await page.waitForURL(url => url.pathname === routes.games);
 
     await visit(page, routes.gallery);
-    assert.equal(await page.locator('.album-grid').evaluate(node => getComputedStyle(node).gridTemplateColumns), '408px 408px');
+    assert.equal(await page.locator('.album-grid').evaluate(node => getComputedStyle(node).gridTemplateColumns), '418px 418px');
     for (const image of [...(await page.locator('.stream-card img').all()).slice(0, 6),
       ...(await page.locator('.album-grid-item:not([hidden]) img').all()).slice(0, 4)]) {
       assert.equal(await image.getAttribute('loading'), null);
@@ -896,7 +993,7 @@ try {
       page.locator('.photo-essay-col > header').boundingBox(), page.locator('.photo-essay-prose > p').first().boundingBox(),
       page.locator('.photo-essay-prose > figure').first().boundingBox(),
     ]);
-    assert(widePhoto!.width === 840 && paragraph!.width <= 640 && albumHead!.width <= 640);
+    assert(widePhoto!.width === 860 && paragraph!.width <= 640 && albumHead!.width <= 640);
     assert.equal(albumHead!.x + albumHead!.width / 2, widePhoto!.x + widePhoto!.width / 2);
     assert.equal(paragraph!.x + paragraph!.width / 2, widePhoto!.x + widePhoto!.width / 2);
     assert.equal(await page.locator('.photo-essay-prose figure').count(), 3);
@@ -1023,13 +1120,11 @@ try {
     const heroPortrait = await mobile.locator('.hero-portrait-wrap').boundingBox();
     assert(heroCopy && heroPortrait && heroPortrait.y >= heroCopy.y + heroCopy.height);
     assert.equal(heroPortrait.width, heroCopy.width);
-    assert(Math.abs(heroPortrait.width / heroPortrait.height - 4 / 3) < 0.01);
+    assert(Math.abs(heroPortrait.width / heroPortrait.height - 1) < 0.01);
     assert.equal(await mobile.locator('.hero-portrait').first().evaluate(node => getComputedStyle(node).objectPosition), '50% 50%');
     assert(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await capture(mobile, `390-${colorScheme}-home`, true);
     await visit(mobile, '/en/');
-    const navTop = (await mobile.locator('.nav-link').first().boundingBox())?.y;
-    assert.equal((await mobile.locator('#themeToggle').boundingBox())?.y, navTop);
     await capture(mobile, `390-${colorScheme}-english-home`);
     await visit(mobile, routes.projects);
     await capture(mobile, `390-${colorScheme}-projects`);
@@ -1077,12 +1172,12 @@ try {
     assert(await mobile.locator('.reading-page .prose').evaluate(async node => {
       await document.fonts.ready;
       const { fontSize, fontFamily, fontWeight } = getComputedStyle(node);
-      return fontSize === '17px' && fontWeight === '520' && fontFamily.includes('Newsreader Variable') && fontFamily.includes('Noto Serif SC Variable')
+      return fontSize === '17px' && fontWeight === '490' && fontFamily.includes('Newsreader Variable') && fontFamily.includes('Noto Serif SC Variable')
         && [...document.fonts].some(font => font.family.includes('Noto Serif SC Variable') && font.status === 'loaded');
     }));
     await capture(mobile, `390-${colorScheme}-reading`);
     const contents = mobile.getByRole('dialog', { name: '目录' });
-    await mobile.locator('.reading-tools .reading-toc-toggle').click();
+    await mobile.locator('.nav-tools .reading-toc-toggle').click();
     await contents.waitFor();
     await mobile.touchscreen.tap(20, 20);
     await contents.waitFor({ state: 'hidden' });
@@ -1145,7 +1240,8 @@ try {
   }
   await checkCommentAndGameFixtures();
   assert.deepEqual(errors, [], 'Browser console errors');
-  console.log(commentsOnly ? 'Public comments passed.' : 'Public site passed at 1920×1080, 1440×900, and 390×844 in light and dark themes.');
+  console.log(commentsOnly ? 'Public comments passed.' : 'Public site passed at 1920×1080, 1440×900, and 390×844 in the light theme.');
+  }
 } finally {
   await browser.close();
 }

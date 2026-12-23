@@ -1,5 +1,5 @@
-import { useId, useRef, useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import { Link2, Trash2 } from 'lucide-react';
 import type { Locale, NowItem, Site } from '@cairn/shared';
 import type { StudioToCanvasMessage } from '@cairn/shared/frame-messages';
 import { socialIcons, socialIconPaths } from '@cairn/shared/icons';
@@ -15,7 +15,7 @@ import { EntityPicker } from '../components/EntityPicker.tsx';
 const platforms = new Map(socialIcons);
 
 export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, locale,
-  rows, postToCanvas, setShowEmptyCard, trackUpload, nowEntry, setNowEntry, savedNowIds }: {
+  rows, postToCanvas, canvasReady, setShowEmptyCard, trackUpload, nowEntry, setNowEntry, savedNowIds }: {
   hidden: boolean;
   data: Site;
   update(value: Partial<Site>): void;
@@ -24,6 +24,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
   locale: Locale;
   rows: ReturnType<typeof useHomeRows>['edit'];
   postToCanvas(message: StudioToCanvasMessage): void;
+  canvasReady: number;
   setShowEmptyCard(show: boolean): void;
   trackUpload(task: Promise<boolean>): void;
   nowEntry: Entry<'now'>;
@@ -37,7 +38,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
   const [touchedEmail, setTouchedEmail] = useState(false);
   const [touchedSocial, setTouchedSocial] = useState<Set<string>>(() => new Set());
   const [touchedFooter, setTouchedFooter] = useState<Set<string>>(() => new Set());
-  const [focalDraft, setFocalDraft] = useState<Partial<Record<'light' | 'dark', { x: number; y: number }>>>({});
+  const [focalDraft, setFocalDraft] = useState<{ mediaId: string; x: number; y: number }>();
   const descriptionId = useId();
   const descriptionInput = useRef<HTMLTextAreaElement>(null);
   const descriptions = data.description;
@@ -51,26 +52,10 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
     update({ description: { ...descriptions, [locale]: text } });
   };
 
-  const hero = data.hero ?? {};
-
-  const updateHeroSlot = (
-    mode: 'light' | 'dark',
-    updater: (current: NonNullable<Site['hero']>['light']) => NonNullable<Site['hero']>['light'],
-  ) => {
-    setSiteEntry(previous => {
-      const prevHero = previous.data.hero ?? {};
-      const nextSlot = updater(prevHero[mode]);
-      const nextHero = { ...prevHero, [mode]: nextSlot };
-      return {
-        ...previous,
-        data: {
-          ...previous.data,
-          hero: nextHero.light || nextHero.dark ? nextHero : undefined,
-        },
-      };
-    });
-  };
-
+  const hero = data.hero;
+  const focal = focalDraft?.mediaId === hero?.mediaId && focalDraft ? focalDraft : hero;
+  const replayFocus = useEffectEvent(() => { if (focal) postToCanvas({ type: 'cairn:hero-position', ...focal }); });
+  useEffect(() => { if (canvasReady) replayFocus(); }, [canvasReady]);
   const copyrightMode = data.copyright?.hidden ? 'hidden'
     : data.copyright?.startYear ? 'range' : 'auto';
   const updateCopyright = (next?: Site['copyright']) => {
@@ -112,7 +97,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
                   input.focus();
                   input.setSelectionRange(start, start + (selectUrl ? 'https://'.length : multiline ? formatted.length : text.length));
                 });
-              }}>{label}</Button>
+              }}>{label === '链接' ? <Link2 size={14} strokeWidth={1.75} aria-hidden="true" /> : label}</Button>
             ))}
           </div>
         </div>
@@ -126,55 +111,27 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
       <CoverFrame ratio="square" label="头像" trackUpload={trackUpload} media={media}
         value={data.avatarMediaId} onChange={avatarMediaId => update({ avatarMediaId })} />
 
-        <div className="hero-slots form-stack">
-          {(['light', 'dark'] as const).map(mode => {
-            const own = hero[mode];
-            const other = hero[mode === 'light' ? 'dark' : 'light'];
-            const label = mode === 'light' ? '浅色主图' : '深色主图';
-            const focal = focalDraft[mode] ?? { x: own?.x ?? 50, y: own?.y ?? 50 };
-            return <div key={mode} className="hero-fields form-stack">
-              <CoverFrame ratio="square" label={label}
-                trackUpload={trackUpload} media={media}
-                value={own?.mediaId}
-                fallback={!own?.mediaId ? other?.mediaId : undefined}
-                fallbackNote={mode === 'dark' ? '沿用浅色图' : '沿用深色图'}
-                onChange={id => updateHeroSlot(mode, current => {
-                  if (current?.mediaId === id) return current;
-                  return id ? { mediaId: id, x: 50, y: 50 } : undefined;
-                })} />
-              {own && <div className="focal-sliders">
-                <label className="field">
-                  <span>水平焦点 {focal.x}%</span>
-                  <input type="range" min={0} max={100} value={focal.x}
-                    onInput={event => {
-                      const x = Number((event.target as HTMLInputElement).value);
-                      setFocalDraft(prev => ({ ...prev, [mode]: { x, y: focal.y } }));
-                      postToCanvas({ type: 'cairn:hero-position', x, y: focal.y });
-                    }}
-                    onChange={event => {
-                      const x = Number(event.target.value);
-                      setFocalDraft(prev => ({ ...prev, [mode]: undefined }));
-                      updateHeroSlot(mode, current => current ? { ...current, x } : current);
-                    }} />
-                </label>
-                <label className="field">
-                  <span>垂直焦点 {focal.y}%</span>
-                  <input type="range" min={0} max={100} value={focal.y}
-                    onInput={event => {
-                      const y = Number((event.target as HTMLInputElement).value);
-                      setFocalDraft(prev => ({ ...prev, [mode]: { x: focal.x, y } }));
-                      postToCanvas({ type: 'cairn:hero-position', x: focal.x, y });
-                    }}
-                    onChange={event => {
-                      const y = Number(event.target.value);
-                      setFocalDraft(prev => ({ ...prev, [mode]: undefined }));
-                      updateHeroSlot(mode, current => current ? { ...current, y } : current);
-                    }} />
-                </label>
-              </div>}
-            </div>;
-          })}
-        </div>
+      <CoverFrame ratio="square" label="主图" trackUpload={trackUpload} media={media}
+        value={hero?.mediaId} onChange={id => {
+          setFocalDraft(undefined);
+          update({ hero: id ? { mediaId: id, x: 50, y: 50 } : undefined });
+        }} />
+      {hero && focal && <div className="focal-sliders">
+        {(['x', 'y'] as const).map(axis => <label className="field" key={axis}>
+          <span>{axis === 'x' ? '水平' : '垂直'}焦点 {focal[axis]}%</span>
+          <input type="range" min={0} max={100} value={focal[axis]}
+            onInput={event => {
+              const next = { ...focal, [axis]: Number(event.currentTarget.value) };
+              setFocalDraft(next);
+              postToCanvas({ type: 'cairn:hero-position', ...next });
+            }}
+            onChange={event => {
+              const next = { ...focal, [axis]: Number(event.currentTarget.value) };
+              setFocalDraft(undefined);
+              update({ hero: next });
+            }} />
+        </label>)}
+      </div>}
     </div>
 
     <div className="inspector-divider form-stack" data-anchor="now">
@@ -203,7 +160,7 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
     </div>
 
     <div className="inspector-divider form-stack" data-anchor="links">
-      <h3>联系、外链与耳语</h3>
+      <h3>联系与外链</h3>
       <div className="link-group" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setTouchedEmail(true); }}>
         <TextField label="联系邮箱" type="email" value={data.email} onChange={email => update({ email: email || undefined })} />
         {touchedEmail && invalid.has('email') && <p className="field-error" role="alert">请输入有效的邮箱地址。</p>}
@@ -249,25 +206,6 @@ export function HomeCardPanel({ hidden, data, update, setSiteEntry, invalid, loc
         }}>新增外链</Button>
       </div>
 
-      <div className="link-group">
-        <h3>主图耳语</h3>
-        {invalid.has('whispers') && <p className="field-error" role="alert">请填写耳语正文，或点移除删除。</p>}
-        {data.whispers.map((value, index) => {
-          const rowId = rows.id('whispers', index);
-          return <div className="whisper-row" key={rowId}>
-            <Localized label="耳语" hideLabel value={value} onChange={val => update({ whispers: data.whispers.map((row, i) => i === index ? val : row) })} />
-            <Button type="button" className="text-button icon-button" aria-label="移除耳语" title="移除耳语"
-              onClick={() => {
-                rows.remove('whispers', index);
-                update({ whispers: data.whispers.filter((_, i) => i !== index) });
-              }}><Trash2 size={17} aria-hidden="true" /></Button>
-          </div>;
-        })}
-        <Button type="button" className="align-start" onClick={() => {
-          rows.add('whispers');
-          update({ whispers: [...data.whispers, {}] });
-        }}>新增耳语</Button>
-      </div>
     </div>
 
     <div className="inspector-divider form-stack">

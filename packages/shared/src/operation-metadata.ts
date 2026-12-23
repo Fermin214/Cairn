@@ -133,7 +133,7 @@ export const toolActions = {
   get: { args: { kind: 'articles', id: 'hello-world' } },
   read: { args: { target: readExample } },
   save: { args: { kind: 'notes', id: saveExample.data.id, ...saveExample },
-    summary: '保存外观时用 kind: appearance，直接传 colors、density、customCss 或 css。' },
+    summary: '保存外观时用 kind: appearance，直接传 colors、customCss 或 css。' },
   rename: { args: { kind: 'articles', id: 'old-slug', slug: 'new-slug' } },
   delete: { args: { kind: 'notes', id: 'first-note' } },
   reorder: { args: { kind: 'games', ids: ['first-game', 'second-game'] } },

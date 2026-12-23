@@ -138,7 +138,7 @@ export function initEditSelection(bar: HTMLElement, events: EventSource, key: st
 
   pick.addEventListener('click', () => toggle(pick.getAttribute('aria-pressed') === 'false'));
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && pick.getAttribute('aria-pressed') === 'true') { toggle(false); pick.focus(); }
+    if (event.key === 'Escape' && !document.querySelector('#mobile-menu[open]') && pick.getAttribute('aria-pressed') === 'true') { toggle(false); pick.focus(); }
     if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof HTMLElement && event.target.matches('[data-cairn-field]:not(a)') && pick.getAttribute('aria-pressed') === 'true') {
       event.preventDefault(); event.target.click();
     }
@@ -159,6 +159,7 @@ export function initEditSelection(bar: HTMLElement, events: EventSource, key: st
     share.textContent = messages.shareVerb;
     share.hidden = false;
     status.textContent = `${messages.picked} ${label}`;
+    field.closest<HTMLDialogElement>('#mobile-menu[open]')?.close();
     share.focus({ preventScroll: true });
   }, true);
   share.addEventListener('click', async () => {

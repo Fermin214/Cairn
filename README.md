@@ -23,7 +23,7 @@ node studio/start.ts --help
 
 ## 公开静态站
 
-使用 Astro 7 生成静态页面，可托管在 Cloudflare Workers Static Assets。内置文章、游戏、影集、动态、项目和关于六个频道，首页可展示近况。支持纯中文或中英双语、浅色与深色主题、RSS 与 Sitemap。
+使用 Astro 7 生成静态页面，可托管在 Cloudflare Workers Static Assets。内置文章、游戏、影集、动态、项目和关于六个频道，首页可展示近况。支持纯中文或中英双语、暖纸浅色主题、RSS 与 Sitemap。
 
 **阅读体验**　文章支持正文图片、代码和目录，可按需显示预计阅读时间。
 

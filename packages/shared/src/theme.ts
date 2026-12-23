@@ -1,22 +1,20 @@
 import { converter, formatHex, parse } from 'culori';
 import { z } from 'zod';
 
-export const themeModes = ['light', 'dark'] as const;
 export const themeKeys = ['bg', 'surface', 'ink', 'ink-secondary', 'ink-muted', 'ink-faint', 'accent'] as const;
-export type ColorMode = typeof themeModes[number];
 type ThemeColors = Record<typeof themeKeys[number], string>;
 const rgb = converter('rgb');
 const oklch = converter('oklch');
 const color = z.string().refine(value => !!parse(value), '请输入有效的 CSS 颜色');
-const colorPatch = z.partialRecord(z.enum(themeKeys), color);
-export const themeSchema = z.object({ version: z.literal(1), colors: z.object({ light: colorPatch.optional(), dark: colorPatch.optional() }).optional(),
-  density: z.enum(['comfortable', 'compact']).optional(), customCss: z.boolean().optional() });
+export const colorPatch = z.partialRecord(z.enum(themeKeys), color);
+export const themeSchema = z.object({ version: z.literal(1), colors: z.preprocess(value => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  if ('light' in value || 'dark' in value) return 'light' in value ? value.light : undefined;
+  return value;
+}, colorPatch.optional()), customCss: z.boolean().optional() });
 export type Theme = z.infer<typeof themeSchema>;
 
-export const defaultColors: Record<ColorMode, ThemeColors> = {
-  light: { bg: '#F6F4EF', surface: '#ECE9E0', ink: '#222724', 'ink-secondary': '#434A45', 'ink-muted': '#555D58', 'ink-faint': '#626A65', accent: '#2F5E4E' },
-  dark: { bg: '#181E1A', surface: '#212924', ink: '#E7E4DC', 'ink-secondary': '#C5C8C1', 'ink-muted': '#A6B0A9', 'ink-faint': '#8C968F', accent: '#7EB09B' },
-};
+export const defaultColors: ThemeColors = { bg: '#F6F4EF', surface: '#ECE9E0', ink: '#222724', 'ink-secondary': '#434A45', 'ink-muted': '#555D58', 'ink-faint': '#626A65', accent: '#2F5E4E' };
 
 function luminance(foreground: string, background = '#ffffff') {
   const front = rgb(foreground)!;
@@ -38,61 +36,58 @@ export function contrast(foreground: string, background: string) {
 
 export function validateTheme(input: unknown) {
   const theme = themeSchema.parse(input);
-  const colors = { light: { ...defaultColors.light, ...theme.colors?.light }, dark: { ...defaultColors.dark, ...theme.colors?.dark } };
-  const issues = themeModes.flatMap(mode => {
-    const c = colors[mode];
-    const canvas = defaultColors[mode].bg;
-    const opaque = (value: string, background: string) => {
-      const front = rgb(value)!;
-      const back = rgb(background)!;
-      const a = front.alpha ?? 1;
-      return `color(srgb ${front.r * a + back.r * (1 - a)} ${front.g * a + back.g * (1 - a)} ${front.b * a + back.b * (1 - a)})`;
-    };
-    const bg = opaque(c.bg, canvas);
-    const surface = opaque(c.surface, bg);
-    const accent = opaque(c.accent, bg);
-    const pair = (use: string, foreground: string, background: string, surfaceLabel: string, minimum = 4.5) => {
-      const ratio = contrast(foreground, background);
-      return ratio < minimum ? [{ mode, use, foreground, background, backgrounds: [surfaceLabel], ratio, minimum, suggestion: defaultColors[mode][use as keyof ThemeColors] ?? defaultColors[mode].accent }] : [];
-    };
-    const merged = (key: 'ink' | 'ink-secondary' | 'ink-muted' | 'ink-faint' | 'accent') => {
-      const failures = [...pair(key, c[key], bg, '背景'), ...pair(key, c[key], surface, '辅助底色')];
-      if (failures.length <= 1) return failures;
-      const worst = failures[0].ratio <= failures[1].ratio ? failures[0] : failures[1];
-      return [{ ...worst, backgrounds: failures.flatMap(item => item.backgrounds) }];
-    };
-    return [
+  const colors = { ...defaultColors, ...theme.colors };
+  const c = colors;
+  const canvas = defaultColors.bg;
+  const opaque = (value: string, background: string) => {
+    const front = rgb(value)!;
+    const back = rgb(background)!;
+    const a = front.alpha ?? 1;
+    return `color(srgb ${front.r * a + back.r * (1 - a)} ${front.g * a + back.g * (1 - a)} ${front.b * a + back.b * (1 - a)})`;
+  };
+  const bg = opaque(c.bg, canvas);
+  const surface = opaque(c.surface, bg);
+  const accent = opaque(c.accent, bg);
+  const pair = (use: string, foreground: string, background: string, surfaceLabel: string, minimum = 4.5) => {
+    const ratio = contrast(foreground, background);
+    return ratio < minimum ? [{ use, foreground, background, backgrounds: [surfaceLabel], ratio, minimum, suggestion: defaultColors[use as keyof ThemeColors] ?? defaultColors.accent }] : [];
+  };
+  const merged = (key: 'ink' | 'ink-secondary' | 'ink-muted' | 'ink-faint' | 'accent') => {
+    const failures = [...pair(key, c[key], bg, '背景'), ...pair(key, c[key], surface, '辅助底色')];
+    if (failures.length <= 1) return failures;
+    const worst = failures[0].ratio <= failures[1].ratio ? failures[0] : failures[1];
+    return [{ ...worst, backgrounds: failures.flatMap(item => item.backgrounds) }];
+  };
+  const issues = [
       ...(['ink', 'ink-secondary', 'ink-muted', 'ink-faint', 'accent'] as const).flatMap(merged),
       ...pair('按钮文字', bg, accent, '强调色'), ...pair('焦点边线', c.accent, surface, '辅助底色', 3),
     ];
-  });
   return { colors, issues };
 }
 
-export function paletteFromImage(sample: [number, number, number], mode: ColorMode): ThemeColors {
+export function paletteFromImage(sample: [number, number, number]): ThemeColors {
   const source = oklch({ mode: 'rgb', r: sample[0] / 255, g: sample[1] / 255, b: sample[2] / 255 });
   const hue = Math.min(105, Math.max(55, source.h ?? 80));
   const tone = (l: number, c: number, h = hue) => formatHex({ mode: 'oklch', l, c, h });
   const paperChroma = Math.min(source.c * 0.22, 0.024);
-  const dark = mode === 'dark';
-  const base = defaultColors[mode];
-  const palette = { ...base, bg: tone(dark ? 0.224 : 0.966, paperChroma), surface: tone(dark ? 0.273 : 0.931, paperChroma),
-    accent: tone(dark ? 0.735 : 0.415, 0.065, 162) };
+  const base = defaultColors;
+  const palette = { ...base, bg: tone(0.966, paperChroma), surface: tone(0.931, paperChroma),
+    accent: tone(0.415, 0.065, 162) };
   for (const key of ['ink', 'ink-secondary', 'ink-muted', 'ink-faint', 'accent'] as const) {
     const start = oklch(palette[key])!;
     let lightness = start.l;
     while (Math.min(contrast(palette[key], palette.bg), contrast(palette[key], palette.surface)) < 4.5) {
-      lightness += dark ? 0.02 : -0.02;
+      lightness -= 0.02;
       palette[key] = tone(lightness, start.c, start.h);
     }
   }
   return palette;
 }
 
-export function adjustThemeContrast(theme: Theme, mode: ColorMode) {
+export function adjustThemeContrast(theme: Theme) {
   const parsed = themeSchema.parse(theme);
-  const base = { ...defaultColors[mode], ...parsed.colors?.[mode] };
-  const next: Partial<ThemeColors> = { ...parsed.colors?.[mode] };
+  const base = { ...defaultColors, ...parsed.colors };
+  const next: Partial<ThemeColors> = { ...parsed.colors };
   const unresolvable: (typeof themeKeys[number])[] = [];
   const bg = base.bg;
   const surface = base.surface;
@@ -121,7 +116,7 @@ export function adjustThemeContrast(theme: Theme, mode: ColorMode) {
   return {
     theme: {
       ...parsed,
-      colors: { ...parsed.colors, [mode]: next },
+      colors: next,
     } as Theme,
     unresolvable,
   };
@@ -131,9 +126,9 @@ export function themeCss(theme: Theme, options?: { strict?: boolean }) {
   const { colors, issues } = validateTheme(theme);
   if (options?.strict && issues.length) throw new Error(issues.map(issue => {
     const surfaceText = issue.backgrounds?.length ? `（在${issue.backgrounds.join('、')}上）` : '';
-    return `${issue.mode === 'light' ? '浅色' : '深色'} ${issue.use}${surfaceText} 的对比度为 ${issue.ratio.toFixed(3)}∶1，至少需要 ${issue.minimum}∶1，建议 ${issue.suggestion}`;
+    return `${issue.use}${surfaceText} 的对比度为 ${issue.ratio.toFixed(3)}∶1，至少需要 ${issue.minimum}∶1，建议 ${issue.suggestion}`;
   }).join('\n'));
-  return themeModes.map(mode => `[data-theme="${mode}"]{${Object.entries(colors[mode]).map(([key, value]) => `--${key}:${value}`).join(';')}}`).join('\n');
+  return `[data-theme="light"]{${Object.entries(colors).map(([key, value]) => `--${key}:${value}`).join(';')}}`;
 }
 
 export function safeThemeCss(css: string) {
